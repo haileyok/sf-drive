@@ -10,9 +10,12 @@ const load = (f: string) => { const x = readFileSync(join(from, f)); return new 
 const T = load('tris.bin'), V = load('verts.bin'), M = load('meshes.bin'), P = load('place.bin'), K = load('marks.bin'), nt = T.length / 4, bits = Math.ceil(nt / 16 / 32) * 32, seen = (i: number) => (K[i >> 5] >>> (i & 31)) & 1;
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
 const goes = (JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')) as { moving?: { name: string; mesh: number }[] }).moving ?? [], stays = new Set(goes.map((g) => g.mesh)), after = new Map<number, number>();
+// a triangle beside one that was seen is seen as well: rays miss the smallest, and holes would show. People stay whole
+const beside = new Uint8Array(V.length / 8), names = (JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')) as { meshes: string[] }).meshes, whole = (m: number) => stays.has(m) || (names[m] ?? '').startsWith('people/');
+for (let i = 0; i < nt; i++) if (seen(i >> 4)) for (let c = 0; c < 3; c++) beside[T[i * 4 + c]] = 1; const near = (i: number) => seen(i >> 4) || beside[T[i * 4]] || beside[T[i * 4 + 1]] || beside[T[i * 4 + 2]];
 const number = new Int32Array(V.length / 8).fill(-1), t2 = new Uint32Array(T.length), order = new Uint32Array(V.length / 8), m2: number[] = [], p2: number[] = [], mesh = new Int32Array(M.length / 2).fill(-1); let n = 0, nv = 0;
 for (let m = 0; m < M.length / 2; m++) {
-  const first = n; for (let i = M[m * 2]; i < M[m * 2] + M[m * 2 + 1]; i++) if (stays.has(m) || seen(i >> 4)) { for (let c = 0; c < 3; c++) { const v = T[i * 4 + c]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } t2[n * 4 + c] = number[v]; } t2[n * 4 + 3] = T[i * 4 + 3]; n++; }
+  const first = n; for (let i = M[m * 2]; i < M[m * 2] + M[m * 2 + 1]; i++) if (whole(m) || near(i)) { for (let c = 0; c < 3; c++) { const v = T[i * 4 + c]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } t2[n * 4 + c] = number[v]; } t2[n * 4 + 3] = T[i * 4 + 3]; n++; }
   if (n > first) { if (stays.has(m)) after.set(m2.length / 2, m); mesh[m] = m2.length / 2; m2.push(first, n - first); }
 }
 let gone = 0; for (let i = 0; i < P.length / 16; i++) { const m = mesh[P[i * 16 + 12]]; if (m < 0 || !seen(bits + i)) { gone++; continue; } const o = P.subarray(i * 16, i * 16 + 16); p2.push(...o.subarray(0, 12), m, o[13], o[14], o[15]); }

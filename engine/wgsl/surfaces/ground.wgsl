@@ -3,7 +3,7 @@
 // two or three scans at different sizes and angles, mixed by their heights under large noise, so that no repeat shows.
 // The pictures' detail has the height (0..1) in its alpha. The ground map of ring A (fine/map.py) adds tyre polish, oil, grime and hollows.
 //   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar strip (asphalt with a sealed or open crack on it),
-//           8 warning plate (its domes are geometry)
+//           8 warning plate (its domes are geometry), 9 concrete gutter (ring A)
 //   m.p[1]  metres of the material's own scan            m.p[2]  its gain (reflectance wanted / mean of the picture)
 //   m.p[3]  second scan: number of its colour in the part's textures (its detail is the next one), -1 for none
 //   m.p[4]  its metres                                    m.p[5]  its gain
@@ -11,16 +11,20 @@
 //           (ring A's kerbs instead: the stencils' picture, its width and the height of a row in metres; their uv is their own, metres along
 //           the line and up the profile from the foot, and x says what is stencilled: id << 18 | reads backwards << 17 | start in cm)
 //   m.p[9]  how much the reflectance strays at large (share)
-//   m.p[10] the ground map's number in the textures, -1 for none
+//   m.p[10] the ground map's number in the textures, -1 for none; a city tile's map (256 m, CONTRACT.md) adds 512 ((i + 64) 128 + j + 64)
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
 // col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1); paint: rg the way cars go over
 //      it (cos and sin of twice its angle), a its age 0..0.3; warning plate: r its number, b 0 where uv is the plate's own (metres from its
 //      middle), a 1 on the plate and at a dome's foot, 0 on its top
+// A gutter's uv is its own (fine/gutters.py): metres along the kerb and out from its foot; col the panel's tone (its grooves darker), a how
+// near the asphalt's edge (1 at it).
 // A tar strip's uv is its own (roadwear.py): metres along, -1..1 across + 4 * code (0 sealed, 1 open crack, 2 broken to pieces, 3 and up the
 // sealed joint of a patch); its asphalt is laid by the world's plan as everywhere else.
 
-const GROUND_MAP0 = vec2f(670.0, 1975.0);
+const GROUND_MAP0 = vec2f(670.0, 1975.0);     // ring A's map
 const GROUND_MAP_SIZE = 320.0;
+const GROUND_CITY0 = vec2f(702.0, 2007.0);    // the corner of city tile 0, 0 (world)
+const GROUND_CITY = 256.0;
 
 struct GroundLayer { c: vec3f, n: vec2f, h: f32, r: f32 }
 
@@ -54,11 +58,19 @@ fn ground_fbm(p: vec2f, scale: f32) -> f32 { return 0.55 * noise2(p / scale) + 0
 // r tyre polish, g oil, b grime, a hollow in units of 25.5 mm, from the ground map where there is one
 fn ground_map(h: Hit, m: Material) -> vec4f {
   if (m.p[10] < 0.0) { return vec4f(0.0); }
+  let code = u32(m.p[10] + 0.5);
+  var o = GROUND_MAP0;
+  var size = GROUND_MAP_SIZE;
+  if (code >= 512u) {
+    let t = code / 512u;
+    o = GROUND_CITY0 + GROUND_CITY * (vec2f(f32(t / 128u), f32(t % 128u)) - 64.0);
+    size = GROUND_CITY;
+  }
   let w = ground_world(h);
-  let uv = (w.xz - GROUND_MAP0) / GROUND_MAP_SIZE;
+  let uv = (w.xz - o) / size;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
-  let px = vec2f(h.px / GROUND_MAP_SIZE, 0.0);
-  return tex_part_detail(m, u32(m.p[10]), uv, px, px.yx);
+  let px = vec2f(h.px / size, 0.0);
+  return tex_part_detail(m, code % 512u, uv, px, px.yx);
 }
 
 // small things lying about on a walk: chewing gum pressed flat, bits of leaves. A cell of 30 cm holds at most one.
@@ -430,6 +442,52 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f) -> Surface {
   return s;
 }
 
+// a concrete gutter beside the kerb, lower than the asphalt by its lip
+fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
+  let w = ground_world(h);
+  let su = h.uv.x; let o = h.uv.y;
+  var l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  if (m.p[3] >= 0.0) {
+    let b = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 1.3, vec2f(0.21, 0.67));
+    l = ground_mix(l, b, ground_fbm(w.xz + vec2f(9.0, 4.0), 1.7), 0.1);
+  }
+  var col = l.c * (1.0 + m.p[9] * (ground_fbm(w.xz, 5.0) - 0.5) * 2.0);
+  // the flow line: water runs along the kerb's foot and leaves silt in streaks along it, browner and darker the nearer the kerb, and a tide
+  // line where it stood
+  let reach = 0.16 + 0.12 * ground_noise(vec2f(su, 3.1), 2.3);
+  let near = 1.0 - smoothstep(0.0, reach, o);
+  let streak = noise2(vec2f(su * 0.35, o * 45.0)) * 0.6 + noise2(vec2f(su * 1.3, o * 140.0)) * 0.4;
+  let tq = (o - reach) / 0.012;
+  let tide = exp(-tq * tq) * smoothstep(0.4, 0.7, noise2(vec2f(su * 0.8, 5.7)));
+  let silt = clamp(near * (0.35 + 0.8 * streak) + mp.b * 0.5 + 0.35 * tide, 0.0, 1.0);
+  col = mix(col, col * vec3f(0.6, 0.55, 0.47), silt);
+  // the asphalt's edge: its fines and tar have bled onto the concrete in a dark, ragged rim
+  let rim = smoothstep(0.55, 1.0, h.col.a) * (0.5 + 0.5 * noise2(w.xz * 37.0));
+  col = mix(col, col * vec3f(0.45, 0.44, 0.43), rim);
+  // oil run off parked cars
+  let oil = mp.g * (0.6 + 0.4 * noise2(w.xz * 3.1));
+  col *= 1.0 - 0.4 * oil;
+  // tyres that rubbed the pan while parking: black streaks along it near the kerb, in the stretches where cars stand
+  let spot = smoothstep(0.55, 0.8, ground_noise(vec2f(su * 0.3, 1.7), 1.0));
+  let band = smoothstep(0.02, 0.06, o) * (1.0 - smoothstep(0.18, 0.32, o));
+  let rs = smoothstep(0.35, 0.85, noise2(vec2f(su * 1.1, o * 55.0))) * (0.6 + 0.4 * noise2(vec2f(su * 7.0, o * 20.0)));
+  let rub = clamp(spot * band * rs, 0.0, 0.7);
+  col = mix(col, vec3f(0.04, 0.039, 0.037), rub);
+  var s = default_surface(h);
+  s.base = clamp(col * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
+  s.n = normal_from(h, l.n, m.bump);
+  s.rough = clamp(mix(l.r * m.rough, 0.65, rub) - 0.08 * oil, 0.3, 1.0);
+  // grit and bits of leaf the water left at the foot
+  if (h.ns.y > 0.7) {
+    let g = ground_spots(w.xz, 0.03 + 0.25 * near);
+    s.base = mix(s.base, g.c, g.k);
+    s.rough = mix(s.rough, g.r, g.k);
+  }
+  // water stands along the foot and where the pan sags (to the map the gutters are road), less on the stones' tips
+  let depth = mp.a * 25.5 + (ground_fbm(w.xz + 9.0, 0.3) - 0.5) * 0.6 - (l.h - 0.5) * 0.6 - 0.5;
+  return ground_wet(s, h, m.p[11], depth);
+}
+
 fn surface_ground(h: Hit, m: Material) -> Surface {
   let kind = u32(m.p[0] + 0.5);
   let mp = ground_map(h, m);
@@ -441,6 +499,7 @@ fn surface_ground(h: Hit, m: Material) -> Surface {
     case 6u: { return ground_steel(h, m); }
     case 7u: { return ground_tar(h, m, mp); }
     case 8u: { return ground_tactile(h, m, mp); }
+    case 9u: { return ground_gutter(h, m, mp); }
     default: { return ground_plain(h, m, mp); }
   }
 }

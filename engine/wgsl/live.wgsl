@@ -68,7 +68,7 @@ fn note() { let at = (u32(env.live.w) + 1u) * 8u; for (var i = 0u; i < tolds; i+
   telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var mirrored = false; var inside = false; var glows = false;
   for (var i = 0u; i < 6u; i++) {
     if (tolds > 0u) { note(); } spread = vec2f(fan * t, fan); let f = closest(o, d, 1e30);
-    if (f.tri == NONE) { var e = sky(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add + T * e + glow_of_air(env.eye.xyz, d, 400.0), 0.0)); return; }
+    if (f.tri == NONE) { var e = sky_seen(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add + T * e + glow_of_air(env.eye.xyz, d, 400.0), 0.0)); return; }
     t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3);
     if ((m.flags & GLASS) != 0u) {
       if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; } add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
@@ -108,7 +108,7 @@ struct Spot { p: vec3f, d: vec3f, t: f32, ng: vec3f, s: Surface, k: Lobes, thin:
 fn spot(px: vec2u) -> Spot {
   var x: Spot; let at = seen_at(px); let s0 = seen[at]; x.t = bitcast<f32>(s0.x); x.d = eye_ray(px); if (x.t > 9e5) { return x; }
   let s1 = seen[at + 1u]; let a = unpack4x8unorm(s0.w); let f0 = unpack4x8unorm(s1.x); x.thin = unpack4x8unorm(s1.y).w; x.p = env.eye.xyz + x.d * x.t; x.ng = from_oct(s0.z); x.s = surface_of(a.rgb * a.rgb, from_oct(s0.y), a.w); x.hair = (s1.z & 2u) != 0u; if (x.hair) { x.s.hair = x.s.n; x.s.n = x.ng; }
-  let ar = max(x.s.rough * x.s.rough, 0.002); x.k.a2 = ar * ar; x.k.f0 = f0.rgb * f0.rgb; let ab = env_ab(x.s.rough, max(dot(x.s.n, -x.d), 1e-3)); x.k.comp = 1.0 + x.k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); x.k.sigma = x.s.rough * 0.5; x.to_spec = 1.0 / max(x.k.f0 * ab.x + ab.y, vec3f(0.01)) / x.k.comp;
+  let ar = max(x.s.rough * x.s.rough, 0.002); x.k.a2 = ar * ar; x.k.f0 = f0.rgb * f0.rgb; let ab = env_ab(x.s.rough, max(dot(x.s.n, -x.d), 1e-3)); x.k.comp = 1.0 + x.k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); x.k.sigma = x.s.rough * 0.5; x.to_spec = select(1.0 / max(x.k.f0 * ab.x + ab.y, vec3f(0.01)) / x.k.comp, vec3f(1.0), x.hair);
   x.inside = (s1.z & 1u) != 0u; x.o = away(x.p + x.ng * f32((s1.z >> 17u) & 0x3fffu) * 1e-5, x.ng);
   x.own = x.hair || x.thin > 0.0 || x.s.rough < 0.3 || env.live.y > 0.5;                              // smooth, thin and new things get a ray of their own
   return x;

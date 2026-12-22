@@ -88,7 +88,8 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   let s1 = seen[i + 1u]; let b = unpack4x8unorm(s.w); let base = b.rgb * b.rgb; let q = unpack4x8unorm(s1.x); let f0 = q.rgb * q.rgb; let tt = unpack4x8unorm(s1.y); let T = tt.rgb * tt.rgb; let nn = from_oct(s.y); let v = -ray(vec2f(g.xy)); let nv = max(dot(nn, v), 1e-3); let L = env.sun.xyz; let nl = dot(nn, L);
   let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let D = a[i]; let M = a[i + 1u]; let view = u32(env.live.z);
   var c = D.rgb / PI * base * (1.0 - all) + M.rgb * all * comp; var sun = vec3f(0.0);
-  let hair = (s1.z & 2u) != 0u; let skin = f32((s1.z >> 8u) & 255u) / 255.0;
+  let hair = (s1.z & 2u) != 0u; if (hair) { c = M.rgb; }                 // hair has no one mirror colour, so its light comes as it is
+  let skin = f32((s1.z >> 8u) & 255u) / 255.0;
   if (hair) { sun = hair_light(f0, b.w, nn, v, L); }
   else if (nl > 0.0) { let h = normalize(v + L); let a1 = max(b.w * b.w, 0.004); let a2 = a1 * a1; let nh = dot(nn, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
     let lv = dot(L, v); let sg = b.w * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let matt = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; sun = base * (1.0 - all) * matt * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl; }

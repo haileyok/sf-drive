@@ -18,10 +18,11 @@ RING_A = (BLOCK[0] - 25, BLOCK[1] - 25, BLOCK[2] + 25, BLOCK[3] + 25)
 
 
 class Mesh:
-    """One material's triangles in world metres: V (n, 3), N (n, 3), F (m, 3), name, material, uv (n, 2) or None."""
+    """One material's triangles in world metres: V (n, 3), N (n, 3), F (m, 3), name, material, uv (n, 2) and color (n, 4) or None."""
 
-    def __init__(self, name, material, V, N, F, uv=None):
+    def __init__(self, name, material, V, N, F, uv=None, color=None):
         self.name, self.material, self.V, self.N, self.F, self.uv = name, material, np.asarray(V, float), np.asarray(N, float), np.asarray(F, np.int64), uv
+        self.color = color
 
     def __repr__(self):
         return f"Mesh({self.name}/{self.material}, {len(self.V)} v, {len(self.F)} t)"
@@ -37,7 +38,7 @@ def load(i, j, what="ground"):
         V = np.array(m["position"], float) + [i * TILE, 0, j * TILE]
         N = np.array(m["normal"][:, :3], float) / 127.0 if m["normal"].dtype.kind == "i" else np.array(m["normal"][:, :3], float)
         N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
-        out.append(Mesh(m["name"], m["material"], V, N, np.array(m["index"], np.int64), m.get("uv")))
+        out.append(Mesh(m["name"], m["material"], V, N, np.array(m["index"], np.int64), m.get("uv"), m.get("color")))
     return out
 
 

@@ -53,8 +53,14 @@ def unit(v):
 
 
 class Her:
-    def __init__(self):
-        b = (PUB / "girl.bin").read_bytes()
+    """a person of the blender/player pipeline as its export.py wrote her: name (girl: the player, cafe: the woman at the café table), folder of the file,
+    label for the names of her materials"""
+    def __init__(self, name="girl", folder=PUB, label="her"):
+        self.name, self.folder, self.label = name, folder, label
+        self.tag = "her" if name == "girl" else name                  # files of her pictures in the stage folder
+        self.ease, self.ease_hips, self.feet, self.sit = dict(EASE), list(EASE_HIPS), FEET, None
+        self.curl = 0.0                                        # fingers: 0 as they hang at ease, below 0 more open (a hand lying on a table); or {"L": .., "R": ..}
+        b = (folder / f"{name}.bin").read_bytes()
         n = struct.unpack_from("<I", b)[0]
         self.head = h = json.loads(b[4:4 + n])
         base = 4 + n                                          # the head is padded to 4 bytes, and n counts the padding
@@ -80,15 +86,15 @@ class Her:
         """turns and places of all bones standing at ease: a matrix (3 x 4) for each"""
         nb = len(self.names)
         q = np.tile([0, 0, 0, 1.0], (nb, 1))
-        for k, v in EASE.items():
+        for k, v in self.ease.items():
             q[self.idx(k)] = ease_q(*v)
-        self.fingers(q)
+        self.fingers(q, self.curl)
         g = np.zeros((nb, 4))
         p = np.zeros((nb, 3))
         for i in range(nb):                                  # parents come first in the list
             j = self.parent[i]
             if j < 0:
-                g[i], p[i] = q[i], self.at[i] + EASE_HIPS
+                g[i], p[i] = q[i], self.at[i] + self.ease_hips
             else:
                 g[i] = times(g[j], q[i])
                 p[i] = p[j] + matrix(g[j]) @ (self.at[i] - self.at[j])
@@ -97,14 +103,14 @@ class Her:
             R = matrix(g[i])
             M[i, :, :3], M[i, :, 3] = R, p[i] - R @ self.at[i]
         for s in "LR":
-            self.leg(M, s)
+            (self.leg_sit if self.sit else self.leg)(M, s)
         return M
 
     def leg(self, M, s):
         th, sh, ft, to = (self.idx(k + s) for k in ("thigh", "shin", "foot", "toe"))
         at = self.at
         H = M[0][:, :3] @ at[th] + M[0][:, 3]                 # the hip joint goes with the hips
-        f = FEET[s]
+        f = self.feet[s]
         A = np.array([f[0], at[ft][1] + f[2], at[ft][2] + f[1]])
         l1, l2 = np.linalg.norm(at[sh] - at[th]), np.linalg.norm(at[ft] - at[sh])
         d = min(np.linalg.norm(A - H), (l1 + l2) * .9995)
@@ -127,10 +133,90 @@ class Her:
         for i, R, P in ((th, Rt, H), (sh, Rs, K), (ft, Rf, A), (to, Rf, A + Rf @ (at[to] - at[ft]))):
             M[i, :, :3], M[i, :, 3] = R, P - R @ at[i]
 
-    def fingers(self, q, c=0.0):
+    def leg_sit(self, M, s):
+        """a leg of somebody on a chair (self.sit: hip = thigh from straight down towards the front, knee = how much the shin turns back from the thigh's
+        direction, spread = knees apart, degrees; self.sit["L"] or ["R"] may hold any of these for one leg); the foot turned by yaw as standing and
+        pitched toes down by `pitch` degrees (heel up, the toes flat on the floor)"""
+        th, sh, ft, to = (self.idx(k + s) for k in ("thigh", "shin", "foot", "toe"))
+        at, q = self.at, {**self.sit, **self.sit.get(s, {})}
+        k = 1 if s == "L" else -1                              # L is -x in her frame
+        H = M[0][:, :3] @ at[th] + M[0][:, 3]
+        l1, l2 = np.linalg.norm(at[sh] - at[th]), np.linalg.norm(at[ft] - at[sh])
+        h, sp = math.radians(q["hip"]), math.radians(q.get("spread", 6)) * -k
+        dt = unit([math.sin(sp) * math.sin(h), -math.cos(h), math.cos(sp) * math.sin(h)])
+        K = H + dt * l1
+        a = h - math.radians(q["knee"])
+        ds = unit([math.sin(sp) * .3 * math.sin(max(a, 0)), -math.cos(a), math.sin(a)])
+        A = K + ds * l2
+
+        def frame(y, fwd):
+            y = unit(y)
+            z = unit(fwd - y * (y @ fwd))
+            return np.stack([np.cross(y, z), y, z], 1)
+        fw = np.array([0, 0, 1.0])
+        Rt = frame(K - H, [0, math.sin(h), math.cos(h)]) @ frame(at[sh] - at[th], fw).T
+        Rs = frame(A - K, [0, math.sin(a), math.cos(a)]) @ frame(at[ft] - at[sh], fw).T
+        yaw = q.get("yaw", .08) * -k
+        Ry = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+        p = math.radians(q.get("pitch", 0))
+        Rf = Ry @ np.array([[1, 0, 0], [0, math.cos(p), -math.sin(p)], [0, math.sin(p), math.cos(p)]])
+        for i, R, P in ((th, Rt, H), (sh, Rs, K), (ft, Rf, A), (to, Ry, A + Rf @ (at[to] - at[ft]))):
+            M[i, :, :3], M[i, :, 3] = R, P - R @ at[i]
+
+    def reach(self, side, target, bones=("uarm", "farm", "hand"), drop=.08):
+        """angles (EASE's) of an arm that put the wrist at `target` (her frame), the elbow `drop` below it and out, the hand flat: changes self.ease"""
+        from scipy.optimize import minimize
+        u, f, h = (b + side for b in bones)
+        k = 1 if side == "L" else -1
+        hi = self.idx(h)
+
+        def cost(x):
+            self.ease[u], self.ease[f], self.ease[h] = [x[0], x[1], x[2]], [x[3], 0, x[4]], [x[5], 0, 0]
+            M = self.pose()
+            w = M[hi][:, :3] @ self.at[hi] + M[hi][:, 3]
+            e = M[self.idx(f)][:, :3] @ self.at[self.idx(f)] + M[self.idx(f)][:, 3]
+            palm = M[hi][:, :3] @ np.array([0, 0, 1.0])
+            return 1e4 * np.sum((w - target) ** 2) + 2 * (e[1] - target[1] + drop) ** 2 + .5 * (palm @ [0, 1, 0]) ** 2 + 1e-5 * np.sum(np.asarray(x) ** 2)
+        x0 = [self.ease.get(u, [0, 0, 0])[0], 0, self.ease.get(u, [0, 0, 0])[2], -60, 10 * k, 0]
+        r = minimize(cost, x0, method="Powell", options=dict(maxiter=4000, xtol=.05, ftol=1e-7))
+        cost(r.x)
+        M = self.pose()
+        w = M[hi][:, :3] @ self.at[hi] + M[hi][:, 3]
+        return float(np.linalg.norm(w - target))
+
+    def rest(self, side, target, ahead, drop=0.0, palm_to=(0, -1, 0)):
+        """angles (EASE's) of an arm whose hand lies on a table: the wrist at `target` (her frame), the elbow `drop` below it, the palm towards
+        `palm_to` (down), the fingers towards `ahead` (a direction); the forearm turns about itself as much as it needs: changes self.ease; returns
+        the wrist's miss"""
+        from scipy.optimize import minimize
+        u, f, h = (b + side for b in ("uarm", "farm", "hand"))
+        k = 1 if side == "L" else -1
+        hi, fi = self.idx(h), self.idx(f)
+        at = lambda n: self.at[self.idx(n + side)]
+        m = unit(at("middle2") - at("middle1"))
+        palm = unit(np.cross(at("index1") - at("pinky1"), m))
+        palm = palm if palm[0] * k >= 0 else -palm
+        ahead, palm_to = unit(ahead), unit(palm_to)
+
+        def cost(x):
+            self.ease[u], self.ease[f], self.ease[h] = [x[0], x[1], x[2]], [x[3], x[4], x[5]], [x[6], x[7], x[8]]
+            M = self.pose()
+            w = M[hi][:, :3] @ self.at[hi] + M[hi][:, 3]
+            e = M[fi][:, :3] @ self.at[fi] + M[fi][:, 3]
+            return (1e4 * np.sum((w - target) ** 2) + 2 * (e[1] - target[1] + drop) ** 2 + (1 - M[hi][:, :3] @ palm @ palm_to) ** 2
+                    + .5 * (1 - M[hi][:, :3] @ m @ ahead) ** 2 + 2e-5 * np.sum(np.asarray(x) ** 2))
+        x0 = [*self.ease.get(u, [0, 0, 0]), -60, 0, 10 * k, 0, 0, 0]
+        r = minimize(cost, x0, method="Powell", options=dict(maxiter=8000, xtol=.05, ftol=1e-8))
+        cost(r.x)
+        M = self.pose()
+        w = M[hi][:, :3] @ self.at[hi] + M[hi][:, 3]
+        return float(np.linalg.norm(w - target))
+
+    def fingers(self, q, c0=0.0):
         """the hands hanging at ease (moves.ts `fingers` with closed = 0)"""
         at = lambda n: self.at[self.idx(n)]
         for s, k in (("L", 1), ("R", -1)):
+            c = c0[s] if isinstance(c0, dict) else c0
             m = unit(at("middle2" + s) - at("middle1" + s))
             across = at("index1" + s) - at("pinky1" + s)
             palm = unit(np.cross(across, m))
@@ -158,6 +244,24 @@ class Her:
             A = np.einsum("vk,vkij->vij", m["w"], M[m["b"]])
             v = np.einsum("vij,vj->vi", A[:, :, :3], m["p"]) + A[:, :, 3]
             n = np.einsum("vij,vj->vi", A[:, :, :3], m["n"])
+            o = getattr(self, "override", {}).get(key)                 # corners placed otherwise (clothes settled by a simulation); nan: skinned
+            if o is not None:
+                k = ~np.isnan(o[:, 0])
+                v = v.copy()
+                v[k] = o[k]
+                # and their normals from the cloth as it lies now (the skinned ones know nothing of its folds), shared by corners that are one
+                # place on her (seams of the picture), turned to the side the skinned normal says is out
+                f = m["f"]
+                fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+                _, one = np.unique(np.round(m["p"] * 2e4).astype(np.int64), axis=0, return_inverse=True)
+                one = one.ravel()
+                acc = np.zeros((one.max() + 1, 3))
+                for c in range(3):
+                    np.add.at(acc, one[f[:, c]], fn)
+                g = acc[one]
+                g *= np.where((g * n).sum(1) < 0, -1.0, 1.0)[:, None]
+                n = n.copy()
+                n[k] = g[k]
             out[key] = (v, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9))
         return out
 
@@ -178,39 +282,43 @@ def pictures(her, out):
     # detail for the family `skin`: normal (green turned round: the sources have it pointing up the picture, the engine along +v, down it), roughness,
     # a = thickness of the tissue / 40 mm. The cavity shade of the sources is left out (no baked occlusion)
     for tag in SKIN_SHEETS:
-        n, m = rd(PLAYER / f"girl_skin_{tag}_n.png"), rd(PLAYER / f"girl_skin_{tag}_m.png")
-        Image.open(PLAYER / f"girl_skin_{tag}_c.png").convert("RGB").save(out / f"her_skin_{tag}_c.webp", quality=95, method=6)
-        save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"her_skin_{tag}_d.webp")
-        files[f"skin {tag}"] = (f"her_skin_{tag}_c.webp", f"her_skin_{tag}_d.webp")
+        n, m = rd(PLAYER / f"{her.name}_skin_{tag}_n.png"), rd(PLAYER / f"{her.name}_skin_{tag}_m.png")
+        Image.open(PLAYER / f"{her.name}_skin_{tag}_c.png").convert("RGB").save(out / f"{her.tag}_skin_{tag}_c.webp", quality=95, method=6)
+        save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"{her.tag}_skin_{tag}_d.webp")
+        files[f"skin {tag}"] = (f"{her.tag}_skin_{tag}_c.webp", f"{her.tag}_skin_{tag}_d.webp")
     # cloth: the lossless sources; roughness and metal come with the materials (by kind of cloth)
-    c, n = rd(PLAYER / "girl_cloth_c.png"), rd(PLAYER / "girl_cloth_n.png")
-    Image.open(PLAYER / "girl_cloth_c.png").convert("RGB").save(out / "her_cloth_c.webp", quality=95, method=6)
-    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), "her_cloth_d.webp")
-    files["cloth"] = ("her_cloth_c.webp", "her_cloth_d.webp")
+    c, n = rd(PLAYER / f"{her.name}_cloth_c.png"), rd(PLAYER / f"{her.name}_cloth_n.png")
+    Image.open(PLAYER / f"{her.name}_cloth_c.png").convert("RGB").save(out / f"{her.tag}_cloth_c.webp", quality=95, method=6)
+    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), f"{her.tag}_cloth_d.webp")
+    files["cloth"] = (f"{her.tag}_cloth_c.webp", f"{her.tag}_cloth_d.webp")
+    # the threads, tiling (weave.py: twill 4.2 cm, jersey 2.5 cm a tile), for the family `cloth`: normal turned round as above, b = brightness
+    for i in (0, 1):
+        w = rd(PUB / f"weave{i}.webp")
+        save_d(np.stack([w[..., 0], 1 - w[..., 1], w[..., 2], np.ones(w.shape[:2])], 2), f"weave{i}_d.webp")
     # eyes
-    Image.open(PLAYER / "girl_eye.png").convert("RGB").save(out / "her_eye_c.webp", quality=95, method=6)
-    e = np.asarray(Image.open(PLAYER / "girl_eye.png")).shape
+    Image.open(PLAYER / f"{her.name}_eye.png").convert("RGB").save(out / f"{her.tag}_eye_c.webp", quality=95, method=6)
+    e = np.asarray(Image.open(PLAYER / f"{her.name}_eye.png")).shape
     yy, xx = (np.mgrid[:e[0], :e[1]] + .5) / np.array(e[:2])[:, None, None]
     rr = np.hypot(xx - .5, yy - .5)
-    save_d(np.stack([np.full(e[:2], .5), np.full(e[:2], .5), np.where(rr < IRIS, .45, .12), np.zeros(e[:2])], 2), "her_eye_d.webp")     # the white is wet, the iris lies under the cornea
-    files["eyes"] = ("her_eye_c.webp", "her_eye_d.webp")
+    save_d(np.stack([np.full(e[:2], .5), np.full(e[:2], .5), np.where(rr < IRIS, .45, .12), np.zeros(e[:2])], 2), f"{her.tag}_eye_d.webp")     # the white is wet, the iris lies under the cornea
+    files["eyes"] = (f"{her.tag}_eye_c.webp", f"{her.tag}_eye_d.webp")
     # hair: the game makes its colour from her hair colour and the picture (r: lighter or darker lock, g: root to tip, b: how much hair)
-    hp = rd(PUB / "hair.webp")
+    hp = rd(her.folder / "hair.webp")
     col = np.array(her.hair_colour)[None, None, :] * (.20 + 1.55 * hp[..., :1]) * (.42 + .62 * hp[..., 1:2])
     col = np.clip(col, .02, .85)
     srgb = np.where(col < .0031308, col * 12.92, 1.055 * col ** (1 / 2.4) - .055)
     alpha = smooth(.30, .46, hp[..., 2])
-    Image.fromarray(np.round(np.concatenate([srgb, alpha[..., None]], 2) * 255).astype(np.uint8), "RGBA").save(out / "her_hair_c.webp", quality=95, method=6, exact=True)
-    save_d(np.stack([np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .42), np.zeros(hp.shape[:2])], 2), "her_hair_d.webp")
-    files["hair"] = ("her_hair_c.webp", "her_hair_d.webp")
+    Image.fromarray(np.round(np.concatenate([srgb, alpha[..., None]], 2) * 255).astype(np.uint8), "RGBA").save(out / f"{her.tag}_hair_c.webp", quality=95, method=6, exact=True)
+    save_d(np.stack([np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .42), np.zeros(hp.shape[:2])], 2), f"{her.tag}_hair_d.webp")
+    files["hair"] = (f"{her.tag}_hair_c.webp", f"{her.tag}_hair_d.webp")
     return files
 
 
 # steps of Loop subdivision for her meshes as the game has them
 FINER = {"skin": 1, "cloth": 1}
 
-# the sheets of her skin, by the name of their sources (girl_skin_<tag>_*.png), and the material each becomes
-SKIN_SHEETS = {"face": "her face", "back": "her head and neck", "b2": "her hands"}
+# the sheets of her skin, by the name of their sources (<person>_skin_<tag>_*.png), and what the material is called after her label
+SKIN_SHEETS = {"face": "face", "back": "head and neck", "b2": "hands"}
 # family skin: depth of scattering (mm), oiliness
 SKIN_P = [1.2, .35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
@@ -238,6 +346,7 @@ def skin_sheets(uv, v, n, f):
 def mesh(her, out, strands=True):
     """one mesh of her in her own frame, soles on y = 0: positions, normals, uv, triangles, material names per triangle, materials"""
     files = pictures(her, out)
+    L = her.label
     posed = her.skinned()
     V, N, U, F, T = [], [], [], [], []
     mats = {}
@@ -247,33 +356,41 @@ def mesh(her, out, strands=True):
         v, n = posed[key]
         f = m["f"]
         if key == "cloth":
+            # outfit.py's kinds: 0 denim or drill, 1 the jeans, 2 jersey, 3 the shoes, 4 metal. Twill and jersey in the family `cloth`, the threads over
+            # the outfit's sheet (CLOTH_SIDE metres across) as the game draws them
             kind = np.round(m["k"][:, 0] * 8).astype(int)[f[:, 0]]
-            names = np.where(kind > 3.5, "her metal", np.where(kind > 2.5, "her leather", "her cloth"))
-            mats.update({"her cloth": dict(kind="cloth", files=files["cloth"], rough=.86, metal=0), "her leather": dict(kind="cloth", files=files["cloth"], rough=.62, metal=0),
-                         "her metal": dict(kind="metal", files=files["cloth"], rough=.42, metal=1)})
+            names = np.where(kind > 3.5, L + " metal", np.where(kind > 2.5, L + " leather", np.where(kind > 1.5, L + " jersey", L + " twill")))
+            mats.update({L + " twill": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.86, metal=0, weave="weave0_d.webp",
+                                            p=[round(CLOTH_SIDE / .0417, 3), .55, .75, 0, .22, 0, 0, 0, 0, 0, 0, 0]),
+                         L + " jersey": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.9, metal=0, weave="weave1_d.webp",
+                                             p=[round(CLOTH_SIDE / .025, 3), .45, .35, 0, .3, 0, 0, 0, 0, 0, 0, 0]),
+                         L + " leather": dict(kind="cloth", files=files["cloth"], rough=.62, metal=0),
+                         L + " metal": dict(kind="metal", files=files["cloth"], rough=.42, metal=1)})
         elif key == "hair":
             # the cards of her hair give way to strands (people_hair.py, a mesh of their own); the lashes stay, ribbons already; her brows are in the skin
             z = m["k"][:, 2][f[:, 0]]
             if strands:
                 f = f[z < .02]
                 z = z[z < .02]
-            names = np.where(z < .02, "her lashes", np.where(z < .1, "her brows", "her hair"))
-            mats.update({"her hair": dict(kind="hair", files=files["hair"], rough=1, metal=0), "her brows": dict(kind="hair", files=files["hair"], rough=1, metal=0, base=[.56] * 3),
-                         "her lashes": dict(kind="lashes", files=files["hair"], rough=1, metal=0, base=[.13] * 3)})
+            names = np.where(z < .02, L + " lashes", np.where(z < .1, L + " brows", L + " hair"))
+            mats.update({L + " hair": dict(kind="hair", files=files["hair"], rough=1, metal=0), L + " brows": dict(kind="hair", files=files["hair"], rough=1, metal=0, base=[.56] * 3),
+                         L + " lashes": dict(kind="lashes", files=files["hair"], rough=1, metal=0, base=[.13] * 3)})
         elif key == "eyes":
             # the iris laid back onto its plane, under a clear cornea of its own; the white stays where it is
             v, n, f, names, cv, cn, cu, cf = eyes(m["uv"], v, n, f, m["b"][:, 0])
-            mats["her eyes"] = dict(kind="eyes", files=files["eyes"], rough=1, metal=0)
-            mats["her cornea"] = dict(kind="eyes", files=(None, None), rough=.02, metal=0, base=[.98, .98, .98], flags=["glass"])
-            V.append(cv); N.append(cn); U.append(cu); F.append(cf + at); T.append(np.full(len(cf), "her cornea"))
+            names = np.char.add(L + " ", names)
+            mats[L + " eyes"] = dict(kind="eyes", files=files["eyes"], rough=1, metal=0)
+            mats[L + " cornea"] = dict(kind="eyes", files=(None, None), rough=.02, metal=0, base=[.98, .98, .98], flags=["glass"])
+            V.append(cv); N.append(cn); U.append(cu); F.append(cf + at); T.append(np.full(len(cf), L + " cornea"))
             at += len(cv)
         # girl.bin counts v from the bottom row of a picture (Babylon turns the pictures over as it loads them); the engine counts from the top row
         uv = np.c_[m["uv"][:, 0], 1 - m["uv"][:, 1]]
         if key == "skin":
             # the game's one sheet (export.py: face on the left two thirds, back of the head above and hands below on the right) back to its sources
             uv, v, n, f, names = skin_sheets(uv, v, n, f)
+            names = np.char.add(L + " ", names)
             for tag, name in SKIN_SHEETS.items():
-                mats[name] = dict(kind="skin", family="skin", files=files[f"skin {tag}"], rough=1, metal=0, p=SKIN_P)
+                mats[L + " " + name] = dict(kind="skin", family="skin", files=files[f"skin {tag}"], rough=1, metal=0, p=SKIN_P)
         if key in FINER:
             # smoother: no facets on the jaw, the neck, the fingers, collars and hems
             for _ in range(FINER[key]):
@@ -285,12 +402,13 @@ def mesh(her, out, strands=True):
         at += len(v)
     # the line of water along the lower lids
     tv, tn = posed["tear"]
-    V.append(tv); N.append(tn); U.append(np.full((len(tv), 2), .5)); F.append(her.meshes["tear"]["f"] + at); T.append(np.full(len(her.meshes["tear"]["f"]), "her tear line"))
-    mats["her tear line"] = dict(kind="eyes", files=(None, None), rough=.03, metal=0, base=[1, 1, 1], flags=["glass"])
+    V.append(tv); N.append(tn); U.append(np.full((len(tv), 2), .5)); F.append(her.meshes["tear"]["f"] + at); T.append(np.full(len(her.meshes["tear"]["f"]), L + " tear line"))
+    mats[L + " tear line"] = dict(kind="eyes", files=(None, None), rough=.03, metal=0, base=[1, 1, 1], flags=["glass"])
     V, N, U, F, T = np.concatenate(V), np.concatenate(N), np.concatenate(U), np.concatenate(F), np.concatenate(T)
     return V, N, U, F, T, mats
 
 
+CLOTH_SIDE = 4096 * .00046      # metres across the outfit's sheet (outfit.py: 0.46 mm a texel)
 IRIS = .142                      # radius of the iris in the eye's picture (eye.py: middle = pole, .5 = 90 degrees from it)
 
 
@@ -325,7 +443,7 @@ def eyes(uv, v, n, f, side):
         v[q] -= (((v[q] - C) @ a) - depth)[:, None] * a
         n[q] = n[q] * .25 + a * .75
         n[q] /= np.linalg.norm(n[q], axis=1, keepdims=True)
-    names = np.full(len(f), "her eyes")
+    names = np.full(len(f), "eyes")
     return v, n, f, names, np.concatenate(CV), np.concatenate(CN), np.concatenate(CU), np.concatenate(CF)
 
 
@@ -338,5 +456,13 @@ def hair(her):
     """her hair as strands, posed as mesh() poses her, in two forms: (form, (positions, normals, uv, triangles, vertex words, what was checked)) for the
     reference (every strand) and the live picture (every fourth, twice as wide)"""
     import people_hair
-    S, M = people_hair.strands(), her.pose()
-    return [("reference", people_hair.ribbons(her, M, S=S)), ("live", people_hair.ribbons(her, M, every=4, widen=2.0, S=S))]
+    S, M = people_hair.strands(name=her.name), her.pose()
+    B = people_hair.brows(her, M)                      # the brows as single hairs, the same in both forms
+
+    def with_brows(r):
+        if B is None:
+            return r
+        v, n, u, f, x, info = r
+        return (np.vstack([v, B[0]]), np.vstack([n, B[1]]), np.vstack([u, B[2]]), np.vstack([f, B[3] + len(v)]), np.concatenate([x, B[4]]),
+                dict(info, brows=B[5]))
+    return [("reference", with_brows(people_hair.ribbons(her, M, S=S))), ("live", with_brows(people_hair.ribbons(her, M, every=4, widen=2.0, S=S)))]

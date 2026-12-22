@@ -13,6 +13,12 @@ def _girl():
     return base
 
 
+def _cafe():
+    # the woman at the café table on Columbus: another mix, a softer jaw, nobody in particular
+    r = np.random.default_rng(29); c = r.normal(0, .70, 100); c[0] = 1.55
+    return c
+
+
 PEOPLE = {
     "girl": dict(
         identity=_girl,
@@ -29,6 +35,22 @@ PEOPLE = {
             jacket=dict(dye=((.012, .022, .050), (.034, .064, .125), (.085, .145, .235), (.190, .270, .360), (.36, .43, .49)), base=.34, fade=.14, thread=(.30, .150, .045)),
             jeans=dict(dye=((.008, .008, .010), (.017, .017, .019), (.036, .036, .039), (.080, .079, .080), (.17, .165, .16)), base=.30, fade=.20, thread=(.050, .048, .046)),
             tee=dict(color=(.62, .585, .52)),
+        ),
+    ),
+    "cafe": dict(
+        identity=_cafe,
+        rest={"eyeBlink_L": .05, "eyeBlink_R": .05, "eyeSquint_L": .10, "eyeSquint_R": .08, "mouthSmile_L": .22, "mouthSmile_R": .20, "mouthShrugLower": .10},
+        touch=dict(nose=.13, lips=.16, chin=.17, brow=1.3),
+        jaw=.93, taper=.05,
+        head_scale=1.0, stature=.995,
+        skin=dict(melanin=.55, blood=.22, freckles=.12, seed=23),
+        iris=(.040, .026, .017),
+        hair=dict(color=(.030, .020, .015), seed=9, lift=.0075, loose=6, wisps=2),
+        clothes=dict(
+            # a waxed cotton jacket, olive; mid-blue jeans; a navy tee
+            jacket=dict(dye=((.014, .016, .008), (.030, .034, .018), (.060, .066, .036), (.110, .115, .070), (.20, .20, .14)), base=.30, fade=.10, thread=(.10, .095, .06)),
+            jeans=dict(dye=((.010, .018, .042), (.025, .045, .095), (.060, .100, .175), (.140, .190, .270), (.30, .36, .44)), base=.38, fade=.22, thread=(.30, .26, .20)),
+            tee=dict(color=(.030, .038, .065)),
         ),
     ),
 }
