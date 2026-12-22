@@ -25,6 +25,8 @@ struct Env {
   more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
+  skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
+  skyLayer: vec4u,     // x the older map's layer, y the newer's
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -47,7 +49,7 @@ struct Env {
 @group(1) @binding(12) var plain4: texture_2d_array<f32>;
 @group(1) @binding(13) var plain5: texture_2d_array<f32>;
 @group(1) @binding(14) var plain6: texture_2d_array<f32>;
-@group(1) @binding(15) var skyMap: texture_2d<f32>;
+@group(1) @binding(15) var skyMap: texture_2d_array<f32>;        // three layers: the two drawn last and the next, drawn in tiles (renderer.ts skyTick)
 @group(1) @binding(16) var skySmp: sampler;
 @group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
@@ -161,10 +163,20 @@ fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -
 const SKY_UP = 0.857142857;
 fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI);
   return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, select(SKY_UP * (1.0 - pow(max(e, 0.0), 0.6666667)), SKY_UP + (1.0 - SKY_UP) * sqrt(-e), e < 0.0)); }
+// The clouds drift: the two maps drawn last hold two moments, and the sky shown lies between them. Each map is read where the clouds seen now
+// were at its moment (moved with the drift at the height the clouds of this kind mostly have), so that the mix does not show the same cloud
+// twice side by side, also in sharp reflections. The same wind as sky.wgsl's; its clouds move against it.
+const SKY_WIND = vec2f(0.0064, -0.0018);
+fn sky_map(d: vec3f) -> vec4f {
+  var a = sky_uv(d); var b = a; let h = env.skyMix.w;
+  if (h > 0.0 && d.y > 0.002) {
+    let r = 6360.12; let R = 6360.0 + h; let t = -r * d.y + sqrt(max(0.0, r * r * (d.y * d.y - 1.0) + R * R));
+    let p = d * t; let m = vec3f(-SKY_WIND.x, 0.0, -SKY_WIND.y); a = sky_uv(normalize(p - m * env.skyMix.y)); b = sky_uv(normalize(p + m * env.skyMix.z)); }
+  return mix(textureSampleLevel(skyMap, skySmp, a, env.skyLayer.x, 0.0), textureSampleLevel(skyMap, skySmp, b, env.skyLayer.y, 0.0), env.skyMix.x); }
 // the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
-fn sky(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + stars(d) * m.a; }
+fn sky(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
-fn sky_seen(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
+fn sky_seen(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
 
 // ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)
 // Stars: one place in each cell of a cube round the sky, about 6000 down to magnitude 6 (N(<m) ~ 10^(0.45 m)), each a point of light of

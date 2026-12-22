@@ -7,8 +7,8 @@
 // thin layers above; the marine layer and the morning's stratus have a march of their own. By night the moon lights the clouds and the town's glow
 // lights them from below; the stars and the moon's face are drawn per pixel (lib.wgsl). Looked at beside free photographs of cumulus (Wikimedia
 // Commons, CC BY and CC BY-SA, only looked at; nothing of them is used).
-// Entry points: noise (once: the two 3D noise textures), weather (when cover or kind change), main (the map, or some tiles of it), blend (the
-// shown map from the two drawn last, each frame while the clouds drift).
+// Entry points: noise (once: the two 3D noise textures), weather (when cover or kind change), main (the map, or some tiles of it a frame while
+// the clouds drift; the readers mix the two drawn last, lib.wgsl's sky_map).
 struct Sky { sun: vec4f, moon: vec4f, cloud: vec4f, night: vec4f, more: vec4f, tile: vec4u, mixer: vec4f }
 // moon: direction, w: lux it gives outside the air (times the lit share of its face); cloud: cover 0..1, base km, thickness km, seed;
 // night: rgb of the town's glow, w: stars (drawn per pixel in lib.wgsl, not here);
@@ -16,7 +16,7 @@ struct Sky { sun: vec4f, moon: vec4f, cloud: vec4f, night: vec4f, more: vec4f, t
 //       mist 0..1 (the marine layer), hour;
 // tile: number of the first tile, tiles in a row, tile size in texels (0: the whole map at once), w: 0 light, 1 the number of samples, for
 //       checking 2 and 3 the noise, 4 the weather map, 5 the brightness of sky and clear air;
-// mixer: x share of the newer map in `blend`
+// mixer: x tiles in a round (the lowest row of tiles, wholly under the clouds and the fog, is drawn only with the whole map)
 @group(0) @binding(0) var<uniform> S: Sky;
 @group(0) @binding(1) var<storage, read> tables: array<vec4f>;          // 256x64 transmittance, then 32x32 multiple scattering
 @group(0) @binding(2) var out_: texture_storage_2d<rgba16float, write>;
@@ -27,8 +27,6 @@ struct Sky { sun: vec4f, moon: vec4f, cloud: vec4f, night: vec4f, more: vec4f, t
 @group(0) @binding(7) var shapeW: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(8) var detailW: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(9) var weatherW: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(10) var olderT: texture_2d<f32>;                      // for `blend`: the two maps drawn last, for two moments of the drift
-@group(0) @binding(11) var newerT: texture_2d<f32>;
 const PI = 3.14159265359; const SKY_UP = 0.857142857; const RB = 6360.0; const RT = 6460.0; const HH = 1132.254388;
 const E0 = 128000.0;                                                     // lux outside the air
 const EYE = 0.12;                                                        // km above the sea
@@ -231,6 +229,10 @@ fn clouds(d: vec3f, j: f32) -> Clouds {
   var ph = array<f32, OCT>(); for (var k = 0; k < OCT; k++) { let q = pow(0.5, f32(k)); ph[k] = mix(hg(c, 0.82 * q), hg(c, -0.25 * q), 0.28) * pow(MA, f32(k)); }
   // in the open: long steps; on meeting a heap's column: one step back and on in short ones, until six in a row have found no column
   var t = t0 + j * 0.03; var w_ = 0.0; var steps = 0; var near = false; var miss = 0; var back = 0.0;
+  // the light at a point (the march to the lamp and the shade from above: eight of the nine lookups of a step) is found on every second step in
+  // the cloud and kept for the one between, except where it changes fast: on the first step after a gap, and near the surface the eye sees of
+  // a dense cloud (little dimmed yet, much in the way of the lamp)
+  var lit = vec3f(0.0); var odL = 0.0; var keep = false;
   loop {
     if (t >= t1 || steps >= 700 || o.t < 0.008) { break; } steps++;
     let x = d * t + vec3f(0.0, r, 0.0); let p = vec3f(x.x, length(x) - RB, x.z);
@@ -238,24 +240,27 @@ fn clouds(d: vec3f, j: f32) -> Clouds {
     let H = max(w.z - w.y, 0.02); let col = w.x > -0.75 && p.y > w.y - 0.02 && p.y < w.z + 0.35 * H + 0.02;
     let fdt = clamp(t * 0.0035, 0.008, 0.25);
     if (!near) {
-      if (col) { near = true; miss = 0; t = max(t - back + j * fdt, t0); continue; }
+      keep = false; if (col) { near = true; miss = 0; t = max(t - back + j * fdt, t0); continue; }
       let dt = clamp(t * 0.014, 0.025, 1.5); t += dt; back = dt; continue;
     }
-    if (!col) { miss++; if (miss > 6) { near = false; back = 0.0; } t += fdt; continue; }
+    if (!col) { keep = false; miss++; if (miss > 6) { near = false; back = 0.0; } t += fdt; continue; }
     miss = 0;
     let fp = max(t * PX, 0.002);                                         // km across a texel of the map there
     let den = cloud_at(p, w, fp) * mix(1.0, smoothstep(1.0, 3.5, H * 2.5 / fp), w.w);   // far off, heaps smaller than a few texels fade into the haze (no popcorn)
     if (den > 0.0) {
-      var od = 0.0; var s0 = 0.0;
-      for (var k = 0; k < 6; k++) { let ds = 0.032 * pow(1.8, f32(k)); od += density(p + sun * (s0 + ds * 0.5), select(1.0, max(fp, ds * 0.5), k < 3)) * ds; s0 += ds; o.nl += 1.0; }
-      od *= SIG;
-      let h = clamp((p.y - w.y) / H, 0.0, 1.0);
-      var sl = vec3f(0.0); for (var k = 0; k < OCT; k++) { sl += st * ph[k] * exp(-od * pow(MB, f32(k))); }
-      let ou = (density(p + vec3f(0.0, 0.06, 0.0), 1.0) * 0.12 + density(p + vec3f(0.0, 0.25, 0.0), 1.0) * 0.3) * SIG; o.nl += 2.0;   // cloud above shades it from the sky
-      let amb = sky * (0.12 + 0.88 * pow(h, 0.8)) * exp(-ou * 0.25) + (ground + town) * (1.0 - h) * 0.6;
+      if (!keep || (o.t > 0.5 && odL > 0.5)) {
+        var od = 0.0; var s0 = 0.0;
+        for (var k = 0; k < 6; k++) { let ds = 0.032 * pow(1.8, f32(k)); od += density(p + sun * (s0 + ds * 0.5), select(1.0, max(fp, ds * 0.5), k < 3)) * ds; s0 += ds; o.nl += 1.0; }
+        od *= SIG;
+        let h = clamp((p.y - w.y) / H, 0.0, 1.0);
+        var sl = vec3f(0.0); for (var k = 0; k < OCT; k++) { sl += st * ph[k] * exp(-od * pow(MB, f32(k))); }
+        let ou = (density(p + vec3f(0.0, 0.06, 0.0), 1.0) * 0.12 + density(p + vec3f(0.0, 0.25, 0.0), 1.0) * 0.3) * SIG; o.nl += 2.0;   // cloud above shades it from the sky
+        let amb = sky * (0.12 + 0.88 * pow(h, 0.8)) * exp(-ou * 0.25) + (ground + town) * (1.0 - h) * 0.6;
+        lit = sl + amb * AMB; odL = od; keep = true;
+      } else { keep = false; }
       let sig = den * SIG; let a = exp(-sig * fdt);
-      o.light += o.t * (sl + amb * AMB) * (1.0 - a); w_ += o.t * (1.0 - a); o.depth += o.t * (1.0 - a) * t; o.t *= a;
-    }
+      o.light += o.t * lit * (1.0 - a); w_ += o.t * (1.0 - a); o.depth += o.t * (1.0 - a) * t; o.t *= a;
+    } else { keep = false; }
     t += fdt;
   }
   o.depth = select(t1, o.depth / max(w_, 1e-5), w_ > 1e-5);
@@ -361,7 +366,7 @@ fn alto_at(q: vec2f) -> f32 {                                            // alto
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g0: vec3u) {
   let size = vec2f(textureDimensions(out_)); var g = g0.xy;
   if (S.tile.z > 0u) {                                                   // a few tiles a frame, upper and lower half by turns (the upper ones cost more)
-    let n = S.tile.y * (u32(size.y) / S.tile.z); let ti = S.tile.x + g0.z; let tj = (ti >> 1u) + (ti & 1u) * (n / 2u);
+    let n = select(S.tile.y * (u32(size.y) / S.tile.z), u32(S.mixer.x), S.mixer.x > 0.0); let ti = S.tile.x + g0.z; let tj = (ti >> 1u) + (ti & 1u) * (n / 2u);
     g = vec2u(tj % S.tile.y, tj / S.tile.y) * S.tile.z + g0.xy; }
   if (any(vec2f(g) >= size)) { return; }
   let uv = (vec2f(g) + 0.5) / size; let up = uv.y < SKY_UP; let az = (uv.x - 0.5) * 2.0 * PI;   // the map as lib.wgsl's sky_uv reads it
@@ -428,8 +433,3 @@ fn alto_at(q: vec2f) -> f32 {                                            // alto
   textureStore(out_, g, vec4f(min(clear, vec3f(60000.0)), cl.t));
 }
 
-// the shown map: the two maps drawn last mixed by how far the drift has come between their two moments, so that clouds move without a jump
-@compute @workgroup_size(8, 8) fn blend(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= textureDimensions(out_))) { return; }
-  textureStore(out_, g.xy, mix(textureLoad(olderT, g.xy, 0), textureLoad(newerT, g.xy, 0), clamp(S.mixer.x, 0.0, 1.0)));
-}
