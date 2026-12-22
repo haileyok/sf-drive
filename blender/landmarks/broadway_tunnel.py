@@ -284,12 +284,62 @@ def coping(B, y, s, xa, xb, ta, tb):
             for x, z in ((x0, z0), (x1, z1)):                                # the joints' faces
                 face_to(B, [(x, yi, z + lo), (x, yo, z + lo), (x, yo, z + hi + .02), (x, yi, z + hi)], (x + (x - (x0 + x1) / 2), y, z), M.smooth)
 
+# The block over the east mouth runs on west over the boxes to Mason Street: the Chinatown Public Health Center (OSM, 3 storeys), its roof at 59.0 m
+# from X 281.6 (lidar 2023), the attic's width, with a plant room to 62.8 m in two parts. The city's house there (round7 2781) is left out for it.
+OVER = dict(x=(281.6, 302.0), y=(-216.0, -192.0), top=59.0, plant=(((289.5, 304.0), (-212.4, -198.6)), ((281.7, 289.5), (-214.9, -208.8))), ptop=62.8)
+
+
+def over_box(B):
+    """the clinic over the boxes: concrete as the mouth, the attic's square openings in rows on its three faces, a glazed entrance on Mason
+    Street, the coping round the roof; walls stand on the boxes' roof across the bores and go into the ground beside them"""
+    a = VAULT()
+    (x0, x1), (y0, y1), top = OVER["x"], OVER["y"], OVER["top"]
+    tb0 = zr(x0) + HC + ROOF                                  # the boxes' roof under the west face (45.6 m; Mason Street 46 m)
+    low = zr(x1) + HC + ROOF - 3.0                            # beside the bores the walls go 3 m under the roof, below the yards
+    sq = .72
+    faces = [(Wall(B, (x0, y1), (x0, y0)), tb0 - .3, 48.6),    # west, on Mason Street
+             (Wall(B, (x1, y1), (x0, y1)), low, 48.6),        # north
+             (Wall(B, (x0, y0), (x1, y0)), low, 48.6)]        # south
+    for w, zb, z0 in faces:
+        cols = max(2, int(w.L / 2.4))
+        us = [w.L * (i + .5) / cols for i in range(cols)]
+        zs = [z0 + j * 1.9 for j in range(5)]
+        door = (w.L / 2 - 2.0, w.L / 2 + 2.0) if w is faces[0][0] else None
+        H = [(u - sq / 2, u + sq / 2, z, z + sq) for u in us for z in zs if not (door and z < 50.0 and door[0] - .5 < u < door[1] + .5)]
+        with B.paint(CONC, .04):
+            B.opening(w, (0, w.L), (zb, top), H, a, 0, .3)
+            w.slab(-.15, w.L + .15, top - .35, top, 0, .15, a, "FTB")
+            rain_band(B, w, 0, w.L, top - .35, .9, .004)
+        with B.paint(col("#1d1e1f"), 0):
+            for u0, u1, za, zz in H:
+                w.rect(u0, u1, za, zz, a, -.3)
+        if door:                                                # the entrance: a dark glazed recess 4 m wide, 3 m high, a canopy over it
+            with B.paint(col("#202326"), 0):
+                w.rect(door[0], door[1], 46.0, 49.0, a, -.02)
+            with B.paint(CONC, .04):
+                w.slab(door[0] - .4, door[1] + .4, 49.0, 49.3, 0, 1.4, a, "FLRTB")
+    with B.paint(CONC, .04):
+        B.flat([[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], top, M.roof)
+        for (px0, px1), (py0, py1) in OVER["plant"]:            # the plant room: plain walls with louvres
+            P = [(px0, py0), (px1, py0), (px1, py1), (px0, py1)]
+            for i in range(4):
+                w = Wall(B, P[i], P[(i + 1) % 4])
+                w.rect(0, w.L, top - .1, OVER["ptop"], a)
+                with B.paint(col("#2a2c2e"), 0):
+                    n = max(1, int(w.L / 3.0))
+                    for k in range(n):
+                        u = w.L * (k + .5) / n
+                        w.rect(u - .7, u + .7, top + 1.0, top + 2.6, a, .01)
+            B.flat([P], OVER["ptop"], M.roof)
+
+
 def build(B):
     for yc, walk in BORES:
         bore(B, yc, walk)
     deck(B)
     for k in MOUTHS:
         mouth(B, k)
+    over_box(B)
 
 
 EYES = [((470, -204, 46), (326, -204, 47), 40, 0), ((380, -195, 43), (300, -205, 44), 60, 0), ((262, -250, 30), (300, -204, 46), 50, 0)]
