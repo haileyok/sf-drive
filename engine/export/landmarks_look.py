@@ -153,7 +153,7 @@ if day:
 else:
     bg.inputs[0].default_value = (.002, .003, .006, 1)
     for L in j.get("lights", []):
-        if L["when"] != "always" and L["when"] != "night" and not (L["when"][0] <= hour < L["when"][1]):
+        if L["when"] not in ("always", "night") and not (L["when"][0] <= hour < L["when"][1]):
             continue
         kind = "SPOT" if L["kind"] == "spot" else "POINT"
         ld = bpy.data.lights.new("l", kind)
@@ -163,7 +163,8 @@ else:
         ld.color = c[:3]
         lo = bpy.data.objects.new("l", ld)
         lo.location = L["pos"]
-        if kind == "SPOT":
+        if kind == "SPOT":                  # lumens in the beam; Blender gives a spot the power of a whole point light
+            ld.energy *= 2 / (1 - math.cos(math.radians(L["angle"][1])))
             ld.spot_size = math.radians(2 * L["angle"][1])
             ld.spot_blend = 1 - L["angle"][0] / max(1e-3, L["angle"][1])
             d = L["dir"]

@@ -77,7 +77,8 @@ def word(h):
 
 
 def when(h):
-    return "always" if h == (0, 24) else [h[0], h[1]]
+    """the light's `when`: hours over midnight are the night"""
+    return "always" if h == (0, 24) else "night" if h[0] > h[1] else [h[0], h[1]]
 
 
 def light(kind, pos, lumens, h, why, kelvin=2850, **more):
