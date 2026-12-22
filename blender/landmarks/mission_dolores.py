@@ -1029,13 +1029,12 @@ def steps_(B):
         # over the pavement of 16th Street or the passage, where the ground is a metre lower
         xo, yf, yb, e = TX + TH, TY - TH, TY + TH, .05
         B.flat([[(-12.95, y1), (10.55, y1), (10.55, yf + e), (xo - e, yf + e), (xo - e, yb - e), (10.5, yb - e), (10.5, yb + .3),
-                 (-10.5, yb + .3), (-10.5, yb - e), (-xo + e, yb - e), (-xo + e, yf + e), (-xo, yf + e), (-xo, -26.0), (-12.95, -26.0)]], HP, M.stone)
-        Wall(B, (-xo, -26.0), (-12.95, -26.0)).rect(0, 12.95 - xo, -.5, HP, M.stone)       # the end of the platform beside the south tower
-        Wall(B, (10.55, -26.0), (10.55, yf)).rect(0, yf + 26.0, -.5, HP, M.stone)          # behind the north cheek, under the gap to the tower
-    for x0, x1 in ((-13.45, -12.95), (10.55, 11.05)):
+                 (-10.5, yb + .3), (-10.5, yb - e), (-xo + e, yb - e), (-xo + e, yf), (-12.95, yf)]], HP, M.stone)
+        Wall(B, (-xo, yf), (-12.95, yf)).rect(0, 12.95 - xo, -.5, HP, M.stone)       # the end of the platform beside the south tower, in line with its front
+    for x0, x1 in ((-13.45, -12.95), (10.55, 11.05)):                                # the cheeks run on to the towers' fronts
         with B.paint(W1, .03):
-            B.band([(x0, -31.0), (x1, -31.0), (x1, -26.0), (x0, -26.0)], [(0, -1), (0, HP + .75), (.08, HP + .78), (.10, HP + .92), (-.2, HP + .98)], A())
-            B.flat([[(x0, -31), (x1, -31), (x1, -26), (x0, -26)]], HP + .96, A())
+            B.band([(x0, -31.0), (x1, -31.0), (x1, yf + e), (x0, yf + e)], [(0, -1), (0, HP + .75), (.08, HP + .78), (.10, HP + .92), (-.2, HP + .98)], A())
+            B.flat([[(x0, -31), (x1, -31), (x1, yf + e), (x0, yf + e)]], HP + .96, A())
             B.band([(x0 - .15, -31.35), (x1 + .15, -31.35), (x1 + .15, -30.55), (x0 - .15, -30.55)], [(.06, -1), (.06, .5), (0, .56), (0, HP + .9), (.10, HP + .96), (.10, HP + 1.12), (-.3, HP + 1.2)], A())
             B.sphere(((x0 + x1) / 2, -30.95, HP + 1.52), .40, A(), 14 if f else 8, 9 if f else 5)       # painted like the cheeks, not white
     with B.paint(col("#d9d6cf"), 0):

@@ -157,7 +157,7 @@ window sill must not be cut with the window (`rustic(..., fill=True)`): backs of
 what hangs above. Everything that places trees, props, lamps or items asks it. Steps, the plinth of St. Mary's, passages and the yard of the Old Mint are not inside. The answers lie
 in `landmark_mask.npz`; make it again when a landmark or the ground round it has changed (the first lines of the script say how).
 
-For somebody on foot the same mask goes into `assets/landmarks/walls.bin` (`pipeline/landmark_walls.py <assets/landmarks>`, right after the mask): the edges between where
+For somebody on foot the same mask goes into `assets/landmarks/walls.bin` (`SF_OUT=<public/data> pipeline/landmark_walls.py <assets/landmarks>`, right after the mask): the edges between where
 the walker can go and where not as lines in world metres, and the heights of the models' own paving, steps and plinths as runs of 0.25 m cells. `src/player/walls.ts` fetches
 it once, when one first comes near a landmark. The script's first lines describe the file.
 
