@@ -1,8 +1,10 @@
 /**
- * Part `ground`, the plain version: the round7 tiles as they are, with full-size scans in the `pbr` family.
- *   ring A and B (tiles within 120 m of the block): the near tiles and their markings (paint, rails)
+ * Part `ground`: the round7 tiles, ring A rebuilt at its finest by fine/build.py, all in the `ground` surface program (engine/wgsl/surfaces/ground.wgsl)
+ * with full-size scans laid at their real size in metres of the world.
+ *   ring A and B (tiles within 120 m of the block): the near tiles and their markings (paint, rails), in ring A fine/build.py's tiles and fine.sfm
  *   ring C and D: the far tiles; beyond the city's tiles the land and sea of far_land.sfm
- * Pictures come from engine/export/ground_tex.py (run it first, into $SF_GROUND_TEX), far_land unfolded by ground_land.py (into $SF_GROUND_LAND).
+ * Pictures come from engine/export/ground_tex.py (run it first, into $SF_GROUND_TEX), far_land unfolded by ground_land.py (into $SF_GROUND_LAND),
+ * the ground map of ring A from fine/map.py (into the fine folder).
  *
  *   node engine/export/ground.mjs
  */
@@ -12,7 +14,7 @@ import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
-const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex');
+const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex4');
 const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
@@ -39,29 +41,31 @@ function readSfm(file) {
 
 const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 
-// our materials: scan, reflectance it should have on average, roughness scale, tint
+// our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel), scan and the reflectance it should
+// have on average, a second scan (and its reflectance) mixed in, a third (asphalt: the road's own 30 m scan; walk: stains), how much it strays at
+// large, how much darker it gets when wet; `plain` stays in the pbr family
 const KINDS = {
-  asphalt: { scan: 'asphalt_02', refl: 0.10 },
-  walk: { scan: 'granular_concrete', refl: 0.30, tint: [0.97, 0.98, 1.02] },
-  kerb: { scan: 'granular_concrete', refl: 0.33 },
-  lot: { scan: 'dirty_concrete', refl: 0.22 },
-  paving: { scan: 'floor_pavement', refl: 0.28 },
-  brick: { scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42] },
-  grass: { scan: 'Grass004', refl: 0.08 },
-  wild: { scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7] },
-  dirt: { scan: 'park_dirt', refl: 0.12 },
-  soil: { scan: 'park_dirt', refl: 0.08, tint: [0.9, 0.85, 0.8] },
-  joint: { scan: 'dirty_concrete', refl: 0.14 },
-  rock: { scan: 'granular_concrete', refl: 0.20 },
-  concrete: { scan: 'concrete_wall_008', refl: 0.35 },
+  asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.065], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
+  kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
+  lot: { kind: 0, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4 },
+  paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
+  brick: { kind: 0, scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42], vary: 0.08, soak: 0.4 },
+  grass: { kind: 0, scan: 'Grass004', refl: 0.08, vary: 0.15, soak: 0.2 },
+  wild: { kind: 0, scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7], vary: 0.2, soak: 0.2 },
+  dirt: { kind: 0, scan: 'park_dirt', refl: 0.12, vary: 0.12, soak: 0.45 },
+  soil: { kind: 0, scan: 'park_dirt', refl: 0.08, tint: [0.9, 0.85, 0.8], vary: 0.1, soak: 0.45 },
+  joint: { kind: 5, scan: 'dirty_concrete', refl: 0.14, vary: 0.1, soak: 0.4 },
+  rock: { kind: 0, scan: 'granular_concrete', refl: 0.20, vary: 0.1, soak: 0.3 },
+  concrete: { kind: 0, scan: 'concrete_wall_008', refl: 0.35, b: ['dirty_concrete', 0.3], vary: 0.08, soak: 0.4 },
   tactile: { plain: [0.50, 0.36, 0.05], rough: 0.6 },
   water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
-  terrain: { scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6] },
-  paint_white: { plain: [0.65, 0.65, 0.63], rough: 0.55 },
-  paint_yellow: { plain: [0.62, 0.45, 0.08], rough: 0.55 },
-  paint_red: { plain: [0.45, 0.06, 0.05], rough: 0.55 },
-  paint_green: { plain: [0.08, 0.30, 0.10], rough: 0.55 },
-  steel: { plain: [0.60, 0.60, 0.58], rough: 0.35, metal: 1 },
+  terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
+  paint_white: { kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
+  paint_yellow: { kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
+  paint_red: { kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
+  paint_green: { kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
+  steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1 },
 };
 const BY_NAME = {
   road: 'asphalt', parking: 'asphalt', sidewalk: 'walk', median: 'walk', ramp: 'walk', curb: 'kerb', kerb: 'kerb', tactile: 'tactile',
@@ -76,15 +80,29 @@ const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stai
 
 const part = new Part('ground');
 const matId = {};
+const extra = new Map();
+/** The number in the part's textures of a scan's colour (its detail is the next number). */
+function scanTex(name) {
+  if (!extra.has(name)) {
+    const sc = scans[name], k = part.texture(part.picture(join(TEX, sc.color)), 'color');
+    part.texture(part.picture(join(TEX, sc.detail)), 'detail');
+    extra.set(name, k);
+  }
+  return extra.get(name);
+}
+const MAP = join(FINE, 'ground_map.png');
+const mapTex = existsSync(MAP) ? part.texture(part.picture(MAP), 'linear') : -1;
 for (const [k, d] of Object.entries(KINDS)) {
   if (d.plain) { matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }); continue; }
-  const s = scans[d.scan], t = d.tint ?? [1, 1, 1], b = d.refl / s.mean;
+  const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan];
+  const p = [d.kind, s.metres, own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapTex, d.paint ? 0.1 : own.soak ?? 0.3];
+  if (own.b && !d.paint) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
+  if (own.c && !d.paint) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
   matId[k] = part.material({
-    name: k, color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)),
-    base: t.map((v) => +(v * b).toFixed(4)), rough: 1, metal: 1, bump: 1,
+    name: k, family: 'ground', color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)),
+    base: d.paint ?? d.tint ?? [1, 1, 1], rough: d.paint ? d.rough : 1, metal: d.metal ?? 0, bump: 1, p: p.map((v) => +v.toFixed(5)),
   });
 }
-const metres = (k) => (KINDS[k].scan ? scans[KINDS[k].scan].metres : 1);
 
 /** One mesh of many sfm meshes: positions moved by `off` and then by -ORIGIN, normals unpacked, uv from the place, a material per triangle. */
 function merge(name, list, off) {
@@ -92,9 +110,11 @@ function merge(name, list, off) {
   for (const m of list) { nv += m.verts; nt += m.index.length / 3; }
   if (!nt) return null;
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(nt * 3), mats = new Uint16Array(nt);
+  const hasCol = list.some((m) => m.attrs.color), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
   let v0 = 0, t0 = 0;
   for (const m of list) {
-    const k = kindOf(m), id = matId[k], s = metres(k);
+    const k = kindOf(m), id = matId[k], s = 1;               // uv in metres: the ground program lays each scan at its size
+    if (col && m.attrs.color) { const C = m.attrs.color.data, cs = m.attrs.color.size; for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = c < cs ? C[i * cs + c] : 255; }
     const P = m.attrs.position.data, N = m.attrs.normal?.data, ns = m.attrs.normal?.size ?? 0;
     for (let i = 0; i < m.verts; i++) {
       const x = P[i * 3] + off[0] - ORIGIN[0], y = P[i * 3 + 1] + off[1] - ORIGIN[1], z = P[i * 3 + 2] + off[2] - ORIGIN[2];
@@ -112,7 +132,7 @@ function merge(name, list, off) {
     mats.fill(id, t0, t0 + m.index.length / 3);
     v0 += m.verts; t0 += m.index.length / 3;
   }
-  return part.mesh({ name, pos, nrm, uv, idx, mats });
+  return part.mesh({ name, pos, nrm, uv, col, idx, mats });
 }
 
 const dist = (x0, z0, x1, z1) => Math.hypot(Math.max(BLOCK[0] - x1, 0, x0 - BLOCK[2]), Math.max(BLOCK[1] - z1, 0, z0 - BLOCK[3]));

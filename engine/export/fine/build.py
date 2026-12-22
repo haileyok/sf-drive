@@ -15,6 +15,7 @@ import shapely
 import tiles
 from tiles import load, Heights, RING_A, TILE
 from geo import footprint, polys, runs, triangulate
+import paint as pt
 import slabs as sl
 import sfm
 
@@ -39,6 +40,7 @@ def main(out, box=RING_A):
     out.mkdir(parents=True, exist_ok=True)
     G = {t: load(*t) for t in TILES}
     Wr = {t: load(*t, what="wear") for t in TILES}
+    marks = {t: load(*t, what="markings") for t in TILES}
     walk = [m for t in TILES for m in G[t] if m.name == "sidewalk"]
     road = [m for t in TILES for m in G[t] if m.material == "asphalt"]
     area = shapely.box(*box)
@@ -71,7 +73,7 @@ def main(out, box=RING_A):
         soil_V.append(np.column_stack([V2[:, 0], y, V2[:, 1]])); soil_N.append(np.tile([0, 1.0, 0], (len(V2), 1))); soil_F.append(F + n0); n0 += len(V2)
         for r, ext in [(b.exterior, True), *((q, False) for q in b.interiors)]:
             c = np.asarray(r.coords)[:-1]
-            if r.is_ccw != ext:                       # this time the wall faces into the bed
+            if r.is_ccw == ext:                       # this time the wall faces into the bed
                 c = c[::-1]
             side.append((c, surface(c) - sl.DEPTH, surface(c) - 0.045))
     M["bed soil"] = (np.concatenate(soil_V), np.concatenate(soil_N), np.concatenate(soil_F)) if soil_V else None
@@ -100,11 +102,24 @@ def main(out, box=RING_A):
                 m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
             keep.append(d)
-        for m in load(*t, what="markings"):
-            keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
+        for m in marks[t]:
+            if not m.material.startswith("paint_"):                # rails stay as they were, the paint is rebuilt whole below
+                keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
         sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
-    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk"}
-    sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2]) for k, v in M.items() if v is not None])
+    # paint: whole bars and lines, 2.5 mm thick on the road's triangles
+    x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
+    x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
+    B = pt.bands((x0, z0, x1, z1), pad=0)
+    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR))
+    ot = pt.others([m for t in TILES for m in marks[t]], B)
+    P = pt.meshes(pt.Road(road), {k: cw.get(k, []) + ot.get(k, []) for k in set(cw) | set(ot)})
+    print(f"paint: {len(B)} crosswalks, {sum(map(len, cw.values()))} bars and lines, {sum(map(len, ot.values()))} other shapes; "
+          + ", ".join(f"{k} {len(v[2])} t" for k, v in P.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    for k, v in P.items():
+        M[k] = v
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", **{k: k for k in P}}
+    sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
+                                 for k, v in M.items() if v is not None])
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 

@@ -31,7 +31,14 @@ def triangulate(p):
         return ext, np.array([[0, 1, 2], [0, 2, 3]])
     if not len(p.interiors) and len(ext) == 3:
         return ext, np.array([[0, 1, 2]])
-    T = [t for t in shapely.get_parts(shapely.constrained_delaunay_triangles(p)) if t.area > 1e-12]
+    try:
+        T = [t for t in shapely.get_parts(shapely.constrained_delaunay_triangles(p)) if t.area > 1e-12]
+    except shapely.errors.GEOSException:                   # slivers GEOS can't walk round: ear cutting copes
+        import mapbox_earcut as earcut
+        rings = [np.asarray(r.coords)[:-1] for r in (p.exterior, *p.interiors)]
+        V = np.concatenate(rings)
+        F = earcut.triangulate_float64(V, np.cumsum([len(r) for r in rings]).astype(np.uint32)).reshape(-1, 3)
+        return V, F.astype(np.int64)
     if not T:
         return np.zeros((0, 2)), np.zeros((0, 3), int)
     C = np.array([np.asarray(t.exterior.coords)[:3] for t in T])
