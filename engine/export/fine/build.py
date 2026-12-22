@@ -1,0 +1,115 @@
+"""Ring A of the ground at its finest, from the round7 near tiles: writes <out>/<i>_<j>.sfm (the tiles less what was rebuilt) and <out>/fine.sfm
+(everything rebuilt, world coordinates less nothing: positions are world metres, the exporter moves them).
+
+  python build.py <out dir> [--box x0,z0,x1,z1]
+"""
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import shapely
+
+import tiles
+from tiles import load, Heights, RING_A, TILE
+from geo import footprint, polys, runs, triangulate
+import slabs as sl
+import sfm
+
+TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
+
+
+def beds(wear):
+    """Outlines of the soil beds round trees (roadwear.py), each as a polygon, with what edges and fills it (from the uv code)."""
+    out = []
+    for m in wear:
+        if m.name != "bed":
+            continue
+        g = footprint([m], up=0.0)
+        for p in polys(g, 0.05):
+            out.append(p)
+    return out
+
+
+def main(out, box=RING_A):
+    t0 = time.time()
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    G = {t: load(*t) for t in TILES}
+    Wr = {t: load(*t, what="wear") for t in TILES}
+    walk = [m for t in TILES for m in G[t] if m.name == "sidewalk"]
+    road = [m for t in TILES for m in G[t] if m.material == "asphalt"]
+    area = shapely.box(*box)
+    W = footprint(walk)
+    comps = [p for p in polys(W, 0.5) if p.intersects(area)]
+    Wa = shapely.union_all(comps)
+    R = footprint(road)
+    kerbs = []
+    for p in polys(R, 1.0):
+        if p.distance(Wa) > 2:
+            continue
+        for r in (p.exterior, *p.interiors):
+            kerbs += runs(np.asarray(r.coords))
+    B = [b for t in TILES for b in beds(Wr[t])]
+    B = [b.intersection(Wa.buffer(-0.05)) for b in B if b.intersects(Wa)]
+    B = [p for b in B for p in polys(b, 0.05)]
+    trees = np.array([b.centroid.coords[0] for b in B]) if B else np.zeros((0, 2))
+    print(f"{len(comps)} pieces of walk, {Wa.area:.0f} m2; {len(kerbs)} kerb runs; {len(B)} beds; {time.time() - t0:.1f} s", flush=True)
+    surface = sl.Surface(Heights(walk))
+    rng = np.random.default_rng(7)
+    tops, walls, bottoms, n = sl.slabs(Wa, kerbs, B, trees, rng, surface)
+    M = sl.meshes(tops, walls, bottoms, surface)
+    print(f"{n} slabs; " + ", ".join(f"{k} {len(v[2])} t" for k, v in M.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    # beds: the soil 4 cm down, walls from the joint
+    soil_V, soil_N, soil_F, side = [], [], [], []
+    n0 = 0
+    for b in B:
+        V2, F = triangulate(b)
+        y = surface(V2) - 0.045
+        soil_V.append(np.column_stack([V2[:, 0], y, V2[:, 1]])); soil_N.append(np.tile([0, 1.0, 0], (len(V2), 1))); soil_F.append(F + n0); n0 += len(V2)
+        for r, ext in [(b.exterior, True), *((q, False) for q in b.interiors)]:
+            c = np.asarray(r.coords)[:-1]
+            if r.is_ccw != ext:                       # this time the wall faces into the bed
+                c = c[::-1]
+            side.append((c, surface(c) - sl.DEPTH, surface(c) - 0.045))
+    M["bed soil"] = (np.concatenate(soil_V), np.concatenate(soil_N), np.concatenate(soil_F)) if soil_V else None
+    Vs, Ns, Fs, n0 = [], [], [], 0
+    for c, yt, yb in side:
+        m = len(c)
+        k = np.arange(m); k1 = (k + 1) % m
+        d = c[k1] - c[k]
+        nrm = np.column_stack([d[:, 1], np.zeros(m), -d[:, 0]]); nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        P = np.concatenate([np.column_stack([c[k, 0], yt[k], c[k, 1]]), np.column_stack([c[k1, 0], yt[k1], c[k1, 1]]),
+                            np.column_stack([c[k1, 0], yb[k1], c[k1, 1]]), np.column_stack([c[k, 0], yb[k], c[k, 1]])])
+        F = np.concatenate([np.column_stack([k, k + m, k + 2 * m]), np.column_stack([k, k + 2 * m, k + 3 * m])])
+        Vs.append(P); Ns.append(np.tile(nrm, (4, 1))); Fs.append(F + n0); n0 += len(P)
+    M["bed side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs)) if Vs else None
+    # the tiles without the walk that was rebuilt
+    done = shapely.prepared.prep(Wa.buffer(1e-4)) if hasattr(shapely, "prepared") else None
+    for t in TILES:
+        keep = []
+        for m in G[t]:
+            if m.name == "sidewalk":
+                c = m.V[m.F].mean(1)[:, [0, 2]]
+                gone = shapely.contains_xy(Wa.buffer(1e-4), c[:, 0], c[:, 1])
+                F = m.F[~gone]
+                if not len(F):
+                    continue
+                m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
+            d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
+            keep.append(d)
+        for m in load(*t, what="markings"):
+            keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
+        sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk"}
+    sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2]) for k, v in M.items() if v is not None])
+    print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
+
+
+if __name__ == "__main__":
+    box = RING_A
+    if "--box" in sys.argv:
+        box = tuple(map(float, sys.argv[sys.argv.index("--box") + 1].split(",")))
+    main(sys.argv[1], box)

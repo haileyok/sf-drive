@@ -54,9 +54,12 @@ Budget for the first picture: 15 million triangles in memory without repeats, 6 
   "materials": [{
     "name": "stucco",
     "family": "pbr",                    // or the name of a surface program
-    "flags": ["cutout"],                // cutout | thin | glass | lit | nocast
+    "flags": ["cutout"],                // cutout | thin | glass | lit | nocast | timed
+    "when": "night",                    // optional, as with lights: at which hours `emit` counts
     "color": "tex/stucco_c.webp",       // sRGB, alpha = opacity for cutout
     "detail": "tex/stucco_d.webp",      // linear: r,g = normal x,y (0.5 = flat, x along +u, y along +v), b = roughness, a = metal
+                                        // or from single pictures: { "normal": "tex/n.png", "gl": true, "rough": ["tex/arm.png", 1], "metal": ["tex/arm.png", 2] }
+                                        // ([file, channel]; gl = green points up in the picture, as Poly Haven's nor_gl and Blender's do)
     "height": "tex/stucco_h.webp",      // optional, linear, one channel
     "emissive": "tex/sign_e.webp",      // optional, sRGB, times `emit`
     "base": [1,1,1], "rough": 1, "metal": 1, "bump": 1, "emit": [0,0,0],
@@ -70,6 +73,7 @@ Budget for the first picture: 15 million triangles in memory without repeats, 6 
     "angle": [30, 45],                  // spot: full inside the first, none outside the second, degrees from the axis
     "lumens": 9000, "color": [1,0.72,0.42],   // colour linear, brightest channel 1; or "kelvin": 2700
     "when": "night",                    // always | night | [17.5, 23.5] hours
+    "inside": true,                     // in a room, behind glass: tells the engine which walls to ask first (nothing is lost if it is wrong, only noisier)
     "why": "street lamp"
   }]
 }
@@ -82,6 +86,8 @@ Budget for the first picture: 15 million triangles in memory without repeats, 6 
 - **glass**: thin panes, one sheet. Light goes through it, so there must be something behind: real rooms, or a wall. `base` = tint of the pane.
 - **thin**: leaves, paper, awnings, curtains: lets light through; `p[0]` = share that comes through.
 - **lit**: glows and has a light in `lights` that stands for it, so that it is not counted twice. A glowing surface without `lit` lights its surroundings by itself (slower to settle, fine for small signs).
+- **timed**: one material for many lamps with hours of their own: the vertex word `x` holds them, from | to << 16, in hundredths of an hour (17.5 to 23.25 = 1750 | 2325 << 16).
+  What glows must go out with its light, or lamps burn at noon.
 - `emit` in cd/m²: lit shop sign 300, neon tube 3000..8000, lamp lens 20000 and more, lit ceiling in a room 200, phone 300. `lumens`: street lamp 8000..14000, porch 800, room 1500..3000.
 - Repeated things (props, items, cars, plants) are one mesh with many instances. Houses and ground are one instance each, and their matrix is the identity.
 

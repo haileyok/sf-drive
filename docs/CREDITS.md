@@ -8,6 +8,7 @@
 | Roads, crossings, lamps, building parts | OpenStreetMap contributors | ODbL (attribution shown in the game) |
 | Ground textures: Asphalt031, Asphalt025C, Asphalt026C, Concrete042A, PavingStones092, Grass004, Ground037, Ground103, Rock061 | ambientCG.com | CC0 |
 | Ground textures: asphalt_02, asphalt_04, asphalt_06, aerial_asphalt_01, clean_asphalt, worn_asphalt, wood_chips, park_dirt, granular_concrete, gravel_concrete, concrete_floor_02, red_brick_03, stone_wall_05 | polyhaven.com | CC0 |
+| Ground of the engine (with asphalt_02, park_dirt, granular_concrete, Grass004 from above): concrete_pavement_02, floor_pavement, dirty_concrete, concrete_wall_008, brushed_concrete, concrete_floor_worn_001 | polyhaven.com | CC0 |
 | Litter on the ground and ivy: LeafSet001, 010, 011, 013, 014, 017, 022, 024, 029; cut out and scattered | ambientCG.com | CC0 |
 | Facade textures: Bricks059, Bricks060, Bricks101, Bricks105, Concrete014, Concrete034, CorrugatedSteel005, Granite005B, Gravel043, Asphalt031, Plaster001, Plaster003, RoofingTiles014A, Travertine009, Wood049, WoodSiding011 | ambientCG.com | CC0 |
 | Shop sign lettering, drawn into a texture (the fonts themselves are not shipped): Abril Fatface, Alfa Slab One, Anton, Bebas Neue, Limelight, Lobster, Monoton, Pacifico, Poppins, Righteous, Rye, Staatliches | Google Fonts | SIL Open Font Licence |
