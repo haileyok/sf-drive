@@ -79,15 +79,17 @@ async function main() {
   let told = 0, waited = 0, last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
   // as many pixels are traced as the card can do in time: watched for a while, changed seldom, for each change starts the picture's memory anew
   const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
+  /** what a frame costs the card, as it measures itself or, where it can't, as long as one waits for it */
+  const cost = () => live.times.all ?? (live.frame > 20 ? waited / Math.max(1, busy + 1) : 0);
   const suit = () => {
-    if (fixed || reference || ++since < 90 || !live.times.all) return; const t = live.times.all, now = live.share; if (t < target * 1.2 && t > target * 0.65) { since = 0; return; }
-    const next = Math.max(0.3, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; }
+    const t = cost(); if (fixed || reference || !t || ++since < (t > target * 2 ? 25 : 90)) return; const now = live.share; if (t < target * 1.2 && t > target * 0.65) { since = 0; return; }
+    const next = Math.max(0.25, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; }
   };
   // F: into the coupe and out of it
   let note = ""; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
   const frame = () => {
-    requestAnimationFrame(frame); if (busy > 1) return; busy++; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    requestAnimationFrame(frame); if (busy > (cost() > 14 ? 0 : 1)) return; busy++; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!coupe.driving) {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
