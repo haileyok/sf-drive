@@ -1,0 +1,505 @@
+"""Part `items` for the engine (engine/CONTRACT.md), first half: what the ITEMS track placed in and around the block, made ready for items.mjs.
+
+Reads the placement (round7/data/items: tiles of rows [kind, look, x%256, y, z%256, heading, scale, slopeX, slopeZ, shop]), the built forms
+(work/items/built/<kind>.npz, see blender/items/itemkit.py), the label sheets of the library and the surfaces packed at 2048
+(SURF_SIZE=2048 SURF_OUT=... blender/items/surfaces.py). Writes a stage: stage.json, stage.bin (arrays at multiples of 16 bytes) and
+the labels cut out of the sheets at their full size, one picture each.
+
+  ring A (in the block or 25 m around it): the finest form (lod 0)        ring B (to 120 m): lod 1
+  ring C (to 400 m): lod 2, nothing under half a metre unless it shines   beyond: nothing (no item is part of the skyline)
+
+What GROUND sets into the ground of ring A (lids, grates, boxes) is left out there; it stays in the other rings.
+No baked occlusion: the fourth byte of `itint` is dropped. Lamps become lights with lumens, colour and hours; their lenses are `lit`.
+
+  venv/bin/python -I engine/export/items.py [--placed DIR] [--out DIR]
+  node engine/export/items.mjs [stage DIR]
+"""
+import argparse
+import json
+import math
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from scipy.cluster.hierarchy import fcluster, linkage
+
+HOME = Path.home()
+SF = HOME / "scratch-ref/sf-drive"
+ORIGIN = np.array([830.0, 0.0, 2135.0])
+BLOCK = (700.0, 960.0, 2010.0, 2260.0)
+RINGS = (25.0, 120.0, 400.0)
+GROUND_OWNS = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights", "steel_plate"}
+FAR_SMALL = 0.5          # ring C: what is smaller than this (and does not shine) is not seen from 120 m on
+
+# Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
+THIN = {"paper": .25, "canvas": .2, "film": .55, "fleece": .06, "quilt": .06, "leaf": .35, "blade": .3}
+THIN_SHEET = {"plastic": .3, "plastic_grain": .25, "cardboard": .05}
+LEAF_LABEL = .3          # a label with holes drawn on an open sheet: leaves and twigs
+
+# Lamps: lumens, for each lens ('each') or for the whole item ('all'), when, and how the light leaves. 'glow:N' = no light, the lens
+# shines with N cd/m² by itself (small screens and pilot lights: the engine lets them light their surroundings, slowly).
+HOURS = {"shop": [7.0, 22.5], "evening": [17.5, 23.5], "night": "night", "always": "always"}
+LAMP = {
+    "pendant_lamps": (700, "each", "shop", "point"), "paper_lanterns": (150, "each", "evening", "point"), "lamp_group": (1200, "all", "shop", "point"),
+    "porch_lamp": (800, "each", "night", "point"), "porch_lantern": (700, "each", "night", "point"), "porch_sconce": (800, "each", "night", "point"),
+    "porch_globe": (800, "each", "night", "point"), "porch_shade": (800, "each", "night", "point"), "barn_lamp": (900, "each", "night", "point"),
+    "floor_lantern": (300, "each", "evening", "point"), "flood_light": (2500, "each", "night", "spot:40:65"), "lot_lamp": (10000, "each", "night", "spot:55:80"),
+    "light_tower": (20000, "all", "night", "spot:45:70"), "work_light": (2000, "each", "night", "spot:45:70"), "canopy_light": (4000, "each", "night", "spot:60:85"),
+    "string_lights": (40, "each", "evening", "point"), "street_garland": (40, "each", "evening", "point"), "roof_deck": (40, "each", "evening", "point"),
+    "pergola": (40, "each", "evening", "point"), "parklet": (40, "each", "evening", "point"), "rail_lights": (40, "each", "evening", "point"),
+    "covered_walk": (600, "each", "night", "point"), "solar_light": (15, "each", "night", "point"), "light_block": (250, "each", "night", "point"),
+    "exit_warning": (40, "all", "always", "point"), "atm": (60, "all", "always", "point"), "pay_station": (60, "all", "always", "point"),
+    "parcel_locker": (80, "all", "always", "point"), "ticket_booth": (400, "all", "shop", "point"), "ev_charger": (60, "all", "always", "point"),
+    "street_shrine": (12, "each", "evening", "point"), "candle_shrine": (12, "each", "evening", "point"), "candle_table": (12, "each", "evening", "point"),
+    "incense_urn": (8, "each", "evening", "point"), "blade_box": (500, "all", "evening", "point"), "neon_shape": (150, "all", "shop", "point"),
+    "open_sign": (150, "all", "shop", "point"), "barber_pole": (300, "all", "shop", "point"), "street_clock": (400, "all", "night", "point"),
+    "dryer_bank": (80, "all", "shop", "point"), "drink_fridge": (700, "all", "always", "point"), "flower_cooler": (700, "all", "always", "point"),
+    "vending_machine": (900, "all", "always", "point"), "claw_machine": (250, "all", "shop", "point"), "pinball": (250, "all", "shop", "point"),
+    "jukebox": (250, "all", "shop", "point"), "arcade_cabinet": (250, "all", "shop", "point"), "pastry_case": (500, "all", "shop", "point"),
+    "gelato_case": (500, "all", "shop", "point"), "meat_counter": (500, "all", "shop", "point"), "shop_counter": (400, "all", "shop", "point"),
+    "cafe_counter": (500, "all", "shop", "point"), "boba_counter": (500, "all", "shop", "point"), "roast_window": (400, "all", "shop", "point"),
+    "rotisserie": (400, "all", "shop", "point"), "sewing_table": (450, "all", "shop", "point"), "tarot_table": (200, "all", "evening", "point"),
+    "reading_chair": (450, "all", "shop", "point"), "dental_chair": (900, "all", "shop", "point"), "barber_station": (700, "all", "shop", "point"),
+    "tv_wall": (400, "all", "shop", "point"), "fish_tank": (300, "all", "always", "point"), "pizza_oven": (400, "all", "shop", "point"),
+    "patio_heater": (600, "all", "evening", "point"), "green_cross": (500, "all", "night", "point"), "food_truck": (500, "all", "evening", "point"),
+    "hotdog_cart": (300, "all", "evening", "point"), "candy_cart": (300, "all", "evening", "point"), "taco_stand": (400, "all", "evening", "point"),
+    "crab_stand": (400, "all", "evening", "point"), "flower_stand": (300, "all", "evening", "point"), "street_kiosk": (400, "all", "shop", "point"),
+    "street_toilet": (600, "all", "night", "point"), "arrow_board": (300, "all", "always", "point"), "radar_sign": (200, "all", "always", "point"),
+    "message_board": (300, "all", "always", "point"), "traffic_drum": (30, "all", "night", "point"), "barrel_table": (100, "all", "evening", "point"),
+    "menu_board": (300, "all", "shop", "point"), "price_sign": (500, "all", "always", "point"), "gas_pump": (200, "all", "always", "point"),
+    "photo_booth": (300, "all", "always", "point"), "marquee": (3000, "all", "evening", "point"), "theatre_blade": (2000, "all", "evening", "point"),
+    "small_stage": (800, "all", "evening", "point"), "lot_booth": (400, "all", "night", "point"), "site_trailer": (300, "all", "night", "point"),
+    "camera_trailer": (2000, "all", "night", "spot:45:70"), "emergency_phone": (60, "all", "always", "point"),
+    "camera": (0, "all", "always", "glow:400"), "espresso_machine": (0, "all", "shop", "glow:300"), "old_machine": (0, "all", "shop", "glow:200"),
+    "hifi_stack": (0, "all", "shop", "glow:300"), "amp_stack": (0, "all", "shop", "glow:300"), "host_stand": (0, "all", "shop", "glow:200"),
+    "device_table": (0, "all", "shop", "glow:300"), "fire_alarm": (0, "all", "always", "glow:500"), "robot_courier": (0, "all", "always", "glow:800"),
+    "security_robot": (0, "all", "always", "glow:800"), "pedicab": (0, "all", "evening", "glow:2000"), "one_wheel": (0, "all", "evening", "glow:2000"),
+    "gate_arm": (0, "all", "always", "glow:2000"), "k_rail": (0, "all", "night", "glow:2000"), "scoreboard": (0, "all", "evening", "glow:600"),
+}
+LAMP_DEFAULT = (300, "all", "evening", "point")
+MOST_LIGHTS = 8          # an item with more lenses (a string of bulbs) gets at most this many lights, each for its neighbours
+SPLIT_FAR = 500          # ring C: only lights of at least this many lumens
+
+
+def ring(x, z):
+    dx = np.maximum(np.maximum(BLOCK[0] - x, x - BLOCK[1]), 0)
+    dz = np.maximum(np.maximum(BLOCK[2] - z, z - BLOCK[3]), 0)
+    return np.searchsorted(RINGS, np.hypot(dx, dz), side="left")      # 0 = A, 1 = B, 2 = C, 3 = beyond
+
+
+def lin(c):
+    c = np.asarray(c, float) / 255
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def tri_area(V, T):
+    return np.linalg.norm(np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]), axis=1) / 2
+
+
+class Stage:
+    def __init__(self, out):
+        self.out = out
+        (out / "tex/lab").mkdir(parents=True, exist_ok=True)
+        self.bin = open(out / "stage.bin", "wb")
+        self.at = 0
+        self.meshes, self.instances, self.materials, self.lights = [], [], [], []
+        self.mat_of = {}
+
+    def put(self, a):
+        a = np.ascontiguousarray(a)
+        here = self.at
+        self.bin.write(a.tobytes())
+        pad = (-a.nbytes) % 16
+        self.bin.write(b"\0" * pad)
+        self.at += a.nbytes + pad
+        return here
+
+    def material(self, key, make):
+        if key not in self.mat_of:
+            self.mat_of[key] = len(self.materials)
+            self.materials.append(make())
+        return self.mat_of[key]
+
+
+class Labels:
+    """The labels of the library, each cut out of its sheet once, at full size (4096 sheets: up to 0.3 mm a pixel)."""
+
+    def __init__(self, lib, stage):
+        j = json.loads((lib / "labels.json").read_text())
+        self.lib, self.stage = lib, stage
+        self.names = list(j["labels"])
+        L = [j["labels"][n] for n in self.names]
+        self.rect = np.array([l["uv"] for l in L], float)          # in the models' uv (v up); the picture is read at (u, 1 - v)
+        self.sheet = np.array([l["sheet"] for l in L])
+        self.metres = np.array([l.get("m", [.3, .3]) for l in L], float)
+        self.alpha = np.array([bool(l.get("alpha")) for l in L])
+        self.sheets, self.cut = {}, {}
+
+    def find(self, sheet, uv):
+        """label number for each centre (u, v) of a triangle on that sheet"""
+        out = np.full(len(uv), -1)
+        for s in np.unique(sheet):
+            on = np.nonzero(sheet == s)[0]
+            cand = np.nonzero(self.sheet == s)[0]
+            R = self.rect[cand]
+            area = (R[:, 2] - R[:, 0]) * (R[:, 3] - R[:, 1])
+            c = (R[:, :2] + R[:, 2:]) / 2
+            for a in range(0, len(on), 512):
+                q = uv[on[a:a + 512]]
+                m = (R[None, :, 0] <= q[:, 0, None] + 1e-6) & (q[:, 0, None] <= R[None, :, 2] + 1e-6) & (R[None, :, 1] <= q[:, 1, None] + 1e-6) & (q[:, 1, None] <= R[None, :, 3] + 1e-6)
+                best = np.where(m, area[None], np.inf).argmin(1)
+                miss = ~m.any(1)
+                if miss.any():   # outside every label by rounding: the nearest centre
+                    best[miss] = ((q[miss, None] - c[None]) ** 2).sum(-1).argmin(1)
+                out[on[a:a + 512]] = cand[best]
+        return out
+
+    def picture(self, n):
+        """cuts label n out of its sheet with a margin of 2 pixels; -> (file, crop in picture uv: x0, y0, x1, y1 with y down)"""
+        if n not in self.cut:
+            s = int(self.sheet[n])
+            if s not in self.sheets:
+                self.sheets[s] = Image.open(self.lib / ("labels.webp" if s == 0 else f"labels_{s}.webp"))
+                self.sheets[s].load()
+            im = self.sheets[s]
+            W, H = im.size
+            u0, v0, u1, v1 = self.rect[n]
+            x0, x1 = max(0, math.floor(u0 * W) - 2), min(W, math.ceil(u1 * W) + 2)
+            y0, y1 = max(0, math.floor((1 - v1) * H) - 2), min(H, math.ceil((1 - v0) * H) + 2)
+            crop = im.crop((x0, y0, x1, y1)).convert("RGBA" if self.alpha[n] else "RGB")
+            name = f"{n}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", self.names[n]) + ".png"
+            crop.save(self.stage.out / "tex/lab" / name, compress_level=3)
+            self.cut[n] = (str(self.stage.out / "tex/lab" / name), (x0 / W, y0 / H, x1 / W, y1 / H))
+        return self.cut[n]
+
+
+def components(V, T):
+    """connected pieces of a set of triangles (by shared corners, after merging corners closer than 0.1 mm)"""
+    key = np.rint(V * 1e4).astype(np.int64)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    parent = np.arange(inv.max() + 1)
+
+    def root(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for t in inv[T]:
+        a = root(t[0])
+        parent[root(t[1])] = a
+        parent[root(t[2])] = a
+    r = np.array([root(i) for i in range(len(parent))])
+    _, comp = np.unique(r[inv[T[:, 0]]], return_inverse=True)
+    return comp.ravel()
+
+
+def lamp_groups(V, T):
+    """which lamp each lens triangle belongs to: pieces of glass closer than 12 cm are one lamp (a flood light's lens is often five pieces)"""
+    comp = components(V, T)
+    k = comp.max() + 1
+    if k == 1:
+        return comp, 1
+    a = tri_area(V, T) + 1e-12
+    cc = np.array([np.average(V[T[comp == j]].mean(1), axis=0, weights=a[comp == j]) for j in range(k)])
+    lamp = fcluster(linkage(cc, "single"), .12, "distance") - 1
+    _, lamp = np.unique(lamp, return_inverse=True)
+    return lamp.ravel()[comp], lamp.max() + 1
+
+
+def kmeans(P, w, k, seed=1):
+    r = np.random.default_rng(seed)
+    C = P[r.choice(len(P), k, replace=False)].copy()
+    a = np.zeros(len(P), int)
+    for _ in range(20):
+        a = ((P[:, None] - C[None]) ** 2).sum(-1).argmin(1)
+        for j in range(k):
+            if (a == j).any():
+                C[j] = np.average(P[a == j], axis=0, weights=w[a == j])
+    return a
+
+
+class Export:
+    def __init__(self, args):
+        self.args = args
+        self.lib = Path(args.lib)
+        self.built = Path(args.built)
+        self.cat = json.loads((self.lib / "catalogue.json").read_text())
+        self.surf_dir = Path(args.surf)
+        self.layers = json.loads((self.surf_dir / "layers.json").read_text())["layers"]
+        self.metres = np.array([L["metres"] for L in self.layers])
+        self.st = Stage(Path(args.out))
+        self.labels = Labels(self.lib, self.st)
+        self.mesh_of, self.lamps_of, self.npz = {}, {}, {}
+        self.n = Counter()
+
+    # ------------------------------------------------------------ materials
+    def layer_material(self, l, sheet):
+        L = self.layers[l]
+        nm = L["name"]
+        through = THIN.get(nm, THIN_SHEET.get(nm, 0) if sheet else 0)
+
+        def make():
+            p = [through, L["metres"], L["metres"], 0, *L["under"], L["underMetal"], L["underRough"], *L["dirt"]]
+            return dict(name=nm + (" sheet" if through and sheet else ""), family="items", flags=["thin"] if through else [],
+                        color=str(self.surf_dir / f"{l}_c.webp"), detail=str(self.surf_dir / f"{l}_d.webp"), height=str(self.surf_dir / f"{l}_h.webp"),
+                        base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
+        return self.st.material(("L", l, through), make)
+
+    def label_material(self, n, sheet):
+        file, _ = self.labels.picture(n)
+        holes = bool(self.labels.alpha[n])
+        through = LEAF_LABEL if sheet and holes else 0
+        mx, my = self.labels.metres[n]
+
+        def make():
+            p = [through, mx, my, 1, .6, .57, .52, 0, .95, .09, .078, .062]
+            return dict(name=f"label {self.labels.names[n]}", family="items", flags=(["cutout"] if holes else []) + (["thin"] if through else []),
+                        color=file, base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
+        return self.st.material(("B", n, through), make)
+
+    def glow_material(self, label, n, kind, emit, when, lit):
+        """a lens: of layer n or label n; emit in cd/m², at the hours `when` (as in the contract)"""
+        emit = float(f"{emit:.3g}")
+
+        def make():
+            m = dict(name=f"{kind} lens", family="items", flags=["lit"] if lit else [], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[emit] * 3)
+            if when != "always":
+                m["when"] = when
+            if not label:
+                L = self.layers[n]
+                m.update(color=str(self.surf_dir / f"{n}_c.webp"), detail=str(self.surf_dir / f"{n}_d.webp"), height=str(self.surf_dir / f"{n}_h.webp"))
+                p = [0, L["metres"], L["metres"], 4, *L["under"], L["underMetal"], L["underRough"], *L["dirt"]]
+            else:
+                file, _ = self.labels.picture(n)
+                mx, my = self.labels.metres[n]
+                m.update(color=file)
+                if self.labels.alpha[n]:
+                    m["flags"] = m["flags"] + ["cutout"]
+                p = [0, mx, my, 5, .6, .57, .52, 0, .95, .09, .078, .062]
+            m["p"] = [round(float(v), 4) for v in p]
+            return m
+        return self.st.material(("G", label, n, kind, emit, str(when), lit), make)
+
+    # ------------------------------------------------------------ forms
+    def form(self, kind):
+        if kind not in self.npz:
+            if len(self.npz) > 40:
+                self.npz.clear()
+            z = np.load(self.built / f"{kind}.npz", allow_pickle=True)
+            self.npz[kind] = {k: z[k] for k in z.files}
+        return self.npz[kind]
+
+    def mesh(self, kind, look, lod):
+        key = (kind, look, lod)
+        if key in self.mesh_of:
+            return self.mesh_of[key]
+        z = self.form(kind)
+        lamp = LAMP.get(kind, LAMP_DEFAULT)
+        P, N, UV, COL, X, IDX, MATS, glowT = [], [], [], [], [], [], [], []
+        o = 0
+        for part in ("item", "item_cut", "glow"):
+            pre = f"{look}.{lod}.{part}."
+            if pre + "index" not in z or not len(z[pre + "index"]):
+                continue
+            V, n, uv, tint, surf, T = (z[pre + k] for k in ("position", "normal", "uv", "itint", "isurf", "index"))
+            T = T.astype(np.int64).copy()
+            V = V.astype(np.float32)
+            n = n[:, :3].astype(np.float32) / 127
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
+            uv = uv.astype(np.float64).copy()
+            tl = surf[T[:, 0], 0].astype(int)
+            tri_label = np.full(len(T), -1)
+            lt = np.nonzero(tl >= 251)[0]
+            onl = surf[:, 0] < 251
+            # layers: uv in metres -> in their pictures (v down)
+            if onl.any():
+                met = self.metres[np.minimum(surf[onl, 0], len(self.layers) - 1)]
+                uv[onl] = np.stack([uv[onl, 0] / met, -uv[onl, 1] / met], 1)
+            # labels: each triangle finds its label; a corner shared by two labels is doubled; uv -> in the label's own picture
+            if len(lt):
+                ln = self.labels.find(255 - tl[lt], uv[T[lt]].mean(1))
+                tri_label[lt] = ln
+                pair = np.stack([T[lt].ravel(), np.repeat(ln, 3)], 1)
+                upair, inv = np.unique(pair, axis=0, return_inverse=True)
+                src = upair[:, 0]
+                u2 = uv[src].copy()
+                for q in np.unique(upair[:, 1]):
+                    on = upair[:, 1] == q
+                    _, (x0, y0, x1, y1) = self.labels.picture(q)
+                    u = u2[on]
+                    u2[on] = np.stack([(u[:, 0] - x0) / (x1 - x0), ((1 - u[:, 1]) - y0) / (y1 - y0)], 1)
+                T[lt] = (len(V) + inv.ravel()).reshape(-1, 3)
+                V, n, tint, surf = (np.concatenate([a, a[src]]) for a in (V, n, tint, surf))
+                uv = np.concatenate([uv, u2])
+            mats = np.zeros(len(T), np.uint16)
+            groups = set(zip(tl.tolist(), tri_label.tolist()))
+            if part == "glow":
+                lm, per, when, how = lamp
+                A = max(float(tri_area(V.astype(float), T).sum()), 1e-5)
+                if how.startswith("glow:"):
+                    emit, lit = float(how[5:]), False
+                else:
+                    total = lm * (lamp_groups(V.astype(float), T)[1] if per == "each" else 1)
+                    emit, lit = total / (math.pi * A), True        # a lens that sends its lumens out evenly to one side
+                for l, q in groups:
+                    on = (tl == l) & (tri_label == q)
+                    mats[on] = self.glow_material(l >= 251, q if l >= 251 else l, kind, emit, HOURS[when], lit)
+                if lit:
+                    glowT.append(T + o)
+            else:
+                for l, q in groups:
+                    on = (tl == l) & (tri_label == q)
+                    mats[on] = self.label_material(q, part == "item_cut") if l >= 251 else self.layer_material(l, part == "item_cut")
+            # the vertex word: metal | roughness << 8 (on a label the metal byte marks a twig of a bush: 17 or 34)
+            X.append(surf[:, 1].astype(np.uint32) | (surf[:, 2].astype(np.uint32) << 8))
+            COL.append(np.column_stack([tint[:, :3], surf[:, 3]]).astype(np.uint8))      # a: 128 + dirt * 127, or 128 - wear * 128
+            P.append(V)
+            N.append(n)
+            UV.append(uv.astype(np.float32))
+            IDX.append(T + o)
+            MATS.append(mats)
+            o += len(V)
+        if not P:
+            self.mesh_of[key] = None
+            return None
+        P, N, UV, COL, X, IDX, MATS = (np.concatenate(a) for a in (P, N, UV, COL, X, IDX, MATS))
+        used = np.zeros(len(P), bool)          # the corners that labels left behind
+        used[IDX.ravel()] = True
+        re_ = np.cumsum(used) - 1
+        P, N, UV, COL, X = P[used], N[used], UV[used], COL[used], X[used]
+        IDX = re_[IDX]
+        glowT = [re_[g] for g in glowT]
+        st = self.st
+        m = dict(name=f"{kind} {look} l{lod}", verts=len(P), tris=len(IDX),
+                 pos=st.put(P.astype(np.float32)), nrm=st.put(N.astype(np.float32)), uv=st.put(UV), col=st.put(COL),
+                 x=st.put(X.astype(np.uint32)), idx=st.put(IDX.astype(np.uint32)), mats=st.put(MATS.astype(np.uint16)))
+        self.mesh_of[key] = len(st.meshes)
+        st.meshes.append(m)
+        self.lamps_of[key] = self.lamps(P, N, COL, np.concatenate(glowT) if glowT else None, lamp)
+        return self.mesh_of[key]
+
+    def lamps(self, P, N, COL, T, lamp):
+        """the lights that stand for an item's lenses, in its own frame: [(pos, dir, radius, lumens, colour)]"""
+        if T is None or not len(T):
+            return []
+        lm, per, when, how = lamp
+        V = P.astype(float)
+        comp, k = lamp_groups(V, T)
+        a = tri_area(V, T) + 1e-9
+        c = V[T].mean(1)
+        fn = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
+        fn *= np.sign((fn * N[T].mean(1)).sum(1, keepdims=True) + 1e-12)        # the corners' normals say which side is out
+        tint = lin(COL[T[:, 0], :3])
+        total = lm * (k if per == "each" else 1)
+        if k > MOST_LIGHTS:      # a string of many bulbs: a few lights, each for the bulbs around it (the lumens stay those of all of them)
+            cc = np.array([np.average(c[comp == j], axis=0, weights=a[comp == j]) for j in range(k)])
+            ca = np.array([a[comp == j].sum() for j in range(k)])
+            comp = kmeans(cc, ca, MOST_LIGHTS)[comp]
+            k = MOST_LIGHTS
+        out, A = [], a.sum()
+        for j in range(k):
+            on = comp == j
+            if not on.any():
+                continue
+            w = a[on]
+            p = np.average(c[on], axis=0, weights=w)
+            d = fn[on].sum(0)
+            flat = np.linalg.norm(d) / max(np.linalg.norm(fn[on], axis=1).sum(), 1e-12)
+            d = d / max(np.linalg.norm(d), 1e-12)
+            if flat > .6:      # a flat lens: the light just in front of it, not inside the lamp; a globe: in its middle
+                r = float(np.sqrt(w.sum() / math.pi))
+                p = p + d * .02
+            else:
+                r = float(np.sqrt(w.sum() / (4 * math.pi)))
+            col = np.average(tint[on], axis=0, weights=w)
+            if total * w.sum() / A < 2:      # a speck of a screen: it glows, but lights nothing
+                continue
+            out.append((p, d if flat > .3 else np.array([0, -1.0, 0]), min(max(r, .005), .2), total * w.sum() / A, col / max(col.max(), 1e-6)))
+        return out
+
+    # ------------------------------------------------------------ placing
+    def run(self):
+        placed = Path(self.args.placed)
+        rows = []
+        lo = np.floor((np.array([BLOCK[0], BLOCK[2]]) - RINGS[-1]) / 256).astype(int)
+        hi = np.floor((np.array([BLOCK[1], BLOCK[3]]) + RINGS[-1]) / 256).astype(int)
+        for i in range(lo[0], hi[0] + 1):
+            for j in range(lo[1], hi[1] + 1):
+                f = placed / f"{i}_{j}.json"
+                if f.exists():
+                    D = json.loads(f.read_text())
+                    rows += [(D["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in D["rows"]]
+        rg = ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]))
+        st = self.st
+        seen = Counter()
+        for (kind, X, Y, Z, r), g in zip(rows, rg):
+            if g > 2:
+                continue
+            if kind not in self.cat:
+                self.n["unknown kind"] += 1
+                continue
+            if g == 0 and kind in GROUND_OWNS:
+                self.n["ground's, in ring A"] += 1
+                continue
+            C = self.cat[kind]
+            k = r[6] if len(r) > 6 else 1.0
+            if g == 2 and max(C["size"]) * k < FAR_SMALL and not C["lit"]:
+                self.n["small, in ring C"] += 1
+                continue
+            look = int(r[1])
+            mi = self.mesh(kind, look, g)
+            if mi is None:
+                self.n["no form"] += 1
+                continue
+            h = r[5]
+            sx = r[7] if len(r) > 7 else 0.0
+            sz = r[8] if len(r) > 8 else 0.0
+            s, c = math.sin(h), math.cos(h)
+            t = np.array([X, Y, Z]) - ORIGIN
+            M = np.array([[c * k, 0, s * k, t[0]],                                  # as itemBuild.ts: turned, scaled, and the foot follows the slope
+                          [(c * sx - s * sz) * k, k, (s * sx + c * sz) * k, t[1]],
+                          [-s * k, 0, c * k, t[2]]])
+            ix = len(st.instances)
+            st.instances.append(dict(mesh=mi, m=[round(float(v), 6) for v in M.ravel()], x=ix))
+            self.n[f"ring {'ABC'[g]}"] += 1
+            seen[(g, kind)] += 1
+            when, how = LAMP.get(kind, LAMP_DEFAULT)[2:]
+            for p, d, rad, lum, col in self.lamps_of[(kind, look, g)]:
+                if g == 2 and lum < SPLIT_FAR:
+                    continue
+                D = M[:, :3] @ d
+                l = dict(kind="point", pos=[round(float(v), 4) for v in M[:, :3] @ p + M[:, 3]], radius=round(rad * k, 4), lumens=round(float(lum), 1),
+                         color=[round(float(v), 4) for v in col], when=HOURS[when], why=kind)
+                if how.startswith("spot"):
+                    _, a0, a1 = how.split(":")
+                    l.update(kind="spot", dir=[round(float(v), 4) for v in D / max(np.linalg.norm(D), 1e-9)], angle=[float(a0), float(a1)])
+                st.lights.append(l)
+                self.n[f"lights {'ABC'[g]}"] += 1
+        st.bin.close()
+        tris = sum(m["tris"] for m in st.meshes)
+        drawn = sum(st.meshes[i["mesh"]]["tris"] for i in st.instances)
+        info = dict(placed=str(placed), counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
+                    materials=len(st.materials), labels=len(self.labels.cut), bin_mb=round(st.at / 1e6),
+                    kinds={R: sorted({k for (g, k) in seen if "ABC"[g] == R}) for R in "ABC"})
+        (st.out / "stage.json").write_text(json.dumps(dict(part="items", bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
+                                                           textures=[dict(file=str(self.surf_dir / "0_h.webp"), use="height")], lights=st.lights, info=info)))
+        print(json.dumps({k: v for k, v in info.items() if k != "kinds"}, indent=1))
+        print("kinds in ring A:", len(info["kinds"]["A"]), " B:", len(info["kinds"]["B"]), " C:", len(info["kinds"]["C"]))
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--placed", default=str(SF / "round7/data/items"))
+    a.add_argument("--built", default=str(SF / "work/items/built"))
+    a.add_argument("--lib", default=str(SF / "work/items/stage18"))
+    a.add_argument("--surf", default=str(SF / "work/items/engine/surf2k"))
+    a.add_argument("--out", default=str(SF / "work/items/engine/stage"))
+    Export(a.parse_args()).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
