@@ -12,6 +12,11 @@ class Defines {
 
 /** One lux on the scale of core/accents.ts. */
 const LUX = 0.0031;
+/**
+ * What lights a room behind the glass by day, in lux, on the day's scale (a hundred times below the night's, accents.ts): an office or a lobby
+ * has 300 to 500, the plaza before it 20,000 and more. So the panes show the sky and the street, and the room only dimly, best where they lie in shade.
+ */
+const DAY_ROOM = (500 * LUX) / 100;
 
 /**
  * Rooms of `size` metres (width, height, depth) seen with their depth. `layers`: the first picture of up to four rooms, of the houses (blender/facades/rooms.py) or, with a file
@@ -53,8 +58,8 @@ export class Wear extends MaterialPluginBase {
   override getActiveTextures(a: BaseTexture[]): void { a.push(this.dirt, this.light); }
   override getSamplers(s: string[]): void { s.push("lmDirt", "lmLight", "lmRooms"); }
   override getUniforms() { return {
-    ubo: ["lmLamp", "lmRoom", "lmPick"].map((name) => ({ name, size: 4, type: "vec4" })),
-    fragment: "uniform vec4 lmLamp; uniform vec4 lmRoom; uniform vec4 lmPick;",
+    ubo: ["lmLamp", "lmRoom", "lmPick", "lmDay"].map((name) => ({ name, size: 4, type: "vec4" })),
+    fragment: "uniform vec4 lmLamp; uniform vec4 lmRoom; uniform vec4 lmPick; uniform vec4 lmDay;",
   }; }
   override bindForSubMesh(u: UniformBuffer): void {
     const n = this.env.night, c = this.lamp;
@@ -62,6 +67,7 @@ export class Wear extends MaterialPluginBase {
     const r = this.room, p = r?.layers;
     u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (n + (1 - n) * (r.day ?? 0.06)) : 0);
     u.updateFloat4("lmPick", p?.[0] ?? 0, p?.[1] ?? 0, p?.[2] ?? 0, p?.[3] ?? 0);
+    u.updateFloat4("lmDay", n, (1 - n) * DAY_ROOM, 0, 0);
     u.setTexture("lmRooms", this.rooms);
     u.setTexture("lmDirt", this.dirt);
     u.setTexture("lmLight", this.light);
@@ -99,14 +105,22 @@ export class Wear extends MaterialPluginBase {
             float z = clamp(min(way.x, way.y), 0.0, lmRoom.z);
             vec2 hit = p + s * z, at = clamp(vec2(hit.x / lmRoom.x * turned, hit.y / lmRoom.y - 0.5) / (1.0 + z / lmRoom.z) + 0.5, 0.004, 0.996), px = fwidth(vPositionW.xz);
             float lod = log2(max(max(length(px), fwidth(vPositionW.y)) / lmRoom.x * float(textureSize(lmRooms, 0).x), 1.0)), pic = lmPick[int(mod(code, 4.0))];
-            surfaceAlbedo = lm_room(vec3(at, pic), lod) * 0.4;
-            lm_in = lm_room(vec3(at, pic + 1.0), lod) * mod(floor(code * 0.25), 2.0) * mix(vec3(1.0, 0.78, 0.53), vec3(0.94, 0.97, 1.0), hue) * lmRoom.w;
-            // glass reflects more the flatter one looks at it (Schlick, n = 1.5): what comes through from the room is that much less, by day and by night,
-            // the reflection itself is the material's own, from its roughness
-            float lm_f = 0.04 + 0.96 * pow(1.0 - clamp(dot(lm_v, lm_n), 0.0, 1.0), 5.0);
+            // by day the room has its own light (DAY_ROOM) and the glass gives back only what it mirrors; at night, as before, the street's light falls on the room's picture
+            vec3 lm_day = lm_room(vec3(at, pic), lod);
+            surfaceAlbedo = lm_day * 0.4 * lmDay.x;
+            lm_in = lm_room(vec3(at, pic + 1.0), lod) * mod(floor(code * 0.25), 2.0) * mix(vec3(1.0, 0.78, 0.53), vec3(0.94, 0.97, 1.0), hue) * lmRoom.w + lm_day * lmDay.y;
+            #ifndef REFLECTION
+            // without a sky to mirror: the room less what the glass would mirror (Schlick from the 11 % of two panes, landmarks.ts)
+            float lm_f = 0.11 + 0.89 * pow(1.0 - clamp(dot(lm_v, lm_n), 0.0, 1.0), 5.0);
             surfaceAlbedo *= 1.0 - lm_f; lm_in *= 1.0 - lm_f;
+            #endif
           }`,
-          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive = finalEmissive * vGlow + lm_in;
+          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+          #ifdef REFLECTION
+          // what the glass mirrors is that much less of the room, as with the houses' panes (buildings/material.ts)
+          lm_in *= 1.0 - clamp(colorSpecularEnvironmentReflectance.g, 0.0, 0.95);
+          #endif
+          finalEmissive = finalEmissive * vGlow + lm_in;
           if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
             vec3 lm_root = texture2D(lmLight, vWear.xy).rgb;
             // a small picture packed twice keeps no hue in the dark, it makes red and green blotches there: below two or three lux only its brightness counts, and all over where the light has one hue
