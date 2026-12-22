@@ -2,7 +2,7 @@
 // 2017, "Spatiotemporal Variance-Guided Filtering"), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
-  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32, mist: vec4f,
 }
 struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(0) var<uniform> env: Env;
@@ -42,6 +42,11 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   D = vec4f(D.rgb * min(1.0, (hiD + 1e-6) / max(lum(D.rgb), 1e-9)), D.w); M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
   let l1 = vec2f(lum(D.rgb), lum(M.rgb)); var len = 1.0;
   if (w > 0.02) { hd /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { hd = D; hm = M; hx = vec4f(l1.x, l1.x * l1.x, 1.0, D.w); }
+  // has the light itself changed? What the neighbourhood finds now against what is remembered; if they differ by more than chance, forget faster (head lamps, shadows of cars)
+  if (len > 6.0) {
+    var sum = 0.0; var sq = 0.0; var cn = 0.0; for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { let q = vec2i(g.xy) + vec2i(x, y); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let k = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seen[k]; if (abs(bitcast<f32>(z.x) - t) > 0.03 * t || dot(from_oct(z.y), nn) < 0.9) { continue; } let l = min(lum(a[k].rgb), hiD * 4.0 + 1e-6); sum += l; sq += l * l; cn += 1.0; } }
+    let mean = sum / max(cn, 1.0); let se = sqrt(max(0.0, sq / max(cn, 1.0) - mean * mean) / max(cn, 1.0)); let off = abs(mean - lum(hd.rgb)); let k = smoothstep(2.5, 5.0, off / (se + 0.04 * lum(hd.rgb) + 1e-6)); len = mix(len, 6.0, k * select(0.0, 1.0, cn > 8.0));
+  }
   // mirrored light moves with the eye, so it may remember less the smoother the surface and the faster the eye
   let moved = length(env.eye.xyz - env.wasEye.xyz) / max(t, 0.5); let ls = min(len, mix(4.0, env.live.x, clamp(rough * 1.6 - 0.1 + select(0.6, 0.0, moved > 1e-5), 0.0, 1.0)));
   let kd = max(1.0 / len, 1.0 / env.live.x); let ks = 1.0 / max(1.0, ls); let kv = max(1.0 / len, 0.12);

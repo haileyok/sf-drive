@@ -15,14 +15,14 @@
     spread = vec2f(width, fan); let f = closest(o, d, 1e30);
     if (f.tri == NONE) {
       var e = sky(d); if (dot(d, env.sun.xyz) > env.sun.w) { var w = 1.0; let ps = env.sunLight.w; if (pdf >= 0.0) { w = pdf * pdf / (pdf * pdf + ps * ps); } e += env.sunLight.rgb * ps * w; }
-      if (first) { n1 = vec4f(0.0, 0.0, 0.0, 1e6); c1 = vec3f(1.0); e = min(e, vec3f(4e5)); }
+      if (first) { n1 = vec4f(0.0, 0.0, 0.0, 1e6); c1 = vec3f(1.0); e = min(e, vec3f(4e5)); L += glow_of_air(o, d, 400.0); }
       L += clip(T * e, bounces); break;
     }
     width += fan * f.t; let h = hit_of(f, o, d, width); let m = material(h.mat); var s = surface(h, m);
     if (first || bounces == 0u) {                                       // far things fade into the air
       let a = exp(-f.t * env.haze.w); L += T * env.haze.rgb * (1.0 - a); T *= a;
     }
-    if (first) { n1 = vec4f(s.n, f.t); c1 = mix(s.base, vec3f(1.0), s.metal); }
+    if (first) { L += glow_of_air(o, d, f.t); n1 = vec4f(s.n, f.t); c1 = mix(s.base, vec3f(1.0), s.metal); }
     if (!(soft && (m.flags & LIT) != 0u)) { L += clip(T * s.emit, bounces); }
     let v = h.v; let up = h.p + h.ng * h.lift;
     if ((m.flags & GLASS) != 0u) {                                        // a thin pane: both sides reflect
