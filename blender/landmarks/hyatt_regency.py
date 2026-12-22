@@ -249,6 +249,23 @@ def roof(B):
     red_light(B, 14.8, 40.2, 80.5, .15, 1.6)
 
 
+def cast(B, w, lifts, bays, d=0.0, g=.015, deep=.02):
+    """plain concrete cast in lifts and bays: each pour a panel standing out of its joints, 30 mm wide and 20 mm deep, and a little
+    different in tone from the next (on the Market Street side the lines of the lifts show from across the street)"""
+    c = CON()
+    if not B.fine:
+        with B.paint(K1, .02):
+            w.rect(bays[0], bays[-1], lifts[0], lifts[-1], c, d)
+        return
+    with B.paint(K3, 0):
+        w.rect(bays[0], bays[-1], lifts[0], lifts[-1], c, d - deep)      # the back of the joints
+    for i, (z0, z1) in enumerate(zip(lifts, lifts[1:])):
+        for j, (u0, u1) in enumerate(zip(bays, bays[1:])):
+            with B.paint(K1, .045):
+                w.slab(u0 + (g if j else 0), u1 - (g if j < len(bays) - 2 else 0), z0 + (g if i else 0), z1 - (g if i < len(lifts) - 2 else 0), d - deep, d, c,
+                       "F" + ("L" if j else "") + ("R" if j < len(bays) - 2 else "") + ("B" if i else "") + ("T" if i < len(lifts) - 2 else ""))
+
+
 def street_(B, w, key, u0=0.0, lobby=True, dark=()):
     """the foot of the house: deep bays of glass between piers, blind concrete over them"""
     c, f = CON(), B.fine
@@ -270,15 +287,11 @@ def street_(B, w, key, u0=0.0, lobby=True, dark=()):
             u = p * i
             w.slab(max(0, u - .7), min(w.L, u + .7), -1, zt, -2.62, .02, c, "FLR")
     with B.paint(K1, .02):
-        w.rect(0, w.L, zt, H0, c)
+        w.rect(0, w.L, zt, zt + .9, c)
+        w.rect(0, w.L, H0 - .5, H0, c)
         w.slab(0, w.L, zt, zt + .9, 0, .22, c, "FTB")
         w.slab(0, w.L, H0 - .5, H0, 0, .30, c, "FTB")
-    if f:
-        with B.paint(K3, 0):
-            for z in (8.9, 11.5):
-                w.rect(0, w.L, z - .012, z + .012, DARK(), .004)
-            for i in range(1, n):
-                w.rect(p * i - .012, p * i + .012, zt + .9, H0 - .5, DARK(), .004)
+    cast(B, w, (zt + .9, 8.9, 11.5, H0 - .5), [p * i for i in range(n + 1)])
     for i in range(n):                          # a slit of windows for the halls of the first floor
         a, b = p * i + 1.3, p * (i + 1) - 1.3
         if (i + key) % 2 == 0:
@@ -287,9 +300,71 @@ def street_(B, w, key, u0=0.0, lobby=True, dark=()):
             B.window(w, a, b, 7.42, 8.63, .11, SHOPS(lit=.8), TIN(), BRONZE, (.25, .5, .75), (), .06, .03, None, .05)
 
 
+ARC = (-57.4, XW, -27.48, -36.75)               # the floor of the arcade: from the glass in the bays to a little past the columns
+
+
+def arcade_floor(B):
+    """one paving from the glass to past the columns, its bands parallel to the front: a plane, as low as it can lie and still be a hand over
+    every bit of the city's ground under it, so that none of that shows through; at the outer edge and the ends a band slopes down to the
+    ground (or the apron) so that there is no lip"""
+    from classic import ground_tree
+    t = ground_tree("hyatt_regency")
+    x0, x1, y0, y1 = ARC
+    E = .30                                     # the bands: along the glass, along the outer edge and at both ends
+
+    def g(x, y):
+        h = t.ray_cast(Vector((x, y, 3.0)), Vector((0, 0, -1)))[0]
+        return h.z if h and h.z < 1.6 else np.nan
+    xs = np.concatenate([[x0 - E], np.linspace(x0, x1, int((x1 - x0) / .5) + 1), [x1 + E]])
+    ys = np.concatenate([[y0, y0 - E], np.linspace(y0 - E, y1 + E, int((y0 - y1 - 2 * E) / .5) + 1)[1:-1], [y1 + E, y1]])
+    fx, fy = np.arange(x0 - 3.0, x1 + 3.25, .25), np.arange(y1 - 3.0, y0 + 3.25, .25)
+    FX, FY = np.meshgrid(fx, fy)
+    G = np.array([[g(x, y) for x in fx] for y in fy])
+    inside = (FX >= x0) & (FX <= x1) & (FY >= y1 + E) & (FY <= y0) & np.isfinite(G)
+    gx, gy, gz = FX[inside], FY[inside], G[inside] + .012
+    # every 6 m along the front a line across it that falls at most 2.5 in a hundred, the lowest by the glass that lies over the ground within 4 m;
+    # between them the floor goes straight from one to the next, so that it follows the city where that falls to Market Street
+    K = np.linspace(x0, x1, max(2, round((x1 - x0) / 6.0)) + 1)
+    L = []
+    for xk in K:
+        w = np.abs(gx - xk) <= 4.0
+        cands = [((float((gz[w] - b * gy[w]).max()) if w.any() else np.nan), b) for b in np.linspace(-.025, .025, 21)]
+        L.append(min(cands, key=lambda c: c[0] + c[1] * (.8 * y0 + .2 * y1)) if w.any() else (np.nan, 0.0))      # lowest at the glass, whose foot is low
+    L = np.array(L)
+    ok = np.isfinite(L[:, 0])
+    L[:, 0] = np.interp(K, K[ok], L[ok, 0]) if ok.any() else FLOOR[0] + .05
+    L[~ok, 1] = 0.0
+    for _ in range(2):                          # no corner sharper than the ground asks for: each line at least as high as the mean of its neighbours less 3 cm
+        m = np.convolve(np.pad(L[:, 0], 1, mode="edge"), [.5, 0, .5], "valid") - .03
+        L[:, 0] = np.maximum(L[:, 0], m)
+    plane = lambda x, y: float(np.interp(x, K, L[:, 0]) + np.interp(x, K, L[:, 1]) * y)
+    a, bx, by = plane(x0, 0), 0.0, float(L[:, 1].mean())
+    known = np.isfinite(G)
+
+    def rim(x, y):                              # the ground nearest to a point of the edge, a little under it
+        d = np.where(known, (FX - x) ** 2 + (FY - y) ** 2, np.inf)
+        k = np.unravel_index(np.argmin(d), d.shape)
+        return G[k] - .02 if d[k] < 9 else plane(x, y) - .05
+    Z = np.empty((len(ys), len(xs)))
+    for j, y in enumerate(ys):
+        for i, x in enumerate(xs):
+            Z[j, i] = rim(x, y) if i in (0, len(xs) - 1) or j == len(ys) - 1 else plane(x, y)
+    # light slabs between dark bands, all of a level
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            band = j == 0 or j == len(ys) - 2 or i == 0 or i == len(xs) - 2
+            q = [(xs[i], ys[j + 1]), (xs[i + 1], ys[j + 1]), (xs[i + 1], ys[j]), (xs[i], ys[j])]
+            zz = [Z[j + 1, i], Z[j + 1, i + 1], Z[j, i + 1], Z[j, i]]
+            with B.paint(col("#5b5852") if band else col("#959189"), .02):
+                B.raw([(x, y, z) for (x, y), z in zip(q, zz)], [[0, 1, 2, 3]], [q], M.stone)
+    print(f"> arcade floor: {len(xs) - 1} x {len(ys) - 1} cells, floor {Z[1:-1, 1:-1].min():.2f} to {Z[1:-1, 1:-1].max():.2f} m, "
+          f"ground under it {gz.min() - .012:.2f} to {gz.max() - .012:.2f}, rim {Z[-1].min():.2f} to {Z[-1].max():.2f}")
+
+
 def plaza(B):
     """the lower floors towards the shops of the Center: columns, dark glass, a roof of beams"""
     c, f = CON(), B.fine
+    arcade_floor(B)
     w = Wall(B, (-57.4, -28.4), (XW, -28.4))
     n, p = bays_(w.L, 6.4)
     for i in range(n):
@@ -331,7 +406,7 @@ def plaza(B):
 
 def hotel(B):
     FLOOR[0] = .32
-    apron(B, Polygon([(-57.3, -30.5), (XW, -30.5), (XE, -30.5), (XE, -19.4), (47.6, -19.4), (47.6, -13.7), (XE, -13.7), (XE, YS), (XW, YS), (32.0, 48), (14.7, 50.7), (5.6, 49.4), M0, M1, MAR[1], MAR[0]]).buffer(0), "hyatt_regency")
+    apron(B, Polygon([(-57.3, -30.5), (XW, -30.5), (XE, -30.5), (XE, -19.4), (47.6, -19.4), (47.6, -13.7), (XE, -13.7), (XE, YS), (XW, YS), (32.0, 48), (14.7, 50.7), (5.6, 49.4), M0, M1, MAR[1], MAR[0]]).buffer(0), "hyatt_regency", own=sbox(ARC[0] - .3, ARC[3], ARC[1] + .3, ARC[2]))
     terraces(B)
     w = Wall(B, (XE, YN), (XE, YS))             # Drumm Street
     grid(B, w, 1.0, 9.6)
