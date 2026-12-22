@@ -51,8 +51,9 @@ ca.data.foreach_set("color", np.column_stack([C, np.ones(n)]).astype(np.float32)
 
 
 def burns(x):
-    on, off = (x & 255) / 4, ((x >> 8) & 255) / 4
-    return (on <= hour < off) if on <= off else (hour >= on or hour < off)
+    """the flag timed: from | to << 16 in hundredths of an hour"""
+    on, off = (x & 0xffff) / 100, (x >> 16) / 100
+    return True if on == off else (on <= hour < off) if on < off else (hour >= on or hour < off)
 
 
 lit = np.array([burns(int(x)) for x in X])

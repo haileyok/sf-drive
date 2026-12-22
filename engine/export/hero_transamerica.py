@@ -1,8 +1,8 @@
 """Blender, CPU: the Transamerica Pyramid for the engine. The script's own building (blender/landmarks/transamerica.py): the precast frames, the 3,300 windows
 in their sloped reveals, the wings and the spire, here with tinted glass in bronze frames and the offices behind it on every floor: carpet, a ceiling
 of tiles with rows of lit troffers (lit surfaces; one rect light per side and floor stands for them, on the floor's hours), the core, low partitions and
-desks, some blinds down. The lobby and the three floors in the base the same. Louvres in the top floors of the wings, the crown of bare aluminium
-(no glow: floodlights on the wings light it), the lamps under the frames of the arcade and the beacon on the tip are lights.
+desks, some blinds down. The lobby and the three floors in the base the same. The crown of bare aluminium (no glow: floodlights on the top
+cornice light it), the lamps under the frames of the arcade and the beacon on the tip are lights.
 
 Floors: sill at 2.11 + 4.13 k as the script measured; floor 0.75 m under the sill, ceiling 0.1 m over the head of the window."""
 import math
@@ -44,7 +44,7 @@ def glows(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, d
     if name == "transamerica_spire_glow":
         return plain("lme_ta_alu", "#aab4b8", .34, .85)
     if name == "aviation_glow":
-        return LE.emat("lme_aviation", "#ffffff", .3, 0, family="lmlamp", emit=[3000, 120, 40])
+        return LE.emat("lme_aviation", "#ffffff", .3, 0, flags=["timed"], emit=[3000, 120, 40])
     return plain(name, color, rough, metal, emit, strength, double)
 
 
@@ -71,7 +71,6 @@ def build(B):
         office(B, M, 16.6, 16.6, z0 - .45, z1 - .1, random.Random(H("base", i)), ("base", i), core=7.5)
     lobby(B, M)
     TA.wings(B)
-    louvres(B, M)
     B.word = LE.word(NIGHT)
     TA.spire(B)
     B.word = 0
@@ -191,7 +190,7 @@ def office(B, M, hf, hc, zf, zc, r, key, core):
                     LE.quad(B, p[::-1] if not R.flip else p, M["troffer"])
             B.word = 0
             us, vs = [c[0] for c in mine], [c[1] for c in mine]
-            LE.light("rect", R.P((min(us) + max(us)) / 2, (min(vs) + max(vs)) / 2, zc - .02), len(mine) * 3500, h, "troffers of a zone of an office floor", kelvin=3500,
+            LE.light("rect", R.P((min(us) + max(us)) / 2, (min(vs) + max(vs)) / 2, zc - .02), len(mine) * 3500, h, "troffers of a zone of an office floor", kelvin=3500, inside=True,
                      dir=[0, 0, -1], size=[round(max(us) - min(us) + 1.2, 2), round(max(vs) - min(vs) + .6, 2)], right=[R.eu.x, R.eu.y, 0])
         furnish(B, M, k, hf, core, zf, r)
 
@@ -262,31 +261,7 @@ def lobby(B, M):
                 B.cyl((c[0], c[1], 3.36), (c[0], c[1], 3.37), .09, .09, M["down"], 12, True, False)
         B.word = 0
         vm = 5.0
-        LE.light("rect", R.P(0, vm, 3.35), len(pts) * 1200, h, "downlights of the lobby", kelvin=3000, dir=[0, 0, -1], size=[round(2 * (R0 - vm - .5), 2), 6.2], right=[R.eu.x, R.eu.y, 0])
-
-
-def louvres(B, M):
-    """the machine floors at the top of both wings breathe through panels of aluminium slats, set on the face in a frame"""
-    alu = plain("lme_ta_louvre", "#b4b8b8", .4, .85)
-    W = TA.WW - .5
-    for k, Dw in TA.WING.items():
-        fl = lambda z, Dw=Dw: Dw
-        for z0 in (194.0, 198.2):
-            z1 = z0 + 2.6
-            with B.paint((.05, .05, .05), 0):
-                TA.q(B, k, [(-W, z0, .01), (W, z0, .01), (W, z1, .01), (-W, z1, .01)], M["dark"], fl)
-            with B.paint((.75, .76, .74), .02):
-                for s in (-1, 1):                       # the frame's sides, head and foot
-                    p = [(s * W, z0, .2), (s * W, z0, .01), (s * W, z1, .01), (s * W, z1, .2)]
-                    TA.q(B, k, p if s < 0 else p[::-1], alu, fl)
-                    TA.q(B, k, [(s * W - .06, z0, .2), (s * W + .06, z0, .2), (s * W + .06, z1, .2), (s * W - .06, z1, .2)], alu, fl)
-                TA.q(B, k, [(-W, z1, .2), (W, z1, .2), (W, z1, .01), (-W, z1, .01)], alu, fl)
-                TA.q(B, k, [(-W, z0, .01), (W, z0, .01), (W, z0, .2), (-W, z0, .2)], alu, fl)
-                z = z0 + .1
-                while z < z1 - .12:                     # slats sloping down and out, a lip at the front
-                    TA.q(B, k, [(-W, z, .18), (W, z, .18), (W, z + .11, .04), (-W, z + .11, .04)], alu, fl)
-                    TA.q(B, k, [(-W, z - .02, .18), (W, z - .02, .18), (W, z, .18), (-W, z, .18)], alu, fl)
-                    z += .16
+        LE.light("rect", R.P(0, vm, 3.35), len(pts) * 1200, h, "downlights of the lobby", kelvin=3000, inside=True, dir=[0, 0, -1], size=[round(2 * (R0 - vm - .5), 2), 6.2], right=[R.eu.x, R.eu.y, 0])
 
 
 def lights(B):
