@@ -5,7 +5,9 @@
 The near form straight from the script's builder, before anything is baked into it (no vertex occlusion, no weather sheets, no light):
 <out>/<name>.json  site, materials (name, the script's own colour, roughness, metal, light, two-sided), counts
 <out>/<name>.bin   per corner of every triangle, in the model's frame (metres, Z up, front -Y): position f32 x3, uv f32 x2, tint f32 x3 (linear);
-                   then per triangle the material u16
+                   then per triangle the material u16, then per triangle the family's word u32
+The heroes (HEROES) are built by a module of their own here, with real glass, rooms and lights (landmarks_engine.py); their json has `engine` for each
+material that the engine sees otherwise than the game, and `lights`.
 """
 import json
 import sys
@@ -17,12 +19,17 @@ a = sys.argv[sys.argv.index("--") + 1:]
 mod, out, mid = a[0], Path(a[1]), "--mid" in a
 LM = Path.home() / "worktrees/sf-drive/landmarks/blender/landmarks"
 sys.path.insert(0, str(LM))
+sys.path.insert(1, str(Path(__file__).resolve().parent))
 sys.argv = [sys.argv[0]]
 import runpy
 
 import classic
 import lkit
 from classic import CM
+
+import landmarks_engine as LE
+
+HEROES = {"sentinel_building": "hero_sentinel"}
 
 
 def dump(S, build):
@@ -35,29 +42,33 @@ def dump(S, build):
 
 
 def write(S, b):
-    P, UV, C, M = [], [], [], []
-    for f, uv, cs, mi in zip(b.f, b.uv, b.cols, b.mi):
+    P, UV, C, M, X = [], [], [], [], []
+    xw = b.__dict__.get("xw", [])
+    xw = xw + [0] * (len(b.f) - len(xw))
+    for f, uv, cs, mi, x in zip(b.f, b.uv, b.cols, b.mi, xw):
         for j in range(1, len(f) - 1):
             for k in (0, j, j + 1):
                 P.append(b.v[f[k]])
                 UV.append(uv[k])
                 C.append(cs[k])
             M.append(mi)
+            X.append(x)
     P, UV, C = (np.asarray(x, np.float32) for x in (P, UV, C))
-    M = np.asarray(M, np.uint16)
+    M, X = np.asarray(M, np.uint16), np.asarray(X, np.uint32)
     mats = []
     for m in b.mats:
         d = lkit.MATS.get(m.name, {})
         mats.append(dict(name=m.name, color=list(d.get("color", (1, 1, 1))), rough=d.get("rough", .5), metal=d.get("metal", 0.0), emit=d.get("emit"), double=bool(d.get("double")),
-                         tile=float(m.get("tile", 1.0)) if hasattr(m, "get") else 1.0))
+                         tile=float(m.get("tile", 1.0)) if hasattr(m, "get") else 1.0, engine=LE.ENGINE.get(m.name), sheet=d.get("base")))
     out.mkdir(parents=True, exist_ok=True)
     name = S.name + ("_mid" if mid else "")
     with open(out / f"{name}.bin", "wb") as fh:
-        for x in (P, UV, C, M):
+        for x in (P, UV, C, M, X):
             fh.write(x.tobytes())
             fh.write(b"\0" * ((16 - x.nbytes % 16) % 16))
-    json.dump(dict(name=S.name, script=mod, site=[S.x, S.z, S.h, S.y], tris=len(M), corners=len(P), mats=mats, mid=mid), open(out / f"{name}.json", "w"))
-    print(f"> {name}: {len(M)} triangles, {len(mats)} materials")
+    json.dump(dict(name=S.name, script=mod, site=[S.x, S.z, S.h, S.y], tris=len(M), corners=len(P), mats=mats, mid=mid, words=True, lights=LE.LIGHTS),
+              open(out / f"{name}.json", "w"))
+    print(f"> {name}: {len(M)} triangles, {len(mats)} materials, {len(LE.LIGHTS)} lights")
 
 
 import importlib
@@ -78,4 +89,4 @@ else:
     L.reset()
     lkit.LM = CM
     L.B_ = CM("night")
-    dump(L.S, getattr(L, "build", None) or L.hotel)
+    dump(L.S, importlib.import_module(HEROES[mod]).build if mod in HEROES else getattr(L, "build", None) or L.hotel)
