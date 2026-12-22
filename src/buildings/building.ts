@@ -144,6 +144,14 @@ function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0:
 const BRICKS: number[] = [L.brickred, L.brickdark, L.brickbuff, L.brickpaint], BOARDS: number[] = [L.lap, L.drop, L.shake];
 const PLATE: Mat = { layer: L.trim, r: 62, g: 58, b: 55, wear: 0.7 };
 
+/**
+ * A wall without windows towards a neighbour, seen over his roof or across a lot, as it was drawn: F, from `bottom` to `top(u)`; `lo` the neighbour's height (-Infinity: none);
+ * `ends`: a street front meets it at its start, at its end; `m` the wall's skin (as the sink wrote it, with `shift` added to u and `seed`); `holes`: openings made in it
+ * (u0, u1, v0, v1). For tools that dress such walls with what happened to them (engine/export/houses.ts).
+ */
+export interface BareWall { F: Frame; bottom: number; top: (u: number) => number; pitched: boolean; lo: number; ground: number; ends: [boolean, boolean]; m: Mat; shift: number; seed: number; b: Building; floors: number[]; holes: number[][] }
+export const bare: { on: ((o: BareWall) => void) | null } = { on: null };
+
 /** Floor lines up to the top of a part that is taller than the first, whose floors the levels are. */
 function storeys(lv: Levels, top: number): number[] {
   const f = lv.floors.slice();
@@ -190,14 +198,34 @@ function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[]
 
 /**
  * Wall towards a neighbour that is seen over his roof or across a lot. Before he built there were windows in some of them: they are
- * walled up, a hand deep in the wall, with their sills and lintels.
+ * walled up, a hand deep in the wall, with their sills and lintels. Flats have small windows in it over the neighbour's roof, for a bathroom or a stair, one above the other.
+ * Returns the skin it was drawn in and the openings made.
  */
-function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): void {
-  const { s, b, c, r, lod, lv } = x, m = c.side, brick = BRICKS.includes(m.layer), len = F.len, old = !b.year || b.year < 1942;
-  const floors = storeys(lv, top), closed = new Set<number>();
+function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): [Mat, number[][]] {
+  const { s, b, c, r, lod, lv } = x, m = weathered(x, c.side), brick = BRICKS.includes(m.layer), len = F.len, old = !b.year || b.year < 1942;
+  const floors = storeys(lv, top), closed = new Set<number>(), holes: number[][] = [];
   s.use(m);
   let y = bottom, ao = 0.8;
-  if (old && len > 4.5 && top - bottom > 2.6 && (brick || m.layer === L.concrete || m.layer === L.stucco) && r(2230 + key) < 0.55) {
+  const flats = b.style === "apartment_old" || b.style === "edwardian" || b.style === "victorian" || b.style === "marina" || b.style === "midcentury" || (b.style === "commercial_old" && b.units > 1);
+  if (flats && !lod && len > 3 && top - bottom > 2.4 && lv.fh > 2.4 && r(2260 + key) < 0.6) {
+    // small windows, in one or two stacks: hung or fixed, frosted or not as the room behind wants (window.ts)
+    const stacks = len > 9 && r(2261 + key) < 0.5 ? 2 : 1, ww = q(0.55 + 0.25 * r(2262 + key), 0.025), wh = q(Math.min(lv.fh - 1.6, 0.85 + 0.4 * r(2263 + key)), 0.025), sill = q(Math.min(lv.fh - wh - 0.35, 1.15 + 0.3 * r(2264 + key)), 0.025), cw = q(ww + 0.5, 0.05);
+    const at = Array.from({ length: stacks }, (_, j) => q(Math.min(len - cw / 2 - 0.4, Math.max(cw / 2 + 0.4, len * (stacks === 1 ? 0.3 + 0.4 * r(2265 + key) : j ? 0.62 + 0.2 * r(2266 + key) : 0.18 + 0.2 * r(2267 + key)))), 0.05));
+    const spec: WinSpec = { kind: r(2268 + key) < 0.7 ? SASH.hung : SASH.fixed, use: useOf(b), cw, ch: lv.fh, ww, wh, sill, casing: 0, reveal: 0.1, seed: Math.floor(r(2269 + key) * 255), trim: c.trimRgb, sash: c.sash };
+    for (let i = 0; i + 1 < floors.length; i++) {
+      const v0 = floors[i], v1 = floors[i + 1];
+      if (v0 + sill < y + 0.4 || v1 > top - 0.25 || wh < 0.6) continue;
+      const cells = at.filter((_, j) => r(2280 + key * 3 + i * 7 + j) < 0.85).map((u) => [u - cw / 2, u + cw / 2]);
+      if (!cells.length) continue;
+      s.use(m);
+      if (v0 > y) s.front(F, 0, len, y, v0, 0, ao, 1);
+      let u = 0;
+      for (const [a, e] of cells) { s.front(F, u, a, v0, v1); u = e; }
+      s.front(F, u, len, v0, v1);
+      for (const [a, e] of cells) { s.window(F, { ...spec, seed: (spec.seed + i * 37) & 255 }, a, e, v0, v1, 0, a, v0); holes.push([a + (cw - ww) / 2, e - (cw - ww) / 2, v0 + sill, v0 + sill + wh]); }
+      y = v1; ao = 1;
+    }
+  } else if (old && len > 4.5 && top - bottom > 2.6 && (brick || m.layer === L.concrete || m.layer === L.boardform || m.layer === L.stucco) && r(2230 + key) < 0.55) {
     const n = Math.max(1, Math.round(len / (c.frame ? 5.4 : 3.3))), cw = len / n, wide = 1.0 + 0.5 * r(2231), high = Math.min(1.95, lv.fh - 1.35), q = r(2232), conc: Mat = c.frame ?? { layer: L.concrete, r: 176, g: 171, b: 161, wear: 0.5 };
     const fill: Mat = !brick ? { ...m, r: m.r * 0.93, g: m.g * 0.94, b: m.b * 0.95 } : m.layer === L.brickpaint ? (q < 0.6 ? { ...m, layer: L.stucco } : m) : q < 0.45 ? { ...m, r: m.r * 0.78, g: m.g * 0.80, b: m.b * 0.84 } : q < 0.75 ? { layer: L.brickpaint, r: 158, g: 154, b: 146, wear: 0.5 } : { layer: L.stucco, r: 168, g: 160, b: 148, wear: 0.6 };
     if (high > 1) for (let i = 0; i + 1 < floors.length; i++) {
@@ -213,6 +241,7 @@ function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): v
       s.front(F, u, len, v0, v1);
       for (const c0 of at) {
         const a = c0 - wide / 2, e = c0 + wide / 2, d = lod ? 0 : 0.06;
+        holes.push([a - 0.14, e + 0.14, v0 - 0.1, v1 + 0.2]);
         if (d) s.only(SEEN, () => { s.use(m); s.cross(F, a, v0, v1, -d, 0, 1, 0.6, 0.9); s.cross(F, e, v0, v1, -d, 0, -1, 0.6, 0.9); s.flat(F, a, e, -d, 0, v1, false, 0.55); });
         s.use(fill);
         s.front(F, a, e, v0, v1, -d, 0.95, 0.8);
@@ -228,6 +257,7 @@ function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): v
   s.front(F, 0, len, y, top, 0, ao, 1);
   if (c.frame) { if (brick) fields(x, F, bottom, top, floors, closed, key); posts(x, F, bottom, top, floors, 0); }
   else if (brick && old && !lod && len > 3 && r(2234) < 0.6) anchors(x, F, bottom, top, floors, key);
+  return [m, holes];
 }
 
 /** Where a street front ends, its stone, brick or plaster goes a little way round the corner, and boards end at a post. */
@@ -241,16 +271,33 @@ function turnCorner(x: Ctx, F: Frame, start: boolean, bottom: number, top: numbe
 }
 
 /** Wall without windows, following the roof under a gable. */
-function plainWall(x: Ctx, w: Wall, bottom: number, extra: number, shape: RoofShape): void {
+function plainWall(x: Ctx, w: Wall, bottom: number, extra: number, shape: RoofShape, ends: [boolean, boolean] = [false, false]): void {
   const F = Frame.between(w.x0, w.z0, w.x1, w.z1), top = (u: number) => Math.max(bottom, shape.at(F.x(u, 0), F.z(u, 0)) + extra);
+  const seen = x.lod < 2 && w.k !== "street" && !w.jog && F.len > 1.8;
+  const tell = (m: Mat, holes: number[][], tp: (u: number) => number) => bare.on?.({ F, bottom, top: tp, pitched: shape.pitched, lo: w.lo, ground: Math.min(w.ga, w.gb), ends, m, shift: x.s.shift, seed: x.s.seed, b: x.b, floors: storeys(x.lv, tp(F.len / 2)), holes });
   if (!shape.pitched) {
     if (top(0) <= bottom) return;
-    if (x.lod < 2 && w.k !== "street" && !w.jog && F.len > 1.8) bareWall(x, F, bottom, top(0), 7 + (Math.round(Math.abs(w.x0) * 3 + Math.abs(w.z0) * 5) % 50)); else x.s.front(F, 0, F.len, bottom, top(0), 0, 0.8, 1);
+    if (seen) { const t = top(0), [m, holes] = bareWall(x, F, bottom, t, 7 + (Math.round(Math.abs(w.x0) * 3 + Math.abs(w.z0) * 5) % 50)); tell(m, holes, () => t); } else x.s.front(F, 0, F.len, bottom, top(0), 0, 0.8, 1);
     return;
   }
   const us = [0, F.len];
   for (const f of shape.fold) { const a = f(w.x0, w.z0), b = f(w.x1, w.z1); if (a * b < 0) us.splice(1, 0, (F.len * a) / (a - b)); }
+  const was: Mat = { layer: x.s.layer, r: x.s.r, g: x.s.g, b: x.s.b, wear: x.s.wear }, m = seen ? weathered(x, was) : was;
+  x.s.use(m);
   for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(us[i]), bottom, top(us[i + 1]));
+  if (seen && top(F.len / 2) > bottom + 0.5) tell(m, [], top);
+}
+
+/** Boards of a wall towards a neighbour that nobody painted for decades: gone silver and brown, or the old paint chalky. Concrete there shows the boards it was cast in. */
+function weathered(x: Ctx, m: Mat): Mat {
+  const { b, r } = x, old = !b.year || b.year < 1942;
+  if (BOARDS.includes(m.layer) && old && r(2250) < 0.7) {
+    const q = r(2251), k = 0.9 + 0.2 * r(2252);
+    const c = q < 0.35 ? [132, 122, 108] : q < 0.6 ? [112, 104, 94] : q < 0.8 ? [150, 140, 124] : [m.r * 0.9 + 22, m.g * 0.9 + 22, m.b * 0.9 + 20];
+    return { layer: m.layer, r: Math.min(255, c[0] * k), g: Math.min(255, c[1] * k), b: Math.min(255, c[2] * k), wear: 0.95 };
+  }
+  if (m.layer === L.concrete && r(2253) < 0.6) return { ...m, layer: L.boardform };
+  return m;
 }
 
 /**
@@ -397,7 +444,7 @@ function buildPart(x: Ctx, part: Part): void {
       s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_BACK, 0.9);
       s.only(SEEN, () => s.flat(F, -0.02, len + 0.02, -0.2, 0, top, true, 0.9));
     }
-    if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, over, shape); continue; }
+    if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, over, shape, [walls[(i + walls.length - 1) % walls.length].k === "street", walls[(i + 1) % walls.length].k === "street"]); continue; }
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
       for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
