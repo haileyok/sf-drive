@@ -43,7 +43,7 @@
     // on from here
     let u = rnd1(); let q = rnd2(); let B = basis(s.n); var l: vec3f; var sharp = false;
     if (hair) { let z = 1.0 - 2.0 * q.x; let r = sqrt(max(0.0, 1.0 - z * z)); l = vec3f(r * cos(q.y * 2.0 * PI), r * sin(q.y * 2.0 * PI), z); }
-    else if (u < k.pc) { let hn = B * ggx_normal(v * B, 0.02, q); l = reflect(-v, hn); sharp = true; }
+    else if (u < k.pc) { let C = basis(top_of(s)); let hn = C * ggx_normal(v * C, 0.02, q); l = reflect(-v, hn); sharp = true; }
     else if (u < k.pc + k.ps) { let hn = B * ggx_normal(v * B, sqrt(k.a2), q); l = reflect(-v, hn); sharp = k.a2 < 0.0039; }
     else if (u < k.pc + k.ps + k.pd) { l = B * cosine(q); } else { l = -(B * cosine(q)); }
     let e = eval(s, k, v, l, true); var through = dot(l, s.n) < 0.0; if (hair) { through = dot(l, h.ng) <= 0.0; } if (!(e.pdf > 1e-9) || (dot(l, h.ng) > 0.0) == through) { break; }

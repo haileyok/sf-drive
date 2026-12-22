@@ -22,6 +22,8 @@ fn part1(v0: u32) -> u32 { var v = v0 & 1023u; v = (v | (v << 16u)) & 0x030000ff
   let cell = vec3u(clamp((p + vec3f(512.0, 128.0, 512.0)) * vec3f(1.0, 4.0, 1.0), vec3f(0.0), vec3f(1023.0))); box[i * 2u] = vec4f(p - q, bitcast<f32>(part1(cell.x) | (part1(cell.y) << 1u) | (part1(cell.z) << 2u))); box[i * 2u + 1u] = vec4f(p + q, 0.0);
   // one frame ago: if the slot was empty or held something else, it stands still
   var o = was[i]; if (o.what.x == 0u) { o = s; } for (var j = 0; j < 3; j++) { let w = o.m[j]; let row = vec3f(dot(w.xyz, vec3f(r[0].x, r[1].x, r[2].x)), dot(w.xyz, vec3f(r[0].y, r[1].y, r[2].y)), dot(w.xyz, vec3f(r[0].z, r[1].z, r[2].z))); back[i * 3u + u32(j)] = vec4f(row, w.w - dot(row, t)); }
+  // does it really move? Its middle counts: the light near what moves is remembered for a shorter time
+  let c1 = vec4f(p, 1.0); let gone = vec3f(dot(back[i * 3u], c1), dot(back[i * 3u + 1u], c1), dot(back[i * 3u + 2u], c1)) - p; words[a + 7u] = vec4u(select(0u, 1u, dot(gone, gone) > 2.5e-7), 0u, 0u, 0u);
   was[i] = s;
 }
 // in the order of a curve through space, by counting how many come before

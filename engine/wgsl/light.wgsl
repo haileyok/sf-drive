@@ -25,7 +25,7 @@ fn eval(s: Surface, k: Lobes, v: vec3f, l: vec3f, sharp: bool) -> Eval {
   let nl = dot(s.n, l); let nv = max(dot(s.n, v), 1e-3); var e = Eval(vec3f(0.0), 0.0);
   if (nl <= 0.0) { if (k.pt > 0.0) { e.f = s.through * (-nl) / PI; e.pdf = k.pt * (-nl) / PI; } return e; }
   let h = normalize(v + l); let nh = dot(s.n, h); let vh = max(dot(v, h), 0.0); let F = fresnel(k.f0, vh); var under = 1.0;
-  if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), vh).x; under = 1.0 - s.coat * fresnel(vec3f(0.04), nl).x; if (sharp) { let D = ggx_d(COAT_A2, nh); e.f += Fc * D * ggx_v(COAT_A2, nl, nv) * nl; e.pdf += k.pc * D * nh / max(4.0 * vh, 1e-6); } }
+  if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), vh).x; under = 1.0 - s.coat * fresnel(vec3f(0.04), nl).x; if (sharp) { let tn = top_of(s); let th = dot(tn, h); let tl = max(dot(tn, l), 0.0); let D = ggx_d(COAT_A2, th); e.f += Fc * D * ggx_v(COAT_A2, tl, max(dot(tn, v), 1e-3)) * tl; e.pdf += k.pc * D * th / max(4.0 * vh, 1e-6); } }
   e.f += k.dif * matt(k.sigma, nl, nv, dot(l, v)) * skin_edge(nl, s.skin) * under; e.pdf += k.pd * nl / PI;
   if (sharp || k.a2 > 0.003) { let D = ggx_d(k.a2, nh); e.f += F * D * ggx_v(k.a2, nl, nv) * nl * k.comp * under; let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); e.pdf += k.ps * D * lam * vh / max(4.0 * vh * nv, 1e-6); }
   return e;
