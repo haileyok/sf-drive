@@ -195,7 +195,7 @@ class Scene:
                 return True
         return False
 
-    def place(self, role, name, M, x, z, heading, tall, pal, clip, moment, seat=None, skip=(), pair=None, tries=1, jitter=0.0, top=None):
+    def place(self, role, name, M, x, z, heading, tall, pal, clip, moment, seat=None, skip=(), pair=None, tries=1, jitter=0.0, top=None, wall=False):
         look = self.cache(name)
         v, n = look.skin(M)
         k = tall / 1.72
@@ -224,7 +224,7 @@ class Scene:
             if hit:
                 best = best or ("in " + ", ".join(sorted({h if isinstance(h, str) else h[0] for h in hit})))
                 continue
-            if self.built.hits(pts, w[:, 1].min()):
+            if not wall and self.built.hits(pts, w[:, 1].min()):
                 best = best or "in a house as drawn"
                 continue
             if top is not None and self.table_hit(w, top):
@@ -236,7 +236,7 @@ class Scene:
                 best = best or f"too close to somebody ({d:.2f} m)"
                 continue
             self.cloud.append(pts)
-            self.used.add(name)
+            self.used.add(name.removesuffix("_c"))
             self.people.append(dict(role=role, look=name, clip=clip, moment=int(moment), x=round(X, 3), y=round(y, 3), z=round(Z, 3), heading=round(h, 4),
                                     tall=round(tall, 3), palette=pal, M=M, scale=k))
             return True, None
@@ -519,6 +519,133 @@ def plan(S):
     return log
 
 
+# ---------------------------------------------------------------- the near view
+
+SPOTS = ((797.0, 2193.0), (823.0, 2155.0), (812.0, 2188.0))       # the first view, the café, the corner of the crossing
+NEAR_R = 15.0
+I24 = np.tile(np.c_[np.eye(3), np.zeros(3)], (24, 1, 1))
+# who stands within NEAR_R of the spots: made for the near view (blender/people/close.py: posed, their clothes simulated into the pose), so their
+# resting form is their pose. how: "street" faces away from the nearest house, "window" faces it from in front, "lean" has the back on its wall,
+# a number is a heading (radians, as everywhere here: the way they look is (sin, cos)); turn is added in degrees
+NEAR = (
+    # the corner of the crossing, waiting
+    ("m24", 815.30, 2190.60, -1.45, 0), ("w28", 816.30, 2189.45, -1.75, 0), ("m30", 814.50, 2190.95, -1.25, 0), ("w09", 817.55, 2189.50, -2.60, 0),
+    ("m05", 818.70, 2189.95, -1.90, 0),
+    # the first view: two who talk, one at the wall, one at a window, one with a coffee
+    ("w13+w29", 796.75, 2205.10, "talk", 0), ("m12", 803.40, 2200.60, "lean", 0), ("w04", 807.60, 2196.60, "window", 8), ("m16", 800.40, 2201.70, "street", -25),
+    # the café: one at its window, two who talk, one on her phone, one at the wall, one with a coffee, one who waits
+    ("m22", 823.84, 2151.71, -2.43, 0), ("w05+m14", 816.60, 2160.30, "talk", 0), ("w16", 829.20, 2148.60, "street", 60), ("m21", 820.30, 2155.70, "lean", 0),
+    ("w20", 812.60, 2163.20, "street", 15), ("w03", 827.40, 2150.20, "street", -30),
+)
+
+
+def walls(S):
+    """the outlines of the houses down to the pavement, as segments: (a, b) pairs"""
+    if not hasattr(S, "_walls"):
+        seg = []
+        for o, y0, y1, w in S.things.shapes:
+            if isinstance(w, str) and w.startswith("house"):
+                v = o.vertices
+                g = S.ground.at(np.array([v[:, 0].mean()]), np.array([v[:, 1].mean()]))
+                if not np.isnan(g).all() and y0 > np.nanmax(g) - 1:      # down to the pavement only (Things lowers those 5 m below their base)
+                    continue
+                if v[:, 0].max() < BLOCK[0] or v[:, 0].min() > BLOCK[1] or v[:, 1].max() < BLOCK[2] or v[:, 1].min() > BLOCK[3]:
+                    continue
+                seg += [(v[i], v[(i + 1) % len(v)], w) for i in range(len(v))]
+        S._walls = seg
+    return S._walls
+
+
+def wall_at(S, x, z):
+    """the nearest house wall: the point on it, the way out of the house, the distance, the house"""
+    p = np.array([x, z]); best = None
+    for a, b, w in walls(S):
+        d = b - a; L2 = d @ d
+        if L2 < 1e-6:
+            continue
+        t = np.clip((p - a) @ d / L2, 0, 1); q = a + t * d; r = np.linalg.norm(p - q)
+        if best is None or r < best[2]:
+            n = np.array([d[1], -d[0]]) / math.sqrt(L2)
+            probe = q + n * .05
+            o = next(o for o, _, _, w_ in S.things.shapes if w_ == w)
+            if o.contains_points(probe[None])[0]:
+                n = -n
+            best = (q, n, r, w)
+    return best
+
+
+def near(S):
+    """the near view: everybody of the plan within NEAR_R of a spot goes, and so does anybody who has a look of the near people (they come back
+    with another look where they were); then the near people, placed as NEAR has them"""
+    names = [n for row in NEAR for n in row[0].split("+")]
+    close = lambda q: min(math.hypot(q["x"] - a, q["z"] - b) for a, b in SPOTS) < NEAR_R
+    again, keep, cloud = [], [], []
+    for q, c in zip(S.people, S.cloud):
+        if q["role"] == "sitting" and q["look"] == "w02":
+            keep.append(q); cloud.append(c); continue
+        if close(q):
+            continue
+        if q["look"] in names:
+            again.append(q); continue
+        keep.append(q); cloud.append(c)
+    S.people, S.cloud = keep, cloud
+    S.used = {q["look"] for q in S.people} | set(names)
+    log = []
+    for row in NEAR:
+        who, x, z, how, turn = row
+        if not all(near_ready(n) for n in who.split("+")):
+            log.append((f"near {who}", x, z, False, "not made yet")); continue
+        q, out, d, house = wall_at(S, x, z)
+        if how == "talk":
+            n1, n2 = who.split("+"); a = np.array([-out[1], out[0]]); gap = S.rng.uniform(.85, 1.0)
+            for nm, p, h in ((n1, np.array([x, z]) - a * gap / 2, math.atan2(*(a + .45 * out))), (n2, np.array([x, z]) + a * gap / 2, math.atan2(*(-a + .45 * out)))):
+                ok, why = near_one(S, nm, p[0], p[1], h + S.rng.normal(0, .06), pair=True)
+                log.append((f"near {nm} talking", *p.round(2), ok, why))
+            continue
+        if how == "lean":
+            ok, why = near_lean(S, who, q, out, house)
+        else:
+            h = how if isinstance(how, float) else math.atan2(*out) if how == "street" else math.atan2(*(-out))
+            if how == "window":
+                p = q + out * .62; x, z = p
+            ok, why = near_one(S, who, x, z, h + math.radians(turn))
+        log.append((f"near {who}", x, z, ok, why))
+    # the ones whose looks were taken, somewhere else with another look
+    for q in again:
+        if q["role"] == "walking":
+            ok, why = S.walking(q["x"], q["z"], q["heading"])
+        elif q["role"] == "sitting":
+            continue
+        else:
+            ok, why = S.standing(q["role"], q["x"], q["z"], q["heading"], ("stand_a", "stand_b", "stand_pocket", "stand_phone", "stand_clasp", "stand_cup"))
+        log.append(("again", q["role"], q["x"], q["z"], ok, why))
+    return log
+
+
+def near_ready(n):
+    """made for the near view: baked without the crowd's head (after heads.py fitted ICT's), and the head's pictures there"""
+    b, fit = CROWD / f"baked/{n}_c/baked.npz", CROWD / f"near/{n}_fit.npz"
+    pw = Path.home() / "scratch-ref/sf-drive/work/player"
+    return b.exists() and fit.exists() and b.stat().st_mtime > fit.stat().st_mtime and all((pw / f"near_{n}{x}").exists() for x in ("_skin_face_c.png", "_skin_back_c.png", "_eye.png"))
+
+
+def near_one(S, name, x, z, h, pair=None, wall=False, tries=10):
+    base = S.crowd.looks[name]
+    pal = {k: [float(c) for c in base["tint"][k][0 if k in ("skin", "hair") else S.rng.integers(len(base["tint"][k]))]] for k in TINTED.values() if k in base["tint"]}          # skin and hair as heads.py took them for the face, brows and lashes
+    tall = float(np.mean(base["tall"]))
+    return S.place("near", name + "_c", I24, x, z, h, tall, pal, "close", 0, pair=pair, tries=tries, jitter=.12, wall=wall)
+
+
+def near_lean(S, name, q, out, house):
+    """the back on the wall: facing out of the house, as far from it as the body reaches behind (above the knees), a centimetre to spare"""
+    look = S.cache(name + "_c"); base = S.crowd.looks[name]; k = float(np.mean(base["tall"])) / 1.72
+    v = look.v * k; band = v[(v[:, 1] > .55) & (v[:, 1] < 1.55)]
+    back = -band[:, 2].min()                                    # how far behind the soles' place the body reaches
+    p = q + out * (back + .01)
+    h = math.atan2(*out)
+    return near_one(S, name, p[0], p[1], h, wall=True, tries=1)
+
+
 # ---------------------------------------------------------------- pictures and files
 
 def parts_map(look, size):
@@ -567,7 +694,41 @@ def pictures(look, pal, out, key):
     return f"{key}_c.webp", f"{key}_d.webp"
 
 
-def write(S, out):
+def near_body(look, pal, out, key, name, scale):
+    """pictures() of a near look, its skin in the family `skin` (detail a: how thick the tissue is, 20 mm), and the gain that takes its head's skin
+    (people_near) to the colour of the body's skin where they meet"""
+    import people_near
+    c, d = pictures(look, pal, out, key)
+    rgba = np.asarray(Image.open(out / c).convert("RGBA")).astype(np.float32) / 255
+    col = linear_(rgba[..., :3])
+    det = np.asarray(Image.open(out / d)).astype(np.float32) / 255
+    size = col.shape[0]
+    part = parts_map(look, size)
+    # the hair's surface lies under the cards of strands (people_near.cards): closed but at its very ends, and a little darker, the hair inside
+    hair = part == 1; tint = look.pics["tint"]
+    rgba[..., 3] = np.where(hair, np.maximum(rgba[..., 3], smooth(.03, .20, tint)), rgba[..., 3])
+    rgba[..., :3] = np.where(hair[..., None], srgb(col * .78), rgba[..., :3])
+    Image.fromarray(np.round(rgba * 255).astype(np.uint8), "RGBA").save(out / c, quality=94, method=6, exact=True)
+    det[..., 3] = np.where(part == 0, .5, det[..., 3])
+    Image.fromarray(np.round(det * 255).astype(np.uint8), "RGBA").save(out / d, lossless=True, method=4, exact=True)
+    e = people_near.edge(name)
+    tri = look.f[look.p[look.f[:, 0]] == 0]
+    cen = look.v[tri].mean(1)
+    dist = cKDTree(e).query(cen)[0]
+    band = (dist < .035) & (cen[:, 1] < e[:, 1].max())
+    uv = look.u[tri[band]].mean(1)
+    px = np.clip((uv[:, 0] * size).astype(int), 0, size - 1); py = np.clip((uv[:, 1] * size).astype(int), 0, size - 1)
+    body = col[py, px].mean(0) if band.any() else col[part == 0].mean(0)
+    face = people_near.neck_colour(name)
+    gain = np.clip(body / np.maximum(face, 1e-4), .25, 2.5)
+    return c, d, gain, dict(body_neck=body.round(4).tolist(), head_neck=face.round(4).tolist(), gain=gain.round(3).tolist(), band=int(band.sum()))
+
+
+def linear_(x):
+    return np.where(x < .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4)
+
+
+def write(S, out, only_near=False):
     out.mkdir(parents=True, exist_ok=True)
     blob = open(out / "people.bin", "wb")
     at = 0
@@ -580,24 +741,48 @@ def write(S, out):
         at += len(b)
         return here
     meshes = []
-    stage_her(S.ground, S.things, S.built, out)
-    import people_cafe
-    cafe = people_cafe.stage_cafe(S, out, write_person)
+    cafe = None
+    if not only_near:
+        stage_her(S.ground, S.things, S.built, out)
+        import people_cafe
+        cafe = people_cafe.stage_cafe(S, out, write_person)
+    import people_near
     for i, q in enumerate(S.people):
+        if only_near and q["role"] != "near":
+            continue
         look = S.cache(q["look"])
         v, n = look.skin(q["M"])
         v *= q["scale"]
         mats = np.array([MATS[int(p)] for p in look.p[look.f[:, 0]]])
         names = sorted(set(mats))
         key = f"p{i:02d}_{q['look']}"
-        c, d = pictures(look, q["palette"], out, key)
+        near = q["role"] == "near"
+        base = q["look"].removesuffix("_c")
+        if near:
+            c, d, gain, q["skin"] = near_body(look, q["palette"], out, key, base, q["scale"])
+        else:
+            c, d = pictures(look, q["palette"], out, key)
         h = q["heading"]
         cs, sn = math.cos(h), math.sin(h)
         m = [cs, 0, sn, q["x"] - ORIGIN[0], 0, 1, 0, q["y"] - ORIGIN[1], -sn, 0, cs, q["z"] - ORIGIN[2]]
+        fam = lambda x: dict(family="skin", p=people_near.SKIN_P, rough=1, metal=0) if near and x == "skin" else {}
         meshes.append(dict(name=f"{q['role']}: {q['look']}", verts=len(v), tris=len(look.f), pos=put(v.astype("<f4")), nrm=put(n.astype("<f4")),
                            uv=put(look.u.astype("<f4")), idx=put(look.f.astype("<u4")), mats=put(np.array([names.index(x) for x in mats], "<u2")),
-                           materials=[dict(name=f"{q['look']} {x}", kind=x, color=c, detail=d) for x in names], m=[round(a, 6) for a in m]))
-        print(f"{key:12s} {q['role']:28s} {len(look.f):6d} triangles", flush=True)
+                           materials=[dict(name=f"{q['look']} {x}", kind=x, color=c, detail=d, **fam(x)) for x in names], m=[round(a, 6) for a in m]))
+        tri = len(look.f)
+        if near:
+            # ICT's head, a mesh of its own with the same place and scale
+            hc = np.array(q["palette"]["hair"], float) if "hair" in q["palette"] else None          # linear, as pictures() takes it
+            V, N, U, F, T, hm, info, X = people_near.head(base, out, gain, body=len(look.f), hair=hc)
+            V = V * q["scale"]
+            hn = sorted(set(T.tolist()))
+            meshes.append(dict(name=f"{q['role']}: {q['look']}'s head", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")),
+                               uv=put(U.astype("<f4")), idx=put(F.astype("<u4")), x=put(X.astype("<u4")), mats=put(np.array([hn.index(x) for x in T], "<u2")),
+                               materials=[dict(name=x, kind=hm[x]["kind"], **({"color": hm[x]["files"][0], "detail": hm[x]["files"][1]} if hm[x]["files"][0] else {}),
+                                               rough=hm[x]["rough"], metal=hm[x]["metal"], base=hm[x].get("base", [1, 1, 1]),
+                                               **{k_: hm[x][k_] for k_ in ("family", "p", "flags") if k_ in hm[x]}) for x in hn], m=[round(a, 6) for a in m]))
+            q["head"] = info; tri += len(F)
+        print(f"{key:12s} {q['role']:28s} {tri:6d} triangles", flush=True)
     blob.close()
     json.dump(dict(meshes=meshes), open(out / "stage.json", "w"), indent=0)
     keep = [{k: v for k, v in q.items() if k not in ("M", "scale")} for q in S.people]
@@ -666,6 +851,7 @@ def main():
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--her", action="store_true", help="only the player, again (her.json, her.bin, her entry of scene.json)")
     ap.add_argument("--cafe", action="store_true", help="only the woman at the café table, again (cafe.json, cafe.bin, cafe entry of scene.json)")
+    ap.add_argument("--near-only", action="store_true", help="only the near people (a stage to look at them: no player, no café woman, nobody else)")
     a = ap.parse_args()
     if a.her:
         ground = world.Ground()
@@ -678,6 +864,7 @@ def main():
         return
     S = Scene(a.seed)
     log = plan(S)
+    log += near(S)
     if a.cafe:
         import people_cafe
         found = people_cafe.stage_cafe(S, Path(a.out), write_person)
@@ -695,7 +882,7 @@ def main():
     if a.plan_only:
         json.dump([{k: v for k, v in q.items() if k not in ("M", "scale")} for q in S.people], open(Path(a.out) / "plan.json", "w"), indent=1)
         return
-    write(S, Path(a.out))
+    write(S, Path(a.out), only_near=a.near_only)
 
 
 if __name__ == "__main__":

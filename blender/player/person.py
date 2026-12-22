@@ -19,7 +19,18 @@ def _cafe():
     return c
 
 
-PEOPLE = {
+class People(dict):
+    """the two above, and the near crowd: blender/people/heads.py writes one file each (WORK/near_<look>.json) with the same numbers"""
+    def __missing__(self, name):
+        f = os.path.join(WORK, name + ".json")
+        if not os.path.exists(f):
+            raise KeyError(name)
+        d = json.load(open(f)); c = np.array(d.pop("coeffs"), np.float64); d["identity"] = lambda: c
+        self[name] = d
+        return d
+
+
+PEOPLE = People({
     "girl": dict(
         identity=_girl,
         # how the face is at rest: shares of ICT's expressions
@@ -53,7 +64,7 @@ PEOPLE = {
             tee=dict(color=(.030, .038, .065)),
         ),
     ),
-}
+})
 
 
 def identity(name):

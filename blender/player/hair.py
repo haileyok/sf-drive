@@ -175,9 +175,30 @@ def build(name):
     for k in range(34): tail(k / 34 * 2 * np.pi + rg.normal(0, .12), .97, .021, rg.choice([2, 2, 3]), .88, spread=rg.normal(0, .12), ln=rg.uniform(.58, 1.0))
     for k in range(18): tail(rg.uniform(0, 6.28), 1.10, .022, rg.choice([3, 4]), 1., spread=rg.uniform(0, .3), ln=rg.uniform(.7, 1.0), n=25)
     for k in range(12): tail(rg.uniform(0, 6.28), 1.15, .026, 5, 1., spread=rg.uniform(.1, .7), ln=rg.uniform(.6, 1.0), n=25)
+    # a few fine ones that came loose at the front edge (a draw of their own, so that the rest stays as it was): two of three leave the hairline
+    # and bow off the hair on their way back, the third falls onto the forehead or the temple
+    rf = np.random.default_rng(H["seed"] + 101); c = np.flatnonzero((hs > -.6) & (hs < 2.5) & (dirs[:, 1] < -.30) & (np.abs(dirs[:, 0]) < .75)); rf.shuffle(c); got = []
+    for i in c:
+        if all(np.linalg.norm(dirs[i] - dirs[j]) > .045 for j in got): got.append(i)
+        if len(got) >= H.get("fly", 12): break
+    for k, i in enumerate(got):
+        d0 = dirs[i]; t = np.linspace(0, 1, 10); u0 = rf.uniform(0, .7)
+        if k % 3:
+            L = rf.uniform(.035, .085); w0 = np.arccos(np.clip(d0 @ tie, -1, 1)); d = slerp(d0, tie, t * min(.9, L / max(w0 * .092, .02))); x = np.cross(d, unit(np.gradient(d, axis=0)))
+            d = unit(d + x * (.05 * rf.normal() * np.sin(np.pi * t * rf.uniform(.5, 1.2)))[:, None]); p = S.at(d, .0012 + crown(d0) * t + rf.uniform(.003, .011) * np.sin(np.pi * np.clip(t * rf.uniform(.6, 1.), 0, 1)) ** .7)
+        else:
+            way = unit(-unit(tie - d0 * (tie @ d0)) + np.array([rf.normal(0, .5), 0, 0])); L = rf.uniform(.015, .040); d = unit(d0 + way * (t * L / .095)[:, None])
+            p = off_skin(S.at(d, .0008 + rf.uniform(.002, .005) * np.sin(np.pi * t) ** .6 + .0006 * t))
+        nn = S.normal(unit(p - S.c)); tg = unit(np.gradient(p, axis=0)); M.strip(p, np.cross(nn, tg), nn, .0055, 5, 1., root=(.1, .9), tint=.5 + rf.normal() * .5, vr=(0, .95), cols=2, u=(u0, u0 + .28), fade=np.interp(t, [0, .15, 1], [.5, 1, 1]))
     hair = M.out(); print("hair", len(hair["v"]), "corners", len(hair["f"]), "triangles")
     # brows are drawn into the skin (skin.py)
     b = {k: a[:0] for k, a in hair.items()}
+    lv, ln_, lb, lf, solid = lashes(D, rg)
+    np.savez(f"{WORK}/{name}_hair.npz", **{"h_" + k: a for k, a in hair.items()}, **{"b_" + k: a for k, a in b.items()}, l_v=lv.astype(np.float32), l_n=ln_.astype(np.float32), l_blink=lb.astype(np.float32), l_uv=np.tile(solid, (len(lv), 1)), l_y=np.tile(np.repeat([0, .33, .68, 1.], 2), len(lv) // 8), l_f=lf, tie=P0, tie_way=back, mid=mid)
+
+
+def lashes(D, rg):
+    """the lashes alone, for a head of head.py's (D: its npz): corners, normals, shifts when the lids close, triangles, the place on hair_atlas.png that is solid"""
     # lashes: single ribbons, two or three leaning together, laid out over ICT's strips, which follow the lids when they close
     from scipy.interpolate import RegularGridInterpolator
     f, u = D["f"][25304:26384], D["u"][25304:26384] - [6, 0]; ids = np.unique(f[f >= 0]); m = np.full(len(D["v"]), -1); m[ids] = np.arange(len(ids)); uv = np.zeros((len(ids), 2)); A = np.asarray(__import__("PIL.Image", fromlist=["a"]).open(f"{WORK}/hair_atlas.png")).astype(float); from scipy.ndimage import uniform_filter
@@ -192,7 +213,7 @@ def build(name):
                 x0 = np.clip((i + .5 + rg.uniform(-.4, .4)) / n * .96 + .02, .01, .99); grp = np.clip((i // 3 * 3 + 1.5) / n, 0, 1); L = rg.uniform(.78, 1.10) * np.interp(x0, [0, .25, .75, 1], [.62, .95, 1.05, .72]) * (1 if upper else rg.uniform(.45, .8)); t = np.array([0, .33, .68, 1.]); x = x0 + (grp - x0) * .75 * pull[i // 3] * t ** 1.3 + rg.normal(0, .006) * t; o = np.stack([np.clip(x, 0, 1), t * L], 1); p = ip(o); p[:, 2] += (.0006 if upper else -.0002) * t ** 2 * L
                 g = unit(np.gradient(p, axis=0)); sd = unit(np.cross(g, [0, -1., 0])); wd = np.array([.17, .15, .10, .025]) * 1e-3 * (1 if upper else .75); lv.append(np.stack([p - sd * wd[:, None] / 2, p + sd * wd[:, None] / 2], 1).reshape(-1, 3)); lb.append(np.repeat(ib(o), 2, 0)); ln_.append(np.repeat(unit(np.cross(sd, g)) * 1., 2, 0)); k = np.arange(3) * 2 + at; lf.append(np.concatenate([np.stack([k, k + 1, k + 2], 1), np.stack([k + 1, k + 3, k + 2], 1)])[:6]); at += 8
     lv, ln_, lb, lf = map(np.concatenate, (lv, ln_, lb, lf)); s = np.sign(-ln_[:, 1:2]); ln_ = ln_ * np.where(s == 0, 1, s); a, b2, c = (lv[lf[:, i]] for i in range(3)); w = (np.cross(b2 - a, c - a) * ln_[lf[:, 0]]).sum(1) < 0; lf[w] = lf[w][:, ::-1]; print("lashes", len(lf))
-    np.savez(f"{WORK}/{name}_hair.npz", **{"h_" + k: a for k, a in hair.items()}, **{"b_" + k: a for k, a in b.items()}, l_v=lv.astype(np.float32), l_n=ln_.astype(np.float32), l_blink=lb.astype(np.float32), l_uv=np.tile(solid, (len(lv), 1)), l_y=np.tile(np.repeat([0, .33, .68, 1.], 2), len(lv) // 8), l_f=lf, tie=P0, tie_way=back, mid=mid)
+    return lv, ln_, lb, lf, solid
 
 
 if __name__ == "__main__":

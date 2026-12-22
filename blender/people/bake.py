@@ -427,6 +427,7 @@ SHARE = dict(sill=.3, skin=1.5, hair=2.15, beard=2.0, wisps=3.2, curls=(4.6, 3.4
 
 
 Z = np.eye(3); FB = np.array([Z[2], -Z[2]]); SIX = np.vstack([Z, -Z])
+MOST0, SIZE0 = 15700, 1024                                                          # the closest form: triangles at most, picture (close.py asks for more)
 CELL, ROWS = 8, 16                                                                # l3: one colour for each triangle, in the picture's first rows
 
 
@@ -589,7 +590,7 @@ def lift(p, L, others=()):
 
 def shapes(P, k):
     """the pieces as form k has them: reduced to its triangles, everything under what lies over it"""
-    bud, part, most, gap, reach = ((BUD0, PART0, 15700, .004, .03), (BUD1, PART1, 2950, .009, .03), (BUD2, PART2, 590, .014, .03))[k]; big = [p for p in P if p["kind"] not in ("plain", "wisps", "curls", "frame", "lens")]
+    bud, part, most, gap, reach = ((BUD0, PART0, MOST0, .004, .03), (BUD1, PART1, 2950, .009, .03), (BUD2, PART2, 590, .014, .03))[k]; big = [p for p in P if p["kind"] not in ("plain", "wisps", "curls", "frame", "lens")]
     S = P if k < 2 else big; extra = sum(len(p["f"]) if k == 0 else 3 * int((np.bincount(p["strip"]) > 0).sum() / 4 * .85) for p in S if p["kind"] == "wisps" and k < 2) + sum(2 * len(np.arange(0, len(p["x"]) // 4, 5 if k else 1)) for p in S if p["kind"] == "curls" and k < 2) + sum((50, 26, 12)[k] for p in S if p["kind"] == "sill"); ask = sum(bud.get(p["kind"], part.get(p["part"], 0)) for p in S if p["kind"] not in ("wisps", "curls", "sill")); share = (most - extra) / ask
     for _ in range(6):
         l = low(S, [(p["much"] if k else np.ones(len(p["f"]), bool), None) for p in S], bud, part, share, k); n = sum(len(f) for _, _, f in l)
@@ -633,8 +634,8 @@ def main(name):
     P = [p for p in P if len(p["f"])]; d["pieces"] = P; vis = [(np.ones(len(p["f"]), bool), None) for p in P]; big = [p for p in P if p["kind"] not in ("plain", "wisps", "curls", "frame", "lens")]; L = []
     for k in range(3): o = shapes(P, k); L.append(o); say("l%d %d: %s" % (k, sum(len(f) for _, _, f in o), " ".join("%s %d" % (p["kind"], len(f)) for p, _, f in o)))
     L.append(cage([p for p in big if p["kind"] not in ("lining", "eye", "sill")], J)); say("l3 %d" % sum(len(f) for _, _, f in L[-1]))
-    A0 = atlas(L[:1], 1024, 3, [1.]); free = np.zeros((512, 512), bool); free[:ROWS] = True; A1 = atlas(L[1:3], 512, 2, [1., .42], free, 1); say("unwrapped"); by = {id(p): p for p in P}; R = {}
-    for k, (A, size, ss) in enumerate(((A0, 1024, 2), (A1, 512, 3))):
+    A0 = atlas(L[:1], SIZE0, 3, [1.]); free = np.zeros((512, 512), bool); free[:ROWS] = True; A1 = atlas(L[1:3], 512, 2, [1., .42], free, 1); say("unwrapped"); by = {id(p): p for p in P}; R = {}
+    for k, (A, size, ss) in enumerate(((A0, SIZE0, 2), (A1, 512, 3))):
         pic = bake(d, A, size, ss, vis, dim=.14 + .14 * k, lips=k == 0); say("painted %d" % size)
         if k: A1.append(cells(L[3], A1[0], pic, 512))
         for a, x in pic.items(): R[f"{a}{k}"] = x.astype(np.float32)

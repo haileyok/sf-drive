@@ -81,7 +81,7 @@ def dress(sheet, P0, l, face, u68):
     lid = np.maximum(ball((P - lidL) * [.8, 1, 1.15], 0, 14.5), ball((P - lidR) * [.8, 1, 1.15], 0, 14.5)); under = np.maximum(ball(P, lidL + [1, 0, -13], 10), ball(P, lidR + [-1, 0, -13], 10))
     thick = np.maximum(thick, 32 * smooth(.12, .45, lid))                    # behind the lids lies the eye: no light comes through
     mouth_ = l[48:68].mean(0); thick = np.maximum(thick, 26 * smooth(.25, .6, ball((P - mouth_) * [.55, 1, .9], 0, 20)))          # nor behind the lips
-    lips = wet = z.copy(); mouth = z.copy(); lash = z.copy(); wat = z.copy()
+    lips = wet = z.copy(); mouth = z.copy(); lash = z.copy(); wat = z.copy(); cr2 = z.copy()
     if face:
         px = lambda q: q * S
         box = lambda q, r: (q[:, 0].min() - r, q[:, 0].max() + r, q[:, 1].min() - r, q[:, 1].max() + r)
@@ -91,15 +91,16 @@ def dress(sheet, P0, l, face, u68):
             q = spline(e); d = signed(q, S, box(q, .05)) * s.mm; wat = np.maximum(wat, smooth(-.9, .3, d)); lash = np.maximum(lash, np.exp(-((d + .8) / 1.1) ** 2))
     hair = P0["hairline"](P, l); hair = hair - off_ear(P, P0["ears"])
     top = smooth(-4, 16, hair + 3 * T.fbm(P, M, 5, 3, seed + 91))            # 1 where the scalp is
+    down = np.exp(-((hair + 7) / 6) ** 2) * (1 - top)                       # the fine down just outside the hairline
     # relief in mm
-    big = T.fbm(P, M, 11, 3, seed) * .055 + T.fbm(P, M, 3.6, 3, seed + 5) * .022
+    big = T.fbm(P, M, 11, 3, seed) * .070 + T.fbm(P, M, 3.6, 3, seed + 5) * .034 + T.fbm(P, M, .9, 2, seed + 6) * .010     # unevenness, down to a millimetre
     dens = T.fbm(P, M, 16, 2, seed + 9)
-    pore = np.clip(.95 * nose + .55 * bridge + .72 * cheek + .55 * apple + .45 * fore + .55 * chin + .10, 0, 1) * (1 - lips) * (1 - .92 * lid) * (1 - .85 * ear) * (1 - .55 * neck) * (1 + .5 * dens)
+    pore = np.clip(.95 * nose + .55 * bridge + .78 * cheek + .60 * apple + .50 * fore + .60 * chin + .22, 0, 1) * (1 - lips) * (1 - .92 * lid) * (1 - .85 * ear) * (1 - .55 * neck) * (1 + .5 * dens)
     F1, F2, R = T.cells(P, M, 1.25, seed + 1); r = .13 + .20 * R * (.55 + .8 * pore); p1 = (1 - smooth(r * .35, r * 1.5, F1)) * (.35 + .65 * R); del F2
     f1, f2, q = T.cells(P, M, .8, seed + 2); r = .08 + .09 * q; p2 = (1 - smooth(r * .3, r * 1.5, f1)) * .55; line = np.exp(-((f2 - f1) / .11) ** 2)
     a1, a2, _ = T.cells(P, M, 2.1, seed + 3); line2 = np.exp(-((a2 - a1) / .16) ** 2)
     pits = np.maximum(p1, p2) * pore; body = 1 - np.clip(pore, 0, 1)
-    h = big - .085 * pits - (.013 + .012 * body) * line * (1 - lips) - .011 * line2 * (1 - lips) * (.4 + body)
+    h = big - .105 * pits - (.013 + .012 * body) * line * (1 - lips) - .011 * line2 * (1 - lips) * (.4 + body)
     # lines that a face of that age has: brow, below the eyes, neck
     way = (P[..., 2] - brow_mid[2]); wv = T.fbm(P * np.array([.35, .35, 1], np.float32), M, 14, 3, seed + 20) * 3.4
     for y0, a in ((19, .030), (30, .036), (41, .022)): h -= a * np.exp(-((way - y0 - wv - np.abs(P[..., 0]) * .035) / .75) ** 2) * smooth(44, 20, np.abs(P[..., 0])) * (P[..., 1] < l[27][1] + 45)
@@ -108,12 +109,12 @@ def dress(sheet, P0, l, face, u68):
     for y0, a in ((30, .10), (47, .13), (61, .06)): h -= a * np.exp(-((P[..., 2] - (l[8][2] - y0) + rw + .25 * P[..., 1] - .25 * l[8][1]) / 1.4) ** 2) * neck * (P[..., 1] < l[8][1] + 75)
     # lips: upright creases, deeper in the middle of the red
     if face:
-        cr = T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6); cr2 = np.exp(-(cr / .17) ** 2); h -= lips * (.055 * cr2 + .03 * T.fbm(P, M, .9, 2, seed + 31)) * (1 - .6 * wet)
+        cr = T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6); cr2 = np.exp(-(cr / .17) ** 2); h -= lips * (.085 * cr2 + .03 * T.fbm(P, M, .9, 2, seed + 31)) * (1 - .6 * wet)
         h += .16 * np.exp(-((dl * s.mm + .3) / .75) ** 2) * (1 - wet)     # the fine rim around the red
     h = np.where(M, h, 0).astype(np.float32); cav = np.clip(1 - (gaussian_filter(h, .35 / s.mm) - h) * 9, .25, 1)
     # colour: reflectance of pale skin without pigments, weakened by melanin and blood
     top_ = np.clip(ball(P, l[27] + [0, 0, 55], 40), 0, 1); sk = P0["skin"]; mel = sk["melanin"] * (1 + .10 * T.fbm(P, M, 26, 3, seed + 50) + .10 * T.fbm(P, M, 5, 3, seed + 51) - .02 * lid - .10 * neck + .10 * fore + .12 * top_)
-    blood = sk["blood"] * (.62 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .60 * cheek * (.8 + .5 * dens) + .95 * nose + .85 * ear + .30 * chin + .40 * apple + .20 * lid + .10 * under - .16 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
+    blood = sk["blood"] * (.62 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .78 * cheek * (.8 + .5 * dens) + 1.25 * nose + 1.10 * ear + .30 * chin + .45 * apple + .38 * lid + .30 * under - .16 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
     veins = np.exp(-(T.fbm(P, M, 9, 2, seed + 63) / .05) ** 2) * np.clip(lid * .8 + ball(P, l[0] * .4 + l[17] * .6 + [0, 8, 22], 16) * .6 + ball(P, l[16] * .4 + l[26] * .6 + [0, 8, 22], 16) * .6, 0, 1)
     blue = .035 * veins + .034 * under
     # freckles: many small, few large, thick over nose and cheeks
@@ -127,12 +128,12 @@ def dress(sheet, P0, l, face, u68):
     fr2 = T.spots(P, M, cell, st, order, C + rg.normal(0, 9, C.shape), R_ * 1.35, A * .30, T.fbm(P, M, 1.6, 2, seed + 73) * .5, .8); fr = 1 - (1 - fr) * (1 - fr2)
     print("  freckles", len(C), "%.0f s" % (time.time() - t0))
     fr = fr * (1 - lips) * (1 - wat)
-    sm = np.array([.27, .60, 1.05]); sb = np.array([.12, .92, .70]); base = np.array([.785, .640, .545])
+    sm = np.array([.27, .60, 1.05]); sb = np.array([.12, .92, .70]); base = np.array([.755, .612, .520])
     od = mel[..., None] * sm + np.clip(blood * (1 - .5 * fr), 0, 2)[..., None] * sb + fr[..., None] * np.array([.36, .74, 1.12]);          # a freckle is pigment, not blood
     col = base * np.exp(-od)
     col = col * (1 - blue[..., None] * np.array([1.6, .75, .1]))
     red = np.array([.490, .158, .142]) * (1 + .20 * T.fbm(P, M, 4, 3, seed + 80)[..., None]) * (1 - .10 * (T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6) < -.12)[..., None])
-    k = (lips * .88)[..., None]; col = col * (1 - k) + red * k; k = (wet * .55)[..., None]; col = col * (1 - k) + np.array([.42, .125, .11]) * k
+    k = (lips * .88)[..., None]; col = col * (1 - k) + red * k; col *= (1 - .20 * lips * cr2)[..., None]; k = (wet * .55)[..., None]; col = col * (1 - k) + np.array([.42, .125, .11]) * k
     k = (wat * .85)[..., None]; col = col * (1 - k) + np.array([.56, .27, .235]) * k
     col *= (1 - .17 * lash * (1 - wat))[..., None]                        # roots of the lashes
     nos = np.zeros_like(z)
@@ -146,13 +147,34 @@ def dress(sheet, P0, l, face, u68):
         k, c_ = brow_hairs(s, P0, l, seed + 97); col = col * (1 - k[..., None]) + c_ * k[..., None]
     root = np.array(P0["hair"]["color"]); k = (top * .50)[..., None]; col = col * (1 - k) + (col * .30 + root * .28) * k          # what is seen between them: skin in the shade of the hair
     if P0["hair"].get("combed", True): k, c_ = combed(s, P0, l, hair, seed + 98); print("  hairs in the skin %.0f s" % (time.time() - t0)); col = col * (1 - k[..., None]) + c_ * k[..., None]; h += .05 * k
+    k = (.22 * down * smooth(-.2, .5, T.fbm(P * np.array([2.5, 2.5, .6], np.float32), M, .5, 2, seed + 94)))[..., None]; col = col * (1 - k) + (col * 1.10 + .015) * k     # fine down at the edge of the face
+    if face and P0.get("beard", 0) > 0:                                  # stubble or a beard (the near crowd's men)
+        k, c_ = beard(s, P0, l, P0["beard"], lips, seed + 99); col = col * (1 - k[..., None]) + c_ * k[..., None]; h += .04 * k
+        col = col * (1 - (.9 * k)[..., None] * np.array([.12, .08, .03]))                       # the hair under the skin: a little grey-blue
     col *= (1 - .16 * pits * (.5 + pore))[..., None]
-    rough = np.clip(.485 - .105 * nose - .06 * bridge - .055 * fore - .03 * chin - .03 * lid + .03 * neck - .15 * lips - .12 * wet + .05 * ear + .05 * T.fbm(P, M, 7, 3, seed + 95) + .03 * pits, .2, .75)
+    rough = np.clip(.50 - .15 * nose - .07 * bridge - .085 * fore - .07 * chin + .04 * cheek * (1 - nose) - .03 * lid + .03 * neck - .15 * lips - .12 * wet + .05 * ear + .06 * T.fbm(P, M, 7, 3, seed + 95) + .04 * T.fbm(P, M, 1.5, 2, seed + 96) + .05 * pits + .08 * down, .2, .78)
     rough = rough * (1 - wat) + .13 * wat
     x, y = s.normal(h); lin = np.clip(col, 0, 1); srgb = np.where(lin < .0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-9) ** (1 / 2.4) - .055)
     C_ = np.concatenate([srgb, z[..., None]], -1).astype(np.float32); N_ = np.stack([x * .5 + .5, y * .5 + .5], -1).astype(np.float32); M_ = np.stack([rough, cav * (1 - .9 * hole), np.clip(thick / 40, 0, 1), np.maximum(wat, wet * .5)], -1).astype(np.float32)
     for a in (C_, N_, M_): T.grow(a, M.copy(), 12)
     return C_[..., :3], N_, M_, h
+
+
+def beard(s, P0, l, amount, lips, seed):
+    """hair cut short in the skin, or a beard: over jaw, chin, the cheeks below the cheekbones and the upper lip, up the sideburns to the ears,
+    a little down the neck. amount: .1 a shadow of stubble .. 1 a full short beard. Returns how much (0..1) and its colour (linear)"""
+    P, M = s.P, s.M; x = np.abs(P[..., 0] - l[27][0]); y = P[..., 1]; z = P[..., 2]
+    side, mouth = abs(l[0][0] - l[27][0]), abs(l[48][0] - l[27][0])
+    top = np.interp(x, [0, mouth * .5, mouth + 7, side * .72, side * .95], [l[33][2] - 2.5, l[33][2] - 4.5, l[30][2] - 14, l[30][2] - 4, l[0][2] + 8])
+    top = top + 2.5 * T.fbm(P, M, 6, 2, seed)
+    area = smooth(3, -3, z - top) * smooth(l[8][2] - 48, l[8][2] - 26, z) * smooth(l[0][1] + 8, l[0][1] - 4, y) * (1 - smooth(.08, .35, lips))
+    dots = smooth(-.1, .6, T.fbm(P, M, .45, 2, seed + 1)); clump = .80 + .40 * T.fbm(P, M, 4, 2, seed + 2)
+    # painted, a beard is only ever stubble: dark cut ends in the skin and the shadow of the hair under it, never a closed colour (that was a
+    # mask of mud); a longer beard needs hairs of its own
+    a = .25 + .75 * smooth(0, .8, amount)
+    k = np.clip(area * a * (.20 + .62 * dots) * clump, 0, .72)
+    c = np.array(P0["hair"]["color"]) * (.55 + .25 * T.fbm(P, M, 1.5, 2, seed + 3))[..., None]
+    return k, c
 
 
 def combed(s, P0, l, grow, seed):
