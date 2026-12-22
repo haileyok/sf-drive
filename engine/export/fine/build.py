@@ -24,6 +24,7 @@ import slabs as sl
 import tactile
 import kerbs as kb
 import covers as cv
+import mend
 import gutters as gt
 import potholes as ph
 import paving as pv
@@ -256,8 +257,16 @@ def main(out, box=RING_A):
             cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
     road_plan = R.buffer(0)
     col = cv.collars(C, road_plan, rng)
-    cuts += [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
+    collared = [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
     conc = [p for p, k in col if k == "concrete"]
+    # fewer patches than roadwear drew, a few trenches across lanes (mend.py); the potholes keep off all that roadwear drew, as before
+    mrng = np.random.default_rng(31)
+    rails0 = [m for t in TILES for m in marks[t] if m.material == "rail"]
+    hard = shapely.union_all([shapely.union_all([p for v in cw.values() for p in v]).buffer(0.3), shapely.union_all([p for p, _ in cuts] + conc).buffer(0.5),
+                              shapely.union_all([c.plan for c in C]).buffer(0.6), footprint(rails0, up=0.0).buffer(0.5) if rails0 else shapely.Polygon()])
+    trench = mend.trenches(klines, road_plan, hard, shapely.union_all([p for v in ot.values() for p in v]), shapely.union_all(gchunks) if gchunks else shapely.Polygon(), mrng)
+    drawn = cuts + collared
+    cuts = mend.thin(cuts, mrng) + trench + collared
     (out / "covers.json").write_text(json.dumps({"dips": cv.dips(C, road_plan, rng)}))
     # what the others need from the ground, in the world's frame: the wells' outlines (soil 4.5 cm under the walk), the lids' places and the
     # heights round them, every kerb's foot with its heights and paint, the flights of steps and the walks of brick and stone
@@ -276,7 +285,7 @@ def main(out, box=RING_A):
     # potholes: in old asphalt in the wheel paths, off paint, patches, lids, rails and gutters; the open ones cut out of the road
     rails = [m for t in TILES for m in marks[t] if m.material == "rail"]
     avoid = shapely.union_all([shapely.union_all([p for v in list(cw.values()) + list(ot.values()) for p in v]).buffer(0.1),
-                               shapely.union_all([p for p, _ in cuts] + conc).buffer(0.15), shapely.union_all([c.plan for c in C]).buffer(0.5),
+                               shapely.union_all([p for p, _ in drawn + trench] + conc).buffer(0.15), shapely.union_all([c.plan for c in C]).buffer(0.5),
                                shapely.union_all(gchunks).buffer(0.3) if gchunks else shapely.Polygon(),
                                footprint(rails, up=0.0).buffer(0.3) if rails else shapely.Polygon()])
     holes = ph.place(R, avoid, [m for t in TILES for m in Wr[t]], np.random.default_rng(13), box)
@@ -322,24 +331,41 @@ def main(out, box=RING_A):
     # tar: roadwear's strips of sealed and open cracks, 1 mm over the road's own triangles, with their uv for the program
     rd = pt.Road(road)
     extra = []
+    # (not the sealed joints roadwear drew round its patches, codes 3 and up: each patch kept brings its own seam below)
     tar = [m for t in TILES for m in Wr[t] if m.name == "tar"]
     if tar:
-        d = pt.drape_tris(rd, np.concatenate([m.V[m.F][:, :, [0, 2]] for m in tar]), np.concatenate([m.uv[m.F] for m in tar]), 0.001)
+        T, A = np.concatenate([m.V[m.F][:, :, [0, 2]] for m in tar]), np.concatenate([m.uv[m.F] for m in tar])
+        own = np.floor((A[:, :, 1].mean(1) + 2.0) * 0.25) < 2.5
+        d = pt.drape_tris(rd, T[own], A[own], 0.001)
         if d is not None:
             extra.append(dict(name="tar", material="tar", position=d[0], normal=d[1], index=d[2], uv=d[3].astype(np.float32)))
-    # utility cuts and patches (their outlines worked out above): each its own slab of newer asphalt 4 mm proud of the road, its age (0 new ..
-    # 7 as old as the road) as a tint; collars round some lids, of newer asphalt (a patch like the others) or concrete
-    Vs, Ns, Fs, Cs, n0 = [], [], [], [], 0
+    # utility cuts and patches (their outlines worked out above): each its own slab of newer asphalt 4 mm proud of the road, cut again as a
+    # saw leaves it, its age (0 new .. 7 as old as the road) as a tint, the new ones of fresher asphalt; its seam a tar strip over its edge;
+    # collars round some lids, of newer asphalt (a patch like the others) or concrete
+    by = {"patch": [[], [], [], [], 0], "patch new": [[], [], [], [], 0]}         # the older ones and the new: vertices, normals, faces, colours, count
+    seams = []
     for p, tone in cuts:
-        v, nn, f = pt.drape(rd, p, 0.004)
-        g = 0.62 + 0.38 * tone / 7 + rng.normal(0, 0.03)
-        c = np.array([*(np.clip([g, g, g * 1.01], 0, 1) ** (1 / 2.2) * 255), 255]).round().astype(np.uint8)
+        rgb, new = mend.tint(tone, mrng)
+        v, nn, f = pt.drape(rd, mend.rough(p, mrng), 0.004)
+        c = np.array([*(np.clip(rgb, 0, 1) ** (1 / 2.2) * 255), 255]).round().astype(np.uint8)
+        Vs, Ns, Fs, Cs, n0 = by["patch new" if new else "patch"]
         for a, b, ff in zip(v, nn, f):                # the pieces' indices already count from the polygon's first corner
             Vs.append(a); Ns.append(b); Fs.append(ff + n0); Cs.append(np.tile(c, (len(a), 1)))
-        n0 += sum(len(a) for a in v)
-    if Vs:
-        extra.append(dict(name="patch", material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
-    npv = n0
+        by["patch new" if new else "patch"][4] = n0 + sum(len(a) for a in v)
+        sm = mend.seam(p, rgb, mrng, new)
+        if sm is not None:
+            seams.append(sm)
+    for k, (Vs, Ns, Fs, Cs, n0) in by.items():
+        if Vs:
+            extra.append(dict(name=k, material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
+    npv = sum(v[4] for v in by.values())
+    if seams:
+        A = np.concatenate([a for _, a in seams])
+        d = pt.drape_tris(rd, np.concatenate([t for t, _ in seams]), A, 0.005)
+        if d is not None:
+            cs = np.column_stack([np.clip(d[3][:, 2:5], 0, 1) ** (1 / 2.2) * 255, np.full(len(d[3]), 255)]).round().astype(np.uint8)
+            extra.append(dict(name="seam", material="tar", position=d[0], normal=d[1], index=d[2], uv=d[3][:, :2].astype(np.float32), color=cs))
+    print(f"patches: {len(drawn)} drawn, {len(cuts)} kept with {len(trench)} trenches, {len(seams)} seams", flush=True)
     Vs, Ns, Fs, n0 = [], [], [], 0
     for p in conc:
         v, nn, f = pt.drape(rd, p, 0.004)

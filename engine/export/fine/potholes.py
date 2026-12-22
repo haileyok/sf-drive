@@ -279,7 +279,7 @@ def build(holes, heights):
             V, F = rings_mesh(Rf, np.array([h.c[0], cy, h.c[1]]))
             F = up_faces(V, F)
             g = rr.uniform(0.5, 0.68)
-            out["pothole fill"].append((V, normals(V, F), F, np.tile(np.array([g, g, g * 1.01, 1.0]) * 255, (len(V), 1))))
+            out["pothole fill"].append((V, normals(V, F), F, np.tile(np.array([g, g * 0.985, g * 0.95, 1.0]) * 255, (len(V), 1))))
             # its edge: down to just under the road
             E = Rf[0]
             W = np.stack([E, E - [0, 0.0035, 0]])
@@ -292,7 +292,7 @@ def build(holes, heights):
             for c in range(3):
                 np.add.at(vn, Fw[:, c], fn)
             vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
-            out["pothole fill"].append((Vw, vn, Fw, np.tile(np.array([g, g, g * 1.01, 1.0]) * 255, (len(Vw), 1))))
+            out["pothole fill"].append((Vw, vn, Fw, np.tile(np.array([g, g * 0.985, g * 0.95, 1.0]) * 255, (len(Vw), 1))))
             for _ in range(int(rr.integers(3, 10))):
                 stones.append((ring(1.08, rr.uniform(0.01, 0.25))[int(rr.integers(NA))], rr.uniform(0.004, 0.012), False))
         for p, size, inside in stones:
