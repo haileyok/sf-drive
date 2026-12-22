@@ -9,7 +9,7 @@
  * Reads part props' heads.json (the heads as drawn there) and part ground (heights): run after both.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Part, ORIGIN, PARTS } from './part.mjs';
@@ -20,6 +20,8 @@ import { Network, at } from '../../src/world/traffic/network.ts';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
+/** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
+const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
 const NAME = arg('part', 'traffic');
 /** The block's middle and how far round it cars drive, metres. */
 const CENTRE = [830, 2135], REACH = 250;
@@ -28,7 +30,7 @@ const BODIES = [
   ['car.v0', 'car'], ['car.v1', 'car'], ['car.v2', 'car'], ['car.v3', 'car'], ['car.v4', 'car'], ['car.v5', 'car'], ['car.v8', 'car'], ['car.v9', 'car'], ['car.v10', 'car'],
   ['car.v12', 'taxi'], ['car.v16', 'van'], ['car.v19', 'bus'],
 ];
-const KEEP = { car: 50000, taxi: 50000, van: 55000, bus: 56000 }, SHARE = { car: 1, taxi: 0.45, van: 0.3, bus: 1 };
+const KEEP = { car: 1e9, taxi: 1e9, van: 1e9, bus: 1e9 }, SHARE = { car: 1, taxi: 0.45, van: 0.3, bus: 1 };
 /** Beyond 100 m (traffic.ts NEAR_WHEELS) a car is one mesh with its four wheels standing in it, thinned to so many triangles. */
 const WHOLE = { car: 16000, taxi: 16000, van: 18000, bus: 22000 };
 /** Lamps: role for car_lamp.wgsl and how bright they burn, cd/m2 by channel (as part props' standing traffic). */
@@ -41,6 +43,11 @@ const LIT = { lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0
 const STATE = { lens_red: 'red', lens_yellow: 'yellow', lens_green: 'green', ped_walk: 'walk', ped_hand: 'hand', ped_count: 'count' };
 
 const man = readManifest(join(R7, 'assets/props'));
+if (existsSync(join(CARS, 'manifest.json'))) {
+  const c = readManifest(CARS, { trees: false }), rel = (f) => f && relative(man.dir, join(CARS, f));
+  for (const [k, e] of Object.entries(c.kinds)) if (/^car\.v\d+/.test(k)) man.kinds[k] = { ...e, glb: rel(e.glb), near: rel(e.near), mid: rel(e.mid) };
+  Object.assign(man.materials, c.materials);
+}
 const part = new Part(NAME);
 const scene = ([x, z]) => [+(x - ORIGIN[0]).toFixed(2), +(z - ORIGIN[2]).toFixed(2)];
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -140,9 +147,48 @@ const bodies = [], moving = [], thinned = [];
 // somebody at the wheel: the driver modelled for car.v11, moved in every body so that the hands lie where its steering wheel is (driverSeat finds it the same way in each)
 for (const k of ['car.v11', 'car.v11.driver']) { const e = man.kinds[k]; for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const file = join(man.dir, f); if (existsSync(file) && !nodeSets.has(file)) nodeSets.set(file, new Set((await openGlb(file)).json.nodes.map((n) => n.name))); } }
 const [df, dn] = formOf('car.v11.driver'), [sf, sn] = formOf('car.v11'), sat = driverSeat(await carShape(sf, sn)).wheel;
-const dr = await addGlb(part, df, { nodes: [dn], materials: man.materials, override });
+let person = null;
+const dr = await addGlb(part, df, { nodes: [dn], materials: man.materials, override, reshape: (n, geo) => (person = geo) });
 part.json.meshes[dr.meshes.get(dn)].name = 'driver';
 moving.push('driver');
+// more people from the same one: other skin, hair, shirt and trousers, as vertex colours (stored values of the model's own: skin, hair, shirt, trousers)
+const BASE = { skin: [132, 98, 75], hair: [79, 61, 46], shirt: [69, 79, 101], trousers: [64, 73, 93] };
+const PEOPLE = [
+  { skin: [92, 64, 47], hair: [30, 27, 25], shirt: [196, 196, 192], trousers: [34, 34, 38] },
+  { skin: [160, 122, 98], hair: [150, 118, 74], shirt: [128, 32, 34], trousers: [88, 78, 62] },
+  { skin: [58, 39, 29], hair: [24, 22, 21], shirt: [44, 74, 52], trousers: [46, 56, 84] },
+  { skin: [146, 110, 84], hair: [122, 120, 117], shirt: [158, 142, 116], trousers: [28, 28, 31] },
+  { skin: [118, 84, 60], hair: [92, 48, 28], shirt: [24, 24, 27], trousers: [70, 70, 73] },
+];
+const near1 = (c, b, d) => Math.abs(c[0] - b[0]) + Math.abs(c[1] - b[1]) + Math.abs(c[2] - b[2]) <= d;
+function kindOf(r, g, b, y) {
+  const c = [r, g, b];
+  if (near1(c, BASE.shirt, 8)) return 'shirt';
+  if (near1(c, BASE.trousers, 6)) return 'trousers';
+  if (r > 180 || (y > 0.98 && r < 50 && Math.abs(r - b) < 8 && y < 1.03)) return null;  // the whites and the pupils of the eyes, teeth
+  if (y > 0.92 && r < 92) return 'hair';
+  if (r >= 92 && r - b > 25) return 'skin';
+  return null;
+}
+const drivers = ['driver'];
+if (person?.col) {
+  const nv = person.pos.length / 3, kinds = Array.from({ length: nv }, (_, i) => kindOf(person.col[i * 4], person.col[i * 4 + 1], person.col[i * 4 + 2], person.pos[i * 3 + 1]));
+  PEOPLE.forEach((look, j) => {
+    const col = Uint8Array.from(person.col);
+    for (let i = 0; i < nv; i++) {
+      const k = kinds[i];
+      if (!k) continue;
+      for (let ch = 0; ch < 3; ch++) col[i * 4 + ch] = Math.max(0, Math.min(255, Math.round(person.col[i * 4 + ch] * look[k][ch] / BASE[k][ch])));
+    }
+    const one = person.m16.every((m) => m === person.m16[0]);
+    part.mesh({ name: `driver ${j + 1}`, pos: person.pos, nrm: person.nrm, uv: person.uv, col, idx: person.idx, ...(one ? { mat: person.m16[0] } : { mats: person.m16 }) });
+    moving.push(`driver ${j + 1}`);
+    drivers.push(`driver ${j + 1}`);
+  });
+  const tally = {};
+  for (const k of kinds) tally[k ?? 'kept'] = (tally[k ?? 'kept'] ?? 0) + 1;
+  console.log(`drivers: ${drivers.length} looks from one; vertices by kind ${JSON.stringify(tally)}`);
+}
 for (const [key, kind] of BODIES) {
   const e = man.kinds[key], [file, node] = formOf(key);
   let near = null;
@@ -344,7 +390,7 @@ const PAINT = [[0xeceae5, 21], [0x17181b, 17], [0x4c5054, 15], [0x9ea2a5, 14], [
   [0x7a1f22, 2], [0x9b2a1f, 2], [0x23466b, 2], [0x3c6e8f, 2], [0x2e4a3a, 2], [0x5f7a52, 1.5], [0xb89b6a, 1.5], [0x8c5a2b, 1], [0xd8c7a0, 1.5], [0x4b2e4f, 1], [0x1f5c5a, 1.5], [0xc46a2a, 1], [0xe2c13a, 0.7], [0x6c8f9e, 2], [0x5a3a22, 1], [0x30507a, 2]];
 const data = {
   why: 'part traffic: engine/src/moves/traffic.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN, centre: scene(CENTRE), reach: REACH,
-  bodies, paints: PAINT, plans: planList, clear: CLEAR, carLenses, pedLenses, paths,
+  bodies, drivers, paints: PAINT, plans: planList, clear: CLEAR, carLenses, pedLenses, paths,
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
   start: 26.6,
   /** how many cars drive at a time by day, and from midnight to five (each takes 4 places: body, two front wheels, rear wheels; 24 more for drivers) */

@@ -174,16 +174,19 @@ def rolled(v, f, n, r, depth, steps=2, keep=None, apart=False):
     return (out, flange) if apart else out
 
 
+EDGE = .0028  # radius of the rolled edge of every panel: with it the shut lines read as dark lines from 10 m, as on a real car (4 to 5 mm)
+
+
 def cut(body, v, f, regs):
     """regs: {name: region}; returns {(panel, finish): (v, f)} pieces of the raw skin, and the holes"""
-    R = .0015
+    R = EDGE
     todo_v, todo_f, G, _, _ = split(v, f, v[:, 2] - body.bottom(v[:, 1]) - .010)  # no underside: it is a plate of its own
     todo_v, todo_f = compact(todo_v, todo_f[G[todo_f].mean(1) > 0])
     parts = []
     for name, r in regs.items():
         if r.get("fin") and not r.get("panel"):
             continue
-        gap = r.get("gap", .004) / 2 + R
+        gap = r.get("gap", .0045) / 2 + r.get("edge", R)
         g = region(r, todo_v)
         V, F, G, _, _ = split(todo_v, todo_f, g - gap)
         G = G + gap

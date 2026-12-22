@@ -14,6 +14,7 @@ from model import Model
 
 PAINT, PARTS, GLASS, DARK, CLEAR, RED, HEAD, TAIL = "paint", "parts", "car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "head_light", "tail_light"
 RUBBER = .40, .37, .335  # times "grey": what the wall of the near tyre comes to, dust and all
+DUST, METAL, SPRING, TANK, EXHAUST = (.62, .60, .56), (.50, .48, .45), (.42, .40, .38), (.48, .47, .45), (.62, .58, .54)  # under the car, times "grey" or "iron"
 
 
 class Car(Model):
@@ -124,7 +125,14 @@ class Car(Model):
                     self.add(tag, mat, P, Q, N / np.linalg.norm(N, axis=1, keepdims=True), np.zeros((len(P), 2)) + .5)
         else:
             depth = {"gloss": .030, "frit": .008}.get(fin, .014)
-            (v, f, n), fl = rolled(p0, f, n, .0015, depth, steps=1, apart=True)
+            k0, nf = len(p0), len(f)
+            (v, f, n), fl = rolled(p0, f, n, self.regs.get(tag.split(".")[0], {}).get("edge", panels.EDGE), depth, steps=2, apart=True)
+            if fin == "frit":  # the rounded edge of a pane is its rubber seal, between the black ceramic border and the body
+                seal = (f >= k0).all(1)
+                V_, F_, N_ = compact(v, f[seal], n)
+                if len(F_):
+                    self.sw(tag, "rubber", *panels.flat_odd(V_, F_, N_))
+                v, f, n = compact(v, f[~seal], n)
             v, f, n = panels.flat_odd(v, f, n)
             if fl is not None:  # nothing gets lit down there
                 self.sw(tag, "dark", *fl)
@@ -203,7 +211,7 @@ class Car(Model):
             z = float(self.b.bottom(yy)) + .02
             rows.append([(w, yy, z), (0, yy, z + .01), (-w, yy, z)])
         v, f = quad(np.array(rows))
-        self.sw("under", "undercoat", v, f[:, ::-1])
+        self.sw("under", "grey", v, f[:, ::-1], col=DUST)
         r = s["arch_r"] + .012
         for ax in (s["axle_f"], s["axle_r"]):  # wheel wells
             xo = float(self.b.side(np.array(ax), np.array(.28))) - .022
@@ -219,6 +227,65 @@ class Car(Model):
                 F, N = F[:, ::-1], -N
             col = np.repeat(np.clip(.35 + (V[:, :1] - xi) * 1.6, .25, 1), 3, 1)
             self.sw("well", "undercoat", V, F, N, mirror=True, col=col)
+        if self.name not in ("bus", "step"):
+            self.chassis()
+
+    def chassis(self):
+        """what hangs under the floor, seen from the pavement between the wheels and under the tail: axles, springs, tank, exhaust.
+        Road dust makes all of it grey, not black."""
+        s, b = self.s, self.b
+        circ = lambda r, m=10: np.stack([r * np.cos(t := np.linspace(0, 2 * np.pi, m + 1)[:-1]), r * np.sin(t)], 1)
+        fl = lambda y: float(b.bottom(np.array(float(y)))) + .02  # the floor sheet
+        L, W, R, af, ar = s["l"], s["w"], s["wheel_r"], s["axle_f"], s["axle_r"]
+        LOW = .10  # nothing comes nearer the road
+
+        def tube(sw, path, r, col, up=(0, 0, 1), mirror=False, m=10):
+            v, f = sweep(np.asarray(path, float), circ(r, m), up=up)
+            self.sw("chassis", sw, v, f, mirror=mirror, col=col, deg=50)
+
+        def box(sw, c, h, r, col, mirror=False, step_=.014):
+            c, h = np.asarray(c, float), np.asarray(h, float)
+            c[2] = max(c[2], LOW + h[2])
+            v, f, n = iso(lambda P: rbox(P, c, h, r), c - h - .01, c + h + .01, step_, .0012)
+            self.sw("chassis", sw, v, f, n, mirror=mirror, col=col)
+            return c
+        xi = W - .41  # inside the wheel wells
+        # rear axle: a twist beam just under the floor, its trailing arms, springs and dampers
+        zb = max(fl(ar) - .05, LOW + .04)
+        tube("grey", [(-xi, ar + .03, zb), (xi, ar + .03, zb)], .034, METAL)
+        for sg in (1, -1):
+            tube("grey", [(sg * xi, ar + .05, zb), (sg * (xi - .015), ar - .22, zb + .015), (sg * (xi - .03), ar - .46, fl(ar - .46) - .03)], .026, METAL)
+            t = np.linspace(0, 1, 90)
+            top = fl(ar) - .004
+            hel = np.stack([sg * (xi - .16) + .052 * np.cos(t * 2 * np.pi * 4.5), ar + .02 + .052 * np.sin(t * 2 * np.pi * 4.5), zb + .03 + (top - zb - .03) * t], 1)
+            if top - zb > .07:
+                tube("grey", hel, .0065, SPRING, m=6)
+            tube("grey", [(sg * (xi - .05), ar + .10, zb - .01), (sg * (xi - .05), ar + .13, top)], .019, METAL, up=(1, 0, 0))
+        # front: the subframe's cross member and the lower arms out to the hubs
+        y = af + .14
+        zf = max(fl(y) - .045, LOW + .04)
+        tube("grey", [(-xi + .05, y, zf), (xi - .05, y, zf)], .036, METAL)
+        for sg in (1, -1):
+            tube("grey", [(sg * (xi - .05), y, zf), (sg * (xi + .03), af, max(R - .10, zf)), (sg * (xi - .05), af - .14, zf + .01)], .020, METAL)
+        if s.get("pipe"):
+            px, py, pz, pr = s["pipe"]
+            ps = 1 if px > 0 else -1
+            # tank on the other side of the tunnel, ahead of the rear axle
+            yt = ar - .52
+            box("grey", (-ps * .22, yt, fl(yt) - .065), (.17, .25, .065), .04, TANK)
+            # exhaust down the tunnel to a silencer behind the axle, and on to the tail pipe
+            y0, y1 = ar + .16, min(ar + .50, L - .40)
+            zm = fl((y0 + y1) / 2) - .07
+            pipe_ = [(ps * .06, af + .40, fl(af + .4) - .035), (ps * .07, ar - .90, fl(ar - .9) - .035), (ps * .16, ar - .55, fl(ar - .55) - .04), (ps * .20, ar + .03, max(zb - .055, LOW + .03)), (ps * .24, y0 - .02, zm)]
+            if y1 - y0 > .2:
+                cm = box("steel", (ps * .27, (y0 + y1) / 2, zm), (.21, (y1 - y0) / 2, .068), .055, EXHAUST)
+                tube("iron", pipe_, .024, EXHAUST)
+                tube("iron", [(ps * .30, y1 - .02, cm[2]), (px, (y1 + py) / 2, (cm[2] + pz) / 2), (px, py + .02, pz)], .022, EXHAUST)
+            else:
+                tube("iron", pipe_ + [(px, py + .02, pz)], .024, EXHAUST)
+        else:  # a battery under the whole floor
+            y0, y1 = af + .45, ar - .30
+            box("grey", (0, (y0 + y1) / 2, fl((y0 + y1) / 2) - .04), (W - .50, (y1 - y0) / 2, .04), .03, TANK, step_=.02)
 
     # ---- wheels ---------------------------------------------------------------------------------------------------
     def wheels(self):
@@ -667,6 +734,124 @@ class Car(Model):
                 F_, N_ = F_[:, ::-1], -N_
             self.sw("pipe", "steel", V_, F_, N_)
 
+    def rear(self):
+        """what tells a real tail at 5 to 10 m besides lamps and plate: a third brake lamp over the back window, the rear wiper of a hatch,
+        a strip over the plate with its lamps and the switch that opens the tailgate, red reflectors low on the bumper, side markers"""
+        s, k = self.s, self.look
+        if self.name in ("bus", "step", "sport"):
+            return
+        rng = np.random.default_rng(k.get("seed", 0) + 17)
+        loc = lambda P, n: (lambda ex, en: (ex, en, np.cross(ex, en) / np.linalg.norm(np.cross(ex, en))))(np.array([1., 0, 0]), n / np.linalg.norm(n))
+
+        def put(v, P, n):  # local x across, y out of the skin, z up the skin -> car
+            ex, en, eu = loc(P, n)
+            return P + v[:, :1] * ex + v[:, 1:2] * en + v[:, 2:] * eu, (ex, en, eu)
+
+        def block(tag, sw, P, n, a, b_, c, out, mat=PARTS, col=None, mirror=False):
+            v, f, nn = self.slab(a, b_, c)
+            v = v + [0, out, 0]
+            V, (ex, en, eu) = put(v, P, n)
+            N = nn[:, :1] * ex + nn[:, 1:2] * en + nn[:, 2:] * eu
+            self.sw(tag, sw, V, f, N, mat=mat, col=col, mirror=mirror)
+        gk = next((q for q in (("tailgate", "glass"), ("backwin", "glass"), ("cabwin", "glass")) if q in self.raw), None)
+        if gk is not None:
+            g = self.raw[gk]
+            mid = g.v[g.v[:, 0] < g.v[:, 0].min() + .05]  # the middle of the window; of the left one where two doors meet
+            top, bot = mid[mid[:, 2].argmax()], mid[mid[:, 2].argmin()]
+            nt = self.b.normal(top[None])[0]
+            up = np.cross([1., 0, 0], nt / np.linalg.norm(nt))
+            band = [self.raw[q] for q in ((gk[0], "gloss"), (gk[0], "frit")) if q in self.raw]
+            room = .05
+            if band:
+                bv = np.concatenate([p.v for p in band])
+                bv = bv[(bv[:, 0] < .05) & (bv[:, 2] > top[2])]
+                if len(bv):
+                    room = max(.025, float(((bv - top) @ up).max()))
+            # third brake lamp: in the black band over the glass, or on the paint just above it
+            P0 = top + up * min(room * .5, .035)
+            lock = (1, 0, 1) if abs(nt[1]) > abs(nt[2]) else (1, 1, 0)
+            P, n = self.on([0], [P0[1]], [P0[2]], lock)
+            wt = float(g.v[g.v[:, 2] > top[2] - .05][:, 0].max())
+            a = float(np.clip(wt * .42, .11, .24))
+            block("chmsl", "gloss", P[0], n[0], a, .007, .0135, .002)
+            block("chmsl", "redlens", P[0], n[0], a - .006, .0016, .0085, .0095, mat=self.lamp["brake"], col=(.7, .6, .6))
+            # rear wiper of a hatch, parked along the foot of the glass
+            if gk[0] == "tailgate" and self.name not in ("van", "pickup", "coupe"):
+                nb = self.b.normal(bot[None])[0]
+                ub = np.cross([1., 0, 0], nb / np.linalg.norm(nb))
+                Q, qn = self.on([0], [(bot - ub * .035)[1]], [(bot - ub * .035)[2]], (1, 0, 1))
+                piv, pn = Q[0], qn[0]
+                wb = float(g.v[g.v[:, 2] < bot[2] + .06][:, 0].max())
+                lb = float(np.clip(wb * .78, .22, .40))
+                nseg = 11
+                x = np.linspace(.05, .05 + lb, nseg)
+                zb_ = bot + ub * .040
+                B, bn = self.on(x, np.full(nseg, zb_[1]), np.full(nseg, zb_[2]), (1, 0, 1))
+                v, f = sweep(B + bn * .011, [(-.003, -.007), (.003, -.007), (.0065, .001), (.0065, .004), (-.0065, .004), (-.0065, .001)], up=tuple(bn.mean(0)), scale=np.concatenate([[.6], np.ones(nseg - 2), [.6]]))
+                self.sw("rwiper", "black", v, f)
+                t = np.linspace(0, 1, 6)[:, None]
+                a_, z_ = piv + pn * .012, B[nseg // 2] + bn[nseg // 2] * .020
+                v, f = sweep(a_ * (1 - t) + z_ * t + pn * .008 * np.sin(np.pi * t), [(-.0065, -.003), (.0065, -.003), (.0065, .003), (-.0065, .003)], up=tuple(pn), scale=np.linspace(1.3, .7, 6))
+                self.sw("rwiper", "black", v, f)
+                v, f = lathe([(0, .018), (.011, .017), (.015, .008), (.016, -.01)], 12)
+                ex, en, eu = loc(piv, pn)
+                V = piv + v[:, :1] * en + v[:, 1:2] * ex + v[:, 2:] * eu
+                self.sw("rwiper", "black", V, f if self.outward(V, f, piv - pn * .01) else f[:, ::-1])
+        # over the plate: a strip with the plate lamps under its lip and the rubber switch of the tailgate
+        back = [p for p in s["plates"] if p[3] > 0]
+        if back and self.name not in ("van", "pickup"):
+            y_, z_, tilt, sg = back[0]
+            zt = z_ + .076 + .032
+            ok = gk is None or gk[0] != "tailgate" or zt + .03 < bot[2] - .03
+            if ok:
+                P, n = self.on([0], [s["l"]], [zt], (1, 0, 1))
+                if n[0][1] > .6:
+                    fin = k.get("garnish", "chrome" if rng.random() < .3 else "gloss")
+                    block("garnish", fin, P[0], n[0], .23, .008, .021, .004)
+                    for x in (-.115, .115):
+                        Pl = P[0] + [x, 0, 0]
+                        v = np.array([(-.020, .006, -.0215), (.020, .006, -.0215), (.020, .0125, -.0215), (-.020, .0125, -.0215)])
+                        V, (ex, en, eu) = put(v, Pl, n[0])
+                        F = np.array([[0, 1, 2], [0, 2, 3]])
+                        if (np.cross(V[1] - V[0], V[2] - V[0]) @ -eu) < 0:
+                            F = F[:, ::-1]
+                        self.sw("platelamp", "bulb", V, F, np.tile(-eu, (4, 1)), mat=self.lamp["head"], col=(.55, .56, .58))
+                    block("garnish", "rubber", P[0] + [0, 0, -.022] , n[0], .035, .006, .006, .006)
+        # red reflectors low on the rear bumper, side markers at the corners (red behind, amber in front)
+        if ("bumper_r", "paint") in self.raw and self.name != "pickup":
+            bv, bn_ = self.raw["bumper_r", "paint"].v, self.raw["bumper_r", "paint"].n
+            face = bv[(bn_[:, 1] > .8)]
+            if len(face) > 20:
+                zr = float(np.percentile(face[:, 2], 30))
+                xr = float(np.percentile(face[:, 0], 92)) - .06
+                P, n = self.on([xr], [s["l"]], [zr], (1, 0, 1))
+                if n[0][1] > .7:
+                    block("reflector", "red", P[0], n[0], .045, .004, .011, .001, mirror=True)
+            sidef = bv[(bn_[:, 0] > .85) & (bv[:, 2] > .35) & (bv[:, 2] < .75)]
+            if len(sidef) > 20:
+                ym = float(np.percentile(sidef[:, 1], 60))
+                zm = float(np.median(sidef[:, 2]))
+                P, n = self.on([s["w"]], [ym], [zm], (0, 1, 1))
+                if n[0][0] > .8:
+                    ex = np.array([0, -1., 0])
+                    v, f, nn = self.slab(.030, .004, .009)
+                    en = n[0] / np.linalg.norm(n[0]); eu = np.cross(ex, en); eu /= np.linalg.norm(eu)
+                    V = P[0] + v[:, :1] * ex + (v[:, 1:2] + .001) * en + v[:, 2:] * eu
+                    self.sw("marker", "red", V, f, nn[:, :1] * ex + nn[:, 1:2] * en + nn[:, 2:] * eu, mirror=True)
+        if ("bumper_f", "paint") in self.raw:
+            bv, bn_ = self.raw["bumper_f", "paint"].v, self.raw["bumper_f", "paint"].n
+            sidef = bv[(bn_[:, 0] > .85) & (bv[:, 2] > .35) & (bv[:, 2] < .75)]
+            if len(sidef) > 20:
+                ym = float(np.percentile(sidef[:, 1], 35))
+                zm = float(np.median(sidef[:, 2]))
+                P, n = self.on([s["w"]], [ym], [zm], (0, 1, 1))
+                if n[0][0] > .8:
+                    ex = np.array([0, -1., 0])
+                    v, f, nn = self.slab(.026, .004, .008)
+                    en = n[0] / np.linalg.norm(n[0]); eu = np.cross(ex, en); eu /= np.linalg.norm(eu)
+                    V = P[0] + v[:, :1] * ex + (v[:, 1:2] + .001) * en + v[:, 2:] * eu
+                    self.sw("marker", "amber", V, f, nn[:, :1] * ex + nn[:, 1:2] * en + nn[:, 2:] * eu, mirror=True)
+
     def mirrors(self):
         s = self.s
         el = lambda a, c, m=12: np.stack([a * np.cos(t := np.linspace(0, 2 * np.pi, m + 1)[:-1]), c * np.sin(t)], 1)
@@ -860,7 +1045,7 @@ class Car(Model):
 
     def build(self, h=.010):
         self.skin(self.s.get("grid", h), self.s.get("err", .0008))
-        for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "extras") + (("driver",) if self.drive else ()):
+        for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "rear", "extras") + (("driver",) if self.drive else ()):
             getattr(self, step_)()
         return self
 
@@ -1336,15 +1521,15 @@ if __name__ == "__main__":
     c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)
-    apart = {"wheel": "steer", "driver": "driver", "face": "driver"} if hasattr(c, "helm_") and a.drive else {}  # things of their own near by: the game turns one and leaves the other out
+    apart = {"wheel": "steer", "driver": "driver", "face": "driver"} if hasattr(c, "helm_") and a.drive else {"driver": "driver", "face": "driver"} if a.drive else {}  # things of their own near by: the game turns one and leaves the other out (traffic seats people of its own)
     near, lods = c.out, {}
     W, till = np.array(c.s["cabin"]["wheel"], float), c.s["cabin"].get("tilt", 24)
-    put = lambda o: (*o[:2], rot(o[2], "x", till) + W, o[3], rot(o[4], "x", till), *o[5:]) if o[0] == "wheel" and apart else o
-    for end in ("steer", "driver") if apart and not a.mid else ():
+    put = lambda o: (*o[:2], rot(o[2], "x", till) + W, o[3], rot(o[4], "x", till), *o[5:]) if o[0] == "wheel" and "wheel" in apart else o
+    for end in [e for e in ("steer", "driver") if e in apart.values()] if not a.mid else ():
         c.out = [o for o in near if apart.get(o[0]) == end]
         print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
     c.out = near = [put(o) for o in near]
-    if apart and not a.mid:
+    if apart and not a.mid and hasattr(c, "helm_"):
         import doors
         for end, (out, hinge) in doors.part(c).items():
             near, c.out = c.out, [o if o[1] != "blink" else (o[0], "blink_l" if hinge[0] > 0 else "blink_r", *o[2:]) for o in out]
@@ -1366,7 +1551,7 @@ if __name__ == "__main__":
             print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
         if a.mid:
             raise SystemExit
-        if apart:
+        if hasattr(c, "helm_"):
             info.update(helm=[*c.s["cabin"]["wheel"]], tilt=till)
         info.update(hubs=c.hubs, radius=c.s["wheel_r"], axles=[c.s["axle_f"], c.s["axle_r"]])
     Path(a.out).with_suffix(".json").write_text(json.dumps(info))
