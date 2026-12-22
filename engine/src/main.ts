@@ -2,6 +2,7 @@
 import { openCard, Renderer, usual, type View } from "./renderer";
 import { loadScene } from "./scene";
 import { Live } from "./live";
+import { mark } from "./mark";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
@@ -27,7 +28,7 @@ async function main() {
   let eye = num("h", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const api = {
-    v, r, errors, live,
+    v, r, errors, live, mark: (rounds: number) => { r.look(v); return mark(r, floor, rounds); },
     /** The live picture after `frames` frames; `move` is added to the view in each of them. */
     async liveShot(change: Partial<View> & { h?: number; part?: number; share?: number }, frames: number, move: Partial<View> = {}, type = "image/jpeg") {
       const { h, part, share, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; const t = performance.now();

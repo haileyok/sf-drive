@@ -23,8 +23,15 @@ const put = (f: string, a: Uint32Array, planes = true) => {
 const json = JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')), V = load('verts.bin'), Vf = new Float32Array(V.buffer, V.byteOffset, V.length), T = load('tris.bin'), B = load('btris.bin');
 
 // triangles in the order in which the trees name them, corners in the order in which the triangles do
+// corners that are the same in everything are one
+const same = new Uint32Array(V.length / 8), table = new Int32Array(1 << 26).fill(-1); let twins = 0;
+for (let i = 0; i < same.length; i++) {
+  const o = i * 8; let h = 0; for (let k = 0; k < 8; k++) { h = Math.imul(h ^ V[o + k], 0x9e3779b1); h ^= h >>> 15; } h &= table.length - 1;
+  for (;;) { const j = table[h]; if (j < 0) { table[h] = i; same[i] = i; break; } const q = j * 8; let k = 0; while (k < 8 && V[q + k] === V[o + k]) k++; if (k === 8) { same[i] = j; twins++; break; } h = (h + 1) & (table.length - 1); }
+}
+say(`${(twins / 1e6).toFixed(2)} M corners were there twice`);
 const nt = B.length / 12, number = new Int32Array(V.length / 8).fill(-1), order: Uint32Array = new Uint32Array(V.length / 8); let nv = 0; const tri = new Uint32Array(nt * 4);
-for (let i = 0; i < nt; i++) { const o = B[i * 12 + 11] * 4; for (let c = 0; c < 3; c++) { const v = T[o + c]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } tri[i * 4 + c] = number[v]; } tri[i * 4 + 3] = T[o + 3]; }
+for (let i = 0; i < nt; i++) { const o = B[i * 12 + 11] * 4; for (let c = 0; c < 3; c++) { const v = same[T[o + c]]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } tri[i * 4 + c] = number[v]; } tri[i * 4 + 3] = T[o + 3]; }
 // a triangle that lies in two leaves is written twice; its corners aren't. If a block reaches too far back, the corner is written anew
 const extra: number[] = [], base = new Uint32Array(Math.ceil(nt / 256 / 4) * 4);
 for (let k = 0; k * 256 < nt; k++) {

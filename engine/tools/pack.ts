@@ -102,6 +102,7 @@ if (SLIM) {
     w.on('message', (r: { id: number; idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }) => { thin.set(keys[r.id], r); next(); }); w.on('error', rej); next();
   })));
   say(`${keys.length} meshes made as fine as one can see, ${gone} things that nobody could see left out`);
+  for (const p of parts) { const t = [0, 0, 0, 0], c = [0, 0, 0, 0]; p.json.meshes.forEach((m, k) => { const r = thin.get(`${p.n}:${k}`); if (!r) return; const d = reachOf.get(`${p.n}:${k}`) ?? 0, q = d < 25 ? 0 : d < 120 ? 1 : d < 400 ? 2 : 3; t[q] += r.idx.length / 3; c[q] += m.tris; }); console.log(`         ${p.n.padEnd(10)} M triangles up to 25 m, 120 m, 400 m, further: ${t.map((v, q) => `${(v / 1e6).toFixed(2)} of ${(c[q] / 1e6).toFixed(2)}`).join('   ')}`); }
 }
 const where = new Map<string, { first: number; count: number }>(); let newOf = new Int32Array(0); let v0 = 0, tr0 = 0, turned = 0, flat = 0;
 
