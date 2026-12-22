@@ -216,7 +216,7 @@ def osm_keepout():
                 return
             if not near(P):
                 return
-            if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway", "service"):
+            if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway", "service") or t.get("barrier") in ("fence", "wall"):
                 out["lines"].append(P)
             elif t.get("amenity") in ("fountain", "bench") or t.get("leisure") in ("outdoor_seating", "playground", "pitch") or t.get("man_made") == "water_well":
                 out["rings"].append(P)
@@ -264,6 +264,8 @@ PARK_TREES = {
 
 
 REDWOODS = SF / "work/landmarks/pyr/redwoods.json"      # LANDMARKS: the grove's crowns from the 2023 lidar (0.5 m)
+# the two round planters on the Clay side (OSM areas 1443168340/1, LANDMARKS): the crowns leaning out over Clay Street are theirs, one trunk each
+GROVE_PLANTERS = [(1164.59, 1849.84), (1172.00, 1851.10)]
 
 
 def grove_rows(street, keep):
@@ -272,8 +274,20 @@ def grove_rows(street, keep):
     from scipy.spatial import cKDTree
     st = cKDTree(np.array([[r["x"], r["z"]] for r in street])) if street else None
     out, have = [], []
-    for c in json.loads(REDWOODS.read_text())["trees"]:
+    crowns = json.loads(REDWOODS.read_text())["trees"]
+    planted = {}
+    for px, pz in GROVE_PLANTERS:
+        i = min(range(len(crowns)), key=lambda i: math.hypot(crowns[i]["x"] - px, crowns[i]["z"] - pz))
+        if math.hypot(crowns[i]["x"] - px, crowns[i]["z"] - pz) < 9:
+            planted[i] = (px, pz)
+    for ci, c in enumerate(crowns):
         x, z, h, R = c["x"], c["z"], c["height"], c["crown_r"]
+        if ci in planted:
+            q = np.array(planted[ci])
+            have.append(q)
+            out.append(dict(kind="park Transamerica Redwood Park", species="redwood", x=round(float(q[0]), 2), y=None, z=round(float(q[1]), 2),
+                            heading=((math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1.0) * TAU, want=float(np.clip(h, 16, 37)), park=True, crown=[round(x, 2), round(z, 2)]))
+            continue
         if st is not None and st.query([x, z])[0] < 3.0:
             continue
         hsh = lambda *a: (math.sin(sum(v * k for v, k in zip(a, (12.9898, 78.233, 37.719, 4.581)))) * 43758.5453) % 1.0  # noqa: E731
