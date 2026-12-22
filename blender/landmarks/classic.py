@@ -984,6 +984,21 @@ def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
     return z
 
 
+def off_feet(S, lap=.3):
+    """where the ground's own feet of the landmark S do not reach (work/landmarks/ground_feet.json, a copy of the ground's pipeline/ground_feet.json,
+    from round7 on), in the model frame: a paving of the gaps keeps to that. None where the ground has no feet for it"""
+    import json
+    from shapely.geometry import Polygon, box as sbox
+    from shapely.ops import unary_union
+    f = SCRATCH / "work/landmarks/ground_feet.json"
+    P = json.load(open(f)).get(S.name, []) if f.exists() else []
+    if not P:
+        return None
+    feet = unary_union([Polygon([S.world(x, z) for x, z in r]).buffer(0) for r in P if len(r) > 2])
+    log(f"the ground's feet: {len(P)} pieces, {feet.area:.0f} m2")
+    return sbox(-1e4, -1e4, 1e4, 1e4).difference(feet.buffer(lap, join_style=2))
+
+
 def pave_foot(B, name, foot, out=4.0, inner=.3, keep=None, tint=None):
     """paving where the ground doesn't reach the walls of a footprint (model frame): ground_gaps from `inner` inside it to `out` outside, within `keep`"""
     from shapely.geometry import Polygon
