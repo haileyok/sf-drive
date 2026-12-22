@@ -70,7 +70,14 @@ export interface Building {
   /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */
   signs?: number[];
   landmark?: string;
+  /**
+   * The part of town it stands in, where that changes how it looks (set by the exporter from the streets round it): Chinatown, Jackson Square's old brick, the edge of the
+   * Financial District, the foot of Telegraph Hill, North Beach, the clubs of Broadway.
+   */
+  district?: District;
 }
+
+export type District = "chinatown" | "jackson" | "fidi" | "hill" | "northbeach" | "strip";
 
 export interface TileJson {
   buildings: Building[];
