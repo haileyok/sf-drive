@@ -52,6 +52,7 @@ const KINDS = {
   patch: { kind: 1, scan: 'clean_asphalt', refl: 0.085, b: ['asphalt_02c', 0.09], c: 'aerial_asphalt_01', vary: 0.08, soak: 0.25 },
   walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
   kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
+  kerb_a: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
   lot: { kind: 0, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4 },
   paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
   brick: { kind: 0, scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42], vary: 0.08, soak: 0.4 },
@@ -74,7 +75,7 @@ const KINDS = {
   kerb_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.25, metal: 1, rough: 0.9, vary: 0.6 },
 };
 const BY_NAME = {
-  road: 'asphalt', parking: 'asphalt', sidewalk: 'walk', median: 'walk', ramp: 'walk', curb: 'kerb', kerb: 'kerb', tactile: 'tactile',
+  road: 'asphalt', parking: 'asphalt', sidewalk: 'walk', median: 'walk', ramp: 'walk', curb: 'kerb', kerb: 'kerb_a', tactile: 'tactile',
   brick: 'brick', path: 'paving', pitch: 'paving', grass: 'grass', meadow: 'grass', ivy: 'wild', weeds: 'wild', dirt: 'dirt', mulch: 'dirt',
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
@@ -98,12 +99,16 @@ function scanTex(name) {
 }
 const MAP = join(FINE, 'ground_map.png');
 const mapTex = existsSync(MAP) ? part.texture(part.picture(MAP), 'linear') : -1;
+// the stencils on ring A's kerbs (fine/stencils.py): a square picture, 1.44 m across, 16 rows of 9 cm
+const LETTERS = join(FINE, 'kerb_letters.png');
+const lettersTex = existsSync(LETTERS) ? part.texture(part.picture(LETTERS), 'linear') : -1;
 for (const [k, d] of Object.entries(KINDS)) {
   if (d.plain) { matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }); continue; }
   const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan];
   const p = [d.kind, s.metres, own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapTex, d.paint ? 0.1 : own.soak ?? 0.3];
   if (own.b) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
   if (own.c) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
+  if (d.letters && lettersTex >= 0) { p[6] = lettersTex; p[7] = 1.44; p[8] = 0.09; }
   matId[k] = part.material({
     name: k, family: 'ground', color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)),
     base: d.paint ?? d.color ?? d.tint ?? [1, 1, 1], rough: d.rough ?? 1, metal: d.metal ?? 0, bump: 1, p: p.map((v) => +v.toFixed(5)),
@@ -120,11 +125,13 @@ function merge(name, list, off) {
   if (!nt) return null;
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(nt * 3), mats = new Uint16Array(nt);
   const hasCol = list.some((m) => m.attrs.color || NO_COL_A[KINDS[kindOf(m)].kind] !== undefined), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
+  const xw = list.some((m) => m.attrs.word) ? new Uint32Array(nv) : undefined;           // the vertex word (kerbs: what is stencilled there)
   let v0 = 0, t0 = 0;
   for (const m of list) {
     const k = kindOf(m), id = matId[k], s = 1;               // uv in metres: the ground program lays each scan at its size
     if (col && m.attrs.color) { const C = m.attrs.color.data, cs = m.attrs.color.size; for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = c < cs ? C[i * cs + c] : 255; }
     else if (col && NO_COL_A[KINDS[k].kind] !== undefined) for (let i = 0; i < m.verts; i++) col[(v0 + i) * 4 + 3] = NO_COL_A[KINDS[k].kind];
+    if (xw && m.attrs.word) { const X = m.attrs.word.data; for (let i = 0; i < m.verts; i++) xw[v0 + i] = Math.round(X[i]); }
     const P = m.attrs.position.data, N = m.attrs.normal?.data, ns = m.attrs.normal?.size ?? 0;
     for (let i = 0; i < m.verts; i++) {
       const x = P[i * 3] + off[0] - ORIGIN[0], y = P[i * 3 + 1] + off[1] - ORIGIN[1], z = P[i * 3 + 2] + off[2] - ORIGIN[2];
@@ -143,7 +150,7 @@ function merge(name, list, off) {
     mats.fill(id, t0, t0 + m.index.length / 3);
     v0 += m.verts; t0 += m.index.length / 3;
   }
-  return part.mesh({ name, pos, nrm, uv, col, idx, mats });
+  return part.mesh({ name, pos, nrm, uv, col, idx, mats, ...(xw ? { x: xw } : {}) });
 }
 
 const dist = (x0, z0, x1, z1) => Math.hypot(Math.max(BLOCK[0] - x1, 0, x0 - BLOCK[2]), Math.max(BLOCK[1] - z1, 0, z0 - BLOCK[3]));

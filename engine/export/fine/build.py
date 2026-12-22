@@ -105,9 +105,8 @@ def main(out, box=RING_A):
     M["bed side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs)) if Vs else None
     # kerbs: swept along every kerb line of the rebuilt walk, with their arris, joints, chips, steel and paint
     curb = [m for t in TILES for m in G[t] if m.name == "curb"]
-    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0))
-    M.update(K)
-    print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v[2])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0), out / "kerb_letters.png")
+    print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     # the warning plates, rebuilt with their domes
     d = tactile.domes([m for t in TILES for m in G[t]], box)
     plates, pplan = d if d is not None else ({}, shapely.Polygon())
@@ -187,7 +186,7 @@ def main(out, box=RING_A):
     extra += [dict(name=k, **d) for k, d in plates.items()]
     mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
-                                 for k, v in M.items() if v is not None] + extra)
+                                 for k, v in M.items() if v is not None] + [dict(name=k, material=mats[k], **v) for k, v in K.items()] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 

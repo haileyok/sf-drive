@@ -8,6 +8,8 @@
 //   m.p[3]  second scan: number of its colour in the part's textures (its detail is the next one), -1 for none
 //   m.p[4]  its metres                                    m.p[5]  its gain
 //   m.p[6]  third scan, as the second                     m.p[7], m.p[8]  its metres and gain
+//           (ring A's kerbs instead: the stencils' picture, its width and the height of a row in metres; their uv is their own, metres along
+//           the line and up the profile from the foot, and x says what is stencilled: id << 18 | reads backwards << 17 | start in cm)
 //   m.p[9]  how much the reflectance strays at large (share)
 //   m.p[10] the ground map's number in the textures, -1 for none
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
@@ -222,11 +224,48 @@ fn ground_kerb(h: Hit, m: Material, mp: vec4f) -> Surface {
   // a painted kerb: its colour in col.rgb, how much paint in col.a, worn through where the arris is and on the stone's tips
   let arris = smoothstep(0.25, 0.6, h.ns.y) * (1.0 - smoothstep(0.85, 0.97, h.ns.y));
   let worn = clamp(0.2 + 0.6 * arris + 0.4 * (ground_fbm(w.xz * 2.0 + w.y, 0.9) - 0.5), 0.0, 1.0);
-  let paint = h.col.a * (1.0 - smoothstep(1.0 - worn - 0.1, 1.0 - worn + 0.1, l.h));
+  var paint = h.col.a * (1.0 - smoothstep(1.0 - worn - 0.1, 1.0 - worn + 0.1, l.h));
+  var rub = 0.0; var ink = 0.0; var box = 0.0;
+  if (m.p[6] >= 0.0) {
+    let su = h.uv.x; let tu = h.uv.y;
+    // tyres that rubbed the face: black rubber low on it, streaked along the line, in the stretches where cars stand; it takes paint off
+    let spot = smoothstep(0.52, 0.78, ground_noise(vec2f(su * 0.4, 7.3), 1.0)) * (0.5 + 0.5 * h.col.a);
+    let band = smoothstep(0.008, 0.02, tu) * (1.0 - smoothstep(0.045, 0.085, tu));
+    let streak = smoothstep(0.3, 0.85, noise2(vec2f(su * 1.7, tu * 160.0))) * (0.6 + 0.4 * noise2(vec2f(su * 9.0, tu * 30.0)));
+    rub = clamp(spot * band * streak * 1.2, 0.0, 0.9);
+    paint *= 1.0 - 0.6 * rub;
+    if (h.x != 0u) {
+      // a stencil: which row of the picture (a zone's words, or a quarter of a row with a house number), which way it reads, where it starts
+      let id = h.x >> 18u; let back = ((h.x >> 17u) & 1u) == 1u; let s0 = f32(h.x & 0x1ffffu) * 0.01;
+      let dir = select(1.0, -1.0, back);
+      let num = id >= 16u;
+      let lu = (su - s0) * dir / m.p[7];
+      let lv = (tu - 0.02) / m.p[8];
+      let uw = select(1.0, 0.25, num);
+      if (lu >= 0.0 && lu <= uw && lv >= 0.0 && lv <= 1.0) {
+        let row = select(f32(id) - 1.0, 12.0 + f32((id - 16u) / 4u), num);
+        let u0 = select(0.0, f32((id - 16u) % 4u) * 0.25, num);
+        let a = tex_part_detail(m, u32(m.p[6]), vec2f(u0 + lu, (row + 1.0 - lv) / 16.0),
+                                vec2f(h.ddx.x * dir / m.p[7], -h.ddx.y / (m.p[8] * 16.0)), vec2f(h.ddy.x * dir / m.p[7], -h.ddy.y / (m.p[8] * 16.0)));
+        // stencil paint: thinner than the zone's, a speckled edge where the spray missed, worn on the stone's tips and where tyres rub
+        let wear = clamp(0.15 + 0.35 * (ground_fbm(w.xz * 3.0 + w.y * 2.0, 0.4) - 0.5) + 0.8 * rub, 0.0, 1.0);
+        let keep = 1.0 - smoothstep(1.0 - wear - 0.12, 1.0 - wear + 0.12, l.h);
+        let speck = 0.75 + 0.25 * noise2(w.xz * 700.0 + w.y * 500.0);
+        ink = clamp(a.r * 1.3 - 0.15, 0.0, 1.0) * keep * speck * 0.92;
+        box = clamp(a.g * 1.3 - 0.15, 0.0, 1.0) * keep * 0.9;
+      }
+    }
+  }
   var s = default_surface(h);
-  s.base = clamp(mix(col * m.base, h.col.rgb * 0.9, paint), vec3f(0.02), vec3f(0.85));
-  s.n = normal_from(h, l.n * mix(1.0, 0.4, paint), m.bump);
-  s.rough = clamp(mix(l.r * m.rough, 0.55, paint), 0.3, 1.0);
+  s.base = mix(col * m.base, h.col.rgb * 0.9, paint);
+  // a house number's white box under black digits; a zone's words white on red, green and blue, black on yellow and white
+  s.base = mix(s.base, vec3f(0.74, 0.74, 0.71), box);
+  let dark = box > 0.0 || (h.col.a > 0.5 && lum(h.col.rgb) > 0.3);
+  s.base = mix(s.base, select(vec3f(0.78, 0.78, 0.75), vec3f(0.035, 0.035, 0.035), dark), ink);
+  s.base = clamp(mix(s.base, vec3f(0.035, 0.034, 0.032), rub), vec3f(0.02), vec3f(0.85));
+  let coat = max(paint, max(box, ink));
+  s.n = normal_from(h, l.n * mix(1.0, 0.4, coat), m.bump);
+  s.rough = clamp(mix(mix(l.r * m.rough, 0.55, coat), 0.62, rub), 0.3, 1.0);
   let depth = (ground_fbm(w.xz + 9.0, 0.3) - 0.5) * 0.6 - 1.2;
   return ground_wet(s, h, mix(m.p[11], 0.1, paint), depth);
 }
