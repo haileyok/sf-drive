@@ -17,7 +17,8 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
-import { escapes } from "../../src/buildings/facade";
+import { escapes, doorways, type Doorway } from "../../src/buildings/facade";
+import type { Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
@@ -54,7 +55,12 @@ function pavement(x: number, z: number) {
 }
 /** Height above the pavement as wall.wgsl reads it from col.a and from the sill byte of x: 15 cm steps from 2 m under it to 36 m over it. */
 const hagByte = (h: number) => Math.max(0, Math.min(255, Math.round((h + 2) / 0.15)));
-const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD", DRY = args.includes("--dry");
+const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD";
+/**
+ * --rooms-tiles: data only, for items. The shop rooms and upper windows of every house in the nine tiles of 256 m round ORIGIN, ring C's too (made as ring B's, their
+ * geometry thrown away), one file per tile in work/houses/rooms_for_items@i_j.json. Writes no part.
+ */
+const ROOMS_TILES = args.includes("--rooms-tiles"), DRY = args.includes("--dry") || ROOMS_TILES;
 
 // ------------------------------------------------------------------------------------------------ growing arrays
 
@@ -997,6 +1003,7 @@ let ringNow = "A";
 const FOR_ITEMS = { shops: [] as Record<string, unknown>[], windows: [] as Record<string, unknown>[] };
 type Inside = { kind: number | null; fixed: Record<string, unknown>[]; backDoor: Record<string, unknown> | null; floor: string; walls: string; ceiling: string; second: boolean };
 type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null };
+let ringTrueNow = "A";
 let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room, push = false) {
@@ -1026,7 +1033,7 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   }
   if (ringNow === "A" || ringNow === "B") {
     const c = P(0, (yb + yt) / 2, 0);
-    FOR_ITEMS.windows.push({ house: houseNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
+    FOR_ITEMS.windows.push({ house: houseNow, ring: ringTrueNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
       dress: DRESS_NAMES[kind], drawn: r3(drawn), hangsAt: DRESS_AT[kind] });
   }
   // now and then a cat on the inner sill, between the glass and the curtains, looking out
@@ -1450,11 +1457,13 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
       if (k.use === USE.shop && d > 0.6 + 1e-6 && shopRoomsNow.some((q) => overlaps(rectOf(o, t, n, b0, b1, w0, w0 - d), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])))) continue;
       const [lo, hi] = span(b0, b1, w0 - d);
       if (hi < win[1] + 0.02 || lo > win[0] - 0.01 || hi - lo < 1.8) continue;
+      // nor into the recess of a front door beside it, where its floor would lie over the landing
+      if (inRecess(rectOf(o, t, n, b0, b1, w0, w0 - d), lo, hi)) continue;
       depth = d; a0 = b0; a1 = b1; y0 = lo; y1 = hi;
       break out;
     }
   }
-  if (!depth) return null;
+  if (!depth) { if (process.env.RECESS_LOG && inRecess(rectOf(o, t, n, a0, a1, w0, w0 - 0.6), k.y0, k.y1)) { const q = P((a0 + a1) / 2, k.y0, w0); console.log("room given up for a recess", (q[0] + ORIGIN[0]).toFixed(1), k.y0.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "use", k.use, "w0", w0, "a", a0.toFixed(2), a1.toFixed(2)); } return null; }
   // a shop's pane (a door's glass, a sidelight) whose room would stand in a shop room already made: that room is behind it, nothing is made
   coveredNow = k.use === USE.shop && shopRoomsNow.some((q) => overlaps(rectOf(o, t, n, a0, a1, w0, w0 - depth), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])));
   if (coveredNow) { roomsCovered++; lastInside = null; return [y0, y1, a0, a1, w0 - depth]; }
@@ -1481,7 +1490,16 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
   if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
   return [y0, y1, a0, a1, w1];
 }
-let roomsMade = 0, roomsLeft = 0, roomsLowered = 0, roomsCovered = 0, coveredNow = false;
+let roomsMade = 0, roomsLeft = 0, roomsLowered = 0, roomsCovered = 0, coveredNow = false, roomsByDoors = 0;
+/** Does a room's plan (scene x, z) between floor lo and ceiling hi reach into the recess of one of the house's front doors? */
+function inRecess(R: number[][], lo: number, hi: number) {
+  for (const { o: e, ox, oz } of doorsNow) {
+    if (hi < e.y + 0.05 || lo > e.head - 0.05) continue;
+    const F = e.F, o2 = [F.x(0, 0) + ox - ORIGIN[0], F.z(0, 0) + oz - ORIGIN[2]];
+    if (overlaps(R, rectOf(o2, [F.tx, 0, F.tz], [F.nx, 0, F.nz], e.u0, e.u1, 0, -e.D))) { roomsByDoors++; return true; }
+  }
+  return false;
+}
 /** A room's plan: its four corners (x, z), from a frame (o, along t, outwards n), across a0..a1, from wa behind the wall back to wb. */
 const rectOf = (o: number[], t: number[], n: number[], a0: number, a1: number, wa: number, wb: number) =>
   [[a0, wa], [a1, wa], [a1, wb], [a0, wb]].map(([a, w]) => [o[0] + t[0] * a + n[0] * w, o[1] + t[2] * a + n[2] * w]);
@@ -2123,6 +2141,551 @@ function emptyShops(out: Mesh) {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ front doors
+
+/**
+ * Front doors: what the generator's entries (facade.ts `doorways`) and shop fronts (`shopProbe`) leave bare, made here for the house in rings A and B.
+ * The landing in a house's recess and the floor of a shop's are laid in tile: white hexagons, square mosaic, the flower hexagons, checks, terrazzo or marble, framed by a
+ * border (a Greek key, a black band with a white line, a rug of diamonds, charcoal terrazzo between brass strips) and dark with dirt along the walls; now and then a shop's
+ * name is set in it. A door's brass threshold is worn bright where feet go and dark at its ends; old houses have a marble step before it, hollowed in the middle. Many doors
+ * have a mat, coir, rubber or carpet, now and then askew or with a corner curled up. House numbers are the city's (houses_addr.py; letters after the last where a lot has
+ * more doors than numbers): gold leaf on the transom, metal figures on the wall beside or over the door, on a shop's transom or door.
+ * In ring A also bells (a button, a plate of buttons with name cards, or a call box with a keypad), letter slots in doors with a rail at the height of a hand, mailboxes
+ * where there is no slot or there are many flats, and the folding gates of shops pushed together at the ends of their track, a padlock hanging from one.
+ * Pictures: houses_entry_tex.py.
+ */
+const ENT = {
+  hex: () => mat("entry hexagon mosaic", { family: "pbr", color: pic("ent_hex_c.webp"), detail: pic("ent_hex_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  sq: () => mat("entry square mosaic", { family: "pbr", color: pic("ent_sq_c.webp"), detail: pic("ent_sq_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  band: () => mat("entry border", { family: "pbr", color: pic("ent_band_c.webp"), detail: pic("ent_band_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  mats: () => mat("door mat", { family: "pbr", color: pic("ent_mats_c.webp"), detail: pic("ent_mats_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1 }),
+  brass: () => mat("worn brass", { family: "pbr", base: [0.82, 0.62, 0.35], rough: 0.3, metal: 1 }),
+  dark: () => mat("slot shadow", { family: "pbr", base: [0.02, 0.02, 0.02], rough: 0.9, metal: 0 }),
+  enamel: () => mat("enamel", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.3, metal: 0, p: [0, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  paint: () => mat("gate paint", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0 }),
+  galv: () => mat("galvanized steel", { family: "pbr", base: [0.6, 0.61, 0.62], rough: 0.45, metal: 1 }),
+  chrome: () => mat("satin chrome", { family: "pbr", base: [0.62, 0.62, 0.62], rough: 0.25, metal: 1 }),
+  card: () => mat("name card", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0 }),
+  lcd: () => mat("call box glass", { family: "pbr", base: [0.02, 0.025, 0.03], rough: 0.05, metal: 0, p: [0, 0.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+/** Fields of tile: material, metres per picture across and down, the borders that go with it (rows of ent_band; 3 with brass strips; -1 none). */
+const FIELDS: Record<string, { m: () => number; size: number[]; bands: number[] }> = {
+  hex: { m: ENT.hex, size: [0.4839, 0.4826], bands: [0, 1, 1, 2, -1] },
+  flower: { m: () => RM("in_hex"), size: [0.5, 0.51962], bands: [1, 1, 0, -1] },
+  sq: { m: ENT.sq, size: [0.4853, 0.4853], bands: [0, 1, 2, 2, -1] },
+  checker: { m: () => RM("in_checker"), size: [1.2, 1.2], bands: [1, 1, -1] },
+  terrazzo: { m: () => RM("in_terrazzo"), size: [0.8, 0.8], bands: [3, 3, -1] },
+  marble: { m: () => RM("in_marble"), size: [1, 1], bands: [-1, -1, 3] },
+};
+function pickField(st: string, hall: boolean, shop: boolean, q: number): string {
+  const T: [string, number][] = shop ? [["hex", 30], ["flower", 12], ["sq", 20], ["terrazzo", 25], ["checker", 5], ["marble", 8]]
+    : hall ? [["terrazzo", 45], ["marble", 25], ["hex", 15], ["sq", 15]]
+    : st === "midcentury" || st === "modern_res" ? [["terrazzo", 70], ["sq", 30]]
+    : st === "marina" ? [["sq", 30], ["terrazzo", 20], ["checker", 15], ["hex", 20], ["marble", 15]]
+    : [["hex", 35], ["flower", 20], ["sq", 15], ["checker", 10], ["marble", 20]];
+  let at = q * T.reduce((s, t) => s + t[1], 0);
+  for (const [f, w] of T) { if (at < w) return f; at -= w; }
+  return T[0][0];
+}
+const entStats = { doors: 0, halls: 0, shops: 0, floors: 0, bands: 0, names: 0, steps: 0, thresholds: 0, mats: 0, curled: 0, gold: 0, figures: 0, shopNumbers: 0, unnumbered: 0, buttons: 0, plates: 0, callboxes: 0, slots: 0, mailboxes: 0, gates: 0, locks: 0, tris: 0 };
+/** Front doors of the house being made (facade.ts `doorways`). */
+let doorsNow: { o: Doorway; ox: number; oz: number }[] = [];
+/** The city's numbers by building (houses_addr.py): first, last, street. */
+const ADDR: Record<string, [number, number, string]> = (() => { const f = join(HOME, "scratch-ref/sf-drive/work/houses/addresses.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {}; })();
+
+const cross3 = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a: number[]) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** p + a·i + b·j + c·k */
+const at3 = (p: number[], a: number[], i: number, b: number[] = a, j = 0, c: number[] = a, k = 0) => [0, 1, 2].map((q) => p[q] + a[q] * i + b[q] * j + c[q] * k);
+/** A triangle of three vertices made already, wound to face the way the first one's normal points. */
+function faceTri(out: Mesh, a: number, b: number, c: number, m: number) {
+  const P = out.pos.a, N = out.nrm.a, e1 = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]], e2 = [P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]], cr = cross3(e1, e2);
+  if (cr[0] * N[a * 3] + cr[1] * N[a * 3 + 1] + cr[2] * N[a * 3 + 2] < 0) out.tri(a, c, b, m); else out.tri(a, b, c, m);
+}
+/** A flat polygon (rings in a 2d frame, earcut), mapped by f to the scene, facing nrm; uv the 2d coordinates times uvk. */
+function fpoly(out: Mesh, rings: number[][], f: (u: number, v: number) => number[], nrm: number[], uvk: number, c: number[], m: number) {
+  const flat: number[] = [], holes: number[] = [];
+  let cnt = 0;
+  rings.forEach((g, i) => { if (i) holes.push(cnt); flat.push(...g); cnt += g.length / 2; });
+  const tri = earcut(flat, holes.length ? holes : undefined, 2), v0 = out.verts;
+  if (!tri.length) return;
+  for (let q = 0; q < flat.length; q += 2) out.vert(f(flat[q], flat[q + 1]), nrm, flat[q] * uvk, flat[q + 1] * uvk, c, 0);
+  for (let q = 0; q < tri.length; q += 3) faceTri(out, v0 + tri[q], v0 + tri[q + 1], v0 + tri[q + 2], m);
+}
+/** A box from its middle along three square directions with half sizes; skip: faces left out, bit 2·axis for the minus side and 2·axis + 1 for the plus side. */
+function fbox(out: Mesh, c: number[], ax: number[], ay: number[], az: number[], hx: number, hy: number, hz: number, col: number[], m: number, skip = 0) {
+  const A = [ax, ay, az], H = [hx, hy, hz];
+  for (let d = 0; d < 3; d++) for (const sg of [-1, 1]) {
+    if (skip & (1 << (d * 2 + (sg > 0 ? 1 : 0)))) continue;
+    const e1 = (d + 1) % 3, e2 = (d + 2) % 3, p = (a: number, b: number) => at3(c, A[d], H[d] * sg, A[e1], H[e1] * a, A[e2], H[e2] * b);
+    out.quad([p(-1, -1), p(1, -1), p(1, 1), p(-1, 1)], A[d].map((v) => v * sg), [0, 0, H[e1] * 2, 0, H[e1] * 2, H[e2] * 2, 0, H[e2] * 2], col, 0, m);
+  }
+}
+/** fbox without the face against the wall (the minus side of its third axis). */
+const BACK = 1 << 4;
+/** A short cylinder standing out of a wall: from c along a (unit) by len, radius r, n sides, with its cap. */
+function fcyl(out: Mesh, c: number[], a: number[], e1: number[], r: number, len: number, n: number, col: number[], m: number) {
+  const e2 = cross3(a, e1), v0 = out.verts;
+  for (let i = 0; i <= n; i++) { const t = (i / n) * Math.PI * 2, d = at3([0, 0, 0], e1, Math.cos(t), e2, Math.sin(t)); out.vert(at3(c, d, r), d, i / n, 0, col, 0); out.vert(at3(c, d, r, a, len), d, i / n, 1, col, 0); }
+  for (let i = 0; i < n; i++) { const q = v0 + i * 2; faceTri(out, q, q + 2, q + 3, m); faceTri(out, q, q + 3, q + 1, m); }
+  const v1 = out.verts, top = at3(c, a, len);
+  out.vert(top, a, 0.5, 0.5, col, 0);
+  for (let i = 0; i < n; i++) { const t = (i / n) * Math.PI * 2; out.vert(at3(top, e1, r * Math.cos(t), e2, r * Math.sin(t)), a, 0.5 + 0.5 * Math.cos(t), 0.5 + 0.5 * Math.sin(t), col, 0); }
+  for (let i = 0; i < n; i++) faceTri(out, v1, v1 + 1 + i, v1 + 1 + ((i + 1) % n), m);
+}
+/** Figures or letters in font F fitted to w x h round c on the plane of ex (along) and ey (up the letters), facing nrm; thick > 0: standing that far out, with sides. */
+function lettering(out: Mesh, F: Font, str: string, w: number, h: number, c: number[], ex: number[], ey: number[], nrm: number[], thick: number, col: number[], m: number, uvk = 0, tol = 0.0008) {
+  const { shapes } = setText(F, str, w, h, tol), P = (x: number, y: number, d: number) => at3(c, ex, x, ey, y, nrm, d);
+  for (const sh of shapes) {
+    fpoly(out, sh, (x, y) => P(x, y, thick), nrm, uvk, col, m);
+    if (thick <= 0) continue;
+    sh.forEach((ring, ri) => {
+      const ccw = area(ring) > 0, hole = ri > 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length, x0 = ring[i], y0 = ring[i + 1], x1 = ring[j], y1 = ring[j + 1], l = Math.hypot(x1 - x0, y1 - y0);
+        if (l < 1e-5) continue;
+        // away from the solid: right of the way round for an outline that runs counter-clockwise or a hole that runs clockwise
+        const s = ccw === hole ? -1 : 1, nx = ((y1 - y0) / l) * s, ny = (-(x1 - x0) / l) * s;
+        out.quad([P(x0, y0, 0), P(x1, y1, 0), P(x1, y1, thick), P(x0, y0, thick)], at3([0, 0, 0], ex, nx, ey, ny), [0, 0, l, 0, l, thick, 0, thick], col, 0, m);
+      }
+    });
+  }
+}
+/** A frame of the generator in scene coordinates: P(u, v, w), along T and out N. */
+type Fr = { P: (u: number, v: number, w: number) => number[]; T: number[]; N: number[] };
+const frOf = (F: Frame, ox: number, oz: number): Fr => ({ P: (u, v, w) => [F.x(u, w) + ox - ORIGIN[0], v - ORIGIN[1], F.z(u, w) + oz - ORIGIN[2]], T: [F.tx, 0, F.tz], N: [F.nx, 0, F.nz] });
+/** The house's triangles in front of the plane of F at depth w from u0 to u1: Probe's u from u0, its w out from that plane. */
+const probeFront = (out: Mesh, f0: number, F: Frame, ox: number, oz: number, u0: number, u1: number, w: number, y0: number, y1: number) =>
+  new Probe(out, f0, out.idx.n / 3, [F.x(u0, w) + ox - ORIGIN[0], F.z(u0, w) + oz - ORIGIN[2]], [F.tx, F.tz], [F.nx, F.nz], u1 - u0, y0, y1);
+/** The same for the side wall of a recess at u: Probe's u runs in from the front (w = 0), its w away from the wall (side 1 for the wall at the left end, -1 at the right). */
+const probeSide = (out: Mesh, f0: number, F: Frame, ox: number, oz: number, u: number, side: number, D: number, y0: number, y1: number) =>
+  new Probe(out, f0, out.idx.n / 3, [F.x(u, 0) + ox - ORIGIN[0], F.z(u, 0) + oz - ORIGIN[2]], [-F.nx, -F.nz], [F.tx * side, F.tz * side], D, y0, y1);
+/** The frontmost depth of what pr sees at the corners and middle of a rectangle, if they agree within tol (a flat piece of one wall), else null. */
+function flatAt(pr: Probe, u: number, y: number, hu: number, hy: number, lo: number, hi: number, ok: (f: number) => boolean, tol = 0.006) {
+  let a = Infinity, b = -Infinity;
+  for (const [du, dy] of [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]]) { const w = pr.face(u + du * hu, y + dy * hy, lo, hi, ok); if (w === null) return null; a = Math.min(a, w); b = Math.max(b, w); }
+  return b - a <= tol ? b : null;
+}
+const NOT_ON = /glass|garage|doors|pane|lit|neon/;
+const solidOf = (out: Mesh) => (f: number) => !NOT_ON.test(mats[out.mats.a[f]].name);
+
+/** Tiles over the quadrilateral q (u, w corners in order round it) of fr at yOf(u, w) + 2 mm: a field in a border (band of ent_band, -1 none), dirty along the walls. */
+function tileFloor(out: Mesh, fr: Fr, q: number[][], yOf: (u: number, w: number) => number, field: string, band: number, dirt: number, r: (k: number) => number) {
+  const Fd = FIELDS[field], bw = band >= 0 ? 0.12 : 0, m = Fd.m();
+  let ar = 0;
+  for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; ar += a[0] * b[1] - b[0] * a[1]; }
+  const sg = ar > 0 ? 1 : -1;
+  const edges = q.map((a, i) => { const b = q[(i + 1) % 4], dx = b[0] - a[0], dw = b[1] - a[1], l = Math.hypot(dx, dw) || 1; return { a, b, l, d: [dx / l, dw / l], n: [(-dw / l) * sg, (dx / l) * sg] }; });
+  // inner corners: each edge moved in by bw, where neighbours meet
+  const inner = q.map((_, i) => {
+    const A = edges[(i + 3) % 4], B = edges[i], pa = [A.a[0] + A.n[0] * bw, A.a[1] + A.n[1] * bw], pb = [B.a[0] + B.n[0] * bw, B.a[1] + B.n[1] * bw], det = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+    if (Math.abs(det) < 1e-6) return pb;
+    const t = ((pb[0] - pa[0]) * B.d[1] - (pb[1] - pa[1]) * B.d[0]) / det;
+    return [pa[0] + A.d[0] * t, pa[1] + A.d[1] * t];
+  });
+  const off = [r(61) * 3, r(62) * 3], tone = 0.96 + 0.06 * r(63);
+  const shade = (u: number, w: number) => {
+    let e = 9;
+    for (const E of edges) e = Math.min(e, (u - E.a[0]) * E.n[0] + (w - E.a[1]) * E.n[1]);
+    return tone * (1 - Math.exp(-Math.max(0, e) / 0.09) * (0.2 + 0.3 * dirt) - (fh(u * 7.3 + w * 3.1 + off[0]) - 0.5) * 0.05);
+  };
+  const col = (k: number) => col8([0.85 * Math.min(1, k), 0.85 * Math.min(1, k), 0.84 * Math.min(1, k)]);
+  const nrmAt = (u: number, w: number) => { const y = yOf(u, w), du = (yOf(u + 0.05, w) - y) / 0.05, dw = (yOf(u, w + 0.05) - y) / 0.05; return unit3([-du * fr.T[0] - dw * fr.N[0], 1, -du * fr.T[2] - dw * fr.N[2]]); };
+  const lerp2 = (a: number[], b: number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const nu = Math.max(2, Math.min(8, Math.round(Math.hypot(inner[1][0] - inner[0][0], inner[1][1] - inner[0][1]) / 0.25))), nv = Math.max(2, Math.min(6, Math.round(Math.hypot(inner[3][0] - inner[0][0], inner[3][1] - inner[0][1]) / 0.25)));
+  const v0 = out.verts;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const p = lerp2(lerp2(inner[0], inner[1], i / nu), lerp2(inner[3], inner[2], i / nu), j / nv);
+    out.vert(fr.P(p[0], yOf(p[0], p[1]) + 0.002, p[1]), nrmAt(p[0], p[1]), p[0] / Fd.size[0] + off[0], p[1] / Fd.size[1] + off[1], col(shade(p[0], p[1])), 0);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i; faceTri(out, a, a + 1, a + nu + 2, m); faceTri(out, a, a + nu + 2, a + nu + 1, m); }
+  if (band < 0) return;
+  const mb = ENT.band(), vo = band / 4 + 0.004, vi = (band + 1) / 4 - 0.004;
+  edges.forEach((E, i) => {
+    const ia = inner[i], ib = inner[(i + 1) % 4], s = (p: number[]) => (p[0] - E.a[0]) * E.d[0] + (p[1] - E.a[1]) * E.d[1], b0 = out.verts;
+    for (const [p, v, k] of [[E.a, vo, 0.8], [E.b, vo, 0.8], [ib, vi, 1], [ia, vi, 1]] as [number[], number, number][]) out.vert(fr.P(p[0], yOf(p[0], p[1]) + 0.002, p[1]), nrmAt(p[0], p[1]), (s(p) + off[0]) / 0.48, v, col(shade(p[0], p[1]) * k + (1 - k) * 0.1), 0);
+    faceTri(out, b0, b0 + 1, b0 + 2, mb); faceTri(out, b0, b0 + 2, b0 + 3, mb);
+    if (band !== 3) return;
+    // brass strips between the border and the field
+    const L = Math.hypot(ib[0] - ia[0], ib[1] - ia[1]), d = [(ib[0] - ia[0]) / L, (ib[1] - ia[1]) / L], st = [ia[0] + d[0] * 0.006, ia[1] + d[1] * 0.006], b1 = out.verts;
+    for (const p of [st, ib, [ib[0] + E.n[0] * 0.006, ib[1] + E.n[1] * 0.006], [st[0] + E.n[0] * 0.006, st[1] + E.n[1] * 0.006]]) out.vert(fr.P(p[0], yOf(p[0], p[1]) + 0.0026, p[1]), nrmAt(p[0], p[1]), 0, 0, col8([0.7, 0.62, 0.5]), 0);
+    faceTri(out, b1, b1 + 1, b1 + 2, IM.brass()); faceTri(out, b1, b1 + 2, b1 + 3, IM.brass());
+  });
+}
+
+/** Brass worn bright in the middle and dark at the ends: a strip from u0 to u1 and w0 to w1 at yOf. */
+function brassWear(out: Mesh, fr: Fr, u0: number, u1: number, w0: number, w1: number, yOf: (u: number, w: number) => number, dirt: number, seed: number) {
+  const n = 8, v0 = out.verts, m = ENT.brass(), up = [0, 1, 0];
+  for (let i = 0; i <= n; i++) for (const w of [w0, w1]) {
+    const u = u0 + ((u1 - u0) * i) / n, s = i / n, k = Math.exp(-(((s - 0.5) / 0.24) ** 2)) * (0.75 + 0.25 * fh(seed + i * 1.7)), dull = 0.28 + 0.1 * (1 - dirt);
+    out.vert(fr.P(u, yOf(u, w), w), up, s, w === w0 ? 0 : 1, col8([0.85 * (dull + (1 - dull) * k), 0.85 * (dull * 1.05 + (1 - dull * 1.05) * k), 0.85 * (dull * 1.1 + (1 - dull * 1.1) * k)]), 0);
+  }
+  for (let i = 0; i < n; i++) { const a = v0 + i * 2; faceTri(out, a, a + 2, a + 3, m); faceTri(out, a, a + 3, a + 1, m); }
+}
+
+/** A marble step before a door from u0 to u1 and w0 (at the door) to w1, h high on y0, hollowed by the feet of a century where the leaves are. */
+function marbleStep(out: Mesh, fr: Fr, u0: number, u1: number, w0: number, w1: number, y0: number, h: number, walks: number[], dirt: number, fine: boolean) {
+  const m = RM("in_marble"), nu = fine ? 12 : 4, nt = fine ? 3 : 1;
+  const dip = (u: number, w: number) => (fine ? 0.0055 : 0) * walks.reduce((s, c) => s + Math.exp(-(((u - c) / 0.21) ** 2)), 0) * (0.55 + 0.45 * Math.sin((Math.PI * (w - w0)) / (w1 - w0)));
+  const y = (u: number, w: number) => y0 + h - dip(u, w);
+  const cl = (u: number, w: number) => { const e = Math.min(u - u0, u1 - u, Math.abs(w - w0)), k = 1 - Math.exp(-e / 0.04) * (0.14 + 0.2 * dirt) + Math.min(0.04, dip(u, w) * 8); return col8([0.83 * k, 0.82 * k, 0.8 * k]); };
+  const v0 = out.verts;
+  for (let j = 0; j <= nt; j++) for (let i = 0; i <= nu; i++) {
+    const u = u0 + ((u1 - u0) * i) / nu, w = w0 + ((w1 - w0) * j) / nt, du = (y(u + 0.01, w) - y(u - 0.01, w)) / 0.02, dw = (y(u, w + 0.01) - y(u, w - 0.01)) / 0.02;
+    out.vert(fr.P(u, y(u, w), w), unit3([-du * fr.T[0] - dw * fr.N[0], 1, -du * fr.T[2] - dw * fr.N[2]]), u, w, cl(u, w), 0);
+  }
+  for (let j = 0; j < nt; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i; faceTri(out, a, a + 1, a + nu + 2, m); faceTri(out, a, a + nu + 2, a + nu + 1, m); }
+  // its front toward the street and its ends
+  const sgn = Math.sign(w1 - w0), f0 = out.verts, nf = fr.N.map((v) => v * sgn);
+  for (let i = 0; i <= nu; i++) { const u = u0 + ((u1 - u0) * i) / nu; out.vert(fr.P(u, y(u, w1), w1), nf, u, h, cl(u, w1), 0); out.vert(fr.P(u, y0, w1), nf, u, 0, cl(u, w0), 0); }
+  for (let i = 0; i < nu; i++) { const a = f0 + i * 2; faceTri(out, a, a + 2, a + 3, m); faceTri(out, a, a + 3, a + 1, m); }
+  for (const [u, s] of [[u0, -1], [u1, 1]]) out.quad([fr.P(u, y0, w0), fr.P(u, y0, w1), fr.P(u, y(u, w1), w1), fr.P(u, y(u, w0), w0)], fr.T.map((v) => v * s), [w0, 0, w1, 0, w1, h, w0, h], cl(u, w0), 0, m);
+}
+
+/**
+ * A door mat with its middle at uc, wc of fr, L along T and Dp across, turned by yaw, on the floor at y: design is a cell of ent_mats (front edge toward the street),
+ * curl lifts one corner.
+ */
+function doorMat(out: Mesh, fr: Fr, uc: number, wc: number, L: number, Dp: number, yaw: number, y: number, design: number, curl: boolean, dirt: number, r: (k: number) => number) {
+  const m = ENT.mats(), th = design === 3 || design === 4 || design === 5 || design === 7 ? 0.009 : 0.018, ca = Math.cos(yaw), sa = Math.sin(yaw);
+  const a = [fr.T[0] * ca + fr.N[0] * sa, 0, fr.T[2] * ca + fr.N[2] * sa], b = [fr.N[0] * ca - fr.T[0] * sa, 0, fr.N[2] * ca - fr.T[2] * sa], C = fr.P(uc, y, wc);
+  const sx = r(40) < 0.5 ? -1 : 1, sz = r(41) < 0.5 ? -1 : 1, cx = design % 2, cy = design >> 1, nu = 6, nv = 3;
+  const lift = (x: number, z: number) => (curl ? 0.034 * Math.max(0, (x * sx + z * sz - 1.1) / 0.9) ** 2 : 0);
+  const hgt = (x: number, z: number, top: boolean) => 0.0025 + lift(x, z) + (top ? th + (Math.abs(x) < 0.99 && Math.abs(z) < 0.99 ? (fh(x * 3.1 + z * 7.7 + uc) - 0.5) * 0.002 : 0) : 0);
+  const pos = (x: number, z: number, top: boolean) => { const p = at3(C, a, (x * L) / 2, b, (z * Dp) / 2); p[1] += hgt(x, z, top); return p; };
+  const uvOf = (x: number, z: number) => [(cx + 0.0025 + ((x + 1) / 2) * 0.995) / 2, (cy + 1 - (0.005 + ((1 - z) / 2) * 0.99)) / 4];
+  const nrmOf = (x: number, z: number, s: number) => { const e = 0.02, gx = (lift(x + e, z) - lift(x - e, z)) / (e * L), gz = (lift(x, z + e) - lift(x, z - e)) / (e * Dp); return unit3([(-gx * a[0] - gz * b[0]) * s, s, (-gx * a[2] - gz * b[2]) * s]); };
+  const tint = 0.88 + 0.12 * r(42) - 0.18 * dirt * r(43), cl = col8([0.85 * tint, 0.85 * tint, 0.85 * tint]);
+  const sheet = (top: boolean) => {
+    const v0 = out.verts;
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const x = (i / nu) * 2 - 1, z = (j / nv) * 2 - 1, uv = uvOf(x, z); out.vert(pos(x, z, top), nrmOf(x, z, top ? 1 : -1), uv[0], uv[1], cl, 0); }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const q = v0 + j * (nu + 1) + i; faceTri(out, q, q + 1, q + nu + 2, m); faceTri(out, q, q + nu + 2, q + nu + 1, m); }
+  };
+  sheet(true);
+  if (curl) sheet(false);
+  // edges: from the top down to the floor, or to the underside where it is lifted
+  const side = (pts: number[][], n: number[]) => {
+    const v0 = out.verts;
+    for (const [x, z] of pts) { const uv = uvOf(x, z); out.vert(pos(x, z, true), n, uv[0], uv[1], cl, 0); out.vert(pos(x, z, false), n, uv[0], uv[1], cl, 0); }
+    for (let i = 0; i + 1 < pts.length; i++) { const q = v0 + i * 2; faceTri(out, q, q + 2, q + 3, m); faceTri(out, q, q + 3, q + 1, m); }
+  };
+  const xs = Array.from({ length: nu + 1 }, (_, i) => (i / nu) * 2 - 1), zs = Array.from({ length: nv + 1 }, (_, j) => (j / nv) * 2 - 1);
+  side(xs.map((x) => [x, -1]), b.map((v) => -v)); side(xs.map((x) => [x, 1]), b);
+  side(zs.map((z) => [-1, z]), a.map((v) => -v)); side(zs.map((z) => [1, z]), a);
+  entStats.mats++;
+  if (curl) entStats.curled++;
+}
+
+/** A place on a wall near a door: its middle on the wall, the wall's normal and the way along it. */
+type Spot = { c: number[]; n: number[]; ex: number[] };
+/** The first flat place w x h of the tries on the back wall of a recess (u, y) or a side wall of it (u: how far in from the front); null where none is. */
+function wallSpot(out: Mesh, f0: number, o: Doorway, ox: number, oz: number, fr: Fr, tries: { kind: "back" | "left" | "right"; u: number; y: number }[], w: number, h: number): Spot | null {
+  const ok = solidOf(out), up = [0, 1, 0];
+  let back: Probe | null = null;
+  const side: Record<string, Probe> = {};
+  for (const t of tries) {
+    if (t.kind === "back") {
+      if (t.u - w / 2 < o.u0 + 0.04 || t.u + w / 2 > o.u1 - 0.04) continue;
+      back ??= probeFront(out, f0, o.F, ox, oz, o.u0, o.u1, -o.D, o.y + 0.5, o.y + 2.2);
+      const d = flatAt(back, t.u - o.u0, t.y, w / 2, h / 2, -0.03, 0.2, ok);
+      if (d !== null) return { c: fr.P(t.u, t.y, -o.D + d), n: fr.N, ex: fr.T };
+    } else {
+      const s = t.kind === "left" ? 1 : -1, u = s > 0 ? o.u0 : o.u1;
+      if (t.u - w / 2 < 0.05 || t.u + w / 2 > o.D - 0.05) continue;
+      side[t.kind] ??= probeSide(out, f0, o.F, ox, oz, u, s, o.D, o.y + 0.5, o.y + 2.2);
+      const d = flatAt(side[t.kind], t.u, t.y, w / 2, h / 2, -0.03, 0.3, ok);
+      if (d === null) continue;
+      const n = fr.T.map((v) => v * s);
+      return { c: fr.P(u + s * d, t.y, -t.u), n, ex: unit3(cross3(n, up)) };
+    }
+  }
+  return null;
+}
+
+/** Bells beside a door: one button, a plate of n with name cards, or a call box with a keypad. */
+function bells(out: Mesh, sp: Spot, n: number, kind: "button" | "plate" | "box", old: boolean, r: (k: number) => number) {
+  const up = [0, 1, 0], { c, n: nn, ex } = sp;
+  const brass = old && r(50) < 0.7, plateM = brass ? IM.brass() : ENT.chrome(), plateC = brass ? col8([0.6 + 0.2 * r(51), 0.55 + 0.2 * r(51), 0.45 + 0.2 * r(51)]) : [255, 255, 255, 255];
+  const btnC = r(52) < 0.5 ? col8([0.8, 0.77, 0.68]) : col8([0.04, 0.04, 0.04]);
+  if (kind === "button") {
+    fcyl(out, c, nn, ex, 0.024, 0.005, 12, plateC, plateM);
+    fcyl(out, at3(c, nn, 0.005), nn, ex, 0.008, 0.005, 10, r(53) < 0.4 ? plateC : btnC, r(53) < 0.4 ? plateM : ENT.enamel());
+    entStats.buttons++;
+    return;
+  }
+  if (kind === "box") {
+    const m = ENT.chrome();
+    fbox(out, at3(c, nn, 0.0125), ex, up, nn, 0.065, 0.135, 0.0125, [255, 255, 255, 255], m, BACK);
+    fbox(out, at3(c, up, 0.085, nn, 0.0252), ex, up, nn, 0.045, 0.018, 0.0002, [255, 255, 255, 255], ENT.lcd(), BACK);
+    for (let i = 0; i < 4; i++) fbox(out, at3(c, up, 0.115 - i * 0.006, nn, 0.0252), ex, up, nn, 0.028, 0.0012, 0.0002, [255, 255, 255, 255], ENT.dark(), BACK);
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 3; i++) fbox(out, at3(c, ex, (i - 1) * 0.026, up, 0.03 - j * 0.03, nn, 0.0265), ex, up, nn, 0.0095, 0.0085, 0.0015, col8([0.7, 0.7, 0.7]), m, BACK);
+    fcyl(out, at3(c, up, 0.06, ex, 0.04, nn, 0.025), nn, ex, 0.004, 0.002, 6, col8([0.02, 0.02, 0.02]), ENT.enamel());
+    entStats.callboxes++;
+    return;
+  }
+  const cols = n > 6 ? 2 : 1, rows = Math.ceil(n / cols), pw = 0.075 * cols, speaker = r(54) < 0.5, ph = 0.03 + rows * 0.03 + (speaker ? 0.045 : 0), top = ph / 2;
+  fbox(out, at3(c, nn, 0.003), ex, up, nn, pw / 2, ph / 2, 0.003, plateC, plateM, BACK);
+  if (speaker) fcyl(out, at3(c, up, top - 0.03, nn, 0.006), nn, ex, 0.015, 0.0008, 10, col8([0.03, 0.03, 0.03]), ENT.dark());
+  for (let k = 0; k < n; k++) {
+    const ci = Math.floor(k / rows), ri = k % rows, x0 = -pw / 2 + ci * 0.075, y = top - (speaker ? 0.05 : 0.015) - (ri + 0.5) * 0.03;
+    fcyl(out, at3(c, ex, x0 + 0.016, up, y, nn, 0.006), nn, ex, 0.0055, 0.004, 8, btnC, ENT.enamel());
+    const cc = at3(c, ex, x0 + 0.047, up, y, nn, 0.0063);
+    out.quad([at3(cc, ex, -0.02, up, -0.008), at3(cc, ex, 0.02, up, -0.008), at3(cc, ex, 0.02, up, 0.008), at3(cc, ex, -0.02, up, 0.008)], nn, [0, 0, 1, 0, 1, 1, 0, 1], col8(r(55 + k) < 0.7 ? [0.82, 0.8, 0.74] : [0.78, 0.72, 0.56]), 0, ENT.card());
+    if (r(70 + k) < 0.75) {
+      // a name written on the card
+      const wl = 0.012 + 0.012 * r(80 + k), cd = at3(cc, nn, 0.0003, ex, -0.014 + wl / 2);
+      out.quad([at3(cd, ex, -wl / 2, up, -0.0018), at3(cd, ex, wl / 2, up, -0.0018), at3(cd, ex, wl / 2, up, 0.0018), at3(cd, ex, -wl / 2, up, 0.0018)], nn, [0, 0, 1, 0, 1, 1, 0, 1], col8(r(90 + k) < 0.6 ? [0.03, 0.03, 0.05] : [0.04, 0.06, 0.25]), 0, SM.paint());
+    }
+  }
+  entStats.plates++;
+}
+
+/** Leaves (relief.ts LEAF) with a rail where a letter slot goes: its height and its middle across the leaf, as parts of the leaf; null for none. */
+const SLOT_AT: (number[] | null)[] = [[0.405, 0.5], [0.45, 0.25], null, [0.4375, 0.38], null, [0.37, 0.5], [0.42, 0.5], [0.505, 0.5]];
+/** A letter slot: a plate with a flap hinged at its top over the opening, a dark line where the flap meets the plate. */
+function letterSlot(out: Mesh, sp: Spot, m: number, col: number[]) {
+  const up = [0, 1, 0], { c, n, ex } = sp;
+  fbox(out, at3(c, n, 0.0015), ex, up, n, 0.13, 0.036, 0.0015, col, m, BACK);
+  out.quad([at3(c, ex, -0.1, up, -0.018, n, 0.0031), at3(c, ex, 0.1, up, -0.018, n, 0.0031), at3(c, ex, 0.1, up, -0.013, n, 0.0031), at3(c, ex, -0.1, up, -0.013, n, 0.0031)], n, [0, 0, 1, 0, 1, 1, 0, 1], col8([0.02, 0.02, 0.02]), 0, ENT.dark());
+  fbox(out, at3(c, n, 0.0042, up, 0.003), ex, up, n, 0.105, 0.017, 0.0012, col, m, BACK);
+  fbox(out, at3(c, n, 0.0058, up, 0.021), ex, up, n, 0.108, 0.0028, 0.0028, col, m, BACK);
+  entStats.slots++;
+}
+/** A row of k mailboxes on a wall, round the spot's middle along ex. */
+function mailboxes(out: Mesh, sp: Spot, k: number, r: (q: number) => number) {
+  const up = [0, 1, 0], { n, ex } = sp, tone = r(56), col = col8(tone < 0.5 ? [0.03, 0.03, 0.03] : tone < 0.75 ? [0.16, 0.1, 0.06] : tone < 0.85 ? [0.75, 0.74, 0.7] : [0.55, 0.42, 0.22]), m = tone >= 0.85 ? IM.brass() : ENT.enamel();
+  for (let i = 0; i < k; i++) {
+    const c = at3(sp.c, ex, (i - (k - 1) / 2) * 0.26);
+    fbox(out, at3(c, n, 0.045), ex, up, n, 0.12, 0.16, 0.045, col, m, BACK);
+    fbox(out, at3(c, up, 0.165, n, 0.047), ex, up, n, 0.124, 0.012, 0.049, col, m, BACK);
+    out.quad([at3(c, ex, -0.08, up, 0.11, n, 0.0905), at3(c, ex, 0.08, up, 0.11, n, 0.0905), at3(c, ex, 0.08, up, 0.122, n, 0.0905), at3(c, ex, -0.08, up, 0.122, n, 0.0905)], n, [0, 0, 1, 0, 1, 1, 0, 1], col8([0.02, 0.02, 0.02]), 0, ENT.dark());
+    if (r(57 + i) < 0.7) out.quad([at3(c, ex, -0.03, up, -0.1, n, 0.0905), at3(c, ex, 0.03, up, -0.1, n, 0.0905), at3(c, ex, 0.03, up, -0.082, n, 0.0905), at3(c, ex, -0.03, up, -0.082, n, 0.0905)], n, [0, 0, 1, 0, 1, 1, 0, 1], col8([0.82, 0.8, 0.74]), 0, ENT.card());
+    entStats.mailboxes++;
+  }
+}
+
+const OLD_FONTS = ["AbrilFatface-Regular.ttf", "AbrilFatface-Regular.ttf", "Limelight-Regular.ttf", "Rye-Regular.ttf"], NEW_FONTS = ["Poppins-SemiBold.ttf", "BebasNeue-Regular.ttf", "Anton-Regular.ttf", "Staatliches-Regular.ttf", "AlfaSlabOne-Regular.ttf"];
+/** Two numbers of one entry as they are put over a pair of doors: 1423-25. */
+const pairOf = (a: string, b: string | null) => (!b ? a : a.length === b.length && a.slice(0, -2) === b.slice(0, -2) ? `${a}-${b.slice(-2)}` : `${a}-${b}`);
+
+/** An entry of a house: threshold and marble step, tile, mat, numbers; in ring A bells, letter slots and mailboxes. */
+function doorway(out: Mesh, f0: number, o: Doorway, ox: number, oz: number, fine: boolean, numberOf: () => string | null) {
+  const F = o.F, fr = frOf(F, ox, oz), { P, T, N } = fr, up = [0, 1, 0], c0 = P((o.u0 + o.u1) / 2, o.y, -o.D), hs = Math.abs(Math.round(c0[0] * 13.1 + c0[2] * 7.7)), r = (q: number) => fh(hs * 0.377 + q * 3.91);
+  const old = o.style === "victorian" || o.style === "edwardian" || o.style === "apartment_old", modern = o.style === "midcentury" || o.style === "modern_res";
+  const W = o.u1 - o.u0, land = o.D - o.inn, dirt = condNow.cond, ok = solidOf(out);
+  entStats.doors++;
+  if (o.hall) entStats.halls++;
+  const leaves = o.hall ? o.leaves.slice(0, 1) : o.leaves;
+  if (!leaves.length) return;
+  const span = [Math.min(...leaves.map((l) => l.u - l.w / 2)), Math.max(...leaves.map((l) => l.u + l.w / 2))], feat: string[] = [];
+  // ---- before the door: the threshold worn bright where feet go, a marble step hollowed by them
+  let free = -o.D + (fine ? 0.09 : 0.1);
+  if (!o.hall) for (const lf of leaves) {
+    if (fine) brassWear(out, fr, lf.u - lf.w / 2 + 0.006, lf.u + lf.w / 2 - 0.006, -o.D + 0.022, -o.D + 0.082, () => o.y + 0.0226, dirt, hs);
+    else {
+      out.quad([P(lf.u - lf.w / 2, o.y, -o.D + 0.1), P(lf.u + lf.w / 2, o.y, -o.D + 0.1), P(lf.u + lf.w / 2, o.y + 0.016, -o.D + 0.1), P(lf.u - lf.w / 2, o.y + 0.016, -o.D + 0.1)], N, [0, 0, 1, 0, 1, 1, 0, 1], col8([0.45, 0.4, 0.3]), 0, ENT.brass());
+      brassWear(out, fr, lf.u - lf.w / 2, lf.u + lf.w / 2, -o.D + 0.03, -o.D + 0.1, () => o.y + 0.016, dirt, hs);
+    }
+    entStats.thresholds++;
+  }
+  if (old && !o.hall && !o.wood && land > 0.6 && r(1) < 0.45) {
+    const sd = 0.12 + 0.05 * r(2);
+    marbleStep(out, fr, Math.max(o.u0 + 0.01, span[0] - 0.06), Math.min(o.u1 - 0.01, span[1] + 0.06), free, free + sd, o.y, 0.02, leaves.map((l) => l.u), dirt, fine);
+    free += sd;
+    entStats.steps++;
+    feat.push("step");
+  }
+  // ---- the landing in tile
+  const tileP = o.wood ? 0 : o.hall ? 0.7 : old ? 0.62 : o.style === "marina" ? 0.6 : modern ? 0.35 : 0.3;
+  if (W >= 0.9 && land >= 0.45 && r(3) < tileP) {
+    const field = pickField(o.style, o.hall, false, r(4)), bands = FIELDS[field].bands, band = land > 0.75 && W > 1.15 ? bands[Math.floor(r(5) * bands.length)] : -1;
+    tileFloor(out, fr, [[o.u0, -o.D], [o.u1, -o.D], [o.u1, -o.inn], [o.u0, -o.inn]], () => o.y, field, band, dirt, r);
+    feat.push(`tile:${field}/${band}`);
+    entStats.floors++;
+    if (band >= 0) entStats.bands++;
+  }
+  // ---- a mat before the door
+  const matP = o.hall ? 0.5 : 0.45 + (condNow.kind === 0 ? 0.1 : condNow.kind === 2 ? -0.12 : 0);
+  if (r(6) < matP) {
+    const design = o.hall ? [4, 4, 7, 3, 5][Math.floor(r(7) * 5)] : r(7) < 0.8 ? [0, 0, 0, 1, 2, 6][Math.floor(r(8) * 6)] : r(8) < 0.5 ? 3 : [5, 7, 4][Math.floor(r(9) * 3)];
+    const wide = o.hall || (leaves.length > 1 && r(10) < 0.5), L = o.hall ? Math.min(1.5, span[1] - span[0]) : wide ? Math.min(1.25, span[1] - span[0]) : 0.76 + 0.14 * Math.floor(r(11) * 2), Dp = o.hall ? 0.75 : L * (0.55 + 0.05 * r(12));
+    const yaw = r(13) < 0.08 ? (r(14) - 0.5) * 0.5 : (r(14) - 0.5) * 0.08, ca = Math.abs(Math.cos(yaw)), sa = Math.abs(Math.sin(yaw)), eu = (ca * L) / 2 + (sa * Dp) / 2, ew = (sa * L) / 2 + (ca * Dp) / 2;
+    const uc = (wide ? (span[0] + span[1]) / 2 : leaves[0].u) + (r(15) - 0.5) * 0.06, wc = free + 0.006 + 0.03 * r(16) + ew;
+    if (uc - eu > o.u0 + 0.02 && uc + eu < o.u1 - 0.02 && wc + ew < -o.inn - 0.01) { doorMat(out, fr, uc, wc, L, Dp, yaw, o.y, design, r(17) < 0.12 && design !== 3, dirt, r); feat.push(`mat:${design}`); }
+  }
+  // ---- numbers
+  const nums = leaves.map(() => numberOf());
+  if (!nums[0]) entStats.unnumbered++;
+  let placed = false;
+  if (nums[0] && o.transom && !o.hall && (old || r(18) < 0.3) && r(19) < 0.7) {
+    const [v0, v1] = o.transom, pr = probeFront(out, f0, F, ox, oz, o.u0, o.u1, -o.D, v0 - 0.05, v1 + 0.05), font = glyphs()[OLD_FONTS[Math.floor(r(20) * OLD_FONTS.length)]], shadow = fine && r(21) < 0.4;
+    leaves.forEach((lf, i) => {
+      const ww = lf.w - 0.08, h = Math.min(0.13, (v1 - v0) * 0.55), yc = (v0 + v1) / 2;
+      if (h < 0.06 || !nums[i]) return;
+      let wg = Infinity;
+      for (const [du, dy] of [[0, 0], [-0.25, 0], [0.25, 0], [0, -0.3], [0, 0.3], [-0.12, 0.15], [0.12, -0.15]]) { const w = pr.face(lf.u - o.u0 + du * ww, yc + dy * (v1 - v0), -0.08, 0.15, () => true); if (w !== null) wg = Math.min(wg, w); }
+      if (!Number.isFinite(wg)) return;
+      // bars of the transom in front of the glass would cross the figures: then they go on the wall
+      for (let gi = 0; gi < 7; gi++) for (let gj = 0; gj < 3; gj++) { const w = pr.face(lf.u - o.u0 + (gi / 6 - 0.5) * ww * 0.66, yc + (gj / 2 - 0.5) * h * 0.9, -0.08, 0.15, () => true); if (w !== null && w > wg + 0.004) return; }
+      const c = P(lf.u, yc, -o.D + wg + 0.0015);
+      if (shadow) lettering(out, font, nums[i]!, ww * 0.72, h, at3(c, T, 0.004, up, -0.004, N, -0.0005), T, up, N, 0, col8([0.02, 0.02, 0.02]), SM.paint());
+      lettering(out, font, nums[i]!, ww * 0.72, h, c, T, up, N, 0, col8([0.85, 0.85, 0.85]), SM.gold());
+      placed = true;
+      entStats.gold++;
+      feat.push("gold");
+    });
+  }
+  if (nums[0] && !placed) {
+    const str = o.hall ? nums[0] : pairOf(nums[0], nums[1] ?? null), h = o.hall ? 0.16 : 0.1 + 0.03 * r(22), tw = Math.min(0.75, h * 0.62 * str.length), uc = (o.u0 + o.u1) / 2;
+    const font = glyphs()[(old ? OLD_FONTS : NEW_FONTS)[Math.floor(r(23) * (old ? OLD_FONTS.length : NEW_FONTS.length))]];
+    const pr = probeFront(out, f0, F, ox, oz, o.u0 - 1.6, o.u1 + 1.6, 0, o.y + 0.6, o.head + 0.9);
+    const above = [uc, o.head + 0.13 + h / 2], right = [o.u1 + 0.3 + tw / 2, o.y + 1.6], left = [o.u0 - 0.3 - tw / 2, o.y + 1.6];
+    for (const [u, y] of o.hall || r(24) < 0.4 ? [above, right, left] : [right, left, above]) {
+      const d = flatAt(pr, u - (o.u0 - 1.6), y, tw / 2 + 0.03, h / 2 + 0.03, -0.12, 0.45, ok, 0.008);
+      if (d === null) continue;
+      const tone = r(25), brass = old ? tone < 0.5 : tone < 0.2, steel = !old && tone > 0.6 && tone < 0.8, m = brass ? IM.brass() : steel ? ENT.chrome() : ENT.enamel();
+      const col = brass ? col8([0.62 + 0.2 * r(26), 0.6 + 0.2 * r(26), 0.55 + 0.2 * r(26)]) : steel ? [255, 255, 255, 255] : col8(tone > 0.85 ? [0.8, 0.8, 0.78] : [0.025, 0.025, 0.025]);
+      lettering(out, font, str, tw, h, P(u, y, d + 0.0015), T, up, N, fine ? 0.006 : 0, col, m, 0, fine ? 0.0008 : 0.002);
+      placed = true;
+      entStats.figures++;
+      feat.push(u === above[0] && y === above[1] ? "figures above" : "figures beside");
+      break;
+    }
+  }
+  if (process.env.WALL_LOG) console.log("door", (c0[0] + ORIGIN[0]).toFixed(1), c0[1].toFixed(1), (c0[2] + ORIGIN[2]).toFixed(1), "n", F.nx.toFixed(2), F.nz.toFixed(2), o.style, o.hall ? "hall" : "", "number", nums.join("/"), feat.join(" "));
+  if (!fine) return;
+  // ---- bells, slots and mailboxes, ring A
+  const per = Math.max(1, Math.round(o.units / leaves.length)), yb = o.y + 1.36;
+  leaves.forEach((lf, i) => {
+    const n = o.hall ? Math.min(16, Math.max(2, o.units)) : leaves.length > 1 ? 1 : Math.min(6, per);
+    const kind = o.hall ? (old && r(27) < 0.5 ? "plate" : "box") : n === 1 ? "button" : modern && n >= 4 && r(28) < 0.6 ? "box" : "plate";
+    if (kind === "button" && r(29 + i) > 0.7) return;
+    const pw = kind === "button" ? 0.05 : kind === "box" ? 0.13 : 0.075 * (n > 6 ? 2 : 1), ph = kind === "button" ? 0.05 : kind === "box" ? 0.27 : 0.03 + Math.ceil(n / (n > 6 ? 2 : 1)) * 0.03 + 0.045, s = r(30 + i) < 0.5 ? 1 : -1, off = lf.w / 2 + 0.075 + 0.03 + pw / 2;
+    const sp = wallSpot(out, f0, o, ox, oz, fr, [{ kind: "back", u: lf.u + s * off, y: yb }, { kind: "back", u: lf.u - s * off, y: yb }, { kind: s > 0 ? "right" : "left", u: o.D - 0.3, y: yb }, { kind: s > 0 ? "left" : "right", u: o.D - 0.3, y: yb }], pw, ph);
+    if (sp) bells(out, sp, n, kind, old, (q) => r(q + i * 37));
+    if (sp && process.env.WALL_LOG) console.log("bell", kind, n, (sp.c[0] + ORIGIN[0]).toFixed(2), sp.c[1].toFixed(2), (sp.c[2] + ORIGIN[2]).toFixed(2), "n", sp.n[0].toFixed(2), sp.n[2].toFixed(2));
+  });
+  if (o.hall) return;
+  let boxes = 0;
+  leaves.forEach((lf, i) => {
+    const at = SLOT_AT[o.kind] ?? null;
+    if (at && per <= 2 && r(31 + i) < 0.8) {
+      const u = lf.u - lf.w / 2 + at[1] * lf.w, y = o.y + 0.01 + at[0] * lf.h, pr = probeFront(out, f0, F, ox, oz, o.u0, o.u1, -o.D, y - 0.2, y + 0.2), d = flatAt(pr, u - o.u0, y, 0.13, 0.034, -0.02, 0.12, ok, 0.004);
+      if (d !== null) {
+        const tone = r(32), brass = old ? tone < 0.65 : tone < 0.3, chrome = !brass && !old && tone < 0.7, m = brass ? IM.brass() : chrome ? ENT.chrome() : ENT.enamel();
+        if (process.env.WALL_LOG) { const c = P(u, y, -o.D + d); console.log("slot", (c[0] + ORIGIN[0]).toFixed(2), c[1].toFixed(2), (c[2] + ORIGIN[2]).toFixed(2), "n", N[0].toFixed(2), N[2].toFixed(2)); }
+        letterSlot(out, { c: P(u, y, -o.D + d), n: N, ex: T }, m, brass ? col8([0.6 + 0.25 * r(33), 0.58 + 0.25 * r(33), 0.5 + 0.25 * r(33)]) : chrome ? [255, 255, 255, 255] : col8([0.03, 0.03, 0.03]));
+        return;
+      }
+    }
+    boxes += per >= 3 ? Math.min(per, 6) : r(34 + i) < 0.6 ? 1 : 0;
+  });
+  if (boxes) {
+    const k = Math.min(boxes, Math.max(1, Math.floor((o.D - 0.2) / 0.26))), s = r(35) < 0.5 ? "left" : "right", wd = k * 0.26;
+    const sp = wallSpot(out, f0, o, ox, oz, fr, [{ kind: s, u: o.D - 0.12 - wd / 2, y: o.y + 1.25 }, { kind: s === "left" ? "right" : "left", u: o.D - 0.12 - wd / 2, y: o.y + 1.25 }], wd, 0.36);
+    if (sp) mailboxes(out, sp, k, r);
+    if (sp && process.env.WALL_LOG) console.log("mailbox", k, (sp.c[0] + ORIGIN[0]).toFixed(2), sp.c[1].toFixed(2), (sp.c[2] + ORIGIN[2]).toFixed(2), "n", sp.n[0].toFixed(2), sp.n[2].toFixed(2));
+  }
+}
+
+/** A shop's door in its recess: the floor in tile (its name in it now and then), the threshold worn, a mat, its number, and a folding gate. */
+function shopDoor(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, fine: boolean, numberOf: () => string | null) {
+  const F = sp.F, fr = frOf(F, ox, oz), { P, T, N } = fr, up = [0, 1, 0];
+  const dc = sp.door, dw = sp.dw ?? 1.05, rev = 0.16, D = 1.0, back = -rev - D, a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12;
+  const la = fine ? Math.max(sp.u0 + 0.5, a - 0.32) : a, lb = fine ? Math.min(sp.u1 - 0.5, b + 0.32) : b, floor = sp.floor, sill = floor + 0.055;
+  const yOf = fine ? (_u: number, w: number) => floor + 0.01 + (sill - floor - 0.01) * Math.min(1, Math.max(0, (-rev - w) / D)) : (_u: number, w: number) => floor + 0.01 + (sill - floor - 0.01) * Math.min(1, Math.max(0, -w / (rev + D)));
+  const c0 = P(dc, floor, back), hs = Math.abs(Math.round(c0[0] * 11.3 + c0[2] * 5.9)), r = (q: number) => fh(hs * 0.413 + q * 2.97), dirt = Math.min(1, condNow.cond + (sp.kind === 10 ? 0.3 : 0)), feat: string[] = [];
+  entStats.shops++;
+  // ---- the floor of the recess
+  let named = false;
+  if (r(1) < 0.72) {
+    const field = pickField("", false, true, r(2)), bands = FIELDS[field].bands, band = bands[Math.floor(r(3) * bands.length)];
+    const q = fine ? [[la, -rev], [lb, -rev], [b, back], [a, back]] : [[a, 0], [b, 0], [b, back], [a, back]];
+    tileFloor(out, fr, q, yOf, field, band, dirt, r);
+    feat.push(`tile:${field}/${band}`);
+    entStats.floors++;
+    if (band >= 0) entStats.bands++;
+    const name = SIGN_NAMES[sp.name] ?? "";
+    if (sp.kind !== 10 && name.length <= 18 && field !== "checker" && field !== "marble" && r(4) < 0.28) {
+      const wc = (back + (fine ? -rev : 0)) / 2 + 0.04, wmax = Math.min(1.05, b - a - 2 * (band >= 0 ? 0.12 : 0) - 0.12), font = glyphs()[["Limelight-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Anton-Regular.ttf", "AbrilFatface-Regular.ttf"][Math.floor(r(5) * 4)]];
+      const brass = field === "terrazzo", tone = r(6), col = brass ? col8([0.7, 0.62, 0.48]) : col8(tone < 0.6 ? [0.03, 0.03, 0.035] : tone < 0.8 ? [0.05, 0.16, 0.09] : [0.36, 0.06, 0.04]);
+      const dy = (yOf(dc, wc + 0.05) - yOf(dc, wc)) / 0.05, nrm = unit3([-dy * N[0], 1, -dy * N[2]]);
+      lettering(out, font, name.toUpperCase(), wmax, 0.15, P(dc, yOf(dc, wc) + 0.0028, wc), T, N.map((v) => -v), nrm, 0, col, brass ? IM.brass() : ENT.sq(), brass ? 0 : 1 / 0.4853, 0.0012);
+      entStats.names++;
+      feat.push("name");
+      named = true;
+    }
+  }
+  // ---- the threshold, worn
+  const t0 = fine ? back + 0.065 : back + 0.01;
+  brassWear(out, fr, dc - dw / 2 + 0.01, dc + dw / 2 - 0.01, t0, t0 + 0.09, (u, w) => yOf(u, w) + 0.0032, dirt, hs);
+  entStats.thresholds++;
+  // ---- a mat inside the recess
+  // (never over a name set into the tiles: that is what the name is for)
+  if (r(7) < 0.2 && !named) doorMat(out, fr, dc + (r(8) - 0.5) * 0.06, t0 + 0.42, 0.9, 0.6, (r(9) - 0.5) * 0.06, yOf(dc, t0 + 0.42) + 0.0005, [3, 4, 4, 7, 5][Math.floor(r(10) * 5)], false, dirt, r);
+  // ---- its number: on the transom, else on the glass of the door
+  const num = numberOf();
+  if (num) {
+    const dh = fine ? 2.15 : 2.25, top = fine ? sp.head - 0.05 : sp.head, bot = sill + dh + (fine ? 0.06 : 0), pr = probeFront(out, f0, F, ox, oz, a, b, back, sill + 0.8, sp.head + 0.1);
+    const font = glyphs()[["AbrilFatface-Regular.ttf", "Limelight-Regular.ttf", "Poppins-SemiBold.ttf", "BebasNeue-Regular.ttf"][Math.floor(r(11) * 4)]];
+    let y = (bot + top) / 2, h = Math.min(0.14, (top - bot) * 0.6), gold = true;
+    if (h < 0.07) { y = sill + 1.62; h = 0.065; gold = false; }
+    let wg = Infinity;
+    for (const [du, dy] of [[0, 0], [-0.15, 0], [0.15, 0], [0.08, 0.02], [-0.08, -0.02]]) { const w = pr.face(dc - a + du, y + dy, -0.06, 0.12, () => true); if (w !== null) wg = Math.min(wg, w); }
+    if (Number.isFinite(wg)) {
+      lettering(out, font, num, Math.min(0.5, dw * 0.6), h, P(dc, y, back + wg + 0.0015), T, up, N, 0, col8(gold ? [0.85, 0.85, 0.85] : [0.82, 0.82, 0.8]), gold ? SM.gold() : SM.paint());
+      entStats.shopNumbers++;
+      feat.push(gold ? `gold ${num}` : `glass ${num}`);
+    }
+  } else entStats.unnumbered++;
+  // ---- a folding gate, pushed together at both ends of its track
+  if (process.env.WALL_LOG) console.log("shopdoor", (c0[0] + ORIGIN[0]).toFixed(1), c0[1].toFixed(1), (c0[2] + ORIGIN[2]).toFixed(1), "n", F.nx.toFixed(2), F.nz.toFixed(2), fine ? "A" : "B", sp.kind, feat.join(" "), r(12) < 0.36 + 0.25 * condNow.cond ? "gate" : "");
+  if (r(12) < 0.36 + 0.25 * condNow.cond) {
+    const mouth = fine && r(13) < 0.4, g0 = mouth ? la : sp.u0, g1 = mouth ? lb : sp.u1, pitch = fine ? 0.021 : 0.042;
+    const n = Math.max(mouth ? 5 : 6, Math.min(mouth ? 12 : 16, Math.round((g1 - g0) / 2 / 0.11))), y0 = floor + 0.015, y1 = sp.head - 0.05, wq = -0.025;
+    if (y1 - y0 < 1.8 || g1 - g0 < 1.2) return;
+    const tone = r(14), galv = tone < 0.2, m = galv ? ENT.galv() : ENT.paint(), base = galv ? [0.85, 0.85, 0.85] : tone < 0.75 ? [0.025, 0.025, 0.027] : tone < 0.87 ? [0.03, 0.07, 0.045] : tone < 0.95 ? [0.07, 0.04, 0.025] : [0.7, 0.7, 0.68];
+    const ends = mouth ? [la - n * pitch - 0.006, lb + 0.006] : [sp.u0 + 0.006, sp.u1 - 0.006 - n * pitch];
+    fbox(out, P((ends[0] + ends[1] + n * pitch) / 2, sp.head - 0.025, -0.028), T, up, N, (ends[1] + n * pitch - ends[0]) / 2, 0.025, 0.022, col8(base.map((v) => v * 0.9)), m);
+    for (const u0 of ends) {
+      for (let i = 0; i < n; i++) {
+        const u = u0 + 0.008 + i * pitch, k = 0.9 + 0.2 * fh(hs + i * 1.3 + u0);
+        fbox(out, P(u, (y0 + y1) / 2, wq), T, up, N, 0.008, (y1 - y0) / 2, 0.009, col8(base.map((v) => v * k)), m, (1 << 2) | (1 << 3) | (1 << 4));
+        if (!fine || i === n - 1) continue;
+        // the lattice, folded nearly upright between the pickets
+        for (let hh = 1; hh <= 3; hh++) for (const s of [-1, 1]) {
+          const yc = y0 + ((y1 - y0) * hh) / 4, d = wq + 0.0105 + (s > 0 ? 0.002 : 0), pa = P(u, yc - 0.13 * s, d), pb = P(u + pitch, yc + 0.13 * s, d), e = unit3([pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]), x = unit3(cross3(N, e)).map((v) => v * 0.005);
+          out.quad([at3(pa, x, -1), at3(pb, x, -1), at3(pb, x, 1), at3(pa, x, 1)], N, [0, 0, 1, 0, 1, 1, 0, 1], col8(base.map((v) => v * 0.95)), 0, m);
+        }
+      }
+    }
+    entStats.gates++;
+    feat.push(mouth ? "gate:mouth" : "gate:front");
+    if (fine && r(15) < 0.5) {
+      // a padlock on the inner end of one stack
+      const u = ends[0] + 0.008 + (n - 1) * pitch + 0.012, y = floor + 0.92, brass = r(16) < 0.6, lm = brass ? IM.brass() : ENT.chrome(), lc = brass ? col8([0.7, 0.62, 0.5]) : [255, 255, 255, 255];
+      fbox(out, P(u, y, wq + 0.02), T, up, N, 0.02, 0.024, 0.009, lc, lm);
+      for (const du of [-0.012, 0.012]) fbox(out, P(u + du, y + 0.038, wq + 0.02), T, up, N, 0.0028, 0.016, 0.0028, [255, 255, 255, 255], ENT.chrome());
+      fbox(out, P(u, y + 0.054, wq + 0.02), T, up, N, 0.0148, 0.0028, 0.0028, [255, 255, 255, 255], ENT.chrome());
+      entStats.locks++;
+    }
+  }
+}
+
+/** The front doors of the house being made: its entries first, then its shops, numbered in that order from the first number of its lot. */
+function entrances(out: Mesh, f0: number, fine: boolean) {
+  const t0 = out.idx.n / 3, ad = ADDR[houseNow];
+  let k = 0;
+  const numberOf = () => {
+    if (!ad) return null;
+    const n = (ad[1] - ad[0]) / 2 + 1, i = k++;
+    return i < n ? String(ad[0] + 2 * i) : `${ad[1]}${"ABCDEFGH"[Math.min(7, i - n)]}`;
+  };
+  for (const d of doorsNow) doorway(out, f0, d.o, d.ox, d.oz, fine, numberOf);
+  for (const s of spotsNow) if (s.spot.door > 0) shopDoor(out, f0, s.spot, s.ox, s.oz, fine, numberOf);
+  entStats.tris += out.idx.n / 3 - t0;
+}
+
 /** What is behind a shop's glass (SHOP_ROOMS in layers.ts). */
 const SHOP_KIND_NAMES = ["shelves", "clothes", "cafe", "restaurant", "laundromat", "barber", "gallery", "corner store", "bar", "records and books", "empty"];
 /** The shop rooms of this house as entries for items: the room as a box, its glass, its door from the generator's shop front nearest to it. */
@@ -2134,7 +2697,7 @@ function shopsForItems() {
     for (const q of spotsNow) { const p = at(q, (q.spot.u0 + q.spot.u1) / 2), d = Math.hypot(p[0] - fr[0], p[1] - fr[1]); if (d < bd) { bd = d; best = q; } }
     const sp = best?.spot, dw = sp?.dw ?? 1.05;
     FOR_ITEMS.shops.push({
-      house: houseNow, kind: sp ? sp.kind : null, kindName: sp ? SHOP_KIND_NAMES[sp.kind] : null, name: sp ? (SIGN_NAMES[sp.name] ?? null) : null,
+      house: houseNow, ring: ringTrueNow, kind: sp ? sp.kind : null, kindName: sp ? SHOP_KIND_NAMES[sp.kind] : null, name: sp ? (SIGN_NAMES[sp.name] ?? null) : null,
       floor: r3(y0), ceiling: r3(y1), centre: [r3(fr[0] + r.n[0] * ((w0 + w1) / 2)), r3(fr[1] + r.n[2] * ((w0 + w1) / 2))], width: r3(a1 - a0), depth: r3(w0 - w1),
       normal: [r3(r.n[0]), r3(r.n[2])], along: [r3(r.t[0]), r3(r.t[2])], front: r3(w0),
       glass: r.panes.map((p) => ({ from: [r3(p[0]), r3(p[2])], to: [r3(p[3]), r3(p[5])], sill: r3(p[1]), head: r3(p[6]) })),
@@ -3237,7 +3800,10 @@ function falseFront(b: Building) {
 }
 
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean }[] = [];
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
+/** The tiles for items: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order items asked for them. */
+const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
+const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
 let northCount = 0;
 const northTally = [0, 0];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
@@ -3255,9 +3821,10 @@ for (const tile of tiles) {
       let da = Math.atan2(cx, cz) - LOOK; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > WIDE) return;
     }
-    if (!ONLY.includes(ring)) return;
+    const it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !ONLY.includes(ring)) return;
     falseFront(b);
-    want.push({ tile, json, i, ring, d, north }); count[ring]++;
+    want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
     if (north) northCount++;
   });
 }
@@ -3268,7 +3835,36 @@ const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, n
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
 let made = 0;
 const byFar: Record<string, number> = {};
-for (const { tile, json, i, ring, d, north } of want) {
+if (ROOMS_TILES) want.sort((a, b) => ITEM_TILES.indexOf(a.it) - ITEM_TILES.indexOf(b.it));
+/** Writes what items gets of one tile and starts the next empty: a house's records are in the tile of its middle. */
+let tileNow: string | null = null;
+const tilesDone = new Set<string>();
+function flushTile() {
+  if (!ROOMS_TILES || tileNow === null) return;
+  const [i, j] = tileNow.split("_").map(Number), f = join(HOME, `scratch-ref/sf-drive/work/houses/rooms_for_items@${tileNow}.json`);
+  // what ring C draws (windows(), not near): the glass flat 6 cm behind the face of the wall, a dark plane 1.3 m behind it and 0.3 m wider all round; no ledge, nothing hung
+  const asC = { glass: 0.06, backing: 1.3, backingWider: 0.3, room: false };
+  for (const q of FOR_ITEMS.shops) if (q.ring === "C") q.ringC = asC;
+  for (const q of FOR_ITEMS.windows) if (q.ring === "C") Object.assign(q, { ledge: 0, ledgeTop: null, dress: "none", drawn: 0, hangsAt: null, ringC: asC });
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({
+    about: "shop rooms and upper windows of the houses of one tile (houses.ts --rooms-tiles, FOR_ITEMS); a house's records are all in the tile of its middle, so a few lie a little outside it",
+    rings: "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
+    coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: tileNow,
+    scene: { x: [256 * i - 128, 256 * i + 128], z: [256 * j - 128, 256 * j + 128] }, world: { x: [ORIGIN[0] + 256 * i - 128, ORIGIN[0] + 256 * i + 128], z: [ORIGIN[2] + 256 * j - 128, ORIGIN[2] + 256 * j + 128] },
+    ...FOR_ITEMS,
+  }));
+  const by = (a: Record<string, unknown>[]) => JSON.stringify(Object.fromEntries(["A", "B", "C"].map((r) => [r, a.filter((q) => q.ring === r).length])));
+  console.log("tile for items written:", tileNow, "shop rooms", FOR_ITEMS.shops.length, by(FOR_ITEMS.shops), "windows", FOR_ITEMS.windows.length, by(FOR_ITEMS.windows), f);
+  tilesDone.add(tileNow);
+  FOR_ITEMS.shops.length = 0; FOR_ITEMS.windows.length = 0;
+}
+for (const w of want) {
+  const { tile, json, i, d, north } = w;
+  if (ROOMS_TILES && w.it !== tileNow) { flushTile(); tileNow = w.it; }
+  // for items ring C's houses are made as ring B's, for their rooms
+  const ring = ROOMS_TILES && w.ring === "C" ? "B" : w.ring;
+  ringTrueNow = w.ring;
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
   houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
@@ -3279,6 +3875,8 @@ for (const { tile, json, i, ring, d, north } of want) {
   bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
   platesNow = [];
   plates.on = near ? (o) => platesNow.push(o) : null;
+  doorsNow = [];
+  doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
@@ -3304,6 +3902,7 @@ for (const { tile, json, i, ring, d, north } of want) {
   cracksNow = [];
   grounded(out, f0);
   if (near && !process.env.NO_YEARS) years(out, f0, hk);
+  if (near && !process.env.NO_DOORS) entrances(out, f0, ring === "A");
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
     const P = out.pos.a, N = out.nrm.a, I = out.idx.a, C = out.col.a, X = out.x.a, groups = new Map<string, { n: number; box: number[]; col: number[]; nrm: number[]; out: number; x: number }>();
@@ -3336,6 +3935,8 @@ for (const { tile, json, i, ring, d, north } of want) {
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
 }
+flushTile();
+for (const t of ITEM_TILES) if (ROOMS_TILES && !tilesDone.has(t)) { tileNow = t; flushTile(); }
 for (const [key, m] of byTile) if (part) m.write(part, key);
 if (part && ONLY.includes("A") && ONLY.includes("B")) {
   const f = process.env.SF_ITEMS_OUT ?? join(HOME, "scratch-ref/sf-drive/work/houses/rooms_for_items.json");
@@ -3349,6 +3950,7 @@ console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats)
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));
+console.log("front doors:", JSON.stringify(entStats), "room depths given up for a door's recess:", roomsByDoors, "houses with the city's numbers:", Object.keys(ADDR).length);
 console.log("window panes:", JSON.stringify(paneStats), "dressed in other cuts:", JSON.stringify(dressCuts), "cats:", JSON.stringify(catStats), "floor lamps:", floorLamps);
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
 console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
