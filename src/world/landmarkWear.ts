@@ -21,6 +21,8 @@ const LUX = 0.0031;
  * has 300 to 500, the plaza before it 20,000 and more. So the panes show the sky and the street, and the room only dimly, best where they lie in shade.
  */
 const DAY_ROOM = (500 * LUX) / 100;
+/** The part of the lamps that burns by day (`day`) is lit at two thirds of the night's power: at the full power a lobby under the Hyatt's arcade read as bright as the shaded paving before it. */
+const DAY_LAMPS = 2 / 3;
 
 /**
  * Rooms of `size` metres (width, height, depth) seen with their depth. `layers`: the first picture of up to four rooms, of the houses (blender/facades/rooms.py) or, with a file
@@ -74,7 +76,7 @@ export class Wear extends MaterialPluginBase {
     const n = this.env.night, c = this.lamp;
     u.updateFloat4("lmLamp", c.r * n, c.g * n, c.b * n, this.one);
     const r = this.room, p = r?.layers;
-    u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (n + (1 - n) * (r.day ?? 0.06)) : 0);
+    u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (n + (1 - n) * (r.day ?? 0.06) * DAY_LAMPS) : 0);
     u.updateFloat4("lmPick", p?.[0] ?? 0, p?.[1] ?? 0, p?.[2] ?? 0, p?.[3] ?? 0);
     u.updateFloat4("lmDay", n, (1 - n) * DAY_ROOM, 0, 0);
     u.setTexture("lmRooms", this.rooms);

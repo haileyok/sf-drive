@@ -86,7 +86,8 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   landmarks share. The whole part of u says which picture, lit or not, turned or not, and the colour of the light. In a script: `Hall` (offices, foyers) and
   `Store` (shops) in `classic.py`. The hull gets the mean colour of the picture times the colour of the lamp, room by room (`ROOM_MEAN`, `HALL_MEAN` in `lkit.py`), so a
   front keeps its look when the form changes. Windows higher up keep their painted rooms. `Lobby` in `classic.py` is a hall with pictures of its own (`halls.py`).
-  By day the room has its own light, 500 lux on the day's scale (`DAY_ROOM`), a fortieth of the plaza's or less; the glass mirrors the sky and, with the houses'
+  By day the room has its own light, 500 lux on the day's scale (`DAY_ROOM`), a fortieth of the plaza's or less, and the part `day` of its lamps at two thirds of
+  their power (`DAY_LAMPS`; that part is most of what one sees of a lobby by day); the glass mirrors the sky and, with the houses'
   `mirrorCity` (`buildings/mirror.ts`, the city's light from the haze plugin), the houses, trees, cars and street across from it, and the room loses what it mirrors.
 - Sheets of single buildings, all in the one program: `mission` (cast ornament of Mission Dolores, `churri.py` through `reliefs.py --mission`), `clay` (barrel tiles in the left
   half, weathered boards in the right one, `mission_sheets.py`), `copper`, `museum`, `lady_*`, `coit_*`, `grace_*`. `lm_precast` and `lm_engraved` take no dirt sheet: walls of
