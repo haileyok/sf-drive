@@ -1,0 +1,125 @@
+# The engine's contract
+
+Our own renderer on WebGPU (Chrome on macOS, Windows, Linux). Script in TypeScript, everything heavy in WGSL. First goal: one block of
+Columbus Avenue as good as it can look. Speed comes after that, measured against the best picture, so that quality cannot slip.
+
+Two pictures come out of the same scene and the same surface programs:
+
+- **the reference**: a path tracer in a compute shader. Sun, sky and lamps light everything by real light transport, thousands of rays per pixel.
+- **the live picture**: triangles by visibility buffer, shaded with the same surface programs, traced shadows and bounced light, few rays per pixel, cleaned up.
+
+So light is never painted in: **no baked occlusion for things that are geometry, no glow quads, no painted shadows, no lamp maps, no fake reflections.**
+Whoever exports gives shapes, materials and light sources; the engine does the rest.
+
+## Where
+
+- Branch `hailey/engine`; each track works in its own worktree `~/worktrees/sf-drive/engine-<track>` on `hailey/engine-<track>` made from it, and tells the lead the commit.
+- `engine/export/<part>.*`: the exporter, runs on the CPU. `engine/wgsl/surfaces/<family>.wgsl`: the surface program, if the part needs one of its own.
+- Output: `~/scratch-ref/sf-drive/engine/parts/<part>/` with `part.json`, `part.bin`, `tex/`. Write to `<part>.new`, then rename.
+- Input: `~/scratch-ref/sf-drive/round7/{data,assets,work}` and the raw scans.
+
+## Space
+
+Metres, x east, z north, y up, left-handed, as everywhere in this project. All positions in a part are world coordinates **minus the scene's origin (830, 0, 2135)**.
+The block is world x 700..960, z 2010..2260. Detail falls off with distance from it:
+
+| ring | distance from the block | what |
+|---|---|---|
+| A | inside, and 25 m around | everything at its finest, seen from 0.5 m |
+| B | to 120 m | near forms, seen from 25 m |
+| C | to 400 m | middle forms, silhouettes right |
+| D | beyond | whatever the skyline needs; the Transamerica Pyramid and the Sentinel Building always at their finest |
+
+Budget for the first picture: 15 million triangles in memory without repeats, 6 GB of textures. Don't save where it can be seen.
+
+## part.json
+
+```jsonc
+{
+  "part": "houses",
+  "bin": "part.bin",                    // little-endian, every array starts at a multiple of 16 bytes
+  "meshes": [{
+    "name": "house 1204",
+    "verts": 41000, "tris": 24000,
+    "pos": 0,                           // byte offset, f32 x3
+    "nrm": 492000,                      // f32 x3 or, with "nrmFormat":"oct16", snorm16 x2 octahedral. Points out of the surface; this decides the front, not the winding
+    "uv": 0,                            // f32 x2. v = 0 is the first row of the picture. Omit if unused
+    "col": 0,                           // u8 x4: tint in sRGB, a = whatever the family says. Omit for white
+    "x": 0,                             // u32, one word per vertex for the family (often the number of a record). Omit if unused
+    "idx": 0,                           // u32 x3 per triangle
+    "mat": 3                            // one material for all, or "mats": byte offset of u16 per triangle
+  }],
+  "instances": [{ "mesh": 0, "m": [1,0,0,0, 0,1,0,0, 0,0,1,0], "x": 0, "tint": [1,1,1] }],   // rows of a 3x4 matrix; x and tint reach the surface program
+  "records": { "offset": 0, "count": 0 },   // optional u32 x4 table for the family
+  "materials": [{
+    "name": "stucco",
+    "family": "pbr",                    // or the name of a surface program
+    "flags": ["cutout"],                // cutout | thin | glass | lit | nocast
+    "color": "tex/stucco_c.webp",       // sRGB, alpha = opacity for cutout
+    "detail": "tex/stucco_d.webp",      // linear: r,g = normal x,y (0.5 = flat, x along +u, y along +v), b = roughness, a = metal
+    "height": "tex/stucco_h.webp",      // optional, linear, one channel
+    "emissive": "tex/sign_e.webp",      // optional, sRGB, times `emit`
+    "base": [1,1,1], "rough": 1, "metal": 1, "bump": 1, "emit": [0,0,0],
+    "p": [0,0,0,0, 0,0,0,0, 0,0,0,0]    // 12 numbers for the family
+  }],
+  "textures": [{ "file": "tex/a.webp", "use": "color" }],   // further pictures the family asks for by number: tex index = position here
+  "lights": [{
+    "kind": "point",                    // point | spot | rect
+    "pos": [0,0,0], "dir": [0,-1,0], "radius": 0.06,
+    "size": [0.4,0.2], "right": [1,0,0],  // rect only
+    "angle": [30, 45],                  // spot: full inside the first, none outside the second, degrees from the axis
+    "lumens": 9000, "color": [1,0.72,0.42],   // colour linear, brightest channel 1; or "kelvin": 2700
+    "when": "night",                    // always | night | [17.5, 23.5] hours
+    "why": "street lamp"
+  }]
+}
+```
+
+- Pictures: PNG, WebP or JPEG, square or not; the packer scales each to the next of 2048, 1024, 512, 256 (up to 4096 for ground scans) and makes the smaller steps. Give
+  the sharpest source there is, not the copy that was shrunk for the web. Real size on the wall matters: 1 mm per pixel for what one stands before.
+- Tint and base are **reflectance**: fresh white paint 0.80, stucco 0.55, brick 0.25, asphalt 0.08 (worn) to 0.05, concrete 0.35, leaves 0.05/0.12/0.03 (linear). Nothing above 0.85 or below 0.02.
+- `rough` is perceptual (GGX alpha = rough squared).
+- **glass**: thin panes, one sheet. Light goes through it, so there must be something behind: real rooms, or a wall. `base` = tint of the pane.
+- **thin**: leaves, paper, awnings, curtains: lets light through; `p[0]` = share that comes through.
+- **lit**: glows and has a light in `lights` that stands for it, so that it is not counted twice. A glowing surface without `lit` lights its surroundings by itself (slower to settle, fine for small signs).
+- `emit` in cd/m²: lit shop sign 300, neon tube 3000..8000, lamp lens 20000 and more, lit ceiling in a room 200, phone 300. `lumens`: street lamp 8000..14000, porch 800, room 1500..3000.
+- Repeated things (props, items, cars, plants) are one mesh with many instances. Houses and ground are one instance each, and their matrix is the identity.
+
+## A surface program
+
+Only where `pbr` can't do it. One file `engine/wgsl/surfaces/<family>.wgsl` with one function `surface_<family>`; other names in it begin with the family's name.
+
+```wgsl
+struct Hit {
+  p: vec3f,            // place, scene coordinates (add ORIGIN for the world)
+  ng: vec3f,           // the triangle's normal, on the side one looks from
+  ns: vec3f,           // smooth normal, same side
+  t: vec3f, b: vec3f,  // directions of growing u and v on the surface, unit length
+  uv: vec2f,
+  ddx: vec2f, ddy: vec2f,   // how far uv moves from one pixel to the next: hand them on to the textures, scaled like uv
+  px: f32,             // width of a pixel at this place, metres
+  col: vec4f,          // vertex colour, already linear, times the instance's tint; a as given
+  x: u32,              // the vertex word of the triangle's first corner
+  ix: u32,             // the instance's word
+  v: vec3f,            // unit vector towards the eye
+  mat: u32, front: bool,
+}
+struct Surface {
+  base: vec3f, n: vec3f, rough: f32, metal: f32,
+  f0: f32,             // 0.04 unless you know better
+  coat: f32,           // clear lacquer or water film on top, 0..1
+  through: vec3f,      // thin things and glass: colour of what passes
+  emit: vec3f,         // cd/m²
+}
+fn surface_brick(h: Hit, m: Material) -> Surface
+```
+
+What the engine offers (`engine/wgsl/lib.wgsl`): `tex_color(ref, uv, ddx, ddy) -> vec4f` (linear), `tex_detail(ref, uv, ddx, ddy) -> vec4f`, `tex_part(m, n, …)` for the n-th
+of `textures`, `normal_from(h, nxy, strength)`, `record(m, i) -> vec4u`, `hash1/hash2/hash3`, `noise2/noise3/fbm3`, `env.hour`, `env.night` (0..1), `env.wet` (0..1), `env.time` (s),
+`default_surface(h)`, `surface_pbr(h, m)`. No derivatives (`dpdx`), no samplers of your own, no discard: the program also runs for reflected rays.
+Relief that one could see from 1 m as a step in the outline (boards, sills, kerbs, letters, cobbles) is geometry. Finer than that is `height` and `detail`.
+
+## Checking your part without the card
+
+`node engine/tools/check.mjs <part>`: sizes, offsets, normals, values out of range, lights inside walls; writes `check.txt`. `node engine/tools/look.mjs <part> --at x,z --yaw … --hour …`:
+a small picture traced on the CPU (slow, a few minutes). The graphics card belongs to the lead for now.
