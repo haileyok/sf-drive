@@ -393,27 +393,28 @@ let roomsMade = 0, roomsLeft = 0, roomsLowered = 0;
 let quadsTurned = 0;
 
 /**
- * The lamps that ITEMS hangs in shops (part items: pendants, groups of lamps and the like, all of a room's worth of light): a shop room with one of them in it gets no ceiling panels
- * from here. By squares of 4 m, in the scene's coordinates.
+ * The lamps that part items puts in shops (pendants, groups of lamps, lit counters, fridges): a shop room with 600 lm or more of them in it gets no ceiling panels from here; with
+ * less (a lit counter, a fridge) it keeps its own. By squares of 4 m, in the scene's coordinates: position and lumens.
  */
 const theirLamps = new Map<string, number[][]>();
 {
   const f = join(PARTS, "items/part.json");
   if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
-    if (!(l.lumens >= 300)) continue;
+    if (!(l.lumens > 0)) continue;
     const key = `${Math.floor(l.pos[0] / 4)},${Math.floor(l.pos[2] / 4)}`;
-    theirLamps.set(key, [...(theirLamps.get(key) ?? []), l.pos]);
+    theirLamps.set(key, [...(theirLamps.get(key) ?? []), [...l.pos, l.lumens]]);
   }
 }
 let shopsLitByItems = 0;
 function litByItems(P: (a: number, y: number, w: number) => number[], a0: number, a1: number, w0: number, w1: number, y0: number, y1: number) {
   const o = P(0, 0, 0), t = [P(1, 0, 0)[0] - o[0], P(1, 0, 0)[2] - o[2]], n = [P(0, 0, 1)[0] - o[0], P(0, 0, 1)[2] - o[2]];
   const cs = [P(a0, 0, w0), P(a1, 0, w0), P(a0, 0, w1), P(a1, 0, w1)], x0 = Math.min(...cs.map((c) => c[0])), x1 = Math.max(...cs.map((c) => c[0])), z0 = Math.min(...cs.map((c) => c[2])), z1 = Math.max(...cs.map((c) => c[2]));
+  let lm = 0;
   for (let i = Math.floor(x0 / 4); i <= Math.floor(x1 / 4); i++) for (let j = Math.floor(z0 / 4); j <= Math.floor(z1 / 4); j++) for (const p of theirLamps.get(`${i},${j}`) ?? []) {
     const a = (p[0] - o[0]) * t[0] + (p[2] - o[2]) * t[1], w = (p[0] - o[0]) * n[0] + (p[2] - o[2]) * n[1];
-    if (a > a0 - 0.2 && a < a1 + 0.2 && w < w0 + 0.3 && w > w1 - 0.2 && p[1] > y0 && p[1] < y1 + 0.3) return true;
+    if (a > a0 - 0.2 && a < a1 + 0.2 && w < w0 + 0.3 && w > w1 - 0.2 && p[1] > y0 && p[1] < y1 + 0.3) lm += p[3];
   }
-  return false;
+  return lm >= 600;
 }
 
 /**
