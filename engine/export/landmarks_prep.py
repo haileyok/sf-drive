@@ -222,7 +222,7 @@ land = joined(R7 / "data/far_land.sfm", ("terrain", "sea"))
 bk = MATS.append(dict(name="far land", family="pbr", flags=[], color="src:" + str(R7 / "data/backdrop.jpg"), base=[1, 1, 1], rough=.95, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 sea = MATS.append(dict(name="bay", family="pbr", flags=[], base=[.03, .04, .045], rough=.12, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 P, N, U, C, I = land["terrain"]
-mesh("far land", P, N, I, np.column_stack([U[:, 0], U[:, 1]]) if U is not None else None, None, None, bk)
+mesh("far land", P, N, I, np.column_stack([U[:, 0], 1.0 - U[:, 1]]) if U is not None else None, None, None, bk)      # the picture has north in its first row, the file north at v = 1
 P, N, U, C, I = land["sea"]
 mesh("bay", P, N, I, None, None, None, sea)
 br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete", "rope", "lamp"))
