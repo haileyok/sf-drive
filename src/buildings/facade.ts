@@ -201,6 +201,13 @@ function placeBays(x: Ctx, f: Front, z: ResLook): void {
   }
 }
 
+/**
+ * A front door as made, for what the export puts in and around it (tiles, a mat, numbers, bells, a letter slot): its recess from u0 to u1 and D deep, the landing at y from
+ * -D to -inn, the leaves on the back wall (middle, width, height), the transom panes over them (v0, v1) and the floor of the landing.
+ */
+export interface Doorway { F: Frame; u0: number; u1: number; y: number; head: number; D: number; inn: number; porch: boolean; hall: boolean; leaves: { u: number; w: number; h: number }[]; kind: number; transom: number[] | null; lined: boolean; style: Style; units: number; key: number; wood: boolean; fine: boolean }
+export const doorways: { on: ((o: Doorway) => void) | null } = { on: null };
+
 interface Entry {
   u0: number;
   u1: number;
@@ -606,6 +613,9 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     lining(k, F.sub(e.u1, -D, e.u1, 0), 0, D - e.inn - 0.04, e.y, e.head, c.trim, paint);
   }
   // ---- back wall with the doors
+  const leaves: Doorway["leaves"] = [];
+  let doorKind = -1, transom: number[] | null = null;
+  if (e.hall) { const W = e.u1 - e.u0, lw = Math.min(0.95, Math.max(0.7, (W - 0.1) / (W > 1.75 ? 2 : 1))); leaves.push({ u: (e.u0 + e.u1) / 2, w: W > 1.75 ? 2 * lw : lw, h: 2.3 }); }
   if (e.hall) hallDoor(k, F, { u0: e.u0, u1: e.u1, y: e.y + 0.01, hd: e.head, D, g: e.g, inn: e.inn, lined: k.fine && res(st), ...hallOf(b, r(106)) });
   else {
     const wide = e.u1 - e.u0, dw = e.doors > 1 ? 0.88 : Math.min(1.0, wide - 0.2), dh = Math.min(2.2, e.head - e.y - 0.1), kind = Math.floor(r(72) * (st === "midcentury" || st === "modern_res" ? 8 : 6)), vm = e.y + dh;
@@ -614,9 +624,12 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     s.front(F, e.u0, e.u1, e.y, e.head, -D, 0.6, 0.4);
     const room = a - e.u0;
     if (k.fine && room > 0.3) for (const u of [e.u0 + 0.05, e.u1 - room + 0.09]) sidelight(k, F, u, u + room - 0.14, e.y, vm, -D);
+    doorKind = kind;
     for (let i = 0; i < e.doors; i++) {
       const uc = a + dw / 2 + i * (dw + 0.12);
       door(k, F, uc, e.y + 0.01, -D + 0.03, kind, c.door, dw, dh, 0.75);
+      leaves.push({ u: uc, w: dw, h: dh });
+      if (e.head - vm > 0.42) transom = [vm + 0.075, vm + 0.06 + q(Math.min(0.7, e.head - vm - 0.12))];
       if (e.head - vm > 0.42) {
         // transom: the hall light shows through it
         const sp: WinSpec = { kind: SASH.fixed, use: USE.lobby, cw: 3, ch: 3.2, ww: q(dw - 0.08), wh: q(Math.min(0.7, e.head - vm - 0.12)), sill: 2.3, casing: 0, reveal: 0, seed: Math.floor(r(73) * 255), trim: c.trimRgb, sash: c.sash };
@@ -629,6 +642,7 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
   const u0 = e.u0, u1 = e.u1, R = e.out + e.inn, rise = e.y - e.g, ow = e.porch ? 1.05 : 0;
   const guard = stoopKind(b.seed, vic), wood = (guard === "turned" || guard === "square") && r(78) < 0.8, deck: Mat = { ...pick(DECK, r(76)), wear: 0.5 };
   const tread = wood ? deck : stone, riser = wood ? c.trim : stone, side = wood || guard === "wall" ? wall : stone;
+  if (!e.plain && !e.wing) doorways.on?.({ F, u0: e.u0, u1: e.u1, y: e.y, head: e.head, D, inn: e.inn, porch: e.porch, hall: !!e.hall, leaves, kind: doorKind, transom, lined: !!k.fine && res(st), style: st, units: b.units, key: f.key, wood, fine: !!k.fine });
   s.use(tread);
   s.flat(F, u0, u1, -D, -e.inn + 0.001, e.y, true, 0.7);
   const flight = (w0: number, w1: number, low: number | null) => {
