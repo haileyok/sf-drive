@@ -306,9 +306,10 @@ for (let j = T[1]; j <= T[3]; j++)
     for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) for (const n of list) rows.push({ kind, n, x: n[0] + i * TILE, z: n[2] + j * TILE });
   }
 /** The wooden utility poles that part wires hangs its lines on (engine/export/wires_plan.mjs: the city's poles are not in the round's rows): rows of kind
- *  utility_pole, look 0 plain or 1 with transformers, turned along their lines, and which model (part wires ends its lines on that model's insulators); in the tiles' modes. */
+ *  utility_pole, look 0 plain or 1 with transformers, turned along their lines, and which model (part wires ends its lines on that model's insulators); in the tiles' modes, with --poles. */
 const WIRES_PLAN = process.env.SF_WIRES_PLAN ?? join(homedir(), 'scratch-ref/sf-drive/work/props/wires/plan.json');
-if (MODE && existsSync(WIRES_PLAN)) for (const p of JSON.parse(readFileSync(WIRES_PLAN, 'utf8')).poles) rows.push({ kind: 'utility_pole', n: [0, p.y, 0, p.heading, 1, p.look], x: p.x, z: p.z, key: p.key });
+const POLES = process.argv.includes('--poles');   // with part wires only; until those are out, not by default
+if (MODE && POLES && existsSync(WIRES_PLAN)) for (const p of JSON.parse(readFileSync(WIRES_PLAN, 'utf8')).poles) rows.push({ kind: 'utility_pole', n: [0, p.y, 0, p.heading, 1, p.look], x: p.x, z: p.z, key: p.key });
 // the nearest first, so that a look is chosen where it is seen best
 rows.sort((a, b) => away(a.x, a.z) - away(b.x, b.z));
 
