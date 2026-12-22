@@ -25,14 +25,15 @@ It is work in progress.
 ## A new engine
 
 The city is moving to a renderer of its own, written for this one purpose on WebGPU (`engine/`, Chrome only). So far it draws one block of Columbus Avenue.
-Nothing in it is painted light: sun, sky and some 25,000 lamps light the street by real light transport, with reflections, bounced colour and soft
+Nothing in it is painted light: sun, sky and some 28,000 lamps light the street by real light transport, with reflections, bounced colour and soft
 shadows.
 
 | | |
 | --- | --- |
 | ![Columbus Avenue at Broadway in the afternoon](docs/pictures/engine-day.jpg) | ![The same corner on a wet night](docs/pictures/engine-night.jpg) |
+| ![A woman at a café table](docs/pictures/engine-cafe.jpg) | ![Broadway](docs/pictures/engine-broadway.jpg) |
 
-Both are live, about 13 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
+All are live, 12 to 20 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
 
 The city comes in cells with seven levels of detail. What one sees comes first and coarse, then what is near gets fine; pictures start small, and the card asks for
 those it wants sharper.
