@@ -14,6 +14,9 @@ EASE = {"hips": [2, -4, -4.5], "spine1": [-3, 1, 3], "spine2": [0, 1, 2.6], "che
         "clavL": [0, 0, 1], "uarmL": [2, 0, 7], "farmL": [-6, 0, 16], "handL": [13, 0, 8],
         "clavR": [0, 0, 0], "uarmR": [4, 0, -13], "farmR": [-9, 0, -16], "handR": [12, 0, -8]}
 EASE_HIPS = [-0.036, -0.012, 0.004]
+# standing by her car: the left arm a little out from the body, so that the hand is near the door
+BY_THE_CAR = {"uarmL": [2, 0, 1], "farmL": [-10, 0, 14], "handL": [10, 0, 4]}   # z: below 0 the left arm goes out
+EASE.update(BY_THE_CAR)
 #        beside  ahead  h  pitch  yaw  roll toe knee
 FEET = {"L": [-0.074, -0.012, 0, 0, -0.02, 0, 0, -0.04], "R": [0.092, 0.045, 0, 0, 0.12, 0, 0, 0.16]}
 
@@ -197,7 +200,7 @@ def pictures(her, out):
     return files
 
 
-def mesh(her, out):
+def mesh(her, out, strands=True):
     """one mesh of her in her own frame, soles on y = 0: positions, normals, uv, triangles, material names per triangle, materials"""
     files = pictures(her, out)
     posed = her.skinned()
@@ -214,7 +217,11 @@ def mesh(her, out):
             mats.update({"her cloth": dict(kind="cloth", files=files["cloth"], rough=.86, metal=0), "her leather": dict(kind="cloth", files=files["cloth"], rough=.62, metal=0),
                          "her metal": dict(kind="metal", files=files["cloth"], rough=.42, metal=1)})
         elif key == "hair":
+            # the cards of her hair give way to strands (people_hair.py, a mesh of their own); the lashes stay, ribbons already; her brows are in the skin
             z = m["k"][:, 2][f[:, 0]]
+            if strands:
+                f = f[z < .02]
+                z = z[z < .02]
             names = np.where(z < .02, "her lashes", np.where(z < .1, "her brows", "her hair"))
             mats.update({"her hair": dict(kind="hair", files=files["hair"], rough=1, metal=0), "her brows": dict(kind="hair", files=files["hair"], rough=1, metal=0, base=[.56] * 3),
                          "her lashes": dict(kind="lashes", files=files["hair"], rough=1, metal=0, base=[.13] * 3)})
@@ -224,7 +231,21 @@ def mesh(her, out):
         else:
             names = np.full(len(f), "her skin")
             mats["her skin"] = dict(kind="skin", files=files["skin"], rough=1, metal=0)
-        V.append(v); N.append(n); U.append(m["uv"]); F.append(f + at); T.append(names)
+        # girl.bin counts v from the bottom row of a picture (Babylon turns the pictures over as it loads them); the engine counts from the top row
+        V.append(v); N.append(n); U.append(np.c_[m["uv"][:, 0], 1 - m["uv"][:, 1]]); F.append(f + at); T.append(names)
         at += len(v)
     V, N, U, F, T = np.concatenate(V), np.concatenate(N), np.concatenate(U), np.concatenate(F), np.concatenate(T)
     return V, N, U, F, T, mats
+
+
+# her hair as the family `hair` will shade it (Chiang et al. 2016 style parameters): copper, as her hair colour in the game; the lightness of each lock in
+# the vertex word (people_hair.py) varies it
+HAIR = dict(kind="strands", family="hair", base=[0.37, 0.118, 0.034], rough=.3, metal=0, p=[0.38, 0.92, 0.28, 0.36, 0, 0, 0, 0, 0, 0, 0, 0])
+
+
+def hair(her):
+    """her hair as strands, posed as mesh() poses her, in two forms: (form, (positions, normals, uv, triangles, vertex words, what was checked)) for the
+    reference (every strand) and the live picture (every fourth, twice as wide)"""
+    import people_hair
+    S, M = people_hair.strands(), her.pose()
+    return [("reference", people_hair.ribbons(her, M, S=S)), ("live", people_hair.ribbons(her, M, every=4, widen=2.0, S=S))]

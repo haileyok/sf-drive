@@ -31,8 +31,8 @@ TINTED = {0: "skin", 1: "hair", 2: "top", 3: "jacket", 4: "legs", 5: "shoes"}
 # materials of a person, by part
 MATS = {0: "skin", 1: "hair", 2: "cloth", 3: "cloth", 4: "cloth", 5: "shoes", 6: "cloth", 7: "eyes", 8: "metal"}
 
-HER = dict(x=816.0, z=2189.95, heading=-1.83)                 # the player at the north-east end of the crossing over Columbus that runs through (800, 2189),
-                                                               # half turned to the crossing and the corner she would cross to
+HER = dict(x=863.523, z=2195.508, heading=-1.83)              # the player on the pavement beside her coupe, by its passenger door, her left hand near it,
+                                                               # looking west over the crossing at Columbus (people_her.BY_THE_CAR)
 from people_coupe import AT as COUPE                           # the coupe at the kerb of Broadway's north side, behind her (people_coupe.py)
 
 
@@ -334,6 +334,12 @@ class Scene:
                 top = world.seat_height(it["kind"], it["variant"], hi=1.0) * it["scale"] + it["y"]
                 o = next(o for o, _, _, w in self.things.shapes if w == (it["kind"], i))
                 tops.append((o, top))
+        # the same chair and tables as the engine's items part has them
+        for o, _, _, w in self.things.shapes:
+            if isinstance(w, str) and w.startswith("items: ") and any(k in w for k in ("chair", "table", "stool", "bench")):
+                e = o.get_extents()
+                if math.hypot((e.x0 + e.x1) / 2 - chair["x"], (e.y0 + e.y1) / 2 - chair["z"]) < 1.3:
+                    skip.append(w)
 
         def want(L):
             ok = [c for c in L["clips"].get("stand", []) if c in ("stand_cup", "stand_clasp", "stand_phone")]
@@ -545,12 +551,16 @@ def pictures(look, pal, out, key):
         m = part == p
         tint = 1.0 if p == 1 else t[m][:, None]
         col[m] = c[m] * (1 + tint * (np.array(pal[k]) * 2 - 1))
+    # as the game has it (crowdShade.ts): the palest skin sends back no more than about a third of the light
+    col[part == 0] /= 1 + .55 * col[part == 0][:, 1:2]
     col = np.clip(col, .02, .85)
     alpha = np.where(part == 1, smooth(.22, .72, t), 1.0)
     rgba = np.concatenate([srgb(col), alpha[..., None]], 2)
     Image.fromarray(np.round(rgba * 255).astype(np.uint8), "RGBA").save(out / f"{key}_c.webp", quality=94, method=6, exact=True)
+    # roughness as the game draws it: skin and hair no smoother than 0.5 (smoother, the middle of a face shone like a mask in the sky), the wet eye 0.09
     rough = np.clip(b[..., 2], .08, 1)
-    rough = np.where(part == 7, np.minimum(rough, .2), rough)
+    rough = np.where((part == 0) | (part == 1), np.maximum(rough, .5), rough)
+    rough = np.where(part == 7, .09, rough)
     metal = (part == 8).astype(float)
     det = np.stack([b[..., 0], 1 - b[..., 1], rough, metal], 2)
     Image.fromarray(np.round(np.clip(det, 0, 1) * 255).astype(np.uint8), "RGBA").save(out / f"{key}_d.webp", lossless=True, method=4, exact=True)
@@ -570,27 +580,7 @@ def write(S, out):
         at += len(b)
         return here
     meshes = []
-    # the player first: posed as she stands at ease in the game, soles on the ground under them
-    import people_her
-    her = people_her.Her()
-    V, N, U, F, T, mats = people_her.mesh(her, out)
-    h = HER["heading"]
-    cs, sn = math.cos(h), math.sin(h)
-    R = np.array([[cs, 0, sn], [0, 1, 0], [-sn, 0, cs]])
-    w = V @ R.T + [HER["x"], 0, HER["z"]]
-    low = w[w[:, 1] < w[:, 1].min() + .02]
-    g = S.ground.at(low[:, 0], low[:, 2])
-    y = float(np.nanmax(g - low[:, 1]))
-    w[:, 1] += y
-    hit = S.things.hits(w[::4][w[::4, 1] < y + 2.2], skip=("her",)) + ["houses as drawn"] * (S.built.hits(w[::2], y) > 0)
-    HER.update(y=round(y, 3), hit=hit, triangles=len(F))
-    names = sorted(set(T.tolist()))
-    meshes.append(dict(name="the player", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")), uv=put(U.astype("<f4")), idx=put(F.astype("<u4")),
-                       mats=put(np.array([names.index(x) for x in T], "<u2")),
-                       materials=[dict(name=x, kind=mats[x]["kind"], color=mats[x]["files"][0], detail=mats[x]["files"][1], rough=mats[x]["rough"], metal=mats[x]["metal"],
-                                       base=mats[x].get("base", [1, 1, 1])) for x in names],
-                       m=[cs, 0, sn, HER["x"] - ORIGIN[0], 0, 1, 0, y - ORIGIN[1], -sn, 0, cs, HER["z"] - ORIGIN[2]]))
-    print(f"her: {len(F)} triangles at y {y:.3f}, in: {hit}", flush=True)
+    stage_her(S.ground, S.things, S.built, out)
     for i, q in enumerate(S.people):
         look = S.cache(q["look"])
         v, n = look.skin(q["M"])
@@ -612,12 +602,66 @@ def write(S, out):
     json.dump(dict(origin=ORIGIN.tolist(), her=HER, coupe=COUPE, people=keep), open(out / "scene.json", "w"), indent=1)
 
 
+def stage_her(ground, things, built, out):
+    """the player, staged by herself (her.json, her.bin), so that she can be made again without the crowd (people.py --her): her body as she
+    stands at ease in the game, soles on the ground under them, and her hair as strands, a mesh of its own with the same place"""
+    import people_her
+    blob = open(out / "her.bin", "wb")
+    at = 0
+
+    def put(a):
+        nonlocal at
+        b = np.ascontiguousarray(a).tobytes()
+        blob.write(b)
+        here = at
+        at += len(b)
+        return here
+    her = people_her.Her()
+    V, N, U, F, T, mats = people_her.mesh(her, out)
+    h = HER["heading"]
+    cs, sn = math.cos(h), math.sin(h)
+    R = np.array([[cs, 0, sn], [0, 1, 0], [-sn, 0, cs]])
+    w = V @ R.T + [HER["x"], 0, HER["z"]]
+    low = w[w[:, 1] < w[:, 1].min() + .02]
+    g = ground.at(low[:, 0], low[:, 2])
+    y = float(np.nanmax(g - low[:, 1]))
+    w[:, 1] += y
+    hit = things.hits(w[::4][w[::4, 1] < y + 2.2], skip=("her",))
+    if built is not None:
+        hit += ["houses as drawn"] * (built.hits(w[::2], y) > 0)
+    m = [cs, 0, sn, HER["x"] - ORIGIN[0], 0, 1, 0, y - ORIGIN[1], -sn, 0, cs, HER["z"] - ORIGIN[2]]
+    names = sorted(set(T.tolist()))
+    meshes = [dict(name="the player", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")), uv=put(U.astype("<f4")), idx=put(F.astype("<u4")),
+                   mats=put(np.array([names.index(x) for x in T], "<u2")),
+                   materials=[dict(name=x, kind=mats[x]["kind"], color=mats[x]["files"][0], detail=mats[x]["files"][1], rough=mats[x]["rough"], metal=mats[x]["metal"],
+                                   base=mats[x].get("base", [1, 1, 1])) for x in names], m=m)]
+    info = {}
+    for form, (hv, hn, hu, hf, hx, info[form]) in people_her.hair(her):
+        meshes.append(dict(name=f"the player's hair ({form})", form=form, verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
+                           uv=put(hu.astype("<f4")), idx=put(hf.astype("<u4")), x=put(hx.astype("<u4")), mats=put(np.zeros(len(hf), "<u2")),
+                           materials=[dict(name="her hair", **people_her.HAIR)], m=m))
+    blob.close()
+    json.dump(dict(bin="her.bin", meshes=meshes), open(out / "her.json", "w"), indent=0)
+    HER.update(y=round(y, 3), hit=hit, triangles=len(F), hair=info)
+    print(f"her: {len(F)} triangles at y {y:.3f}, in: {hit}; hair: {info}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--out", default=str(STAGE))
     ap.add_argument("--plan-only", action="store_true")
+    ap.add_argument("--her", action="store_true", help="only the player, again (her.json, her.bin, her entry of scene.json)")
     a = ap.parse_args()
+    if a.her:
+        ground = world.Ground()
+        stage_her(ground, world.Things(ground), None, Path(a.out))
+        sc = Path(a.out) / "scene.json"
+        if sc.exists():
+            j = json.load(open(sc))
+            j["her"] = HER
+            json.dump(j, open(sc, "w"), indent=1)
+        return
     S = Scene(a.seed)
     log = plan(S)
     for l in log:
