@@ -21,6 +21,7 @@ import slabs as sl
 import tactile
 import kerbs as kb
 import covers as cv
+import gutters as gt
 import sfm
 
 TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
@@ -105,8 +106,19 @@ def main(out, box=RING_A):
     M["bed side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs)) if Vs else None
     # kerbs: swept along every kerb line of the rebuilt walk, with their arris, joints, chips, steel and paint
     curb = [m for t in TILES for m in G[t] if m.name == "curb"]
-    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0), out / "kerb_letters.png")
+    # concrete gutters where the road map has them: the kerbs' feet stand lower there, the road loses what they take
+    x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
+    x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
+    gut = gt.Gutters(road, C, (x0, z0, x1, z1))
+    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0), out / "kerb_letters.png", gut=gut)
     print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    GU, gchunks, gstat = gut.meshes()
+    cut = gt.cut(road, gchunks)
+    road_was = road
+    road = [cut.get(id(m), m) for m in road_was] + [tiles.Mesh(k, "gutter" if k == "gutter" else "asphalt", v["position"], v["normal"], v["index"])
+                                                    for k, v in GU.items()]
+    print(f"gutters: {gstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in GU.items())
+          + f"; road cut in {len(cut)} meshes, {sum(len(m.F) for m in road_was)} -> {sum(len(cut.get(id(m), m).F) for m in road_was)} t; {time.time() - t0:.1f} s", flush=True)
     # the warning plates, rebuilt with their domes
     d = tactile.domes([m for t in TILES for m in G[t]], box)
     plates, pplan = d if d is not None else ({}, shapely.Polygon())
@@ -116,6 +128,7 @@ def main(out, box=RING_A):
     for t in TILES:
         keep = []
         for m in G[t]:
+            m = cut.get(id(m), m)
             if m.name in ("sidewalk", "curb", "tactile"):
                 c = m.V[m.F].mean(1)[:, [0, 2]]
                 gone = shapely.contains_xy({"sidewalk": Wb, "curb": Kb, "tactile": Pb}[m.name], c[:, 0], c[:, 1])
@@ -129,9 +142,7 @@ def main(out, box=RING_A):
             if not m.material.startswith("paint_"):                # rails stay as they were, the paint is rebuilt whole below
                 keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
         sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
-    # paint: whole bars and lines, 2.5 mm thick on the road's triangles
-    x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
-    x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
+    # paint: whole bars and lines, 2.5 mm thick on the road's triangles (the gutters' too)
     B = pt.bands((x0, z0, x1, z1), pad=0)
     ways = {}
     cw = pt.crosswalks(B, R.buffer(-pt.CLEAR), ways)
@@ -186,7 +197,8 @@ def main(out, box=RING_A):
     extra += [dict(name=k, **d) for k, d in plates.items()]
     mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
-                                 for k, v in M.items() if v is not None] + [dict(name=k, material=mats[k], **v) for k, v in K.items()] + extra)
+                                 for k, v in M.items() if v is not None] + [dict(name=k, material=mats[k], **v) for k, v in K.items()]
+              + [dict(name=k, material="gutter" if k == "gutter" else "asphalt", **v) for k, v in GU.items()] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 
