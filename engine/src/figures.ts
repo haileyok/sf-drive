@@ -11,7 +11,7 @@ export interface People { bones: { name: string; parent: number; /** share of th
 /** A unit on the card: its first corner, triangle and node, how many it has, and the first node of each tier of its tree. */
 export interface Body { at: [number, number, number]; n: [number, number, number]; tiers: number[] }
 
-export const MOST: number = 88, BONES: number = 64;
+export const MOST: number = 160, BONES: number = 64;
 export const /** room for the bent copies: corners, triangles, nodes */ ROOM: [number, number, number] = [520000, 560000, 170000];
 const WORDS = 76, ROUNDS = 12;
 export class Figures {
