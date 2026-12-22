@@ -18,7 +18,7 @@ faces, at = [], 0
 for p in pieces:
     faces.append(np.frombuffer(b, "<u4", p["tris"] * 3, o).reshape(-1, 3) + at); o += p["tris"] * 12; at += p["verts"]
 frames = np.frombuffer(b, "<f4", F * at * 3, o).reshape(F, at, 3)
-per = h["metres"] / F                                         # metres the figure covers each frame
+per = 0.0 if h.get("goes") else h["metres"] / F             # metres the figure covers each frame (a clip that goes somewhere has it in its corners)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -35,7 +35,7 @@ def mat(name, c):
 
 def floor():
     """checkers"""
-    me = bpy.data.meshes.new("floor"); s = 4.0; me.from_pydata([(-s, 0, -s), (s, 0, -s), (s, 0, s), (-s, 0, s)], [], [(0, 1, 2, 3)]); ob = bpy.data.objects.new("floor", me); sc.collection.objects.link(ob)
+    me = bpy.data.meshes.new("floor"); s = 12.0; me.from_pydata([(-s, 0, -s), (s, 0, -s), (s, 0, s), (-s, 0, s)], [], [(0, 1, 2, 3)]); ob = bpy.data.objects.new("floor", me); sc.collection.objects.link(ob)
     m = bpy.data.materials.new("floor"); m.use_nodes = True; nt = m.node_tree; bsdf = nt.nodes["Principled BSDF"]
     tc = nt.nodes.new("ShaderNodeTexCoord"); ch = nt.nodes.new("ShaderNodeTexChecker"); ch.inputs["Scale"].default_value = 10.0
     ch.inputs["Color1"].default_value = (.55, .55, .55, 1); ch.inputs["Color2"].default_value = (.35, .35, .35, 1)
@@ -61,8 +61,11 @@ for f in range(0, F, every):
     me.polygons.foreach_set("material_index", which.astype(np.int32))
     me.update()
     zc = f * per + .1
+    if h.get("goes"):                                                   # the camera goes along with the hips
+        mid = v[:, [0, 2]].mean(0); zc = mid[1] + .1
+    xc = mid[0] if h.get("goes") else 0.0
     # from a little above (8 degrees), so that the floor shows
-    for view, loc, rot in (("side", (3.0, -zc, 1.37), (math.radians(82), 0, math.radians(90))), ("front", (0, -zc - 3.0, 1.37), (math.radians(82), 0, 0))):
+    for view, loc, rot in (("side", (xc + 3.0, -zc, 1.37), (math.radians(82), 0, math.radians(90))), ("front", (xc, -zc - 3.0, 1.37), (math.radians(82), 0, 0))):
         co.location = loc; co.rotation_euler = rot
         sc.render.filepath = f"{out}_{view}_{f:02d}.png"; bpy.ops.render.render(write_still=True)
 print("wrote", out)

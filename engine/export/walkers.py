@@ -234,6 +234,9 @@ def soles(m, c, J, low=.0015):
     k = m["v"][:, 1] < .05
     n = len(c["local"]); V = skin(m["v"][k], unpack(m["x"][k]), *chain(c["local"], c["hips"], J), J)
     V[:, :, 2] += (np.arange(n) * c["metres"] / n)[:, None]
+    if c.get("root") is not None:                                            # a clip that goes somewhere (walkers_her.free_lay): on the ground as it goes
+        r = c["root"]; cs, sn = np.cos(r[:, 2])[:, None], np.sin(r[:, 2])[:, None]; x, z = V[:, :, 0].copy(), V[:, :, 2].copy()
+        V[:, :, 0] = cs * x + sn * z + r[:, :1]; V[:, :, 2] = -sn * x + cs * z + r[:, 1:2]
     on = V[:, :, 1] < low                                                    # the ground is y = 0, where the soles are at rest
     if c["loop"]:
         on, V = np.concatenate([on, on[:1]]), np.concatenate([V, V[:1] + [0, 0, c["metres"]]])
@@ -343,6 +346,8 @@ def write(people, clips, walks, out):
         frames.append(f)
         cl.append(dict(name=name, first=first, frames=len(h), loop=c["loop"], metres=round(c["metres"] / c["hip"], 5), seconds=round(c["seconds"], 4),
                        feet=c["feet"], made_for=c["made_for"]))
+        if c.get("root") is not None:                                         # where the figure goes: per frame across, ahead (by the hips' height) and its turn
+            r = c["root"]; cl[-1]["root"] = np.round(np.c_[r[:, :2] / c["hip"], r[:, 2:]], 4).ravel().tolist()
     allf = np.concatenate(frames).astype("<i2")
     allf.tofile(out / "moves.bin")
     data = dict(bones=[dict(name=n, parent=p, **({"bend": BEND[n]} if n in BEND else {})) for n, p in zip(NAMES, PARENT)], head=HEAD, tail=[HEAD, BI["tail1"], BI["tail2"]],
