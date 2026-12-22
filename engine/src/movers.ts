@@ -56,6 +56,6 @@ export class Movers {
       L[o] = l.pos[0]; L[o + 1] = l.pos[1]; L[o + 2] = l.pos[2]; L[o + 3] = 1; L[o + 4] = l.dir[0] / q; L[o + 5] = l.dir[1] / q; L[o + 6] = l.dir[2] / q; L[o + 7] = 0.05; L[o + 8] = c[0] * k; L[o + 9] = c[1] * k; L[o + 10] = c[2] * k; L[o + 11] = a; L[o + 12] = l.near ?? 0; L[o + 13] = 0; L[o + 14] = 0; L[o + 15] = b;
     });
     this.r.begin[2] = n; if (n) d.queue.writeBuffer(this.r.scene.words, (this.r.scene.at.lights + (MOST_LIGHTS - MOVING_LIGHTS) * 4) * 16, L, 0, n * 16);
-    d.queue.writeBuffer(this.now, 0, data); const e = d.createCommandEncoder(), p = e.beginComputePass(); p.setBindGroup(0, this.group); p.setPipeline(this.put); p.dispatchWorkgroups(SLOTS / 64); p.setPipeline(this.tree); p.dispatchWorkgroups(1); p.end(); d.queue.submit([e.finish()]);
+    d.queue.writeBuffer(this.now, 0, data); const g = this.r.scene.stream?.gauge, e = d.createCommandEncoder(), p = e.beginComputePass(g?.watch("moving", 1)); p.setBindGroup(0, this.group); p.setPipeline(this.put); p.dispatchWorkgroups(SLOTS / 64); p.setPipeline(this.tree); p.dispatchWorkgroups(1); p.end(); if (g) g.send(e); else d.queue.submit([e.finish()]);
   }
 }

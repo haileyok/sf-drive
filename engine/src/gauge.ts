@@ -6,7 +6,7 @@ interface Slot { set: GPUQuerySet; solve: GPUBuffer; read: GPUBuffer; kind: stri
 export class Gauge {
   private slots: Slot[] = []; private used: Slot[] = []; private sum = new Map<string, { ms: number; units: number; n: number; most: number; mean: number }>();
   constructor(private readonly d: GPUDevice) {
-    if (d.features.has("timestamp-query")) for (let i = 0; i < 8; i++) this.slots.push({ set: d.createQuerySet({ type: "timestamp", count: 2 }), solve: d.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), read: d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), kind: "", units: 0, busy: false });
+    if (d.features.has("timestamp-query")) for (let i = 0; i < 14; i++) this.slots.push({ set: d.createQuerySet({ type: "timestamp", count: 2 }), solve: d.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), read: d.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), kind: "", units: 0, busy: false });
   }
   /** For the pass that does so many units of a kind of work. */
   watch(kind: string, units: number): GPUComputePassDescriptor { const s = this.slots.find((q) => !q.busy); if (!s) return {}; s.busy = true; s.kind = kind; s.units = units; this.used.push(s); return { timestampWrites: { querySet: s.set, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } }; }
