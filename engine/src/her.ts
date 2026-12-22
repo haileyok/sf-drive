@@ -39,6 +39,8 @@ const RADIUS = 0.25;
 export class Her {
   /** where she stands (feet), heading, speed along it */
   x = 0; y = 0; z = 0; yaw = 0; speed = 0;
+  /** how hard a foot came down in the last step (0: none), for the sound */
+  foot = 0;
   /** the camera's turn about her (heading, pitch: radians) */
   camYaw = 0; camPitch = -0.06;
   /** where the figure is in its cycle (0 .. 1) and in the stand clip (frames) */
@@ -104,7 +106,7 @@ export class Her {
     let lo = 1, hi = 2, t = 0;
     if (v <= n[2]) { lo = 1; hi = 2; t = Math.max(0, (v - n[1]) / (n[2] - n[1])); } else { lo = 2; hi = 3; t = Math.min(1, (v - n[2]) / (n[3] - n[2])); }
     const stride = this.cycle[lo] * (1 - t) + this.cycle[hi] * t;
-    this.phase = (this.phase + (v * dt) / Math.max(stride, 0.1)) % 1;
+    const before = Math.floor(this.phase * 2); this.phase = (this.phase + (v * dt) / Math.max(stride, 0.1)) % 1; this.foot = v > STILL * 2 && Math.floor(this.phase * 2) !== before ? Math.min(1, 0.12 + v * 0.2) : 0;      // the clips begin where the left heel comes down
     // standing: its own slow clip, below a walk; turning on the spot steps a little
     const turning = Math.min(1, Math.abs(this.spin) / 3);
     const walkShare = Math.max(Math.min(1, (v - STILL) / (WALKING - STILL)), v < STILL ? turning * 0.45 : 0);

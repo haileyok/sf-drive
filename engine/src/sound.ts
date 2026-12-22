@@ -25,6 +25,8 @@ export interface SoundEnv {
   wind: number;
   /** pedestrian signals: x, z, walk (1 while the walking figure is lit, else 0), three numbers each */
   crossings?: { at: Float32Array; count: number };
+  /** her steps: how hard a foot came down in this frame (0: none, 0.3 a walk, 1 a run) */
+  foot?: number;
   /** bars and cafes: x, z, how loud (0 to 1), three numbers each; heard in the evening and at night */
   bars?: { at: Float32Array; count: number };
 }
@@ -57,7 +59,7 @@ export class Sound {
   private intake!: BiquadFilterNode; private intakeGain!: GainNode; private whine!: OscillatorNode; private whineGain!: GainNode;
   private crack!: GainNode; private clunk!: GainNode;
   private roll!: BiquadFilterNode; private rollGain!: GainNode; private sq1!: BiquadFilterNode; private sq2!: BiquadFilterNode; private squeal!: GainNode; private hiss!: GainNode;
-  private wind!: BiquadFilterNode; private windGain!: GainNode; private thump!: GainNode; private scrape!: GainNode; private knock!: GainNode;
+  private wind!: BiquadFilterNode; private windGain!: GainNode; private thump!: GainNode; private scrape!: GainNode; private heel!: GainNode; private sole!: GainNode; private soleTone!: BiquadFilterNode; private knock!: GainNode;
   private horn!: GainNode; private hornPan!: PannerNode;
   // the traffic
   private voices: Traffic[] = []; private bus!: Traffic; private busWhine!: OscillatorNode; private busWhineGain!: GainNode; private busSqueal!: GainNode; private busAir!: GainNode;
@@ -154,6 +156,8 @@ export class Sound {
     this.wind = filter("bandpass", 600, 0.8); this.windGain = gain(0); chain(loop(hiss, 1, 1.7), this.wind, this.windGain, this.carBus);
     const low = c.createOscillator(); low.frequency.value = 62; low.start();
     this.thump = gain(0); low.connect(this.thump); chain(loop(hiss2, 1, 0.2), filter("lowpass", 350), this.thump); this.thump.connect(this.carBus);
+    // her shoes on concrete: a dull knock of the heel, then the sole's grit; behind them the street's echo
+    this.heel = gain(0); chain(loop(hiss2, 0.8, 0.9), filter("lowpass", 260, 1.1), this.heel, this.world); this.sole = gain(0); this.soleTone = filter("bandpass", 2600, 0.7); chain(loop(hiss, 1, 2.3), this.soleTone, this.sole, this.world); this.sole.connect(this.room); this.heel.connect(this.room);
     this.scrape = gain(0); chain(loop(hiss, 0.9, 0.5), filter("bandpass", 2700, 1.6), this.scrape, this.carBus);
     this.knock = gain(0); low.connect(this.knock); chain(loop(hiss2, 0.7, 2.1), filter("lowpass", 1800), this.knock); this.knock.connect(this.carBus);
     // its horn: two notes, a major third apart
@@ -222,6 +226,10 @@ export class Sound {
     if (L.positionX) {
       L.positionX.value = eye[0]; L.positionY.value = eye[1]; L.positionZ.value = -eye[2];
       L.forwardX.value = fx; L.forwardY.value = 0; L.forwardZ.value = -fz; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0;
+    }
+    if (env.foot) {      // no two steps alike
+      const f = env.foot * (0.8 + Math.random() * 0.4), H = this.heel.gain, S = this.sole.gain, late = 0.045 - 0.025 * env.foot; H.cancelScheduledValues(t); H.setValueAtTime(0.9 * f, t); H.setTargetAtTime(0, t + 0.004, 0.018);
+      this.soleTone.frequency.setValueAtTime(2000 + Math.random() * 1600, t); S.cancelScheduledValues(t); S.setValueAtTime(0.05 * f, t); S.linearRampToValueAtTime(0.13 * f, t + late); S.setTargetAtTime(0, t + late, 0.03 + Math.random() * 0.015);
     }
     this.car(t, dt, eye, coupe, road, env);
     this.traffic(t, dt, eye, road, env);
