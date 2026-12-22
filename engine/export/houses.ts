@@ -18,14 +18,59 @@ import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { escapes, doorways, type Doorway } from "../../src/buildings/facade";
-import type { Frame } from "../../src/buildings/sink";
+import { Sink, SHADE, SLIM, type Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
-import type { Building, TileJson } from "../../src/buildings/types";
+import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
 import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
+
+/**
+ * SINK_PROFILE=1: which calls of the generator make the triangles one sees (not those for the sun alone), by layer, primitive and the three functions above it.
+ * Printed at the end, the largest first. Only for looking; it slows the export down.
+ */
+const sinkProfile = new Map<string, number>();
+// NO_SLIM=1: the trim as it was before SLIM, to compare
+if (process.env.NO_SLIM) SLIM.on = false;
+if (process.env.SINK_PROFILE) {
+  const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+  type B = { m: number; sorts: number[] };
+  // triangles of [m0, m1) whose sort is drawn (below SHADE)
+  const drawn = (b: B, m0: number, m1: number) => {
+    const S = b.sorts;
+    if (!S.length) return (m1 - m0) / 3;
+    // before the first change of sort everything is SEEN; from S[k] on, sort S[k + 1]
+    let n = S[0] > m0 ? Math.min(S[0], m1) - m0 : 0, k = S.length - 2;
+    while (k > 0 && S[k] > m0) k -= 2;
+    for (; k < S.length; k += 2) { const from = Math.max(m0, S[k]), to = Math.min(m1, S[k + 2] ?? m1); if (to > from && S[k + 1] < SHADE) n += to - from; }
+    return n / 3;
+  };
+  const name = (l?: string) => (l ?? "").trim().replace(/^at (new )?/, "").replace(/ \(.*$/, "").replace(/^Sink\./, "");
+  let depth = 0;
+  for (const nm of ["front", "stain", "frontSlant", "decal", "flat", "cross", "box", "quad", "tri", "cap", "sweep", "shaft", "lathe", "bevel", "pull", "bar", "window", "plate", "wedge", "bracket", "side"]) {
+    const f = P[nm];
+    if (typeof f !== "function") continue;
+    P[nm] = function (this: { solid: B; layer: number }, ...a: unknown[]) {
+      if (depth++) { try { return f.apply(this, a); } finally { depth--; } }
+      const b = this.solid as B & { n: number; pos: Float32Array }, m0 = b.m, n0 = b.n, layer = this.layer;
+      try { return f.apply(this, a); } finally {
+        depth--;
+        const n = drawn(b, m0, b.m);
+        if (n > 0) {
+          const st = (new Error().stack ?? "").split("\n").slice(2).map(name).filter((q) => q && !q.startsWith("/") && q !== "only" && !q.startsWith("Array."));
+          let lo = Infinity;
+          for (let v = n0; v < b.n; v++) lo = Math.min(lo, b.pos[v * 3 + 1]);
+          const hg = lo - (this as unknown as { ground: number }).ground, band = hg < 3 ? "low" : hg < 6 ? "mid" : "high";
+          const key = `${LAYERS[layer]?.name ?? layer}|${nm}|${band}|${st.slice(0, 3).join(" < ")}`;
+          sinkProfile.set(key, (sinkProfile.get(key) ?? 0) + n);
+        }
+      }
+    };
+  }
+  Error.stackTraceLimit = 12;
+}
 
 const HOME = homedir(), R7 = join(HOME, "scratch-ref/sf-drive/round7"), TEX = join(HOME, "scratch-ref/sf-drive/engine/cache/houses_tex");
 const BLOCK = [700, 2010, 960, 2260], RING = { A: 25, B: 120, C: 400 };
@@ -46,6 +91,7 @@ const grid = (dir: string): Grid => {
 const NORTH = join(HOME, "scratch-ref/sf-drive/work/houses/ringc/out");
 const HGT = grid(join(R7, "data")), HGT_N = existsSync(join(NORTH, "height.json")) ? grid(NORTH) : null;
 function pavement(x: number, z: number) {
+  if (GTILES.length) { const g = groundBin(x + ORIGIN[0], z + ORIGIN[2]); if (g) return g.y - ORIGIN[1]; }
   const xw = x + ORIGIN[0], zw = z + ORIGIN[2];
   const G = HGT_N && zw > HGT.z0 + (HGT.nz - 2) * HGT.step && xw >= HGT_N.x0 && zw >= HGT_N.z0 && xw <= HGT_N.x0 + (HGT_N.nx - 1) * HGT_N.step ? HGT_N : HGT;
   const fx = Math.min(G.nx - 1.001, Math.max(0, (xw - G.x0) / G.step)), fz = Math.min(G.nz - 1.001, Math.max(0, (zw - G.z0) / G.step));
@@ -61,6 +107,62 @@ const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.i
  * geometry thrown away), one file per tile in work/houses/rooms_for_items@i_j.json. Writes no part.
  */
 const ROOMS_TILES = args.includes("--rooms-tiles"), DRY = args.includes("--dry") || ROOMS_TILES;
+/**
+ * The city in tiles (CONTRACT.md, "Tiles of the city"). SF_TILE=i,j: part houses@i_j, every house whose middle (of the box round its footprint) lies in the tile, all made as
+ * ring A's, on every side one can walk along; SF_TILE=far: houses@far, everything beyond the nine tiles as rings C and D. Unset: the rings round the block as before.
+ */
+const TILE_MODE = process.env.SF_TILE ?? "", FAR_MODE = TILE_MODE === "far";
+const CELL = TILE_MODE && !FAR_MODE ? TILE_MODE.split(",").map(Number) : null;
+if (CELL && (CELL.length !== 2 || !CELL.every((v) => Number.isInteger(v) && Math.abs(v) <= 1))) throw new Error(`SF_TILE=${TILE_MODE}: i,j with i and j from -1 to 1, or far`);
+const PART_NAME = CELL ? `houses@${CELL[0]}_${CELL[1]}` : FAR_MODE ? "houses@far" : "houses";
+/** The tiles: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order they are made. */
+const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
+const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
+/**
+ * In the city's tiles the ground is GROUND's: parts/ground@i_j/ground.bin (25 cm cells, the highest flat ground in each, NaN in buildings, and its kind: 0 other ground, 1 road,
+ * 2 kerb top, 3 walk, 255 none), read from SF_GROUND_PARTS or the real parts. A height is bilinear between the four nearest cells of the kind the point lies in, as GROUND's
+ * groundAt (props_ground.mjs) has it.
+ */
+type GTile = { x0: number; z0: number; step: number; n: number; size: number; h: Float32Array; k: Uint8Array };
+const GTILES: GTile[] = (() => {
+  const out: GTile[] = [], dir = process.env.SF_GROUND_PARTS ?? join(HOME, "scratch-ref/sf-drive/engine/parts");
+  if (!TILE_MODE || FAR_MODE) return out;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const d = join(dir, `ground@${i}_${j}`);
+    if (!existsSync(join(d, "part.json"))) continue;
+    const g = JSON.parse(readFileSync(join(d, "part.json"), "utf8")).ground;
+    if (!g || !existsSync(join(d, g.file))) continue;
+    const b = readFileSync(join(d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size: g.step * g.n, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
+  }
+  if (CELL && !out.length) throw new Error("no ground@i_j/ground.bin found: GROUND's tiles are needed for SF_TILE");
+  return out;
+})();
+/** GROUND's ground at world (x, z): its height and kind, or null outside the tiles or in a building. */
+/**
+ * What LANDMARKS makes in place of houses (their word, 2026-12-22): every house whose middle lies in the Pyramid's lot (with its low annex behind), the Sentinel (46496), and
+ * the block on the Broadway tunnel's east portal (2781, outside the nine tiles).
+ */
+const LANDMARK_LOTS = [[[1192.51, 1925.49], [1192.76, 1924.11], [1221.9, 1928.97], [1223.285, 1920.308], [1219.816, 1919.829], [1229.854, 1854.996], [1230.482, 1851.249], [1230.86, 1849.53], [1194.34, 1846.79], [1132.73, 1836.47], [1131.211, 1845.432], [1129.95, 1846.36], [1120.28, 1904.63], [1120.88, 1906.26], [1120.01, 1911.39], [1122.93, 1911.87], [1123.54, 1913.52], [1180.993, 1922.783], [1181.01, 1923.04], [1183.2, 1922.88], [1183.18, 1922.52], [1190.59, 1923.75], [1190.33, 1925.13], [1192.51, 1925.49]]];
+const LANDMARK_HOUSES = new Set(["46496", "2781"]);
+function inLot(r: number[][], x: number, z: number) { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; }
+function groundBin(x: number, z: number): { y: number; kind: number } | null {
+  const t = GTILES.find((q) => x >= q.x0 && x < q.x0 + q.size && z >= q.z0 && z < q.z0 + q.size);
+  if (!t) return null;
+  const n = t.n, fx = (x - t.x0) / t.step - 0.5, fz = (z - t.z0) / t.step - 0.5;
+  const ci = Math.min(n - 1, Math.max(0, Math.floor(fx + 0.5))), cj = Math.min(n - 1, Math.max(0, Math.floor(fz + 0.5))), kind = t.k[cj * n + ci];
+  if (kind === 255) return null;
+  const i0 = Math.floor(fx), j0 = Math.floor(fz), u = fx - i0, v = fz - j0;
+  let s = 0, w = 0;
+  for (const [di, dj, wt] of [[0, 0, (1 - u) * (1 - v)], [1, 0, u * (1 - v)], [0, 1, (1 - u) * v], [1, 1, u * v]]) {
+    const i = Math.min(n - 1, Math.max(0, i0 + di)), j = Math.min(n - 1, Math.max(0, j0 + dj)), y = t.h[j * n + i];
+    if (t.k[j * n + i] !== kind || !Number.isFinite(y)) continue;
+    s += wt * y; w += wt;
+  }
+  if (w > 1e-6) return { y: s / w, kind };
+  const y = t.h[cj * n + ci];
+  return Number.isFinite(y) ? { y, kind } : null;
+}
 
 // ------------------------------------------------------------------------------------------------ growing arrays
 
@@ -102,13 +204,14 @@ class Mesh {
 
 // ------------------------------------------------------------------------------------------------ materials
 
-const part = DRY ? null : new Part("houses");
+const part = DRY ? null : new Part(PART_NAME);
 const mats: { name: string; m: Record<string, unknown> }[] = [], matOf = new Map<string, number>();
 function mat(name: string, m: Record<string, unknown>) {
   if (!matOf.has(name)) { matOf.set(name, mats.length); mats.push({ name, m: { name, ...m } }); }
   return matOf.get(name)!;
 }
-const pic = (file: string) => (part ? part.picture(join(TEX, file)) : file);
+/** A picture into the part: its 1024 copy where houses_small_tex.py made one (insides behind glass, curtains, entrance tiles, Chinatown's and the granite), else the full one. */
+const pic = (file: string) => (part ? part.picture(existsSync(join(TEX, "small", file)) ? join(TEX, "small", file) : join(TEX, file), file) : file);
 /**
  * Full-size scans with height (houses_scans.py) in place of the game's pictures for brick, stone and stucco: metres per picture, how deep the relief that wall.wgsl draws from
  * the height is (m), and how much its hollows darken. Ashlar is sawn stone in a regular bond (courses of 44 cm, joints of 5 mm), its faces flat: only joints and pits
@@ -393,9 +496,14 @@ function grounded(out: Mesh, f0: number) {
 const yearStats = { houses: [0, 0, 0], drips: 0, pieces: 0 };
 /** How a house has aged: kind 0 new, 1 middling, 2 run down, and the wear of its walls (0..1) that goes with it. */
 function condOf(hk: number) {
-  const q = fh(hk * 0.731 + 0.19), d = fh(hk * 1.913 + 0.07), kind = q < 0.15 ? 0 : q < 0.82 ? 1 : 2;
-  return { kind, cond: [0.04 + 0.1 * d, 0.22 + 0.28 * d, 0.62 + 0.33 * d][kind] };
+  // Jackson Square and the Financial District are kept clean and dear; Chinatown is old, full and busy
+  const q = fh(hk * 0.731 + 0.19), d = fh(hk * 1.913 + 0.07), dst = districtNow;
+  const kind = dst === "jackson" ? (q < 0.55 ? 0 : 1) : dst === "fidi" ? (q < 0.45 ? 0 : 1) : dst === "chinatown" ? (q < 0.08 ? 0 : q < 0.7 ? 1 : 2) : q < 0.15 ? 0 : q < 0.82 ? 1 : 2;
+  const cond = [0.04 + 0.1 * d, 0.22 + 0.28 * d, 0.62 + 0.33 * d][kind];
+  return { kind, cond: dst === "jackson" ? cond * 0.6 : cond };
 }
+/** The part of town of the house being made. */
+let districtNow: District | undefined;
 /** The house being made. */
 let condNow = { kind: 1, cond: 0.35 };
 function years(out: Mesh, f0: number, hk: number) {
@@ -1520,8 +1628,9 @@ let quadsTurned = 0;
  */
 const theirLamps = new Map<string, number[][]>();
 {
-  const f = join(PARTS, "items/part.json");
-  if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
+  // part items, and in the city's tiles theirs per tile too (items@i_j)
+  const dirs = ["items", ...(TILE_MODE && existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^items@-?\d+_-?\d+$/.test(d)) : [])];
+  for (const f of dirs.map((d) => join(PARTS, d, "part.json"))) if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
     if (!(l.lumens > 0)) continue;
     const key = `${Math.floor(l.pos[0] / 4)},${Math.floor(l.pos[2] / 4)}`;
     theirLamps.set(key, [...(theirLamps.get(key) ?? []), [...l.pos, l.lumens]]);
@@ -1859,7 +1968,11 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
     const Q = (x: number, y: number, w: number) => [C[0] + t[0] * x + n[0] * w, C[1] + y, C[2] + t[2] * x + n[2] * w];
     const [F, str] = signFont(b.name);
     // how far a simplified outline may stray: a share of the letters' height, finer for tubes of light (a kink in a glowing line shows)
-    const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1)), { shapes, contours } = setText(F, str, Math.min(cw * 0.88, W - 0.08), th, tol);
+    const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1));
+    // in Chinatown most boards carry an invented name in Chinese, and under it in English where the board is high enough
+    const china = districtNow === "chinatown" && fh(b.name * 3.7 + C[0] * 0.13 + C[2] * 0.07) < 0.8;
+    const own = china ? null : districtName(districtNow, b.name * 0.531 + C[0] * 0.017 + C[2] * 0.011, F);
+    const { shapes, contours } = china ? chinaBoard(b.name * 0.371 + C[0] * 0.013, F, Math.min(cw * 0.88, W - 0.08), th, H, tol) : setText(F, own ?? str, Math.min(cw * 0.88, W - 0.08), th, tol);
     const lum = 0.2126 * lin(b.tint[0]) + 0.7152 * lin(b.tint[1]) + 0.0722 * lin(b.tint[2]);
     const face = (w: number, nrm: number[], col: number[], m: number, x = 0) => {
       for (const sh of shapes) {
@@ -2717,10 +2830,15 @@ const STREETS: Street[] = (JSON.parse(readFileSync(join(R7, "data/roadgraph.json
   .filter((e) => e.name === "Columbus Avenue" || e.name === "Broadway")
   .map((e) => ({ name: e.name!, w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }))
   .filter((q) => q.p.some((v, i) => i % 2 === 0 && Math.hypot(v - CROSS[0], q.p[i + 1] - CROSS[1]) < 500));
-/** The nearest piece of either street: how far, along which way, which street. */
-function street(x: number, z: number) {
-  let best = { d: Infinity, t: [1, 0], q: [x, z], s: STREETS[0] };
-  for (const q of STREETS) for (let i = 0; i + 3 < q.p.length; i += 2) {
+/** In the city's tiles every street, lane and alley of the nine tiles and 50 m round them: wires run along all of them. */
+const ALL_STREETS: Street[] = !TILE_MODE ? [] : (JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; width: number; points: number[][] }[])
+  .filter((e) => e.points.some(([x, z]) => x > 396 && x < 1264 && z > 1701 && z < 2569))
+  .map((e) => ({ name: e.name ?? "", w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }));
+const WIRE_STREETS = TILE_MODE ? ALL_STREETS : STREETS;
+/** The nearest piece of either street (or of the list given): how far, along which way, which street. */
+function street(x: number, z: number, list = STREETS) {
+  let best = { d: Infinity, t: [1, 0], q: [x, z], s: list[0] };
+  for (const q of list) for (let i = 0; i + 3 < q.p.length; i += 2) {
     const ax = q.p[i], az = q.p[i + 1], dx = q.p[i + 2] - ax, dz = q.p[i + 3] - az, l2 = dx * dx + dz * dz;
     if (l2 < 1e-6) continue;
     const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), qx = ax + dx * u, qz = az + dz * u, d = Math.hypot(x - qx, z - qz);
@@ -2863,7 +2981,7 @@ function wiring(out: Mesh, f0: number, foot: Foot, hid: number) {
       if (L < 3) continue;
       const tx = dx / L, tz = dz / L, mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
       if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
-      const st = street(mx, mz), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+      const st = street(mx, mz, WIRE_STREETS), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
       if (!(off > 0.8 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8)) continue;
       // t runs so that (t, up, n) is right-handed as seen from the street: u = 0 at the left end
       const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [rg[i], rg[i + 1]];
@@ -3509,7 +3627,7 @@ function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boole
   const want = near < 75 ? (fh(hid * 0.37) < 0.35 ? 2 : 1) : near < 160 && fh(hid * 0.61) < 0.5 ? 1 : 0;
   if (!want) return;
   spots.sort((p, q) => q.score - p.score + (fh(p.E[0] * 3.1 + p.E[1]) - fh(q.E[0] * 3.1 + q.E[1])) * 0.9);
-  const P = out.pos.a, I = out.idx.a, nT = out.idx.n / 3;
+  const nT = out.idx.n / 3;
   let placed = 0;
   for (const sp of spots) {
     if (placed >= want) break;
@@ -3522,40 +3640,52 @@ function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boole
       const close = Math.hypot(E[0] - CROSS[0], E[1] - CROSS[1]) < 90;
       const S = 0.38, Pw = close ? 1.15 + 0.4 * r(1) : 0.9 + 0.35 * r(1), T = 0.3, gy = foot.ys[sp.part][0], top = foot.ys[sp.part][1];
       const Hwant = close ? 4.5 + 4 * r(2) : 3.2 + 2.5 * r(2);
-      // what is in the way, in the sign's frame: a along the street, b up, c out from the wall
-      const loc = (x: number, y: number, z: number) => [(x - E[0]) * sp.t[0] + (z - E[1]) * sp.t[1], y, (x - E[0]) * sp.n[0] + (z - E[1]) * sp.n[1]];
-      const A = T / 2 + 0.12, C0 = 0.3, C1 = S + Pw + 0.12, Y0 = gy + 3.6, Y1 = Math.min(top - 0.4, gy + 3.9 + Hwant + 2.5);
+      const Y0 = gy + 3.6, Y1 = Math.min(top - 0.4, gy + 3.9 + Hwant + 2.5);
       if (Y1 - Y0 < 2.6) continue;
-      const tris: number[][][] = [];
-      for (let q = 0; q < nT; q++) {
-        const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3; return loc(P[a], P[a + 1], P[a + 2]); });
-        if (Math.min(v[0][0], v[1][0], v[2][0]) > A || Math.max(v[0][0], v[1][0], v[2][0]) < -A) continue;
-        if (Math.min(v[0][2], v[1][2], v[2][2]) > C1 || Math.max(v[0][2], v[1][2], v[2][2]) < C0) continue;
-        if (Math.min(v[0][1], v[1][1], v[2][1]) > Y1 || Math.max(v[0][1], v[1][1], v[2][1]) < Y0) continue;
-        tris.push(v);
-      }
-      const boxes = OBST.flatMap((w) => {
-        const cs = [0, 1, 2, 3].map((c) => loc(w[c & 1 ? 3 : 0], 0, w[c & 2 ? 5 : 2]));
-        const a0 = Math.min(...cs.map((c) => c[0])) - 0.6, a1 = Math.max(...cs.map((c) => c[0])) + 0.6, c0 = Math.min(...cs.map((c) => c[2])), c1 = Math.max(...cs.map((c) => c[2]));
-        return a0 < A && a1 > -A && c0 < C1 + 0.4 && c1 > C0 ? [[w[1] - 0.3, w[4] + 0.3]] : [];
-      });
-      const free = (y0: number, y1: number) => {
-        const h = [A, (y1 - y0) / 2, (C1 - C0) / 2], c = [0, (y0 + y1) / 2, (C0 + C1) / 2];
-        if (boxes.some(([b0, b1]) => b0 < y1 && b1 > y0)) return false;
-        return !tris.some((v) => triBox(v[0].map((x, k) => x - c[k]), v[1].map((x, k) => x - c[k]), v[2].map((x, k) => x - c[k]), h));
-      };
-      let yb = Y0;
-      while (yb < gy + 6.5 && !free(yb, yb + 0.3)) yb += 0.3;
-      if (yb >= gy + 6.5) continue;
-      let yt = yb;
-      while (yt + 0.3 <= Math.min(Y1, yb + Hwant) && free(yt, yt + 0.3)) yt += 0.3;
-      yt -= 0.05;
-      if (yt - yb < 2.4) continue;
+      const room = bladeRoom(out, nT, E, sp.n, sp.t, S, Pw, T, Y0, Y1, gy + 6.5, Hwant, 2.4);
+      if (!room) continue;
+      const [yb, yt] = room;
       blades.push({ x: E[0], z: E[1], word: bladeBuild(sp, E, S, Pw, T, yb, yt, hid * 3 + placed, fine) });
       placed++;
       break;
     }
   }
+}
+
+/**
+ * Room for a blade sign at wall point E (n out, t along): S out from the wall, Pw wide, T thick. Its foot as low as it can be from Y0 (in steps of 0.3 m, not above ybMax)
+ * where nothing of the house's first nT triangles nor of items and props is in the way, and up from there as far as is free, Hwant at most, not above Y1; null if less
+ * than Hmin. In the sign's frame: a along the street, b up, c out from the wall.
+ */
+function bladeRoom(out: Mesh, nT: number, E: number[], n: number[], t: number[], S: number, Pw: number, T: number, Y0: number, Y1: number, ybMax: number, Hwant: number, Hmin: number): [number, number] | null {
+  const P = out.pos.a, I = out.idx.a;
+  const loc = (x: number, y: number, z: number) => [(x - E[0]) * t[0] + (z - E[1]) * t[1], y, (x - E[0]) * n[0] + (z - E[1]) * n[1]];
+  const A = T / 2 + 0.12, C0 = 0.3, C1 = S + Pw + 0.12;
+  const tris: number[][][] = [];
+  for (let q = 0; q < nT; q++) {
+    const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3; return loc(P[a], P[a + 1], P[a + 2]); });
+    if (Math.min(v[0][0], v[1][0], v[2][0]) > A || Math.max(v[0][0], v[1][0], v[2][0]) < -A) continue;
+    if (Math.min(v[0][2], v[1][2], v[2][2]) > C1 || Math.max(v[0][2], v[1][2], v[2][2]) < C0) continue;
+    if (Math.min(v[0][1], v[1][1], v[2][1]) > Y1 || Math.max(v[0][1], v[1][1], v[2][1]) < Y0) continue;
+    tris.push(v);
+  }
+  const boxes = OBST.flatMap((w) => {
+    const cs = [0, 1, 2, 3].map((c) => loc(w[c & 1 ? 3 : 0], 0, w[c & 2 ? 5 : 2]));
+    const a0 = Math.min(...cs.map((c) => c[0])) - 0.6, a1 = Math.max(...cs.map((c) => c[0])) + 0.6, c0 = Math.min(...cs.map((c) => c[2])), c1 = Math.max(...cs.map((c) => c[2]));
+    return a0 < A && a1 > -A && c0 < C1 + 0.4 && c1 > C0 ? [[w[1] - 0.3, w[4] + 0.3]] : [];
+  });
+  const free = (y0: number, y1: number) => {
+    const h = [A, (y1 - y0) / 2, (C1 - C0) / 2], c = [0, (y0 + y1) / 2, (C0 + C1) / 2];
+    if (boxes.some(([b0, b1]) => b0 < y1 && b1 > y0)) return false;
+    return !tris.some((v) => triBox(v[0].map((x, k) => x - c[k]), v[1].map((x, k) => x - c[k]), v[2].map((x, k) => x - c[k]), h));
+  };
+  let yb = Y0;
+  while (yb < ybMax && !free(yb, yb + 0.3)) yb += 0.3;
+  if (yb >= ybMax) return null;
+  let yt = yb;
+  while (yt + 0.3 <= Math.min(Y1, yb + Hwant) && free(yt, yt + 0.3)) yt += 0.3;
+  yt -= 0.05;
+  return yt - yb < Hmin ? null : [yb, yt];
 }
 
 /** One blade sign at wall point E: outline in the plane out from the wall (c) and up (b), made a box T thick; letters, neon, bulbs and brackets. */
@@ -3670,6 +3800,681 @@ function bladeTube(c: number[], a: number, r: number, m: number, W: (a: number, 
   }
 }
 
+// ------------------------------------------------------------------------------------------------ Chinatown
+
+/**
+ * Chinatown (district "chinatown": Grant, Stockton and the lanes between them), made after the rest of a house in rings A and B: eaves of glazed tile along the top of
+ * the front and over the shops, concave, their ends turned up and out, on painted rafters (and at the top on brackets), a roll along the ridge, round tile ends and drip
+ * tiles along the edge; balconies with fretwork railings (four patterns), lacquered red, green, gold, black or white, on brackets; on Grant the hooks that the lanterns
+ * strung across the street hang from (written for PROPS); vertical signs with an invented name in Chinese, character under character, and in English up their outer
+ * edge. Fire escapes take the trim's colour (facade.ts). Pictures: houses_china_tex.py, houses_glyphs_cjk.py.
+ */
+const CH = {
+  tile: () => mat("glazed roof tile", { family: "pbr", color: pic("china_tile_c.webp"), detail: pic("china_tile_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  glaze: () => mat("glazed ornament", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.3, metal: 0, p: [0, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  fret: () => mat("fretwork railing", { family: "pbr", flags: ["cutout"], color: pic("china_fret_c.webp"), base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  wood: () => mat("lacquered wood", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  slab: () => mat("painted concrete", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.8, metal: 0 }),
+  iron: () => mat("painted iron", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+/** Glazes (the tile's picture is pale; these tint it): jade greens most, imperial yellow, blue. Reflectance. */
+const GLAZES = [[0.1, 0.36, 0.16], [0.08, 0.3, 0.2], [0.12, 0.4, 0.24], [0.62, 0.42, 0.06], [0.08, 0.2, 0.42]];
+/** Lacquer and paint: two reds, jade, gold, black, white, blue. */
+const LACQUER = [[0.42, 0.025, 0.02], [0.34, 0.02, 0.015], [0.03, 0.2, 0.09], [0.55, 0.36, 0.06], [0.025, 0.025, 0.025], [0.7, 0.68, 0.62], [0.03, 0.12, 0.25]];
+const chinaStats = { houses: 0, pagodas: 0, eaves: 0, shopEaves: 0, eaveM: 0, balconies: 0, hooks: 0, signs: 0, tris: 0 };
+/** Houses with pagoda tiers on their roofs (pagoda): tiers, inset from the outline. The old telephone exchange on Washington (now a bank). */
+const PAGODAS: Record<string, [number, number]> = { "135205": [3, 0.6] };
+/** Hooks for lanterns on Grant's fronts (scene coordinates): PROPS strings the lanterns between them across the street. */
+const HOOKS: { x: number; y: number; z: number; n: number[]; street: string; house: string }[] = [];
+type SFront = { a: number[]; t: number[]; n: number[]; L: number; part: number; street: string; alley: boolean };
+/** Fronts on a street or lane: edges of the outline at least minL long that face a street of the tiles within 11 m or that the tiles (or reground) call street. u = 0 at the left end as seen from outside. */
+function frontsOf(foot: Foot, minL: number): SFront[] {
+  const out: SFront[] = [];
+  foot.rings.forEach((rg, pi) => {
+    const nC = rg.length / 2, edges = foot.b?.parts[pi]?.edges;
+    for (let i = 0, j = rg.length - 2; i < rg.length; j = i, i += 2) {
+      const ax = rg[j], az = rg[j + 1], dx = rg[i] - ax, dz = rg[i + 1] - az, L = Math.hypot(dx, dz);
+      if (L < minL) continue;
+      const tx = dx / L, tz = dz / L, mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
+      if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
+      const kind = edges?.[(i / 2 - 1 + nC) % nC]?.k;
+      const st = street(mx, mz, WIRE_STREETS), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+      const faces = off > 0.5 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8;
+      if (!faces && kind !== "street") continue;
+      const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [rg[i], rg[i + 1]];
+      out.push({ a, t, n, L, part: pi, street: faces ? st.s.name : "", alley: !faces });
+    }
+  });
+  return out;
+}
+const cAt = (F: SFront, u: number, y: number, w: number) => [F.a[0] + F.t[0] * u + F.n[0] * w, y, F.a[1] + F.t[1] * u + F.n[1] * w];
+const cDir = (F: SFront, du: number, dy: number, dw: number) => unit3([F.t[0] * du + F.n[0] * dw, dy, F.t[1] * du + F.n[1] * dw]);
+/** The pavement's height under a scene point (GROUND's ground in the city's tiles), else dflt. */
+const paveAt = (p: number[], dflt: number) => { const g = GTILES.length ? groundBin(p[0] + ORIGIN[0], p[2] + ORIGIN[2]) : null; return g && Number.isFinite(g.y) ? g.y : dflt; };
+/** A sheet of (nu + 1) x (nv + 1) points p(i, j), its normals from the neighbours, turned towards side; uv per point. */
+function sheet(out: Mesh, nu: number, nv: number, p: (i: number, j: number) => number[], uv: (i: number, j: number) => number[], side: number[], col: number[], m: number) {
+  const pts: number[][] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pts.push(p(i, j));
+  const at = (i: number, j: number) => pts[Math.max(0, Math.min(nv, j)) * (nu + 1) + Math.max(0, Math.min(nu, i))], v0 = out.verts;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const a = at(i + 1, j), b = at(i - 1, j), c = at(i, j + 1), d = at(i, j - 1), cr = cross3([a[0] - b[0], a[1] - b[1], a[2] - b[2]], [c[0] - d[0], c[1] - d[1], c[2] - d[2]]);
+    let nn = Math.hypot(cr[0], cr[1], cr[2]) < 1e-12 ? side : unit3(cr);
+    if (nn[0] * side[0] + nn[1] * side[1] + nn[2] * side[2] < 0) nn = nn.map((x) => -x);
+    const t = uv(i, j);
+    out.vert(at(i, j), nn, t[0], t[1], col, 0);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i; faceTri(out, a, a + 1, a + nu + 2, m); faceTri(out, a, a + nu + 2, a + nu + 1, m); }
+}
+/** A straight bar from p0 to p1 (scene), w wide across `side` and h high across the other way. */
+function chinaBar(out: Mesh, p0: number[], p1: number[], side: number[], w: number, h: number, col: number[], m: number, hide: { start?: boolean; top?: boolean } = {}) {
+  const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]);
+  if (L < 1e-4) return;
+  const ax = d.map((x) => x / L), s0 = side[0] * ax[0] + side[1] * ax[1] + side[2] * ax[2], az = unit3([side[0] - ax[0] * s0, side[1] - ax[1] * s0, side[2] - ax[2] * s0]), ay = cross3(az, ax);
+  // faces nobody sees: the end in the wall, the top a few millimetres under boards
+  const skip = (hide.start ? 1 : 0) | (hide.top ? (ay[1] > 0 ? 8 : 4) : 0);
+  fbox(out, [0, 1, 2].map((k) => (p0[k] + p1[k]) / 2), ax, ay, az, L / 2, h / 2, w / 2, col, m, skip);
+}
+
+/**
+ * An eave of glazed tile along front F from u0 to u1: its back at depth wb with the ridge at yr, d out and drop down, concave (steep at the ridge, flatter at the edge),
+ * its last metre at both ends turned up by up and out. Covers (round tiles) every 20 cm, 5 cm in, over pans; the underside boarded and painted, rafters under it, and
+ * with brackets, blocks on the wall with an arm out under the eave.
+ */
+function eave(out: Mesh, F: SFront, u0: number, u1: number, yr: number, wb: number, d: number, drop: number, up: number, glaze: number[], under: number[], rafter: number[], fine: boolean, brackets: boolean) {
+  const t0 = out.idx.n / 3, half = (u1 - u0) / 2, um = (u0 + u1) / 2, E = Math.min(1.1, half * 0.45), flare = Math.min(0.22, half * 0.08);
+  const end = (u: number) => Math.max(0, (Math.abs(u - um) - (half - E)) / E);
+  const prof = (s: number) => yr - drop * (0.35 * s + 0.65 * (2 * s - s * s));
+  const Y = (u: number, s: number) => prof(s) + up * end(u) ** 2 * s ** 1.5;
+  const U = (u: number, s: number) => u + Math.sign(u - um) * flare * s * end(u);
+  const W = (s: number) => wb + d * s;
+  // across: on each 20 cm a cover at 5 cm and its edges 4.5 cm to both sides of it; the pan between is flat (its dip of 8 mm showed to nobody in the street)
+  const us: number[] = [u0, u1];
+  for (let c = u0 + 0.05; c < u1 + 0.1; c += 0.2) for (const o of [-0.045, 0, 0.045]) if (c + o > u0 + 0.008 && c + o < u1 - 0.008) us.push(c + o);
+  us.sort((a, b) => a - b);
+  const rel = (u: number) => { const x = (((u - u0 - 0.05) % 0.2) + 0.2) % 0.2, dd = Math.min(x, 0.2 - x); return dd < 0.044 ? 0.034 * Math.sqrt(Math.max(0, Math.cos(((dd / 0.045) * Math.PI) / 2))) : 0; };
+  const ss = fine ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
+  const slope = Math.hypot(d, drop), upv = cDir(F, 0, 1, 0.5), gl = col8(glaze), ul = col8(under), rl = col8(rafter);
+  const topAt = (u: number, s: number, k = 1) => cAt(F, U(u, s), Y(u, s) + rel(u) * k, W(s));
+  const lowAt = (u: number, s: number) => cAt(F, U(u, s), Y(u, s) - 0.075, W(s));
+  sheet(out, us.length - 1, ss.length - 1, (i, j) => topAt(us[i], ss[j], j === 0 ? 0.6 : 1), (i, j) => [(us[i] - u0) / 0.4, (ss[j] * slope) / 1.2], upv, gl, CH.tile());
+  // the boarded underside, from the wall out; the edge between it and the tiles, where the covers' round ends show
+  const uc: number[] = [];
+  const nc = Math.max(2, Math.ceil((u1 - u0) / 0.3));
+  for (let i = 0; i <= nc; i++) uc.push(u0 + ((u1 - u0) * i) / nc);
+  sheet(out, nc, ss.length - 1, (i, j) => (j === 0 ? cAt(F, uc[i], Y(uc[i], 0) - 0.09, 0) : lowAt(uc[i], ss[j])), (i, j) => [uc[i], ss[j]], cDir(F, 0, -1, -0.2), ul, CH.wood());
+  sheet(out, us.length - 1, 1, (i, j) => (j === 0 ? topAt(us[i], 1) : lowAt(us[i], 1)), (i, j) => [us[i], j], cDir(F, 0, -0.3, 1), gl, CH.glaze());
+  for (const [i, sg] of [[0, -1], [us.length - 1, 1]]) sheet(out, ss.length - 1, 1, (j, k) => (k === 0 ? topAt(us[i], ss[j]) : lowAt(us[i], ss[j])), (j, k) => [j, k], cDir(F, sg, 0, 0), gl, CH.glaze());
+  // the back against the wall, and the ridge: a roll on it, its ends curling up
+  const tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]];
+  fbox(out, cAt(F, um, yr - 0.02, (wb + 0.05) / 2), tv, [0, 1, 0], nv3, half + 0.02, 0.09, (wb + 0.05) / 2, gl, CH.glaze(), 16);
+  const ur: number[] = [u0 - 0.04];
+  const nr = Math.max(2, Math.ceil((u1 - u0 - 1) / 0.4));
+  for (let i = 1; i <= 4; i++) ur.push(u0 - 0.04 + 0.125 * i);
+  for (let i = 1; i < nr; i++) ur.push(u0 + 0.46 + ((u1 - u0 - 0.92) * i) / nr);
+  for (let i = 3; i >= 0; i--) ur.push(u1 + 0.04 - 0.125 * i);
+  const curl = (u: number) => 0.14 * Math.max(0, 1 - Math.min(u - u0 + 0.04, u1 + 0.04 - u) / 0.5) ** 2;
+  const ridge = (u: number, a: number) => cAt(F, u, yr + 0.07 + curl(u) + Math.sin(a) * 0.065, wb + 0.03 + Math.cos(a) * 0.065);
+  sheet(out, ur.length - 1, 3, (i, j) => ridge(ur[i], (j / 3) * Math.PI), (i, j) => [ur[i], j / 3], [0, 1, 0], gl, CH.glaze());
+  for (const [u, sg] of [[ur[0], -1], [ur[ur.length - 1], 1]]) {
+    const v0 = out.verts, nn = [F.t[0] * sg, 0, F.t[1] * sg];
+    out.vert(cAt(F, u, yr + 0.07 + curl(u), wb + 0.03), nn, 0, 0, gl, 0);
+    for (let j = 0; j <= 3; j++) out.vert(ridge(u, (j / 3) * Math.PI), nn, 0, 0, gl, 0);
+    for (let j = 0; j < 3; j++) faceTri(out, v0, v0 + 1 + j, v0 + 2 + j, CH.glaze());
+  }
+  if (fine) {
+    // round tile ends on the covers along the edge, drip tiles between them
+    for (let c = u0 + 0.05; c < u1 - 0.04; c += 0.2) {
+      const e = topAt(c, 1, 0), v0 = out.verts, nn = cDir(F, 0, -0.25, 1);
+      out.vert(at3(e, nn, 0.012), nn, 0, 0, gl, 0);
+      for (let k = 0; k <= 6; k++) { const a = (k / 6) * Math.PI * 2; out.vert([e[0] + nn[0] * 0.012 + F.t[0] * Math.cos(a) * 0.042, e[1] + 0.018 + Math.sin(a) * 0.042, e[2] + nn[2] * 0.012 + F.t[1] * Math.cos(a) * 0.042], nn, 0, 0, gl, 0); }
+      for (let k = 0; k < 6; k++) faceTri(out, v0, v0 + 1 + k, v0 + 2 + k, CH.glaze());
+      const pm = c + 0.1;
+      if (pm < u1 - 0.05) {
+        const q = topAt(pm, 1, 0), v1 = out.verts;
+        out.vert(cAt(F, U(pm, 1) - 0.045, q[1] - 0.004, W(1) + 0.006), nn, 0, 0, gl, 0);
+        out.vert(cAt(F, U(pm, 1) + 0.045, q[1] - 0.004, W(1) + 0.006), nn, 0, 0, gl, 0);
+        out.vert(cAt(F, U(pm, 1), q[1] - 0.075, W(1) + 0.014), nn, 0, 0, gl, 0);
+        faceTri(out, v1, v1 + 1, v1 + 2, CH.glaze());
+      }
+    }
+    // rafters under the boards, every 30 cm
+    const nRa = Math.max(2, Math.round((u1 - u0 - 0.3) / 0.3));
+    for (let i = 0; i <= nRa; i++) {
+      const u = u0 + 0.15 + ((u1 - u0 - 0.3) * i) / nRa, p0 = cAt(F, u, Y(u, 0) - 0.09 - 0.04, 0.01), p1 = cAt(F, U(u, 0.94), Y(u, 0.94) - 0.075 - 0.04, W(0.94));
+      chinaBar(out, p0, p1, tv, 0.06, 0.07, rl, CH.wood(), { start: true, top: true });
+    }
+  }
+  if (brackets) {
+    // a block on the wall and an arm from it out under the eave, every 1.6 m or so
+    const nb = Math.max(1, Math.round((u1 - u0 - 1) / 1.6));
+    for (let i = 0; i <= nb; i++) {
+      const u = u0 + 0.5 + ((u1 - u0 - 1) * i) / nb, yb = Y(u, 0) - 0.09;
+      fbox(out, cAt(F, u, yb - 0.42, 0.06), tv, [0, 1, 0], nv3, 0.08, 0.2, 0.06, rl, CH.wood(), 16);
+      chinaBar(out, cAt(F, u, yb - 0.3, 0.02), cAt(F, u, Y(u, 0.5) - 0.13, W(0.5)), tv, 0.09, 0.11, ul, CH.wood(), { start: true });
+      fbox(out, cAt(F, u, Y(u, 0.5) - 0.11, W(0.5)), tv, [0, 1, 0], nv3, 0.07, 0.04, 0.07, rl, CH.wood());
+    }
+  }
+  chinaStats.eaveM += u1 - u0;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** A balcony on front F from u0 to u1, its floor's top at ys, D deep: a slab on brackets, its edge painted, a railing of fretwork (pattern k of four) with posts and rails. */
+function balcony(out: Mesh, F: SFront, u0: number, u1: number, ys: number, D: number, k: number, rail: number[], slab: number[], fine: boolean) {
+  const t0 = out.idx.n / 3, tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]], rc = col8(rail), sc = col8(slab), T = 0.14, um = (u0 + u1) / 2;
+  fbox(out, cAt(F, um, ys - T / 2, D / 2), tv, [0, 1, 0], nv3, (u1 - u0) / 2, T / 2, D / 2, sc, CH.slab(), 16);
+  fbox(out, cAt(F, um, ys - T / 2 + 0.01, D + 0.012), tv, [0, 1, 0], nv3, (u1 - u0) / 2 + 0.012, T / 2 + 0.02, 0.012, rc, CH.iron());
+  // the railing: panels of fretwork from 7 to 91 cm, square (the picture's panel is 1 m), along the front and back along both ends
+  const runs: [number[], number[], number[]][] = [[[u0 + 0.03, D - 0.04], [u1 - 0.03, D - 0.04], nv3], [[u0 + 0.03, 0.02], [u0 + 0.03, D - 0.04], [-F.t[0], 0, -F.t[1]]], [[u1 - 0.03, D - 0.04], [u1 - 0.03, 0.02], tv]];
+  for (const [a, b, nn] of runs) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / 0.84));
+    for (let i = 0; i < n; i++) {
+      const s0 = i / n, s1 = (i + 1) / n, p = (s: number, y: number) => cAt(F, a[0] + (b[0] - a[0]) * s, y, a[1] + (b[1] - a[1]) * s);
+      out.quad([p(s0, ys + 0.07), p(s1, ys + 0.07), p(s1, ys + 0.91), p(s0, ys + 0.91)], nn, [k / 4 + 0.002, 1, (k + 1) / 4 - 0.002, 1, (k + 1) / 4 - 0.002, 0, k / 4 + 0.002, 0], rc, 0, CH.fret());
+    }
+    const p0 = cAt(F, a[0], 0, a[1]), p1 = cAt(F, b[0], 0, b[1]);
+    chinaBar(out, [p0[0], ys + 0.95, p0[2]], [p1[0], ys + 0.95, p1[2]], [0, 1, 0], 0.06, 0.05, rc, CH.iron());
+    if (fine) chinaBar(out, [p0[0], ys + 0.055, p0[2]], [p1[0], ys + 0.055, p1[2]], [0, 1, 0], 0.035, 0.03, rc, CH.iron());
+    const np = Math.max(1, Math.ceil(L / 1.7));
+    for (let i = 0; i <= np; i++) { const q = [p0[0] + ((p1[0] - p0[0]) * i) / np, 0, p0[2] + ((p1[2] - p0[2]) * i) / np]; fbox(out, [q[0], ys + 0.48, q[2]], tv, [0, 1, 0], nv3, 0.025, 0.46, 0.025, rc, CH.iron()); }
+  }
+  // brackets under the slab
+  const nb = Math.max(1, Math.round((u1 - u0 - 0.6) / 1.8));
+  for (let i = 0; i <= nb; i++) {
+    const u = u0 + 0.3 + ((u1 - u0 - 0.6) * i) / nb;
+    chinaBar(out, cAt(F, u, ys - T - 0.5, 0.02), cAt(F, u, ys - T, D * 0.72), tv, 0.05, 0.07, rc, CH.iron());
+    fbox(out, cAt(F, u, ys - T - 0.26, 0.015), tv, [0, 1, 0], nv3, 0.035, 0.28, 0.015, rc, CH.iron(), 16);
+  }
+  chinaStats.balconies++;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** An eye bolt on the wall for a lantern line: a plate, a stem and a ring. */
+function lanternHook(out: Mesh, F: SFront, u: number, y: number, w: number) {
+  const t0 = out.idx.n / 3, tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]], c = col8([0.03, 0.03, 0.03]), m = CH.iron();
+  fbox(out, cAt(F, u, y, w + 0.006), tv, [0, 1, 0], nv3, 0.04, 0.04, 0.006, c, m, 16);
+  fcyl(out, cAt(F, u, y, w + 0.012), nv3, tv, 0.007, 0.07, 6, c, m);
+  const R = 0.024, ctr = cAt(F, u, y, w + 0.082 + R);
+  for (let k = 0; k < 8; k++) {
+    const a0 = (k / 8) * Math.PI * 2, a1 = ((k + 1) / 8) * Math.PI * 2, P = (a: number) => [ctr[0] - nv3[0] * Math.cos(a) * R, ctr[1] + Math.sin(a) * R, ctr[2] - nv3[2] * Math.cos(a) * R];
+    chinaBar(out, P(a0), P(a1), tv, 0.008, 0.008, c, m);
+  }
+  chinaStats.hooks++;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/**
+ * Pagoda tiers on a roof: on the box round part `pi` of a house (its longest edge's way), shrunk by `inset`, `tiers` storeys of red walls under eaves of glazed tile
+ * on all four sides, each tier smaller than the one under it, and over the last a pyramid of tile with a gilt finial. For the old telephone exchange on Washington
+ * and, now and then, a pavilion on a corner house of Grant.
+ */
+function pagoda(out: Mesh, foot: Foot, pi: number, tiers: number, inset: number, glaze: number[], wall: number[], fine: boolean, most = 99) {
+  const rg = foot.rings[pi], t0 = out.idx.n / 3;
+  let best = 0, ex = [1, 0];
+  for (let i = 0, j = rg.length - 2; i < rg.length; j = i, i += 2) { const dx = rg[i] - rg[j], dz = rg[i + 1] - rg[j + 1], l = Math.hypot(dx, dz); if (l > best) { best = l; ex = [dx / l, dz / l]; } }
+  const ez = [-ex[1], ex[0]];
+  let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+  for (let i = 0; i < rg.length; i += 2) { const a = rg[i] * ex[0] + rg[i + 1] * ex[1], b = rg[i] * ez[0] + rg[i + 1] * ez[1]; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+  let y = foot.ys[pi][1], ha = Math.min(most, (a1 - a0) / 2 - inset), hb = Math.min(most, (b1 - b0) / 2 - inset);
+  const ca = (a0 + a1) / 2, cb = (b0 + b1) / 2, P = (a: number, b: number) => [ex[0] * a + ez[0] * b, ex[1] * a + ez[1] * b];
+  if (ha < 1.2 || hb < 1.2) return;
+  const wc = col8(wall), gl = col8(glaze), under = LACQUER[2], rafter = LACQUER[0];
+  for (let k = 0; k < tiers; k++) {
+    const h = k === 0 ? 2.2 : 1.6, c = P(ca, cb), up = [0, 1, 0];
+    fbox(out, [c[0], y + h / 2, c[1]], [ex[0], 0, ex[1]], up, [ez[0], 0, ez[1]], ha, h / 2, hb, wc, CH.wood());
+    // columns at the corners, gold bands under the eaves
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const q = P(ca + sa * (ha + 0.06), cb + sb * (hb + 0.06)); fbox(out, [q[0], y + h / 2, q[1]], [ex[0], 0, ex[1]], up, [ez[0], 0, ez[1]], 0.12, h / 2, 0.12, col8(LACQUER[0]), CH.wood()); }
+    fbox(out, [c[0], y + h - 0.12, c[1]], [ex[0], 0, ex[1]], up, [ez[0], 0, ez[1]], ha + 0.03, 0.1, hb + 0.03, col8(LACQUER[3]), CH.wood());
+    y += h;
+    // the four sides' eaves: a side's frame from its left corner seen from outside
+    const sides: [number, number, number, number][] = [[-1, -1, 1, 0], [1, -1, 0, 1], [1, 1, -1, 0], [-1, 1, 0, -1]];
+    for (const [sa, sb, da, db] of sides) {
+      const A = P(ca + sa * ha, cb + sb * hb), tdir = P(da, db), L = da ? 2 * ha : 2 * hb, nrm = [tdir[1], -tdir[0]];
+      // outward: away from the middle
+      const mid = [A[0] + tdir[0] * L / 2, A[1] + tdir[1] * L / 2], cc = P(ca, cb), o = (mid[0] - cc[0]) * nrm[0] + (mid[1] - cc[1]) * nrm[1] > 0 ? 1 : -1;
+      const n2 = [nrm[0] * o, nrm[1] * o], t2 = [-n2[1], n2[0]], a2 = t2[0] * tdir[0] + t2[1] * tdir[1] > 0 ? A : [A[0] + tdir[0] * L, A[1] + tdir[1] * L];
+      const F: SFront = { a: a2, t: t2, n: n2, L, part: pi, street: "", alley: false };
+      const d = 1.1 - 0.15 * k;
+      eave(out, F, -0.45, L + 0.45, y + 0.25, 0.02, d, 0.5 * d, 0.45, glaze, under, rafter, fine, false);
+    }
+    y += 0.25;
+    ha = Math.max(1, ha * 0.72); hb = Math.max(1, hb * 0.72);
+  }
+  // the top: a pyramid of tile from the last tier's walls to a point, and a gilt finial on it
+  const c = P(ca, cb), apex = [c[0], y + 0.9 * Math.min(ha, hb), c[1]], cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sa, sb]) => { const q = P(ca + sa * (ha + 0.3), cb + sb * (hb + 0.3)); return [q[0], y - 0.1, q[1]]; });
+  for (let i = 0; i < 4; i++) {
+    const p0 = cs[i], p1 = cs[(i + 1) % 4], nn = unit3(cross3([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], [apex[0] - p0[0], apex[1] - p0[1], apex[2] - p0[2]])), side = nn[1] < 0 ? nn.map((v) => -v) : nn;
+    const v0 = out.verts, L = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), sl = Math.hypot(apex[0] - (p0[0] + p1[0]) / 2, apex[1] - p0[1], apex[2] - (p0[2] + p1[2]) / 2);
+    out.vert(p0, side, 0, sl / 1.2, gl, 0); out.vert(p1, side, L / 0.4, sl / 1.2, gl, 0); out.vert(apex, side, L / 0.8, 0, gl, 0);
+    faceTri(out, v0, v0 + 1, v0 + 2, CH.tile());
+  }
+  fcyl(out, apex, [0, 1, 0], [1, 0, 0], 0.09, 0.5, 8, col8([0.62, 0.42, 0.08]), SM.gold());
+  fcyl(out, [apex[0], apex[1] + 0.5, apex[2]], [0, 1, 0], [1, 0, 0], 0.15, 0.12, 8, col8([0.62, 0.42, 0.08]), SM.gold());
+  fcyl(out, [apex[0], apex[1] + 0.62, apex[2]], [0, 1, 0], [1, 0, 0], 0.04, 0.6, 6, col8([0.62, 0.42, 0.08]), SM.gold());
+  chinaStats.pagodas++;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** Runs of u (step apart) where ok holds, at least min long: [u0, u1, first index, last index]. */
+function runsOf(ok: boolean[], u0: number, step: number, min: number) {
+  const out: number[][] = [];
+  for (let i = 0; i < ok.length; ) {
+    if (!ok[i]) { i++; continue; }
+    let j = i;
+    while (j + 1 < ok.length && ok[j + 1]) j++;
+    if ((j - i) * step >= min) out.push([u0 + i * step, u0 + j * step, i, j]);
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Chinatown's eaves, balconies and lantern hooks on house hk's fronts; w0: the first of its windows in FOR_ITEMS. */
+function chinatown(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fine: boolean) {
+  if (!foot.b) return;
+  const fronts = frontsOf(foot, 2.5);
+  if (!fronts.length) return;
+  chinaStats.houses++;
+  const r = (q: number) => fh(hk * 0.613 + q * 4.71), f1 = out.idx.n / 3;
+  const glaze = GLAZES[r(1) < 0.75 ? Math.floor(r(2) * 3) : 3 + Math.floor(r(2) * 2)];
+  const rail = LACQUER[Math.floor(r(3) * LACQUER.length)], under = LACQUER[r(4) < 0.5 ? 0 : r(4) < 0.8 ? 2 : 4], rafter = LACQUER[under === LACQUER[2] ? 0 : r(5) < 0.6 ? 2 : 3];
+  const slab = r(6) < 0.6 ? [0.42, 0.41, 0.38] : rail.map((v) => v * 0.9);
+  const wantTop = r(7) < 0.62, wantShop = r(8) < 0.5, pattern = r(9) < 0.3 ? "all" : r(9) < 0.42 ? "one" : r(9) < 0.55 ? "mid" : "";
+  const kind = Math.floor(r(10) * 4), wins = FOR_ITEMS.windows.slice(w0) as { c: number[]; w: number; sill: number; top: number; n: number[] }[];
+  const tallest = foot.ys.reduce((b, y, i) => (y[1] > foot.ys[b][1] ? i : b), 0);
+  if (PAGODAS[String(foot.b.id)]) { const [tiers, inset] = PAGODAS[String(foot.b.id)]; pagoda(out, foot, tallest, tiers, inset, GLAZES[0], LACQUER[0], fine); }
+  else if (fronts.some((F) => F.street === "Grant Avenue") && new Set(fronts.map((F) => F.street)).size > 1 && foot.ys[tallest][1] - foot.ys[tallest][0] > 12 && r(18) < 0.3) pagoda(out, foot, tallest, 1, 2.5, GLAZES[Math.floor(r(19) * 3)], LACQUER[0], fine, 2.6);
+  for (const F of fronts) {
+    const top = foot.ys[F.part][1], gy = foot.ys[F.part][0];
+    let gF = -Infinity;
+    for (let u = 0.5; u < F.L; u += 2) gF = Math.max(gF, paveAt(cAt(F, u, 0, 1), -Infinity));
+    if (!Number.isFinite(gF)) gF = gy;
+    const pr = new Probe(out, f0, f1, F.a, F.t, F.n, F.L, gF + 1.5, top + 2);
+    const mine = wins.map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1] }; })
+      .filter((q) => Math.abs(q.w) < 0.6 && q.dn > 0.9 && q.u > -0.3 && q.u < F.L + 0.3).sort((a, b) => a.sill - b.sill);
+    const recs = new Map(mine.map((q) => [q, wins.find((w) => { const dx = w.c[0] - F.a[0], dz = w.c[2] - F.a[1]; return Math.abs(dx * F.t[0] + dz * F.t[1] - q.u) < 1e-6 && w.sill === q.sill; }) as unknown as Record<string, unknown>]));
+    const floors: (typeof mine)[] = [];
+    // a storey's windows: sills within 2 m of its lowest (a high small window or a transom is on the same floor)
+    for (const q of mine) { const f = floors[floors.length - 1]; if (f && q.sill - f[0].sill < 2) f.push(q); else floors.push([q]); }
+    const step = 0.25, n = Math.floor((F.L - 0.4) / step) + 1, uAt = (i: number) => 0.2 + i * step;
+    // along the top: where the front reaches the top of the house, at most 35 cm higher or lower than its middle, and stands out less than 70 cm just under it
+    if (wantTop && top - gF < 32) {
+      const hi: number[] = [], wm: number[] = [];
+      for (let i = 0; i < n; i++) {
+        let yh = NaN, w = -1;
+        for (let y = top + 1.5; y >= top - 1.0; y -= 0.1) { const h = pr.hit(uAt(i), y); if (h && h.w > -0.4) { yh = y; break; } }
+        if (Number.isFinite(yh)) for (let y = yh - 0.9; y <= yh + 1e-6; y += 0.1) { const h = pr.hit(uAt(i), y); if (h) w = Math.max(w, h.w); }
+        hi.push(yh); wm.push(w);
+      }
+      const fin = hi.filter(Number.isFinite).sort((a, b) => a - b), mid = fin[Math.floor(fin.length / 2)];
+      const ok = hi.map((y, i) => Number.isFinite(y) && Math.abs(y - mid) < 0.35 && wm[i] < 0.95 && wm[i] > -0.35);
+      for (const [a, b, i, j] of runsOf(ok, 0.2, step, 2.5)) {
+        const yr = Math.min(...hi.slice(i, j + 1)) - 0.12, wb = Math.max(0, ...wm.slice(i, j + 1)) + 0.03, d = Math.max(0.55, Math.min(1.55 - wb, 0.8 + 0.3 * r(11)));
+        if (process.env.CHINA_LOG) { const p = cAt(F, (a + b) / 2, yr, 0); console.log("eave", (p[0] + ORIGIN[0]).toFixed(1), p[1].toFixed(1), (p[2] + ORIGIN[2]).toFixed(1), "n", F.n.map((v) => v.toFixed(2)).join(" "), "L", (b - a).toFixed(1)); }
+        eave(out, F, a - 0.1, b + 0.1, yr, wb, d, (0.42 + 0.1 * r(12)) * d, 0.22 + 0.15 * r(13), glaze, under, rafter, fine, true);
+        chinaStats.eaves++;
+      }
+    }
+    // over the shops: under the lowest windows above them, where nothing stands out more than 20 cm round the eave and the wall is there
+    let shopEave = false;
+    const s1 = floors.find((f) => f[0].sill > gF + 3.4)?.[0].sill;
+    if (wantShop && s1 !== undefined) {
+      const yr = s1 - 0.42, d = 0.65 + 0.25 * r(14), drop = 0.42 * d;
+      if (yr - drop - 0.08 >= gF + 2.7) {
+        const ok: boolean[] = [], wbs: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const u = uAt(i), h = pr.hit(u, yr + 0.05);
+          let good = !!h && h.w > -0.35 && h.w < 0.2, wb = 0;
+          for (let y = yr - drop - 0.12; good && y <= yr + 0.13; y += 0.08) { if (pr.face(u, y, 0.2, 1.4, () => true) !== null) good = false; else wb = Math.max(wb, pr.face(u, y, -0.1, 0.2, () => true) ?? 0); }
+          ok.push(good); wbs.push(wb);
+        }
+        for (const [a, b, i, j] of runsOf(ok, 0.2, step, 2)) {
+          eave(out, F, a - 0.05, b + 0.05, yr, Math.max(...wbs.slice(i, j + 1)) + 0.02, d, drop, 0.15 + 0.1 * r(15), glaze, under, rafter, fine, false);
+          chinaStats.shopEaves++; shopEave = true;
+        }
+      }
+    }
+    // balconies: on every floor over the shops, on the first, or before the middle windows of each
+    if (pattern) {
+      const ups = floors.filter((f) => f[0].sill > gF + 3.4).slice(shopEave ? 1 : 0, 7);
+      for (const f of pattern === "one" ? ups.slice(0, 1) : ups) {
+        const ws = pattern === "mid" ? [...f].sort((p, q) => Math.abs(p.u - F.L / 2) - Math.abs(q.u - F.L / 2)).slice(0, 2) : f;
+        const u0 = Math.max(0.15, Math.min(...ws.map((q) => q.u - q.half)) - 0.35), u1 = Math.min(F.L - 0.15, Math.max(...ws.map((q) => q.u + q.half)) + 0.35);
+        if (u1 - u0 < 1.6) continue;
+        const ys = Math.min(...f.map((q) => q.sill)) - 0.84, D = 0.72 + 0.22 * r(16);
+        let good = true;
+        for (let u = u0; good && u <= u1 + 1e-6; u += 0.2) {
+          const h = pr.hit(u, ys + 0.5);
+          if (!h || h.w < -0.6 || h.w > 0.15) good = false;
+          for (let y = ys - 0.1; good && y <= ys + 1.1; y += 0.15) if (pr.face(u, y, 0.15, 1.2, () => true) !== null) good = false;
+        }
+        if (good && ESCAPES.some((e) => [e.a, e.b].some((p) => { const dx = p[0] - F.a[0], dz = p[1] - F.a[1], u = dx * F.t[0] + dz * F.t[1]; return Math.abs(dx * F.n[0] + dz * F.n[1]) < 1 && u > u0 - 2 && u < u1 + 2; }))) good = false;
+        if (good) { balcony(out, F, u0, u1, ys, D, kind, rail, slab, fine); for (const q of f) if (q.u > u0 && q.u < u1) { const rc = recs.get(q); if (rc) rc.balcony = { floorTop: r3(ys), depth: r3(D), railTop: r3(ys + 0.98) }; } }
+        if (good && process.env.CHINA_LOG) { const p = cAt(F, (u0 + u1) / 2, ys, 0); console.log("balcony", (p[0] + ORIGIN[0]).toFixed(1), p[1].toFixed(1), (p[2] + ORIGIN[2]).toFixed(1), "n", F.n.map((v) => v.toFixed(2)).join(" ")); }
+      }
+    }
+    // hooks for lanterns on Grant, about every 7 m, on bare wall between 5.6 and 7.4 m over the pavement
+    if (F.street === "Grant Avenue") {
+      const ph = new Probe(out, f0, out.idx.n / 3, F.a, F.t, F.n, F.L, gF + 4, gF + 9);
+      for (let u = 1.2 + 2 * r(17); u < F.L - 1.2; u += 7) {
+        for (let y = gF + 5.6; y <= gF + 7.4; y += 0.3) {
+          const h = ph.hit(u, y);
+          if (!h || h.w < -0.03 || h.w > 0.25) continue;
+          if (![-0.25, 0.25, 0].every((du) => [-0.2, 0.2].every((dy) => { const g = ph.hit(u + du, y + dy); return g && Math.abs(g.w - h.w) < 0.04; }))) continue;
+          if (ph.face(u, y + 0.5, h.w + 0.2, 1.2, () => true) !== null) continue;
+          lanternHook(out, F, u, y, h.w);
+          const p = cAt(F, u, y, h.w + 0.13);
+          HOOKS.push({ x: r3(p[0]), y: r3(p[1]), z: r3(p[2]), n: [r3(F.n[0]), r3(F.n[1])], street: F.street, house: houseNow });
+          break;
+        }
+      }
+    }
+  }
+}
+
+/** The Chinese characters (houses_glyphs_cjk.py): three fonts of the traditional characters. */
+let CJK_FONTS: Record<string, Font> | null = null;
+const cjk = () => (CJK_FONTS ??= JSON.parse(readFileSync(join(TEX, "glyphs_cjk.json"), "utf8")) as Record<string, Font>);
+/** Invented names of Chinatown's shops: a lucky beginning and a trade, in Chinese and as the English on the sign has it. */
+const CHINA_HEAD: [string, string][] = [["金龍", "GOLDEN DRAGON"], ["鳳凰", "PHOENIX"], ["福星", "FOOK SING"], ["永利", "WING LEE"], ["大華", "TAI WAH"], ["新亞", "NEW ASIA"], ["東方", "ORIENTAL"],
+  ["天和", "TIN WO"], ["萬興", "MAN HING"], ["和記", "WO KEE"], ["同昌", "TUNG CHONG"], ["廣合", "KWONG HOP"], ["南美", "NAM MEI"], ["隆遠", "LUNG YUEN"], ["長城", "GREAT WALL"],
+  ["太平", "TAI PING"], ["泰安", "TAI ON"], ["德好", "TAK HO"], ["寶珍", "PO CHUN"], ["彩雲", "CHOI WAN"], ["香港", "HONG KONG"], ["百年", "CENTURY"], ["光明", "KWONG MING"],
+  ["順豐", "SHUN FUNG"], ["榮昇", "WING SING"], ["祥瑞", "CHEUNG SUI"], ["喜樂", "HEI LOK"], ["壽康", "SAU HONG"], ["吉慶", "KAT HING"], ["華僑", "OVERSEAS"], ["茂源", "MAU YUEN"], ["好運", "GOOD LUCK"]];
+const CHINA_TRADE: [string, string][] = [["茶樓", "TEA HOUSE"], ["酒家", "RESTAURANT"], ["餐廳", "CAFE"], ["麵家", "NOODLES"], ["燒臘", "BBQ"], ["藥材", "HERBS"], ["參茸", "GINSENG"],
+  ["珠寶", "JEWELRY"], ["禮品", "GIFTS"], ["餅家", "BAKERY"], ["洗衣", "LAUNDRY"], ["書局", "BOOKS"], ["雜貨", "GROCERY"], ["果菜", "PRODUCE"], ["魚肉", "MEAT & FISH"], ["古玩", "ANTIQUES"],
+  ["傢俬", "FURNITURE"], ["旅店", "HOTEL"], ["會館", "ASSOCIATION"], ["理髮", "BARBER"], ["電器", "ELECTRIC"], ["花莊", "FLOWERS"], ["點心", "DIM SUM"], ["冰室", "CAFE"], ["鐘錶", "WATCHES"],
+  ["眼鏡", "OPTICAL"], ["時裝", "FASHION"], ["報館", "NEWS"], ["粥麵", "CONGEE"], ["銀行", "BANK"], ["醫館", "CLINIC"]];
+function chinaName(q1: number, q2: number, q3: number): [string, string] {
+  const g = cjk()["NotoSansHK-Bold"].g, has = (s: string) => [...s].every((c) => g[c]?.c.length);
+  const heads = CHINA_HEAD.filter((h) => has(h[0])), trades = CHINA_TRADE.filter((t) => has(t[0]));
+  const h = heads[Math.floor(q1 * heads.length)], t = trades[Math.floor(q2 * trades.length)], co = q3 < 0.3 && has("公司");
+  return [h[0] + t[0] + (co ? "公司" : ""), `${h[1]} ${t[1]}${co ? " CO." : ""}`];
+}
+/** The letters of a board in Chinatown, w x h centred on 0, 0: a Chinese name, and where the board is 30 cm high or more its English under it in font Fe. */
+function chinaBoard(seed: number, Fe: Font, w: number, h: number, H: number, tol: number) {
+  const fonts = Object.keys(cjk()).sort(), Fz = cjk()[fonts[Math.floor(fh(seed * 1.3) * fonts.length)]], [zh, en] = chinaName(fh(seed * 2.1), fh(seed * 3.7), fh(seed * 5.3));
+  if (H < 0.3) return setText(Fz, zh, w, h, tol * 0.7);
+  const za = setText(Fz, zh, w, h * 0.6, tol * 0.7), ea = setText(Fe, en, w * 0.9, h * 0.24, tol);
+  for (const c of za.contours) for (let i = 1; i < c.c.length; i += 2) c.c[i] += h * 0.2;
+  for (const c of ea.contours) { for (let i = 1; i < c.c.length; i += 2) c.c[i] -= h * 0.36; c.g = (c.g ?? 0) + 1000; }
+  return { shapes: [...za.shapes, ...ea.shapes], contours: [...za.contours, ...ea.contours] };
+}
+/** A character at size metres (its box's larger side), centred on its box. */
+function cjkChar(F: Font, ch: string, size: number, tol: number) {
+  const g = F.g[ch], shapes: number[][][] = [], contours: Contour[] = [];
+  if (!g?.c.length) return { shapes, contours };
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); }
+  const k = size / Math.max(x1 - x0, y1 - y0, 1e-6), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * k : (v - mx) * k)), tol)), shapes, contours);
+  return { shapes, contours };
+}
+/** Shapes (an outline and its holes) laid flat by map, facing nn. */
+function paintShapes(o: Mesh, shapes: number[][][], map: (x: number, y: number) => number[], nn: number[], col: number[], m: number) {
+  for (const sh of shapes) {
+    const fl = sh.flat(), holes: number[] = [];
+    let kk = 0;
+    for (let q = 0; q < sh.length - 1; q++) { kk += sh[q].length / 2; holes.push(kk); }
+    const tt = earcut(fl, holes, 2), v = o.verts;
+    for (let q = 0; q < fl.length; q += 2) o.vert(map(fl[q], fl[q + 1]), nn, fl[q], fl[q + 1], col, 0);
+    for (let q = 0; q < tt.length; q += 3) o.tri(v + tt[q], v + tt[q + 1], v + tt[q + 2], m);
+  }
+}
+
+/** Chinatown's vertical signs on house hid's fronts: one over each of up to two shops (or along the front), where bladeRoom finds room, 3.5 m from any other blade sign. */
+function chinaSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boolean) {
+  const fronts = frontsOf(foot, 2.5);
+  if (!fronts.length) return;
+  const r0 = (q: number) => fh(hid * 0.917 + q * 3.31), want = Math.min(3, seen.length + (r0(1) < 0.5 ? 1 : 0));
+  if (!want) return;
+  const spots: { E: number[]; n: number[]; t: number[]; part: number; score: number }[] = [];
+  for (const F of fronts) {
+    const us = seen.filter((q) => Math.abs((q.x - F.a[0]) * F.n[0] + (q.z - F.a[1]) * F.n[1]) < 0.8);
+    const at = us.flatMap((q) => { const s0 = (q.x - F.a[0]) * F.t[0] + (q.z - F.a[1]) * F.t[1]; return [s0 + q.wide / 2 - 0.3, s0 - q.wide / 2 + 0.3]; });
+    for (const u of at) if (u > 0.6 && u < F.L - 0.6) spots.push({ E: [F.a[0] + F.t[0] * u, F.a[1] + F.t[1] * u], n: F.n, t: F.t, part: F.part, score: 2 + (F.alley ? 0 : 0.5) });
+    for (let u = 0.8; u < F.L - 0.6; u += 2.5) spots.push({ E: [F.a[0] + F.t[0] * u, F.a[1] + F.t[1] * u], n: F.n, t: F.t, part: F.part, score: 1 + (F.alley ? 0 : 0.5) });
+  }
+  spots.sort((p, q) => q.score - p.score + (fh(p.E[0] * 3.1 + p.E[1]) - fh(q.E[0] * 3.1 + q.E[1])) * 0.9);
+  const nT = out.idx.n / 3;
+  let placed = 0;
+  for (const sp of spots) {
+    if (placed >= want) break;
+    for (const du of [0, 0.6, -0.6, 1.2, -1.2]) {
+      const E = [sp.E[0] + sp.t[0] * du, sp.E[1] + sp.t[1] * du];
+      if (du && !foot.inside(E[0] - sp.n[0] * 0.15, E[1] - sp.n[1] * 0.15)) continue;
+      if (blades.some((b) => Math.hypot(b.x - E[0], b.z - E[1]) < 3)) continue;
+      if (byEscape(E)) { bladeEscapes++; continue; }
+      const r = (q: number) => fh(hid * 1.7 + q * 5.9 + E[0] * 0.13);
+      const S = 0.28, Pw = 0.7 + 0.35 * r(1), T = 0.14 + 0.06 * r(2), Hwant = 2.4 + 2 * r(3);
+      const g = paveAt([E[0] + sp.n[0], 0, E[1] + sp.n[1]], foot.ys[sp.part][0]), top = foot.ys[sp.part][1];
+      const Y0 = g + 3.2, Y1 = Math.min(top - 0.3, g + 3.4 + Hwant + 3);
+      if (Y1 - Y0 < 2.2) continue;
+      const room = bladeRoom(out, nT, E, sp.n, sp.t, S, Pw, T, Y0, Y1, g + 7.5, Hwant, 1.9);
+      if (!room) continue;
+      blades.push({ x: E[0], z: E[1], word: chinaBlade(sp, E, S, Pw, T, room[0], room[1], hid * 5 + placed, fine) });
+      placed++; chinaStats.signs++;
+      break;
+    }
+  }
+}
+
+/** Body and characters of Chinatown's signs: red and gold, black and gold, white and red, jade and white, gold and red, white and black, blue and white. */
+const CHINA_SIGN = [[[0.4, 0.02, 0.015], [0.62, 0.42, 0.08]], [[0.02, 0.02, 0.02], [0.62, 0.42, 0.08]], [[0.72, 0.7, 0.65], [0.42, 0.02, 0.015]], [[0.03, 0.22, 0.12], [0.75, 0.73, 0.68]],
+  [[0.62, 0.42, 0.08], [0.42, 0.02, 0.015]], [[0.72, 0.7, 0.65], [0.02, 0.02, 0.02]], [[0.04, 0.1, 0.3], [0.75, 0.73, 0.68]]];
+/** One vertical sign at wall point E: a painted box, a frame round each face, the name in Chinese down it and in English up its outer edge, now and then neon round it. */
+function chinaBlade(sp: { n: number[]; t: number[] }, E: number[], S: number, Pw: number, T: number, yb: number, yt: number, seed: number, fine: boolean) {
+  const o = bladeOut, t0 = o.idx.n / 3, r = (q: number) => fh(seed * 0.537 + q * 2.93);
+  const W = (a: number, b: number, c: number) => [E[0] + sp.t[0] * a + sp.n[0] * c, b, E[1] + sp.t[1] * a + sp.n[1] * c];
+  const Wn = (a: number, b: number, c: number) => [sp.t[0] * a + sp.n[0] * c, b, sp.t[1] * a + sp.n[1] * c];
+  const pair = CHINA_SIGN[Math.floor(r(1) * CHINA_SIGN.length)], body = col8(pair[0]), ink = col8(pair[1]), m = SM.paint();
+  const inkM = pair[1][0] > 0.5 && pair[1][2] < 0.2 && r(2) < 0.5 ? SM.gold() : m;
+  const c0 = S, c1 = S + Pw, h = T / 2;
+  for (const s of [-1, 1]) o.quad([W(s * h, yb, c0), W(s * h, yb, c1), W(s * h, yt, c1), W(s * h, yt, c0)], Wn(s, 0, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c0), W(h, yb, c0), W(h, yb, c1), W(-h, yb, c1)], Wn(0, -1, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yt, c0), W(h, yt, c0), W(h, yt, c1), W(-h, yt, c1)], Wn(0, 1, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c0), W(h, yb, c0), W(h, yt, c0), W(-h, yt, c0)], Wn(0, 0, -1), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c1), W(h, yb, c1), W(h, yt, c1), W(-h, yt, c1)], Wn(0, 0, 1), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  // a frame 4 cm in, 2.5 cm wide, on both faces
+  const fr = (s: number, a0: number, b0: number, a1: number, b1: number) => o.quad([W(s * (h + 0.002), b0, a0), W(s * (h + 0.002), b0, a1), W(s * (h + 0.002), b1, a1), W(s * (h + 0.002), b1, a0)], Wn(s, 0, 0), [0, 0, 1, 0, 1, 1, 0, 1], ink, 0, inkM);
+  for (const s of [-1, 1]) { fr(s, c0 + 0.04, yb + 0.04, c1 - 0.04, yb + 0.065); fr(s, c0 + 0.04, yt - 0.065, c1 - 0.04, yt - 0.04); fr(s, c0 + 0.04, yb + 0.065, c0 + 0.065, yt - 0.065); fr(s, c1 - 0.065, yb + 0.065, c1 - 0.04, yt - 0.065); }
+  // the name
+  const fonts = Object.keys(cjk()).sort(), F = cjk()[fonts[Math.floor(r(3) * fonts.length)]], taken = new Set(blades.filter((q) => Math.hypot(q.x - E[0], q.z - E[1]) < 60).map((q) => q.word));
+  let [zh, en] = chinaName(r(4), r(5), r(6));
+  for (let q = 1; taken.has(zh) && q < 6; q++) [zh, en] = chinaName(fh(r(4) + q * 0.37), r(5), r(6));
+  const ew = Pw >= 0.8 && r(7) < 0.8 ? 0.2 : 0, cw = Pw - ew, chars = [...zh], mg = 0.12, tol = fine ? 0.003 : 0.006;
+  const pitch = (yt - yb - 2 * mg) / chars.length, size = Math.min(pitch * 0.84, cw - 0.16), cMid = c0 + cw / 2 + (ew ? 0.02 : 0);
+  for (const s of [-1, 1]) {
+    const rc = s * (sp.t[0] * sp.n[1] - sp.t[1] * sp.n[0]) >= 0 ? 1 : -1, nn = Wn(s, 0, 0), a = s * (h + 0.003);
+    chars.forEach((ch, i) => { const bc = yt - mg - (i + 0.5) * pitch; paintShapes(o, cjkChar(F, ch, size, tol).shapes, (x, y) => W(a, bc + y, cMid + rc * x), nn, ink, inkM); });
+    if (ew) {
+      // English up the outer edge, reading upwards: the letters' up is the reader's left
+      const Fe = glyphs()[["BebasNeue-Regular.ttf", "Anton-Regular.ttf", "Staatliches-Regular.ttf", "Poppins-SemiBold.ttf"][Math.floor(r(8) * 4)]], cE = c1 - 0.04 - ew / 2;
+      paintShapes(o, setText(Fe, en, yt - yb - 2 * mg, ew * 0.55, tol).shapes, (x, y) => W(a, (yb + yt) / 2 + x, cE - rc * y), nn, ink, inkM);
+      fr(s, c1 - 0.04 - ew - 0.012, yb + 0.065, c1 - 0.04 - ew, yt - 0.065);
+    }
+  }
+  // neon round the edge of both faces on some
+  if (r(9) < 0.4) {
+    const tone = [0, 6, 3, 1, 2][Math.floor(r(10) * 5)], rim = [c0 + 0.07, yb + 0.07, c1 - 0.07, yb + 0.07, c1 - 0.07, yt - 0.07, c0 + 0.07, yt - 0.07], len = 2 * (Pw - 0.14 + yt - yb - 0.14);
+    for (const s of [-1, 1]) { bladeTube(rim, s * (h + 0.03), 0.0075, SM.neon(tone), W, sp); neonLights([rim], len, (a, b) => W(s * (h + 0.03), b, a), tone, 0.015, true); }
+  }
+  // arms from the wall at the top and the foot
+  for (const y of [yb + 0.22, yt - 0.22]) for (const a of [-h + 0.02, h - 0.02]) fbox(o, W(a, y, S / 2 + 0.01), [sp.t[0], 0, sp.t[1]], [0, 1, 0], [sp.n[0], 0, sp.n[1]], 0.008, 0.025, S / 2 + 0.01, [40, 38, 36, 255], M.metal());
+  bladeTris += o.idx.n / 3 - t0;
+  return zh;
+}
+
+// ------------------------------------------------------------------------------------------------ the other parts of town
+
+/** Invented names on the boards of North Beach (Italian), Jackson Square (antiques, art, design, the law) and the Financial District's edge. */
+const NB_KIND = ["CAFFE", "TRATTORIA", "OSTERIA", "PASTICCERIA", "SALUMERIA", "PANIFICIO", "PIZZERIA", "RISTORANTE", "ENOTECA", "GELATERIA", "BAR", "DROGHERIA", "FOCACCERIA", "LIBRERIA"];
+const NB_NAME = ["DEL PORTO", "SAN ROCCO", "BELLAVISTA", "ALBA", "FIUMARA", "DEI NAVIGANTI", "VESPERTINO", "LUCANA", "DA NINO", "DA PAOLA", "GENOVESE", "SORRENTO", "LA SCALA",
+  "SANT ELMO", "LUNA", "DELLA NONNA", "DA BRUNO", "ROSSINI", "CAMOGLI", "SAN GIORGIO", "DUE FRATELLI", "LA BARCA", "MONTEROSSO", "VALLEJO"];
+const JS_NAME = ["HARGROVE & WEST", "ASHBY", "THE PERIOD ROOM", "CORLISS", "BRANNAN & FAIRE", "QUINCE HALL", "MERRITT", "OLD CUSTOMS", "HALVERSEN", "LOCKE & DANE", "GRAYSON",
+  "WINTERBOURNE", "THE IRON SHUTTER", "PELL & CROWE", "MONTGOMERY BLOCK", "SUTTER & LANE"];
+const JS_KIND = ["ANTIQUES", "FINE ART", "GALLERY", "INTERIORS", "RARE BOOKS", "MAPS & PRINTS", "LIGHTING", "TEXTILES", "ATTORNEYS AT LAW", "ARCHITECTS", "DESIGN", "CLOCKS"];
+const FD_NAME = ["PACIFIC", "EMBARCADERO", "BAYSIDE", "MERCHANTS", "GOLDEN GATE", "PORTSMOUTH", "BARBARY", "MONTGOMERY", "SANSOME", "CLAY STREET"];
+const FD_KIND = ["TRUST", "SAVINGS", "CAPITAL", "SECURITIES", "INSURANCE", "EXCHANGE", "PARTNERS", "BANK"];
+/** A board's name in this part of town, or null for the sheets' own; set in title case for script fonts. */
+function districtName(d: District | undefined, seed: number, F: Font): string | null {
+  const q = (k: number) => fh(seed * 1.37 + k * 7.1), pick = <T,>(a: T[], k: number) => a[Math.floor(q(k) * a.length)];
+  let s: string | null = null;
+  if (d === "northbeach" && q(1) < 0.7) s = q(2) < 0.8 ? `${pick(NB_KIND, 3)} ${pick(NB_NAME, 4)}` : `${pick(NB_NAME, 4)} ${pick(NB_KIND, 3)}`;
+  else if (d === "jackson" && q(1) < 0.75) s = `${pick(JS_NAME, 3)} ${pick(JS_KIND, 4)}`;
+  else if (d === "fidi" && q(1) < 0.5) s = `${pick(FD_NAME, 3)} ${pick(FD_KIND, 4)}`;
+  if (!s) return null;
+  const script = F === glyphs()["Lobster-Regular.ttf"] || F === glyphs()["Pacifico-Regular.ttf"];
+  return script ? title(s) : s;
+}
+
+const DM = {
+  shutter: () => mat("iron shutter", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.55, metal: 0, p: [0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  stone: () => mat("dressed stone", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.8, metal: 0 }),
+  granite: (k: string) => mat(`polished granite ${k}`, { family: "pbr", color: pic(`granite_${k}_c.webp`), detail: pic("granite_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+const districtStats = { shutters: 0, shut: 0, folded: 0, swung: 0, arches: 0, plinthM: 0, tris: 0 };
+type Win = { u: number; w: number; half: number; sill: number; top: number; dn: number; rec: Record<string, unknown> };
+/** The windows of a house (FOR_ITEMS from w0 on) in front F, by u. */
+const winsOn = (F: SFront, w0: number): Win[] => (FOR_ITEMS.windows.slice(w0) as { c: number[]; w: number; sill: number; top: number; n: number[] }[])
+  .map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, top: q.top, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1], rec: q as unknown as Record<string, unknown> }; })
+  .filter((q) => Math.abs(q.w) < 0.6 && q.dn > 0.9 && q.u > -0.3 && q.u < F.L + 0.3).sort((a, b) => a.u - b.u);
+
+/**
+ * Jackson Square: the brick stores of the 1850s and 60s. Iron shutters at the windows, two leaves each, folded back flat on the wall where there is room beside the
+ * window, else swung open square to it, now and then shut; plates with a frame, two straps and their hinges. Over windows with bare wall above them a segmental arch
+ * of dressed stone or rubbed brick with a keystone.
+ */
+function jackson(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fine: boolean) {
+  const st = foot.b?.style ?? "";
+  if (!foot.b || !["commercial_old", "warehouse", "storefront", "apartment_old"].includes(st)) return;
+  const r = (q: number) => fh(hk * 0.771 + q * 3.97), t0 = out.idx.n / 3, f1 = out.idx.n / 3;
+  const iron = col8([[0.03, 0.06, 0.04], [0.025, 0.025, 0.025], [0.12, 0.05, 0.03], [0.05, 0.06, 0.07]][Math.floor(r(1) * 4)]);
+  const arch = col8(r(2) < 0.55 ? [0.42, 0.36, 0.28] : [0.3, 0.1, 0.06]), shutters = r(3) < 0.75, arches = r(4) < 0.6;
+  for (const F of frontsOf(foot, 2.5)) {
+    const top = foot.ys[F.part][1], gy = foot.ys[F.part][0], pr = new Probe(out, f0, f1, F.a, F.t, F.n, F.L, gy, top + 1);
+    const tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]];
+    const flat = (u0: number, u1: number, y0: number, y1: number) => {
+      for (let u = Math.min(u0, u1); u <= Math.max(u0, u1) + 1e-6; u += 0.12) for (let y = y0; y <= y1 + 1e-6; y += 0.25) { const h = pr.hit(u, y); if (!h || Math.abs(h.w) > 0.045) return false; }
+      return true;
+    };
+    winsOn(F, w0).forEach((q, k) => {
+      const H = q.top - q.sill + 0.06, lw = q.half + 0.015, yc = (q.sill + q.top) / 2;
+      if (H < 0.6 || q.half < 0.2) return;
+      if (arches && flat(q.u - q.half - 0.12, q.u + q.half + 0.12, q.top + 0.05, q.top + 0.4)) {
+        // the arch: a band 18 cm deep along a circle's segment over the opening, 2.5 cm proud, its keystone 4 cm
+        const c0 = q.half + 0.1, rise = Math.min(0.22, 0.12 * (2 * c0)), R = (c0 * c0 + rise * rise) / (2 * rise), yc0 = q.top + 0.03 + rise - R, a0 = Math.asin(c0 / R);
+        const p = (i: number, j: number) => { const a = -a0 + (2 * a0 * i) / 12, rr = R + (j === 0 ? 0 : 0.18); return cAt(F, q.u + Math.sin(a) * rr, yc0 + Math.cos(a) * rr, j === 2 ? 0.002 : 0.025); };
+        sheet(out, 12, 1, (i, j) => p(i, j), (i, j) => [i / 12, j], nv3, arch, DM.stone());
+        sheet(out, 12, 1, (i, j) => p(i, j === 0 ? 1 : 2), (i, j) => [i / 12, j], [0, 1, 0], arch, DM.stone());
+        fbox(out, cAt(F, q.u, q.top + 0.03 + rise + 0.08, 0.02), tv, [0, 1, 0], nv3, 0.07, 0.12, 0.022, arch, DM.stone(), 16);
+        districtStats.arches++;
+      }
+      if (!shutters) return;
+      const shut = r(10 + k) < 0.08, sides: string[] = [];
+      q.rec.shutters = { state: shut ? "shut" : "open", sides };
+      for (const sg of [-1, 1]) {
+        const uj = q.u + sg * (q.half + 0.02);
+        let c: number[], ax: number[], az: number[], hx: number, hz: number;
+        if (shut) { c = cAt(F, q.u + sg * (lw / 2), yc, 0.035); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.shut++; sides.push("shut"); }
+        else if (flat(uj + sg * 0.03, uj + sg * (lw + 0.04), q.sill + 0.05, q.top - 0.05)) { c = cAt(F, uj + sg * (0.03 + lw / 2), yc, 0.016); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.folded++; sides.push(`folded flat on the wall, ${r3(lw)} m wide beside the window`); }
+        else { c = cAt(F, uj, yc, 0.03 + lw / 2); ax = nv3; az = tv; hx = lw / 2; hz = 0.012; districtStats.swung++; sides.push(`swung open square to the wall at the jamb, ${r3(lw + 0.03)} m out`); }
+        fbox(out, c, ax, [0, 1, 0], az, hx, H / 2, hz, iron, DM.shutter());
+        if (fine) {
+          // the face away from the wall: a frame and two straps standing 6 mm off the plate
+          const face = shut || hz === 0.012 && az === nv3 ? nv3 : [tv[0] * -sg, 0, tv[2] * -sg], off = (o: number) => at3(c, face, hz + o);
+          for (const y of [-H * 0.3, H * 0.3]) fbox(out, at3(off(0.003), [0, 1, 0], y), ax, [0, 1, 0], face === nv3 ? nv3 : az, hx - 0.01, 0.025, 0.003, iron, DM.shutter());
+          fbox(out, at3(off(0.003), [0, 1, 0], H / 2 - 0.02), ax, [0, 1, 0], face === nv3 ? nv3 : az, hx, 0.02, 0.003, iron, DM.shutter());
+          fbox(out, at3(off(0.003), [0, 1, 0], -H / 2 + 0.02), ax, [0, 1, 0], face === nv3 ? nv3 : az, hx, 0.02, 0.003, iron, DM.shutter());
+          for (const y of [-H * 0.3, H * 0.3]) fcyl(out, cAt(F, uj, yc + y - 0.04, 0.03), [0, 1, 0], tv, 0.011, 0.08, 6, iron, DM.shutter());
+        }
+        districtStats.shutters++;
+      }
+    });
+  }
+  districtStats.tris += out.idx.n / 3 - t0;
+}
+
+/** The Financial District's edge: a plinth of polished granite along the foot of its street fronts where the wall is solid (not glass, not a door's recess), 0.9 to 1.4 m high, following the pavement. */
+function fidi(out: Mesh, f0: number, foot: Foot, hk: number) {
+  if (!foot.b) return;
+  const r = (q: number) => fh(hk * 0.533 + q * 2.71), t0 = out.idx.n / 3, f1 = out.idx.n / 3;
+  if (r(1) > 0.8) return;
+  const kind = ["black", "red", "grey"][Math.floor(r(2) * 3)], m = DM.granite(kind), hP = 0.9 + 0.5 * r(3), c = [255, 255, 255, 255];
+  for (const F of frontsOf(foot, 3)) {
+    const gy = foot.ys[F.part][0], pr = new Probe(out, f0, f1, F.a, F.t, F.n, F.L, gy - 1, gy + 4);
+    const step = 0.4, n = Math.floor(F.L / step) + 1, g: number[] = [], ok: boolean[] = [];
+    for (let i = 0; i < n; i++) {
+      const u = Math.min(F.L, i * step), gi = paveAt(cAt(F, u, 0, 0.4), gy);
+      g.push(gi);
+      const h = pr.hit(u, gi + hP * 0.6), h2 = pr.hit(u, gi + 0.15), glass = (x: { f: number } | null) => !!x && ((mats[out.mats.a[x.f]].m.flags as string[] | undefined)?.includes("glass") ?? false);
+      ok.push(!!h && !!h2 && Math.abs(h.w) < 0.08 && Math.abs(h2.w) < 0.12 && !glass(h) && !glass(h2));
+    }
+    for (const [, , i, j] of runsOf(ok, 0, step, 1.2)) {
+      const wmax = Math.max(...Array.from({ length: j - i + 1 }, (_, k) => pr.hit((i + k) * step, g[i + k] + hP * 0.6)?.w ?? 0)) + 0.07;
+      const U = (k: number) => Math.min(F.L, (i + k) * step), nk = j - i;
+      // front, top (a 5 cm wash sloping out), and the ends
+      sheet(out, nk, 1, (k, l) => cAt(F, U(k), l ? g[i + k] + hP : g[i + k] - 0.12, wmax), (k, l) => [U(k) / 1.2, l ? 0 : 1], [F.n[0], 0, F.n[1]], c, m);
+      sheet(out, nk, 1, (k, l) => cAt(F, U(k), g[i + k] + hP + (l ? 0.01 : 0), l ? 0 : wmax), (k, l) => [U(k) / 1.2, l * 0.06], [0, 1, 0], c, m);
+      for (const [k, sg] of [[0, -1], [nk, 1]]) sheet(out, 1, 1, (a, l) => cAt(F, U(k), l ? g[i + k] + hP + (a ? 0 : 0.01) : g[i + k] - 0.12, a ? wmax : 0), (a, l) => [a * 0.06, l], [F.t[0] * sg, 0, F.t[1] * sg], c, m);
+      districtStats.plinthM += U(nk) - U(0);
+    }
+  }
+  districtStats.tris += out.idx.n / 3 - t0;
+}
+
+/**
+ * houses@far leaves room for the Broadway tunnel (agreed with GROUND and LANDMARKS): in each bore's band (LANDMARKS' wall lines, 0.3 m wider) every piece of a
+ * house below the top of LANDMARKS' tunnel mesh goes, and east of x 400 every piece in a band (houses_tunnel.py writes the bands and tops). Triangles near the bores
+ * are cut into pieces of at most 0.5 m first; a piece goes by its middle and its lowest corner.
+ */
+const TUNNEL = FAR_MODE ? (JSON.parse(readFileSync(join(HOME, "scratch-ref/sf-drive/work/houses/tunnel_cut.json"), "utf8")) as { p0: number[]; d: number[]; n: number[]; s0: number; ds: number; east: number; bores: { walls: number[][]; widen: number; top: number[] }[] }) : null;
+const tunnelStats = { houses: 0, cut: 0, pieces: 0, dropped: 0 };
+function inBore(x: number, ymin: number, z: number) {
+  const T = TUNNEL!, wx = x + ORIGIN[0], qx = wx - T.p0[0], qz = z + ORIGIN[2] - T.p0[1], s = qx * T.d[0] + qz * T.d[1], o = qx * T.n[0] + qz * T.n[1];
+  for (const b of T.bores) {
+    const o1 = b.walls[0][0] + b.walls[0][1] * s, o2 = b.walls[1][0] + b.walls[1][1] * s, k = Math.round((s - T.s0) / T.ds);
+    if (o < Math.min(o1, o2) - b.widen || o > Math.max(o1, o2) + b.widen || k < 0 || k >= b.top.length) continue;
+    if (wx > T.east || ymin < b.top[k]) return true;
+  }
+  return false;
+}
+function carveTunnel(out: Mesh, f0: number) {
+  const X0 = 274 - ORIGIN[0], X1 = 413 - ORIGIN[0], Z0 = 2068 - ORIGIN[2], Z1 = 2132 - ORIGIN[2];
+  const P = out.pos.a, I = out.idx.a, nT = out.idx.n / 3, keep = new Uint8Array(nT - f0).fill(1);
+  const leaves: { v: number[]; m: number; b: number[][] }[] = [];
+  let touched = false;
+  for (let q = f0; q < nT; q++) {
+    const v = [I[q * 3], I[q * 3 + 1], I[q * 3 + 2]], p = v.map((k) => [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]]);
+    if (Math.max(p[0][0], p[1][0], p[2][0]) < X0 || Math.min(p[0][0], p[1][0], p[2][0]) > X1 || Math.max(p[0][2], p[1][2], p[2][2]) < Z0 || Math.min(p[0][2], p[1][2], p[2][2]) > Z1) continue;
+    // pieces by halving the longest edge, as barycentric corners
+    const mine: number[][][] = [], at = (b: number[]) => [0, 1, 2].map((k) => b[0] * p[0][k] + b[1] * p[1][k] + b[2] * p[2][k]);
+    let gone = 0;
+    const split = (B: number[][], depth: number) => {
+      const c = B.map(at), e = [0, 1, 2].map((i) => Math.hypot(c[(i + 1) % 3][0] - c[i][0], c[(i + 1) % 3][1] - c[i][1], c[(i + 1) % 3][2] - c[i][2])), i = e.indexOf(Math.max(...e));
+      if (e[i] > 0.5 && depth < 14) { const j = (i + 1) % 3, k = (i + 2) % 3, m = [0, 1, 2].map((r) => (B[i][r] + B[j][r]) / 2); split([B[i], m, B[k]], depth + 1); split([m, B[j], B[k]], depth + 1); return; }
+      const mid = [(c[0][0] + c[1][0] + c[2][0]) / 3, (c[0][2] + c[1][2] + c[2][2]) / 3];
+      if (inBore(mid[0], Math.min(c[0][1], c[1][1], c[2][1]), mid[1])) gone++; else mine.push(B);
+    };
+    split([[1, 0, 0], [0, 1, 0], [0, 0, 1]], 0);
+    if (!gone) continue;
+    touched = true; keep[q - f0] = 0; tunnelStats.cut++; tunnelStats.dropped += gone;
+    for (const b of mine) leaves.push({ v, m: out.mats.a[q], b });
+  }
+  if (!touched) return;
+  tunnelStats.houses++;
+  let w = f0;
+  for (let q = f0; q < nT; q++) if (keep[q - f0]) { I[w * 3] = I[q * 3]; I[w * 3 + 1] = I[q * 3 + 1]; I[w * 3 + 2] = I[q * 3 + 2]; out.mats.a[w] = out.mats.a[q]; w++; }
+  out.idx.n = w * 3; out.mats.n = w;
+  for (const { v, m, b } of leaves) {
+    const v0 = out.verts;
+    for (const bc of b) {
+      const lin = (A: ArrayLike<number>, k: number, n: number) => bc[0] * A[v[0] * n + k] + bc[1] * A[v[1] * n + k] + bc[2] * A[v[2] * n + k];
+      const nn = unit3([0, 1, 2].map((k) => lin(out.nrm.a, k, 3)));
+      out.vert([0, 1, 2].map((k) => lin(out.pos.a, k, 3)), nn, lin(out.uv.a, 0, 2), lin(out.uv.a, 1, 2), [0, 1, 2, 3].map((k) => Math.round(lin(out.col.a, k, 4))), out.x.a[v[0]]);
+    }
+    out.tri(v0, v0 + 1, v0 + 2, m);
+    tunnelStats.pieces++;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ the city in rings
 
 /** The tiles of houses: round7's, and ring C's northern rows where round7 has none. */
@@ -3687,9 +4492,10 @@ const tileFile = (t: string) => (R7_TILES.has(t) ? join(R7, "data/buildings", `$
  * outlines (no 1 m here); so a tower's podium or low wing that the landmark leaves out stays. Not under tunnels, nor under Sutro Tower, whose legs straddle the real sheds at its foot, nor under the Emporium's dome, which sits on its house.
  */
 function underLandmarks() {
-  const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>(), D = join(PARTS, "landmarks");
-  if (!existsSync(join(D, "part.json"))) return gone;
-  const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
+  const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>();
+  // part landmarks, and LANDMARKS' parts of the city's tiles and beyond them (landmarks@i_j, landmarks@far); a mesh once, by its name
+  const dirs = existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^landmarks(@(-?\d+_-?\d+|far))?$/.test(d) && existsSync(join(PARTS, d, "part.json"))) : [], seenMesh = new Set<string>();
+  if (!dirs.length) return gone;
   const inPoly = (r: number[][], x: number, z: number) => { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; };
   const near = (r: number[][], x: number, z: number, d: number) => {
     if (inPoly(r, x, z)) return true;
@@ -3708,8 +4514,11 @@ function underLandmarks() {
   };
   const area = (h: number[][]) => Math.abs(h.reduce((s, p, i) => s + p[0] * h[(i + 1) % h.length][1] - h[(i + 1) % h.length][0] * p[1], 0)) / 2;
   const hulls: { name: string; h: number[][]; box: number[]; top: number }[] = [];
+  for (const D of dirs.map((d) => join(PARTS, d))) {
+  const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
   for (const m of j.meshes as { name: string; verts: number; tris: number; pos: number; idx: number }[]) {
-    if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name)) continue;
+    if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name) || seenMesh.has(m.name)) continue;
+    seenMesh.add(m.name);
     const f = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), I = new Uint32Array(bin.buffer, bin.byteOffset + m.idx, m.tris * 3);
     // pieces joined by triangles
     const up = new Int32Array(m.verts).map((_, i) => i), root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
@@ -3743,6 +4552,7 @@ function underLandmarks() {
       if (h.length < 3 || area(h) < 4) continue;
       hulls.push({ name: m.name, h, box: [Math.min(...h.map((p) => p[0])) - 1, Math.min(...h.map((p) => p[1])) - 1, Math.max(...h.map((p) => p[0])) + 1, Math.max(...h.map((p) => p[1])) + 1], top: top.get(g)! });
     }
+  }
   }
   console.log("landmark outlines:", Object.entries(hulls.reduce((o, L) => ((o[L.name] = (o[L.name] ?? 0) + 1), o), {} as Record<string, number>)).map(([n, k]) => (k > 1 ? `${n} ${k}` : n)).join(", "));
   for (const tile of tiles) {
@@ -3799,11 +4609,106 @@ function falseFront(b: Building) {
   }
 }
 
+/**
+ * In a tile the walls stand on GROUND's ground: a street front gets its heights along it from ground.bin (0.6 m out, about every metre), and a side or back wall that one can
+ * walk along (road, kerb or walk before it for most of its length, as GROUND has it: an alley, a lane, a place) becomes a street front, made as one.
+ */
+const regroundStats = { fronts: 0, alleys: 0, samples: 0, moved: 0, most: 0 };
+function reground(b: Building, ox: number, oz: number) {
+  for (const p of b.parts) {
+    const r = p.ring, n = r.length / 2;
+    p.edges ??= [];
+    let area = 0;
+    for (let k = 0; k < n; k++) { const k2 = (k + 1) % n; area += r[k * 2] * r[k2 * 2 + 1] - r[k2 * 2] * r[k * 2 + 1]; }
+    for (let k = 0; k < n; k++) {
+      const e = (p.edges[k] ??= { k: "rear" });
+      if (e.k === "party") continue;
+      const k2 = (k + 1) % n, ax = r[k * 2] + ox, az = r[k * 2 + 1] + oz, bx = r[k2 * 2] + ox, bz = r[k2 * 2 + 1] + oz, L = Math.hypot(bx - ax, bz - az);
+      if (L < (e.k === "street" ? 0.5 : 3)) continue;
+      const tx = (bx - ax) / L, tz = (bz - az) / L, nx = area > 0 ? tz : -tz, nz = area > 0 ? -tx : tx;
+      const m = Math.max(1, Math.round(L)), us: number[] = [], ys: number[] = [];
+      let walk = 0;
+      for (let q = 0; q <= m; q++) {
+        const u = Math.min(L - 0.15, Math.max(0.15, (L * q) / m)), at = (w: number) => groundBin(ax + tx * u + nx * w, az + tz * u + nz * w);
+        const g = at(0.6), g2 = e.k === "street" ? null : at(1.5);
+        if ((g && g.kind >= 1 && g.kind <= 3) || (g2 && g2.kind >= 1 && g2.kind <= 3)) walk++;
+        if (g) { us.push(u); ys.push(g.y); }
+      }
+      if (e.k !== "street") {
+        if (walk < 0.6 * (m + 1) || ys.length < 0.6 * (m + 1)) continue;
+        // how far to the road, for the generator's choice of the main front
+        let d = 1.5;
+        for (let w = 0.5; w < 8; w += 0.25) { const g = groundBin(ax + tx * L * 0.5 + nx * w, az + tz * L * 0.5 + nz * w); if (g?.kind === 1) { d = w; break; } }
+        Object.assign(e, { k: "street", d, w: ys.reduce((a, v) => a + v, 0) / ys.length });
+        delete e.shop;
+        regroundStats.alleys++;
+      }
+      if (ys.length < 2) continue;
+      // the profile: the ends, and what lies more than 3 cm off the straight line between kept points
+      const keep = [0, ys.length - 1], off = (i: number, a: number, c: number) => Math.abs(ys[i] - (ys[a] + ((ys[c] - ys[a]) * (us[i] - us[a])) / (us[c] - us[a] || 1)));
+      const split = (a: number, c: number) => { let bi = -1, bd = 0.03; for (let i = a + 1; i < c; i++) { const d = off(i, a, c); if (d > bd) { bd = d; bi = i; } } if (bi >= 0) { keep.push(bi); split(a, bi); split(bi, c); } };
+      split(0, ys.length - 1);
+      keep.sort((a, c) => a - c);
+      const was = e.wa ?? e.w;
+      e.wa = ys[0]; e.wb = ys[ys.length - 1]; e.w = ys[Math.floor(ys.length / 2)];
+      e.gp = keep.slice(1, -1).flatMap((i) => [Math.round(us[i] * 100) / 100, Math.round(ys[i] * 1000) / 1000]);
+      if (was !== undefined) { const dv = Math.abs(was - e.wa); regroundStats.moved += dv; regroundStats.most = Math.max(regroundStats.most, dv); }
+      regroundStats.fronts++; regroundStats.samples += ys.length;
+    }
+  }
+}
+
+/**
+ * The parts of town round Columbus, by the streets that part them: south of Broadway Chinatown west of Kearny (Nob Hill as it was west of Powell), Jackson Square's brick
+ * east of it north of Washington, the edge of the Financial District south of that; north of Broadway the foot of Telegraph Hill east of Montgomery and east of Grant north
+ * of Vallejo, Chinatown going on up Stockton west of Grant to Vallejo, the clubs on Broadway between Grant and Montgomery, North Beach the rest (and the corner of Columbus and
+ * Broadway south of it, between Grant, Kearny and Pacific).
+ */
+const ROADS = (() => {
+  const m = new Map<string, number[][]>();
+  for (const e of JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; points: number[][] }[])
+    if (e.name) for (let i = 0; i + 1 < e.points.length; i++) (m.get(e.name) ?? m.set(e.name, []).get(e.name)!).push([...e.points[i], ...e.points[i + 1]]);
+  return m;
+})();
+/** Which side of a street world (x, z) lies on, by its nearest piece: 1 west of one that runs north and south, north of one that runs east and west, else -1; and how far. */
+function streetSide(name: string, x: number, z: number) {
+  let best = Infinity, s = 0;
+  for (const [ax, az, bx, bz] of ROADS.get(name) ?? []) {
+    let dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), d = Math.hypot(x - ax - t * dx, z - az - t * dz);
+    if (d >= best) continue;
+    best = d;
+    if (Math.abs(dz) > Math.abs(dx) ? dz < 0 : dx < 0) { dx = -dx; dz = -dz; }
+    s = dx * (z - az) - dz * (x - ax) > 0 ? 1 : -1;
+  }
+  return { s, d: best };
+}
+function districtOf(x: number, z: number): District | undefined {
+  if (x < 380 || x > 1290 || z < 1680 || z > 2600) return undefined;
+  const w = (st: string) => streetSide(st, x, z).s > 0;
+  if (!w("Grant Avenue") && w("Montgomery Street") && streetSide("Broadway", x, z).d < 28) return "strip";
+  if (!w("Broadway")) {
+    if (w("Powell Street")) return undefined;
+    // the corner of Columbus and Broadway, its bookshop and bars, is North Beach's
+    if (!w("Grant Avenue") && w("Kearny Street") && w("Pacific Avenue")) return "northbeach";
+    if (w("Kearny Street")) return "chinatown";
+    // Jackson Square ends at Battery: east of it the Golden Gateway and the offices
+    return w("Washington Street") && w("Battery Street") ? "jackson" : "fidi";
+  }
+  if (!w("Montgomery Street") || (!w("Grant Avenue") && w("Vallejo Street"))) return "hill";
+  if (w("Grant Avenue") && !w("Vallejo Street") && !w("Powell Street")) return "chinatown";
+  return "northbeach";
+}
+const districtCount: Record<string, number> = {};
+
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
-/** The tiles for items: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order items asked for them. */
-const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
-const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string; out: number }[] = [];
+/** The nine tiles one drives in, world x0, z0, x1, z1; and how far outside them (m) a house of houses@far is still made in full (ring C's level), beyond that in middle forms. */
+const NINE = [ORIGIN[0] - 384, ORIGIN[2] - 384, ORIGIN[0] + 384, ORIGIN[2] + 384], FAR_FULL = Number(process.env.FAR_FULL ?? 40);
+const farLevels = { full: [0, 0], middle: [0, 0] };
+
 let northCount = 0;
 const northTally = [0, 0];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
@@ -3815,19 +4720,33 @@ for (const tile of tiles) {
     if (under) b.parts = b.parts.filter((_, pi) => !under.parts.has(pi));
     const bb = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of b.parts) for (let k = 0; k < p.ring.length; k += 2) { const x = p.ring[k] + ti * 256, z = p.ring[k + 1] + tj * 256; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); }
-    const d = dist(bb), ring = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";
+    const d = dist(bb), it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    let ring: "A" | "B" | "C" | "D" = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";
+    if (CELL) {
+      // a tile: all of its houses as ring A's, but what LANDMARKS makes
+      if (it !== `${CELL[0]}_${CELL[1]}` || LANDMARK_HOUSES.has(String(b.id)) || LANDMARK_LOTS.some((r) => inLot(r, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2))) return;
+      ring = "A";
+    } else if (FAR_MODE) {
+      if (ITEM_TILES.includes(it) || LANDMARK_HOUSES.has(String(b.id))) return;
+      if (ring === "A" || ring === "B") ring = "C";
+    }
     if (ring === "D" && !north) {
       const cx = (bb[0] + bb[2]) / 2 - EYE[0], cz = (bb[1] + bb[3]) / 2 - EYE[1];
       let da = Math.atan2(cx, cz) - LOOK; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > WIDE) return;
     }
-    const it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
-    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !ONLY.includes(ring)) return;
+    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !TILE_MODE && !ONLY.includes(ring)) return;
     falseFront(b);
-    want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
+    b.district = districtOf((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    districtCount[b.district ?? "none"] = (districtCount[b.district ?? "none"] ?? 0) + 1;
+    if (process.env.DISTRICT_LOG) console.log("district", b.id, ((bb[0] + bb[2]) / 2).toFixed(1), ((bb[1] + bb[3]) / 2).toFixed(1), b.district ?? "none", b.style, b.parts.map((p) => p.ring.map((v, k) => (v + (k % 2 ? tj : ti) * 256).toFixed(1)).join(",")).join(";"));
+    const out = Math.hypot(Math.max(NINE[0] - bb[2], 0, bb[0] - NINE[2]), Math.max(NINE[1] - bb[3], 0, bb[1] - NINE[3]));
+    want.push({ tile, json, i, ring, d, north, it, out }); count[ring]++;
     if (north) northCount++;
   });
 }
+console.log("houses by part of town:", JSON.stringify(districtCount));
+if (process.env.DISTRICT_LOG) process.exit(0);
 console.log("houses by ring", count, "of them in ring C's northern rows", northCount, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
 console.log("shed roofs rising to a street front, made false fronts:", falseFronts.parts, "parts, raised by", (falseFronts.raised / Math.max(1, falseFronts.parts)).toFixed(2), "m on average");
 
@@ -3840,7 +4759,7 @@ if (ROOMS_TILES) want.sort((a, b) => ITEM_TILES.indexOf(a.it) - ITEM_TILES.index
 let tileNow: string | null = null;
 const tilesDone = new Set<string>();
 function flushTile() {
-  if (!ROOMS_TILES || tileNow === null) return;
+  if (!(ROOMS_TILES || CELL) || tileNow === null) return;
   const [i, j] = tileNow.split("_").map(Number), f = join(HOME, `scratch-ref/sf-drive/work/houses/rooms_for_items@${tileNow}.json`);
   // what ring C draws (windows(), not near): the glass flat 6 cm behind the face of the wall, a dark plane 1.3 m behind it and 0.3 m wider all round; no ledge, nothing hung
   const asC = { glass: 0.06, backing: 1.3, backingWider: 0.3, room: false };
@@ -3849,7 +4768,7 @@ function flushTile() {
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({
     about: "shop rooms and upper windows of the houses of one tile (houses.ts --rooms-tiles, FOR_ITEMS); a house's records are all in the tile of its middle, so a few lie a little outside it",
-    rings: "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
+    rings: CELL ? "the city's tile as part houses@i_j has it: every house as ring A's, its rooms with walls, floor and ceiling" : "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
     coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: tileNow,
     scene: { x: [256 * i - 128, 256 * i + 128], z: [256 * j - 128, 256 * j + 128] }, world: { x: [ORIGIN[0] + 256 * i - 128, ORIGIN[0] + 256 * i + 128], z: [ORIGIN[2] + 256 * j - 128, ORIGIN[2] + 256 * j + 128] },
     ...FOR_ITEMS,
@@ -3859,8 +4778,11 @@ function flushTile() {
   tilesDone.add(tileNow);
   FOR_ITEMS.shops.length = 0; FOR_ITEMS.windows.length = 0;
 }
+if (CELL) tileNow = `${CELL[0]}_${CELL[1]}`;
 for (const w of want) {
   const { tile, json, i, d, north } = w;
+  // houses@far: what stands right outside the nine tiles is seen from their streets as close as ring A; from FAR_FULL m on a house is at least that far from any eye
+  const farMiddle = FAR_MODE && w.ring === "C" && w.out > FAR_FULL;
   if (ROOMS_TILES && w.it !== tileNow) { flushTile(); tileNow = w.it; }
   // for items ring C's houses are made as ring B's, for their rooms
   const ring = ROOMS_TILES && w.ring === "C" ? "B" : w.ring;
@@ -3878,15 +4800,18 @@ for (const w of want) {
   doorsNow = [];
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
-  try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
+  if (CELL) reground(json.buildings![i], ox, oz);
+  try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : farMiddle ? 1 : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
   const v0 = out.verts, f0 = out.idx.n / 3, seen: Shops = [], foot = new Foot(json.buildings![i], ox, oz);
   const hk = Number(String(json.buildings![i].id).replace(/\D/g, "")) || i;
+  districtNow = json.buildings![i].district;
   condNow = condOf(hk);
   ringNow = ring;
   const boards: Board[] = [];
   if (args.includes("--probe")) probe = [];
+  const winStart = FOR_ITEMS.windows.length;
   for (const g of gen) {
     if (g.name.startsWith("cut:")) continue;
     const w0 = out.idx.n;
@@ -3922,6 +4847,9 @@ for (const w of want) {
   if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
   if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
   if (shopRoomsNow.length) { emptyShops(out); shopsForItems(); }
+  if (near && districtNow === "chinatown" && !process.env.NO_CHINA) { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); }
+  if (near && districtNow === "jackson" && !process.env.NO_DISTRICTS) jackson(out, f0, foot, hk, winStart, ring === "A");
+  if (near && districtNow === "fidi" && !process.env.NO_DISTRICTS) fidi(out, f0, foot, hk);
   if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
   if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
@@ -3929,8 +4857,10 @@ for (const w of want) {
     if (outside.length) console.log("rooms outside", b.id, b.style, `${outside.length}/${probe.length}`, JSON.stringify(outside.slice(0, 2).map((q) => q.map((v) => +v.toFixed(2)))));
   }
   if (process.env.NANCHECK) { const seenM = new Set<string>(); for (let q = f0; q < out.idx.n / 3; q++) for (let c = 0; c < 3; c++) { const v = out.idx.a[q * 3 + c]; if (!Number.isFinite(out.pos.a[v * 3]) || !Number.isFinite(out.nrm.a[v * 3]) || Math.abs(Math.hypot(out.nrm.a[v * 3], out.nrm.a[v * 3 + 1], out.nrm.a[v * 3 + 2]) - 1) > 0.01) seenM.add(mats[out.mats.a[q]].name); } if (seenM.size) console.log("bad", json.buildings![i].id, [...seenM].join(", ")); }
+  if (TUNNEL) carveTunnel(out, f0);
   tally[ring][0] += out.verts - v0; tally[ring][1] += out.idx.n / 3 - f0;
   if (north) { northTally[0] += out.verts - v0; northTally[1] += out.idx.n / 3 - f0; }
+  if (FAR_MODE && w.ring === "C") { const l = farMiddle ? farLevels.middle : farLevels.full; l[0]++; l[1] += out.idx.n / 3 - f0; }
   if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
@@ -3938,7 +4868,7 @@ for (const w of want) {
 flushTile();
 for (const t of ITEM_TILES) if (ROOMS_TILES && !tilesDone.has(t)) { tileNow = t; flushTile(); }
 for (const [key, m] of byTile) if (part) m.write(part, key);
-if (part && ONLY.includes("A") && ONLY.includes("B")) {
+if (part && !TILE_MODE && ONLY.includes("A") && ONLY.includes("B")) {
   const f = process.env.SF_ITEMS_OUT ?? join(HOME, "scratch-ref/sf-drive/work/houses/rooms_for_items.json");
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({ about: "shop rooms and upper windows of part houses, rings A and B (houses.ts, FOR_ITEMS)", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", ...FOR_ITEMS }));
@@ -3947,9 +4877,17 @@ if (part && ONLY.includes("A") && ONLY.includes("B")) {
 if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
 console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length, "places given up for a fire escape:", bladeEscapes);
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
+if (TUNNEL) console.log("houses cut for the Broadway tunnel's bores:", JSON.stringify(tunnelStats));
+console.log("chinatown:", JSON.stringify(chinaStats), "jackson square and the financial district:", JSON.stringify(districtStats));
+if (CELL && !DRY) {
+  const f = join(HOME, `scratch-ref/sf-drive/work/houses/lantern_hooks@${CELL[0]}_${CELL[1]}.json`);
+  writeFileSync(f, JSON.stringify({ about: "eye bolts on Chinatown's fronts along Grant Avenue for lanterns strung across the street (houses.ts, chinatown): the eye's middle, the wall's outward normal", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: `${CELL[0]}_${CELL[1]}`, hooks: HOOKS }));
+  console.log("lantern hooks:", HOOKS.length, f);
+}
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));
+if (CELL) console.log("tile", PART_NAME, "fronts on GROUND's ground:", regroundStats.fronts, "of them side or back walls along an alley or lane, now fronts:", regroundStats.alleys, "mean move at their start", (regroundStats.moved / Math.max(1, regroundStats.fronts)).toFixed(3), "m, most", regroundStats.most.toFixed(2), "m");
 console.log("front doors:", JSON.stringify(entStats), "room depths given up for a door's recess:", roomsByDoors, "houses with the city's numbers:", Object.keys(ADDR).length);
 console.log("window panes:", JSON.stringify(paneStats), "dressed in other cuts:", JSON.stringify(dressCuts), "cats:", JSON.stringify(catStats), "floor lamps:", floorLamps);
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
@@ -3963,9 +4901,17 @@ console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.str
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
+if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
+if (sinkProfile.size) {
+  const rows = [...sinkProfile].sort((x, y) => y[1] - x[1]), tot = rows.reduce((t, r) => t + r[1], 0);
+  const by = new Map<string, number>();
+  for (const [k, v] of rows) { const l = k.split("|")[0]; by.set(l, (by.get(l) ?? 0) + v); }
+  console.log("generator triangles drawn, by layer:", JSON.stringify([...by].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([l, v]) => [l, Math.round(v)])), "of", Math.round(tot));
+  for (const [k, v] of rows.slice(0, Number(process.env.SINK_PROFILE) > 1 ? Number(process.env.SINK_PROFILE) : 80)) console.log("profile", Math.round(v), k);
+}
 if (part) {
   for (const { m } of mats) part.material(m);
   part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));

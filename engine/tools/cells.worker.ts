@@ -2,8 +2,8 @@
 import { parentPort } from 'node:worker_threads';
 import { MeshoptSimplifier as Simplify } from 'meshoptimizer/simplifier';
 export interface Lump { v: Uint32Array<ArrayBuffer>; idx: Uint32Array<ArrayBuffer>; mats: Uint32Array<ArrayBuffer> }
-/** kinds: for every material 0 plain, 1 ground (its borders stay), 2 leaves, 3 stays as it is, 4 strands of hair (ribbons, two corners to a step) */
-export interface Task { id: number; lump: Lump; tol: number; /** how big a leaf should be at least, metres; 0: leaves stay */ leaf: number; /** so many times the ground under a crown its leaves may cover; more can't be seen from outside */ cover: number; /** of so many hairs one stays, so many times as wide, with every `skip`th step of it */ hairs: number; skip: number; /** how much a bent normal counts, in tolerances */ bend: number; /** how much a slip of the picture counts beside one of the shape */ slide: number; kinds: Uint8Array; /** corners on lines this many metres apart (the cell's borders) stay where they are, so that neighbours meet; 0: none */ lock: number; /** materials whose corners' words mustn't mix; null: none may */ apart: Uint8Array | null }
+/** kinds: for every material 0 plain, 1 ground (its borders stay), 2 leaves, 3 stays as it is, 4 strands of hair (ribbons, two corners to a step), 5 twigs */
+export interface Task { id: number; lump: Lump; tol: number; /** how big a leaf should be at least, metres; 0: leaves stay */ leaf: number; /** corners a leaf may keep: a bent card with ten becomes a flat one with so many; 0: all */ corners: number; /** of so many twigs one stays, and how many times as thick */ twigs: number; stout: number; /** so many times the ground under a crown its leaves may cover; more can't be seen from outside */ cover: number; /** of so many hairs one stays, so many times as wide, with every `skip`th step of it */ hairs: number; skip: number; /** how much a bent normal counts, in tolerances */ bend: number; /** how much a slip of the picture counts beside one of the shape */ slide: number; kinds: Uint8Array; /** materials that are left out here; null: none */ gone: Uint8Array | null; /** corners on lines this many metres apart (the cell's borders) stay where they are, so that neighbours meet; 0: none */ lock: number; /** materials whose corners' words mustn't mix; null: none may */ apart: Uint8Array | null }
 await Simplify.ready;
 const word = new Uint32Array(1), asFloat = new Float32Array(word.buffer);
 function normal(w0: number, o: Float32Array, at: number) { const w = w0 | 0; let x = ((w << 16) >> 16) / 32767, y = (w >> 16) / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const c = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(x)) * (y >= 0 ? 1 : -1); x = c; } const l = Math.hypot(x, y, z) || 1; o[at] = x / l; o[at + 1] = y / l; o[at + 2] = z / l; }
@@ -15,9 +15,30 @@ parentPort!.on('message', (t: Task) => {
   const groups = new Map<string, number[]>(); for (let k = 0; k < mats.length; k++) { const key = `${mats[k]} ${!t.apart || t.apart[mats[k]] ? v[idx[k * 3] * 8 + 7] : 0}`; let g = groups.get(key); if (!g) groups.set(key, (g = [])); g.push(idx[k * 3], idx[k * 3 + 1], idx[k * 3 + 2]); }
   // how many metres one unit of uv is in a group: a step in the picture counts as much as one in space
   const metres = (a: Uint32Array) => { let w = 0, q = 0; for (let i = 0; i < a.length; i += 3) { const [p, r, s] = [a[i], a[i + 1], a[i + 2]], x = P[r * 3] - P[p * 3], y = P[r * 3 + 1] - P[p * 3 + 1], z = P[r * 3 + 2] - P[p * 3 + 2], X = P[s * 3] - P[p * 3], Y = P[s * 3 + 1] - P[p * 3 + 1], Z = P[s * 3 + 2] - P[p * 3 + 2]; w += Math.hypot(y * Z - z * Y, z * X - x * Z, x * Y - y * X); q += Math.abs((at[r * 5 + 3] - at[p * 5 + 3]) * (at[s * 5 + 4] - at[p * 5 + 4]) - (at[r * 5 + 4] - at[p * 5 + 4]) * (at[s * 5 + 3] - at[p * 5 + 3])); } return q > 1e-12 ? Math.sqrt(w / q) : 0; };
+  const at3 = (i: number, c: number) => { if (i < n) return P[i * 3 + c]; word[0] = more[(i - n) * 8 + c]; return asFloat[0]; };
+  /** A corner like `i`, elsewhere. */
+  const moved = (i: number, p: number[]) => { for (let c = 0; c < 8; c++) { if (c < 3) { asFloat[0] = p[c]; more.push(word[0]); } else more.push(i < n ? v[i * 8 + c] : more[(i - n) * 8 + c]); } return nv++; };
+  /** A leaf or twig of few triangles as one flat piece with at most `most` of its own corners; a leaf keeps its area. Null: it isn't flat enough for that, or simple already. */
+  const flat = (l: number[], most: number, twig: boolean): number[] | null => {
+    const own = [...new Set(l)]; if (l.length <= (most - 2) * 3 || l.length > 48) return null; const c = [0, 0, 0], N = [0, 0, 0]; let area = 0; for (const i of own) for (let k = 0; k < 3; k++) c[k] += P[i * 3 + k] / own.length;
+    let u = [0, 0, 0], far = 0; for (const i of own) { const d = [0, 1, 2].map((k) => P[i * 3 + k] - c[k]), q = Math.hypot(d[0], d[1], d[2]); if (q > far) { far = q; u = d.map((x) => x / q); } } if (!(far > 1e-5)) return null;
+    for (let k = 0; k < l.length; k += 3) { const [p, r, s] = [l[k] * 3, l[k + 1] * 3, l[k + 2] * 3], x = P[r] - P[p], y = P[r + 1] - P[p + 1], z = P[r + 2] - P[p + 2], X = P[s] - P[p], Y = P[s + 1] - P[p + 1], Z = P[s + 2] - P[p + 2], q = [y * Z - z * Y, z * X - x * Z, x * Y - y * X], a = Math.hypot(q[0], q[1], q[2]); area += a / 2; const g = N[0] * q[0] + N[1] * q[1] + N[2] * q[2] < 0 ? -1 : 1; for (let e = 0; e < 3; e++) N[e] += q[e] * g; }
+    // across it: for a leaf in its plane, for a twig any way beside its length
+    let w = twig ? (Math.abs(u[1]) < 0.9 ? [u[2], 0, -u[0]] : [0, -u[2], u[1]]) : [N[1] * u[2] - N[2] * u[1], N[2] * u[0] - N[0] * u[2], N[0] * u[1] - N[1] * u[0]]; const wl = Math.hypot(w[0], w[1], w[2]); if (!(wl > 1e-9)) return null; w = w.map((x) => x / wl); const h = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const q = own.map((i) => { const d = [0, 1, 2].map((k) => P[i * 3 + k] - c[k]), on = (a: number[]) => d[0] * a[0] + d[1] * a[1] + d[2] * a[2]; return { i, x: on(u), y: on(w), z: on(h) }; }), thick = Math.max(...q.map((p) => Math.abs(p.z))), wide = Math.max(...q.map((p) => Math.abs(p.y))); if (!twig && thick > 0.45 * far) return null; if (twig && Math.max(thick, wide) > 0.5 * far) return null;
+    q.sort((a, b) => a.x - b.x || a.y - b.y); const turn = (a: typeof q[0], b: typeof q[0], d: typeof q[0]) => (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x), half = (z: typeof q) => { const r: typeof q = []; for (const p of z) { while (r.length > 1 && turn(r[r.length - 2], r[r.length - 1], p) <= 0) r.pop(); r.push(p); } r.pop(); return r; }, hull = [...half(q), ...half([...q].reverse())]; if (hull.length < 3) return null;
+    while (hull.length > most) { let least = Infinity, which = 0; for (let k = 0; k < hull.length; k++) { const a = Math.abs(turn(hull[(k + hull.length - 1) % hull.length], hull[k], hull[(k + 1) % hull.length])); if (a < least) { least = a; which = k; } } hull.splice(which, 1); }
+    let mine = 0; for (let k = 1; k + 1 < hull.length; k++) mine += turn(hull[0], hull[k], hull[k + 1]) / 2; if (!(mine > 1e-9)) return null; const grow = twig ? 1 : Math.min(1.5, Math.sqrt(area / mine)), ids = hull.map((p) => moved(p.i, [0, 1, 2].map((k) => c[k] + (u[k] * p.x + w[k] * p.y) * grow))), r: number[] = [];
+    for (let k = 1; k + 1 < ids.length; k++) r.push(ids[0], ids[k], ids[k + 1]); return r;
+  };
+  /** A twig so many times as thick. */
+  const thicker = (l: number[], by: number): number[] => {
+    const own = [...new Set(l)], c = [0, 1, 2].map((k) => own.reduce((a, i) => a + at3(i, k), 0) / own.length); let u = [0, 0, 0], far = 0; for (const i of own) { const d = [0, 1, 2].map((k) => at3(i, k) - c[k]), q = Math.hypot(d[0], d[1], d[2]); if (q > far) { far = q; u = d.map((x) => x / q); } } if (!(far > 1e-6)) return l;
+    const to = new Map(own.map((i) => { const d = [0, 1, 2].map((k) => at3(i, k) - c[k]), a = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]; return [i, moved(i, [0, 1, 2].map((k) => c[k] + u[k] * a + (d[k] - u[k] * a) * by))]; })); return l.map((i) => to.get(i)!);
+  };
   const out: number[] = [], om: number[] = [], more: number[] = []; let nv = n; type Flag = 'ErrorAbsolute' | 'Prune' | 'Permissive' | 'Sparse' | 'LockBorder';
   for (const [key, g] of groups) {
-    const m = Number(key.split(' ')[0]), kind = t.kinds[m]; let a: Uint32Array = Uint32Array.from(g);
+    const m = Number(key.split(' ')[0]), kind = t.kinds[m]; if (t.gone?.[m]) continue; let a: Uint32Array = Uint32Array.from(g);
     if (kind === 3 || t.tol <= 0) { for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue; }
     if (kind === 4 && t.hairs > 1) {
       const up = new Map<number, number>(), root = (i: number) => { let r = i; while (up.get(r) !== r) r = up.get(r)!; while (up.get(i) !== r) { const k = up.get(i)!; up.set(i, r); i = k; } return r; }; for (const i of a) if (!up.has(i)) up.set(i, i); for (let i = 0; i < a.length; i += 3) { const r = root(a[i]); up.set(root(a[i + 1]), r); up.set(root(a[i + 2]), r); }
@@ -29,7 +50,7 @@ parentPort!.on('message', (t: Task) => {
       continue;
     }
     const uw = t.slide ? metres(a) * t.slide : 0, k = t.tol * t.bend, w = [k, k, k, uw, uw];
-    if (kind !== 2) {
+    if (kind !== 2 && kind !== 5) {
       const flags: Flag[] = kind === 1 ? ['ErrorAbsolute', 'LockBorder'] : ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, at, 5, w, held, 0, t.tol, flags)[0];
       for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
     }
@@ -37,12 +58,17 @@ parentPort!.on('message', (t: Task) => {
     const up = new Map<number, number>(), root = (i: number) => { let r = i; while (up.get(r) !== r) r = up.get(r)!; while (up.get(i) !== r) { const k = up.get(i)!; up.set(i, r); i = k; } return r; };
     for (const i of a) if (!up.has(i)) up.set(i, i); for (let i = 0; i < a.length; i += 3) { const r = root(a[i]); up.set(root(a[i + 1]), r); up.set(root(a[i + 2]), r); }
     const leaves = new Map<number, number[]>(); for (let i = 0; i < a.length; i += 3) { const r = root(a[i]); let l = leaves.get(r); if (!l) leaves.set(r, (l = [])); l.push(a[i], a[i + 1], a[i + 2]); }
-    const size = (l: number[]) => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const i of l) for (let c = 0; c < 3; c++) { const q = P[i * 3 + c]; if (q < lo[c]) lo[c] = q; if (q > hi[c]) hi[c] = q; } return { d: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] }; };
-    let mean = 0; for (const l of leaves.values()) mean += size(l).d / leaves.size; let area = 0; const lo = [1e9, 1e9], hi = [-1e9, -1e9]; for (let i = 0; i < a.length; i += 3) { const [p, r, s] = [a[i] * 3, a[i + 1] * 3, a[i + 2] * 3], x = P[r] - P[p], y = P[r + 1] - P[p + 1], z = P[r + 2] - P[p + 2], X = P[s] - P[p], Y = P[s + 1] - P[p + 1], Z = P[s + 2] - P[p + 2]; area += Math.hypot(y * Z - z * Y, z * X - x * Z, x * Y - y * X) / 2; lo[0] = Math.min(lo[0], P[p]); hi[0] = Math.max(hi[0], P[p]); lo[1] = Math.min(lo[1], P[p + 2]); hi[1] = Math.max(hi[1], P[p + 2]); }
+    const size = (l: number[]) => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const i of l) for (let c = 0; c < 3; c++) { const q = at3(i, c); if (q < lo[c]) lo[c] = q; if (q > hi[c]) hi[c] = q; } return { d: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), c: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] }; };
+    if (t.corners) for (const [r, l] of leaves) { const f = flat(l, t.corners, kind === 5); if (f) leaves.set(r, f); }
+    if (kind === 5) {
+      let number = 0; for (const l of leaves.values()) { if (t.twigs > 1 && chance(number++ * 11 + leaves.size) * t.twigs > 1) continue; const w = t.stout > 1 ? thicker(l, t.stout) : l; for (const i of w) out.push(i); for (let i = 0; i < w.length; i += 3) om.push(m); }
+      continue;
+    }
+    let mean = 0; for (const l of leaves.values()) mean += size(l).d / leaves.size; let area = 0; const lo = [1e9, 1e9], hi = [-1e9, -1e9]; for (const l of leaves.values()) for (let i = 0; i < l.length; i += 3) { const [p, r, s] = [l[i], l[i + 1], l[i + 2]], x = at3(r, 0) - at3(p, 0), y = at3(r, 1) - at3(p, 1), z = at3(r, 2) - at3(p, 2), X = at3(s, 0) - at3(p, 0), Y = at3(s, 1) - at3(p, 1), Z = at3(s, 2) - at3(p, 2); area += Math.hypot(y * Z - z * Y, z * X - x * Z, x * Y - y * X) / 2; lo[0] = Math.min(lo[0], at3(p, 0)); hi[0] = Math.max(hi[0], at3(p, 0)); lo[1] = Math.min(lo[1], at3(p, 2)); hi[1] = Math.max(hi[1], at3(p, 2)); }
     const grow = Math.max(1, t.leaf / Math.max(mean, 1e-3)), keep = Math.min(1, (t.cover * Math.max(0.05, (hi[0] - lo[0]) * (hi[1] - lo[1]) * 0.78)) / Math.max(area, 1e-6)) / (grow * grow), kept: number[] = [];
     let number = 0; for (const l of leaves.values()) {
       if (keep < 0.98 && chance(number++ * 7 + leaves.size) > keep) continue; if (grow < 1.02) { kept.push(...l); continue; }
-      const { c } = size(l), mine = new Map<number, number>(); for (const i of l) { let k = mine.get(i); if (k === undefined) { k = nv++; mine.set(i, k); for (let q = 0; q < 8; q++) { if (q < 3) { asFloat[0] = c[q] + (P[i * 3 + q] - c[q]) * grow; more.push(word[0]); } else more.push(v[i * 8 + q]); } } kept.push(k); }
+      const { c } = size(l), mine = new Map<number, number>(); for (const i of l) { let k = mine.get(i); if (k === undefined) { k = moved(i, [0, 1, 2].map((q) => c[q] + (at3(i, q) - c[q]) * grow)); mine.set(i, k); } kept.push(k); }
     }
     for (const i of kept) out.push(i); for (let i = 0; i < kept.length; i += 3) om.push(m);
   }

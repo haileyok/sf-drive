@@ -16,7 +16,7 @@ S = 0.9144          # 3 ft
 W = 0.009           # width of a joint
 DEPTH = 0.006       # how deep it is
 KERB_W = 0.17       # the kerb's own top, from the line of its foot
-LIFT = 1.8          # m from a tree inside which roots lift slabs
+LIFT = 1.8          # m from a tree inside which roots lift slabs (a tree of 30 cm trunk radius; reach() scales it by the trunk)
 
 
 class Surface:
@@ -171,17 +171,26 @@ def tone(c, rng, dirt):
     return np.array([*np.clip(rgb ** (1 / 2.2) * 255, 0, 255), dirt * 255]).round().astype(np.uint8)
 
 
+def reach(trees):
+    """trees (n, 2) or (n, 3) with the trunk's radius (m) third: (x, z), how far the roots lift (1.2 m + twice the trunk, LIFT for 30 cm),
+    and the most they lift (2 cm + 5 % of the trunk: 3.5 cm for 30 cm, 6.5 cm for 90 cm)."""
+    trees = np.asarray(trees, float).reshape(len(trees), -1) if len(trees) else np.zeros((0, 2))
+    t = trees[:, 2] if trees.shape[1] > 2 else np.full(len(trees), 0.3)
+    return trees[:, :2], 1.2 + 2.0 * t, 0.02 + 0.05 * t
+
+
 def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
     """Some slabs broken in two by a crack: most of those beside a tree, whose roots lift them (the crack runs across the roots, round the
     tree), and a few anywhere else (across the slab). A crack is a ragged line 3 to 8 mm wide; each half settles and lifts on its own."""
     out = []
+    trees, lift, _ = reach(trees)
     for p in pieces:
         c = np.asarray(p.centroid.coords[0])
         d, k = tk.query(c) if tk is not None else (np.inf, 0)
-        if p.area < 0.25 or rng.random() > (near if d < LIFT else far):
+        if p.area < 0.25 or rng.random() > (near if d < lift[k] else far):
             out.append(p)
             continue
-        if d < LIFT:
+        if d < lift[k]:
             r = (c - trees[k]) / max(d, 1e-6)
             u = np.array([-r[1], r[0]])                     # round the tree
         else:
@@ -197,10 +206,12 @@ def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
 
 
 def slabs(walk, kerb_lines, holes, trees, rng, surface):
-    """walk: (Multi)Polygon of the sidewalk; kerb_lines: [(a, b)] runs of the kerb's foot; holes: [Polygon]; trees: (n, 2)."""
+    """walk: (Multi)Polygon of the sidewalk; kerb_lines: [(a, b)] runs of the kerb's foot; holes: [Polygon]; trees: (n, 2), or (n, 3) with
+    the trunk's radius."""
     hole = shapely.union_all(holes) if holes else shapely.Polygon()
     tops, walls, bottoms = [], [], []
-    tk = cKDTree(trees) if len(trees) else None
+    xy, lift, most = reach(trees)
+    tk = cKDTree(xy) if len(xy) else None
     nslab = 0
     for comp in polys(walk, 0.5):
         near = [(a, b) for a, b in kerb_lines if shapely.distance(comp, shapely.LineString([a, b])) < 0.6]
@@ -234,9 +245,10 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
             y = surface(V2)
             dirt = rng.uniform(0.05, 0.4)
             if tk is not None:
-                d, _ = tk.query(V2)
-                if d.min() < LIFT and rng.random() < 0.7:
-                    y = y + rng.uniform(0.006, 0.035) * np.clip(1 - d / LIFT, 0, 1) ** 1.5
+                d, k = tk.query(V2)
+                k0 = k[np.argmin(d)]
+                if d.min() < lift[k0] and rng.random() < 0.7:
+                    y = y + rng.uniform(0.006, most[k0]) * np.clip(1 - d / lift[k0], 0, 1) ** 1.5
                     dirt = min(1.0, dirt + 0.3)
             # settling: every slab has sunk or tipped a little on its own ground, a few mm, and one in ten has rocked further; water finds it
             c0 = V2.mean(0)

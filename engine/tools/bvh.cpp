@@ -40,7 +40,9 @@ static uint32_t top(vector<uint32_t>& ids, int a, int b, Box& out) {      // ret
   float* d = &tl[n * 16]; memcpy(d, l.lo, 12); memcpy(d + 3, &li, 4); memcpy(d + 4, l.hi, 12); memcpy(d + 7, &ri, 4); memcpy(d + 8, r.lo, 12); d[11] = 0; memcpy(d + 12, r.hi, 12); d[15] = 0;
   return (uint32_t)n;
 }
+static float num(const char* k, float d) { const char* v = getenv(k); return v ? (float)atof(v) : d; }
 int main(int argc, char** argv) {
+  const int BINS = (int)num("SF_BINS", 32); const float OVERLAP = num("SF_OVERLAP", 1e-6f), COST = num("SF_COST", 1); const bool CUT = num("SF_CUT", 1) > 0, SKIP = num("SF_SKIP", 1) > 0; const int BETTER = (int)num("SF_BETTER", 25);
   if (argc < 2) return 2;
   const string d = string(argv[1]) + "/"; const uint32_t split = argc > 2 ? atoi(argv[2]) : 3000000;   // bigger meshes are built without splitting triangles
   auto verts = load<V>(d + "verts.bin"); auto tris = load<T>(d + "tris.bin"); auto meshes = load<M>(d + "meshes.bin"); auto place = load<P>(d + "place.bin"); auto mats = load<uint32_t>(d + "mats.bin");
@@ -52,7 +54,13 @@ int main(int argc, char** argv) {
     const uint32_t count = std::max(m.count, 4u);          // the tree wants a few triangles: tiny meshes are filled up with points
     bvhvec4* v = (bvhvec4*)malloc64((size_t)count * 48);
     for (uint32_t i = 0; i < count; i++) { const T& t = tris[m.first + std::min(i, m.count - 1)]; const uint32_t c[3] = {t.a, t.b, t.c}; for (int j = 0; j < 3; j++) { const V& q = verts[c[i < m.count ? j : 0]]; v[(size_t)i * 3 + j] = bvhvec4(q.p[0], q.p[1], q.p[2], 0); if (i < m.count) mb[k].add(q.p); } }
-    BVH8_CWBVH b; if (m.count < split) b.BuildHQ(v, count); else b.Build(v, count);
+    // how finely it looks for places to cut, from how much overlap on (as a share of the whole box) a triangle may be cut in two, and what a step costs beside a triangle
+    BVH8_CWBVH b; b.bvh8.bvh.hqbvhbins = BINS; b.settings.minSpatialOverlap = OVERLAP; b.settings.binnedBVH = CUT; b.settings.bonsaiTopTree = CUT ? BONSAI_TOP_BINNED : BONSAI_TOP_CHEAPEST; b.settings.postOptimize = BETTER > 0; b.settings.optimizeIterations = BETTER; b.settings.spatialSkipSmallestAxis = SKIP; b.c_int = COST;
+    const double b0 = sec(); if (m.count < split) b.BuildHQ(v, count); else b.Build(v, count);
+    if (getenv("SF_TRY")) {                               // how many steps do rays need that leave its surfaces in all directions?
+      uint32_t r = 7; auto rnd = [&] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (r & 0xffffff) / 16777216.0f; }; double steps = 0; const int N = 300000; int hit = 0;
+      for (int k2 = 0; k2 < N; k2++) { const uint32_t i = (uint32_t)(rnd() * count); const bvhvec3 A = v[i * 3], B = v[i * 3 + 1], C = v[i * 3 + 2]; bvhvec3 n = tinybvh_cross(B - A, C - A); const float l = tinybvh_length(n); if (!(l > 1e-9f)) continue; n = n * (1 / l); float u = rnd(), w = rnd(); if (u + w > 1) u = 1 - u, w = 1 - w; bvhvec3 d; do d = bvhvec3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1); while (tinybvh_dot(d, d) > 1); d = tinybvh_normalize(tinybvh_normalize(d) * 0.999f + n); Ray ray(A + (B - A) * u + (C - A) * w + n * 1e-3f, d); steps += b.bvh8.bvh.Intersect(ray); hit += ray.hit.t < 1e29f; }
+      printf("  %7u triangles: %7u tested, %6u nodes, sah %6.2f, %6.2f steps a ray, %.0f %% hit, %.1f s\n", m.count, (uint32_t)b.usedTriBlocks / 3, (uint32_t)b.usedBlocks / 5, b.bvh8.bvh.SAHCost(), steps / N, hit * 100.0 / N, sec() - b0); }
     nodeAt[k] = (uint32_t)(nn / 5); triAt[k] = (uint32_t)(nt / 3);
     uint32_t* w = (uint32_t*)b.bvh8Data; for (uint32_t i = 0; i + 4 < b.usedBlocks; i += 5) w[i * 4 + 5] /= 3;      // counted in triangles
     for (uint32_t i = 0; i + 2 < b.usedTriBlocks; i += 3) {

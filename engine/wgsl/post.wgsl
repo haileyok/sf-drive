@@ -10,11 +10,16 @@ struct Post { size: vec2u, step_: u32, mode: u32, ev: f32, bloom: f32, grain: f3
 @group(0) @binding(7) var done: texture_storage_2d<rgba8unorm, write>;
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
-@compute @workgroup_size(1) fn measure() {                              // what a camera would choose: mean of the logarithms, the middle counts more, extremes less
-  var bins: array<f32, 64>; var all = 0.0; var hue = vec3f(0.0); var hw = 0.0;
-  for (var y = 0u; y < 72u; y++) { for (var x = 0u; x < 128u; x++) {
-    let q = vec2u((vec2f(f32(x), f32(y)) + 0.5) / vec2f(128.0, 72.0) * vec2f(P.size)); let s = sum[q.y * P.size.x + q.x]; let l = log2(max(lum(s.rgb / max(s.w, 1.0)), 1e-5));
-    let c = (vec2f(f32(x), f32(y)) + 0.5) / vec2f(128.0, 72.0) - vec2f(0.5, 0.55); let w = exp(-dot(c, c) * 3.0); let v = s.rgb / max(s.w, 1.0); let y = max(lum(v), 1e-6); let g = sqrt(y); hue += v / y * w * g; hw += w * g; bins[u32(clamp((l + 16.0) * 2.0, 0.0, 63.0))] += w; all += w; } }
+// What a camera would choose: mean of the logarithms, the middle counts more, extremes less. 9216 places of the picture, shared by 256 threads, for one alone took longer than the whole smoothing.
+var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 256>;
+@compute @workgroup_size(256) fn measure(@builtin(local_invocation_index) me: u32) {
+  var mine = vec4f(0.0);
+  for (var i = me; i < 9216u; i += 256u) {
+    let at = (vec2f(f32(i % 128u), f32(i / 128u)) + 0.5) / vec2f(128.0, 72.0); let q = vec2u(at * vec2f(P.size)); let s = sum[q.y * P.size.x + q.x]; let v = s.rgb / max(s.w, 1.0); let l = log2(max(lum(v), 1e-5));
+    let c = at - vec2f(0.5, 0.55); let w = exp(-dot(c, c) * 3.0); let y = max(lum(v), 1e-6); let g = sqrt(y); mine += vec4f(v / y, 1.0) * w * g; atomicAdd(&heap[u32(clamp((l + 16.0) * 2.0, 0.0, 63.0))], u32(w * 65536.0));
+  }
+  hues[me] = mine; workgroupBarrier(); if (me != 0u) { return; }
+  var hue = vec3f(0.0); var hw = 0.0; for (var i = 0u; i < 256u; i++) { hue += hues[i].rgb; hw += hues[i].w; } var bins: array<f32, 64>; var all = 0.0; for (var i = 0; i < 64; i++) { bins[i] = f32(atomicLoad(&heap[i])) / 65536.0; all += bins[i]; }
   var acc = 0.0; var m = 0.0; var t = 0.0; let lo = all * 0.35; let hi = all * 0.92;
   for (var i = 0; i < 64; i++) { let a = max(lo, acc); acc += bins[i]; let b = min(hi, acc); if (b > a) { m += (b - a) * ((f32(i) + 0.5) / 2.0 - 16.0); t += b - a; } }
   let mean = m / max(t, 1e-6);

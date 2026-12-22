@@ -76,9 +76,10 @@ export function treeOfTwo(box: Float32Array, order: Uint32Array, from: number, t
 export const TOP_FREE = 75;
 /**
  * The search tree over the instances with eight branches at each fork, compressed like those in the meshes (Ylitie, Karras and Laine 2017): 20 words a node. A leaf names one instance by way
- * of `table`, whose places go by eights, one for each node, so that a node's branch number is the place. `free`: first node after the fixed ones.
+ * of `table`, whose places go by eights, one for each node, so that a node's branch number is the place. `free`: first node after the fixed ones. `ids`: what the table says for each box; without
+ * them its number.
  */
-export function wideTree(box: Float32Array): { nodes: Uint32Array<ArrayBuffer>; table: Uint32Array<ArrayBuffer> } {
+export function wideTree(box: Float32Array, ids?: Uint32Array): { nodes: Uint32Array<ArrayBuffer>; table: Uint32Array<ArrayBuffer> } {
   const n = box.length / 6, order = Uint32Array.from({ length: n }, (_, i) => i), t = treeOfTwo(box, order, 0, n), B = t.box, area = (k: number) => { const o = k * 6, x = B[o + 3] - B[o], y = B[o + 4] - B[o + 1], z = B[o + 5] - B[o + 2]; return x * y + y * z + z * x; };
   let cap = Math.max(16, n), u = new Uint32Array((TOP_FREE + cap) * 20), f = new Float32Array(u.buffer), table = new Uint32Array(cap * 8), used = TOP_FREE, tables = 0;
   const todo: [number, number][] = [[0, 1]];      // node of the tree of twos, its place here
@@ -92,11 +93,26 @@ export function wideTree(box: Float32Array): { nodes: Uint32Array<ArrayBuffer>; 
     const o = at * 20, lo = [B[k * 6], B[k * 6 + 1], B[k * 6 + 2]], step = [0, 1, 2].map((c) => Math.max(-100, Math.ceil(Math.log2(Math.max(1e-6, B[k * 6 + 3 + c] - lo[c]) / 254)))); let imask = 0, next = used; f.set(lo, o); u[o + 4] = used; u[o + 5] = tables; used += inner; const b8 = new Uint8Array(u.buffer, (o + 6) * 4, 56);
     for (let s = 0; s < 8; s++) {
       const i = slot[s]; if (i < 0) continue; const c = kids[i]; for (let a = 0; a < 3; a++) { const g = 2 ** step[a]; b8[8 + a * 8 + s] = Math.max(0, Math.floor((B[c * 6 + a] - lo[a]) / g)); b8[32 + a * 8 + s] = Math.min(255, Math.ceil((B[c * 6 + 3 + a] - lo[a]) / g)); }
-      if (t.count[c]) { b8[s] = (1 << 5) | s; table[tables + s] = order[t.left[c]]; } else { b8[s] = (1 << 5) | (24 + s); imask |= 1 << s; todo.push([c, next++]); }
+      if (t.count[c]) { b8[s] = (1 << 5) | s; const o = order[t.left[c]]; table[tables + s] = ids ? ids[o] : o; } else { b8[s] = (1 << 5) | (24 + s); imask |= 1 << s; todo.push([c, next++]); }
     }
     if (leaves) tables += 8; u[o + 3] = ((step[0] + 127) | ((step[1] + 127) << 8) | ((step[2] + 127) << 16) | (imask << 24)) >>> 0;
   }
   // above all: what stands still and what moves (put there by wgsl/place.wgsl if anything does); both boxes hold everything
   u.set([0, 0, 0, 0, 1, 0], 0); f.set([-65536, -65536, -65536], 0); u[3] = ((9 + 127) | ((9 + 127) << 8) | ((9 + 127) << 16) | (1 << 24)) >>> 0; const top = new Uint8Array(u.buffer, 24, 56); top[0] = (1 << 5) | 24; for (let a = 0; a < 3; a++) top[32 + a * 8] = 255;
   return { nodes: u.slice(0, used * 20), table: table.slice(0, Math.max(8, tables)) };
+}
+
+/** The uppermost nodes of a unit's own tree, down to two forks below the first: ten numbers each: its number there, box, first child in this list (0: none, or some child is a leaf), how many, -. So
+ *  that the tree over everything can name them instead of the whole unit (src/tree.worker.ts). `b`: the unit as unitpack.ts lays it out. */
+export function tops(b: Uint8Array, nc: number, nt: number, nn: number): Float32Array<ArrayBuffer> {
+  const o2 = (Math.ceil(nc / 256) * 8 + Math.ceil(nt / 256)) * 4 + nc * 28 + nt * 16, node = new Uint32Array(20), f = new Float32Array(node.buffer), n8 = new Uint8Array(node.buffer), out: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], depth = [0];
+  if (!nn) return new Float32Array(0);
+  for (let k = 0; k < out.length / 10; k++) {
+    const i = out[k * 10]; for (let w = 0; w < 20; w++) { const o = o2 + nn * 4 * w + i; node[w] = (b[o] | (b[o + nn] << 8) | (b[o + nn * 2] << 16) | (b[o + nn * 3] << 24)) >>> 0; }
+    let forks = 0, leaves = 0; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], kids: number[][] = [];
+    for (let s = 0; s < 8; s++) { if (!n8[24 + s]) continue; const q = [0, 0, 0, 0, 0, 0]; for (let c = 0; c < 3; c++) { const g = 2 ** (n8[12 + c] - 127); q[c] = f[c] + n8[32 + c * 8 + s] * g; q[3 + c] = f[c] + n8[56 + c * 8 + s] * g; lo[c] = Math.min(lo[c], q[c]); hi[c] = Math.max(hi[c], q[3 + c]); } if ((n8[15] >> s) & 1) { kids.push([node[4] + forks++, ...q]); } else leaves++; }
+    if (k === 0) for (let c = 0; c < 3; c++) { out[1 + c] = lo[c]; out[4 + c] = hi[c]; }
+    if (leaves || !forks || depth[k] >= 2) continue; out[k * 10 + 7] = out.length / 10; out[k * 10 + 8] = forks; for (const q of kids) { out.push(...q, 0, 0, 0); depth.push(depth[k] + 1); }
+  }
+  return Float32Array.from(out);
 }

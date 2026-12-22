@@ -1,8 +1,10 @@
 /** The live picture: a few rays per pixel each frame, cleaned up over time and space, gathered into the full size. The WGSL says what each step does. */
 import liveCode from "../wgsl/live.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
+import smoothCode from "../wgsl/smooth.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
 import { SLOTS } from "./pictures";
+import { timed } from "./gauge";
 import { shared } from "./programs";
 import type { Movers } from "./movers";
 import { pipeline, type Renderer } from "./renderer";
@@ -11,9 +13,9 @@ export const CELLS = 1 << 21, LISTS = CELLS * 32 + SLOTS * 4;
 const halton = (i: number, b: number) => { let f = 1, r = 0; for (let k = i; k > 0; k = Math.floor(k / b)) { f /= b; r += f * (k % b); } return r; };
 
 export class Live {
-  w = 0; h = 0; frame = 0; /** leaves out parts of the work, to see what they cost */ cut = 0; /** share of the finished picture's width and height that is traced */ share = 0.667;
+  w = 0; h = 0; frame = 0; /** leaves out parts of the work, to see what they cost */ cut = 0; /** share of the finished picture's width and height that is traced */ share = 0.667; /** 1: light from everywhere is looked for by one ray for four pixels in every frame, 2 or 4: in every second or fourth */ thrift = 1;
   /** milliseconds of the card per step, when measured */ times: Record<string, number> = {};
-  private see!: GPUComputePipeline; private lit!: GPUComputePipeline; private send!: GPUComputePipeline; private how: GPUBuffer[] = []; private todo!: GPUBuffer; private share_!: GPUComputePipeline; private clean: Record<string, GPUComputePipeline> = {}; private lClean!: GPUBindGroupLayout; private l2!: GPUBindGroupLayout;
+  private see!: GPUComputePipeline; private lit!: GPUComputePipeline; private send!: GPUComputePipeline; private tally!: GPUComputePipeline; private todo!: GPUBuffer; private share_!: GPUComputePipeline; private clean: Record<string, GPUComputePipeline> = {}; private lClean!: GPUBindGroupLayout; private lSmooth!: GPUBindGroupLayout; private round: Record<string, GPUComputePipeline> = {}; /** what the smoothing reads and writes: twice matt and mirrored light, how rough it is, distance and normal; and small ones for places that are not in use */ private packed: GPUTexture[] = []; private idle: GPUTexture[] = []; private l2!: GPUBindGroupLayout;
   private seen!: GPUBuffer; private lampHour = NaN; private hist: GPUBuffer[] = []; private tmp: GPUBuffer[] = []; private noisy!: GPUBuffer; /** the world's memory of light, and behind it in what sizes pictures were needed */ cells!: GPUBuffer; private none: GPUBuffer[] = []; private colour!: GPUTexture; private kept: GPUTexture[] = [];
   private steps: GPUBuffer[] = []; private anew = 1; private shift = [0, 0]; private was = new Float32Array(16); private smp!: GPUSampler; private key = "";
   private query: GPUQuerySet | null = null; private qBuf!: GPUBuffer; private qRead!: GPUBuffer; private reading = false; private names: string[] = [];
@@ -22,12 +24,15 @@ export class Live {
 
   async start() {
     const d = this.r.device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
-    this.l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage"), buf(2, "storage"), buf(3, "uniform")] }); this.todo = d.createBuffer({ size: 24, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint32Array(this.todo.getMappedRange()).set([0, 1, 1, 0, 1, 1]); this.todo.unmap(); this.how = [0, 1, 2].map((k) => { const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }); new Uint32Array(b.getMappedRange()).set([k, 0, 0, 0]); b.unmap(); return b; });
+    this.l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage"), buf(2, "storage")] }); this.todo = d.createBuffer({ size: 12, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint32Array(this.todo.getMappedRange()).set([0, 1, 1]); this.todo.unmap();
     const layout = d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.l2] }), code = shared(this.r.families) + "\n" + liveCode;
-    [this.send, this.see, this.lit, this.share_] = await Promise.all(["send", "see", "lit", "share"].map((e) => pipeline(d, e, code, e, layout)));
+    [this.send, this.see, this.lit, this.share_, this.tally] = await Promise.all(["send", "see", "lit", "share", "tally"].map((e) => pipeline(d, e, code, e, layout)));
     this.lClean = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "read-only-storage"), buf(5, "read-only-storage"), buf(6, "storage"), { binding: 7, visibility: C, texture: {} }, { binding: 8, visibility: C, texture: {} }, { binding: 9, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: C, sampler: {} }, buf(11, "storage"), buf(12, "read-only-storage")] });
-    const cl = d.createPipelineLayout({ bindGroupLayouts: [this.lClean] }); for (const e of ["settle", "smooth_", "compose", "gather"]) this.clean[e] = await pipeline(d, e, cleanCode + hairCode, e, cl);
-    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4 + 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
+    const cl = d.createPipelineLayout({ bindGroupLayouts: [this.lClean] }); for (const e of ["settle", "compose", "gather"]) this.clean[e] = await pipeline(d, e, cleanCode + hairCode, e, cl);
+    const tx = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, texture: { sampleType } }), st = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({ binding, visibility: C, storageTexture: { format } });
+    this.lSmooth = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "storage"), tx(5, "uint"), tx(6, "float"), tx(7, "float"), tx(8, "float"), st(9, "rgba16float"), st(10, "rgba16float"), st(11, "rgba16float"), st(12, "rg32uint")] }); const sl = d.createPipelineLayout({ bindGroupLayouts: [this.lSmooth] }); for (const e of ["tight", "first", "next_"]) this.round[e] = await pipeline(d, e, smoothCode, e, sl);
+    this.idle = (["rgba16float", "rgba16float", "rgba16float", "rg32uint", "rg32uint", "rgba16float"] as GPUTextureFormat[]).map((format) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }));
+    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4 + 48, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.none = [0, 1, 2, 3, 4, 5].map(() => d.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE }));
     if (d.features.has("timestamp-query")) { this.query = d.createQuerySet({ type: "timestamp", count: 32 }); this.qBuf = d.createBuffer({ size: 256, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); this.qRead = d.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
   }
@@ -36,29 +41,37 @@ export class Live {
 
   private size() {
     const d = this.r.device, W = this.r.width, H = this.r.height, w = Math.round((W * this.share) / 8) * 8, h = Math.round((H * this.share) / 2) * 2, key = `${W} ${H} ${w} ${h}`; if (key === this.key) return; this.key = key; this.w = w; this.h = h; this.anew = 1;
-    for (const b of [this.seen, ...this.hist, ...this.tmp, this.noisy]) b?.destroy(); for (const t of [this.colour, ...this.kept]) t?.destroy();
+    for (const b of [this.seen, ...this.hist, ...this.tmp, this.noisy]) b?.destroy(); for (const t of [this.colour, ...this.kept, ...this.packed]) t?.destroy();
     const b = (label: string, places = 3) => d.createBuffer({ label, size: w * h * 16 * places, usage: GPUBufferUsage.STORAGE }), t = (a: number, c: number) => d.createTexture({ size: [a, c], format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-    this.seen = b("seen", 6); this.hist = [b("memory 0"), b("memory 1")]; this.tmp = [b("work 0"), b("work 1")]; this.noisy = b("noisy", 8); this.colour = t(w, h); this.kept = [t(W, H), t(W, H)];
+    this.seen = b("seen", 6); this.hist = [b("memory 0"), b("memory 1")]; this.tmp = [b("work")]; this.packed = [t(w, h), t(w, h), t(w, h), t(w, h), t(w, h), d.createTexture({ size: [w, h], format: "rg32uint", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING })]; this.noisy = b("noisy", 8); this.colour = t(w, h); this.kept = [t(W, H), t(W, H)];
   }
 
   /** Draws one frame and leaves its light where the reference would, ready for `develop`. */
   draw(time = false) {
     const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % 32), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
-    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[51] = this.frame + 1;
+    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[50] = this.thrift; mine[51] = this.frame + 1;
     mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height), this.lampHour === r.hourOfLamps ? 0 : 1, cur * this.w * this.h * 3], 68); this.lampHour = r.hourOfLamps; mu.set(r.begin, 80); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;
     const pass = (label: string) => { const i = this.names.length; this.names.push(label); return enc.beginComputePass({ label, ...(time && this.query && i < 16 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}) }); };
-    const gx = Math.ceil(this.w / 8), gy = Math.ceil(this.h / 8), scenes = this.how.map((h) => d.createBindGroup({ layout: this.l2, entries: [this.seen, this.cells, this.noisy, h].map((b, binding) => ({ binding, resource: { buffer: b } })) }));
-    for (const [name, pipe, k, by] of [["see", this.see, 0, 1], ["mirror", this.send, 0, 1], ["light", this.lit, 0, 1], ["bounce", this.send, 1, 1], ["share", this.share_, 0, 1], ["learn", this.send, 2, 4]] as const) { const list = pipe === this.send && k < 2; if (name === "see") enc.clearBuffer(this.cells, LISTS, 32); if (list) enc.copyBufferToBuffer(this.cells, LISTS + k * 16, this.todo, k * 12, 4); const p = pass(name); p.setPipeline(pipe); p.setBindGroup(0, r.g0); p.setBindGroup(1, r.g1); p.setBindGroup(2, scenes[k]); if (list) p.dispatchWorkgroupsIndirect(this.todo, k * 12); else p.dispatchWorkgroups(Math.ceil(gx / by), Math.ceil(gy / by)); p.end(); }
+    const gx = Math.ceil(this.w / 8), gy = Math.ceil(this.h / 8), scene = d.createBindGroup({ layout: this.l2, entries: [this.seen, this.cells, this.noisy].map((b, binding) => ({ binding, resource: { buffer: b } })) });
+    enc.clearBuffer(this.cells, LISTS, 48);
+    for (const [name, pipe] of [["see", this.see], ["light", this.lit], ["rays", this.send], ["share", this.share_]] as const) {
+      const all = pipe === this.send; if (all) enc.copyBufferToBuffer(this.cells, LISTS + 32, this.todo, 0, 4); const p = pass(name); p.setBindGroup(0, r.g0); p.setBindGroup(1, r.g1); p.setBindGroup(2, scene); p.setPipeline(pipe); if (all) p.dispatchWorkgroupsIndirect(this.todo, 0); else p.dispatchWorkgroups(gx, gy); if (pipe === this.lit) { p.setPipeline(this.tally); p.dispatchWorkgroups(1); } p.end();
+    }
     const N = this.none, half = this.w * this.h * 48, guess = Math.max(1e-5, Math.min(2, 0.2 / (r.sunLight[1] * Math.max(r.sun[1], 0.03) * 0.08 + 0.4))), ex = r.exposure || guess * 0.25;
     const step = (name: string, label: string, a: GPUBuffer, o: GPUBuffer, no: number, x: { was?: GPUBuffer; from?: GPUTexture; old?: GPUTexture; to?: GPUTexture; out?: GPUBuffer } = {}, gw = gx, gh = gy) => {
       let b = this.steps[k]; if (!b) this.steps[k] = b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); k++; const s = new Uint32Array([no, r.width, r.height, 0]); new Float32Array(s.buffer)[3] = ex * 0.12; d.queue.writeBuffer(b, 0, s);
       const p = pass(label); p.setPipeline(this.clean[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.lClean, entries: [r.envBuf, b, this.seen, this.seen, a, x.was ?? N[0], o].map((q, binding): GPUBindGroupEntry => ({ binding, resource: binding === 2 || binding === 3 ? { buffer: q, offset: (binding === 2 ? cur : old) * half, size: half } : { buffer: q } })).concat([{ binding: 7, resource: (x.from ?? r.blank).createView() }, { binding: 8, resource: (x.old ?? r.blank).createView() }, { binding: 9, resource: (x.to ?? r.blank2).createView() }, { binding: 10, resource: this.smp }, { binding: 11, resource: { buffer: x.out ?? N[1] } }, { binding: 12, resource: { buffer: this.movers.back } }]) })); p.dispatchWorkgroups(gw, gh); p.end();
     };
-    const [A, B] = this.tmp; step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); step("smooth_", "smooth", A, this.hist[cur], 0); step("smooth_", "smooth", this.hist[cur], A, 1); step("smooth_", "smooth", A, B, 2); step("smooth_", "smooth", B, A, 3); step("smooth_", "smooth", A, B, 4);
-    step("compose", "compose", r.part === 7 ? this.noisy : B, N[2], 0, { to: this.colour }); step("gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));
+    const [A] = this.tmp, [m0, s0, m1, s1, rough, guide] = this.packed, I = this.idle, ahead = cur * half;
+    const round = (name: string, no: number, from: [GPUTexture, GPUTexture] | null, to: [GPUTexture, GPUTexture], out?: GPUBuffer) => {
+      let b = this.steps[k]; if (!b) this.steps[k] = b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); k++; const q = new Uint32Array([no, r.width, r.height, 0]); new Float32Array(q.buffer)[3] = ex * 0.12; d.queue.writeBuffer(b, 0, q); const v = (t: GPUTexture) => t.createView(), all = name === "tight";
+      const p = pass("smooth"); p.setPipeline(this.round[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.lSmooth, entries: [{ buffer: r.envBuf, size: 384 }, { buffer: b }, { buffer: this.seen, offset: ahead, size: half }, { buffer: A }, { buffer: out ?? N[2] }, v(all ? I[4] : guide), v(from ? from[0] : I[5]), v(from ? from[1] : I[5]), v(all ? I[5] : rough), v(to[0]), v(to[1]), v(all ? rough : I[2]), v(all ? guide : I[3])].map((resource, binding) => ({ binding, resource })) })); p.dispatchWorkgroups(gx, gy); p.end();
+    };
+    step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); round("tight", 0, null, [m0, s0]); round("first", 0, [m0, s0], [m1, s1], this.hist[cur]); round("next_", 1, [m1, s1], [m0, s0]); round("next_", 2, [m0, s0], [m1, s1]); round("next_", 3, [m1, s1], [m0, s0]); round("next_", 4, [m0, s0], [m1, s1]);
+    step("compose", "compose", r.part === 7 ? this.noisy : this.hist[cur], N[2], 0, { from: m1, old: s1, to: this.colour }); step("gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));
     if (time && this.query && !this.reading) { enc.resolveQuerySet(this.query, 0, this.names.length * 2, this.qBuf, 0); enc.copyBufferToBuffer(this.qBuf, 0, this.qRead, 0, 256); }
-    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; r.scene.pictures?.update(this.cells, CELLS * 32);
-    if (time && this.query && !this.reading) { this.reading = true; const names = this.names; void this.qRead.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(this.qRead.getMappedRange()), t: Record<string, number> = {}; names.forEach((m, i) => { t[m] = (t[m] ?? 0) + Number(q[i * 2 + 1] - q[i * 2]) / 1e6; }); t.all = Number(q[names.length * 2 - 1] - q[0]) / 1e6; for (const m in t) this.times[m] = this.times[m] === undefined ? t[m] : this.times[m] * 0.9 + t[m] * 0.1; this.qRead.unmap(); this.reading = false; }); }
+    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; timed("pics", () => r.scene.pictures?.update(this.cells, CELLS * 32));
+    if (time && this.query && !this.reading) { this.reading = true; const names = this.names; void this.qRead.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(this.qRead.getMappedRange()), t: Record<string, number> = {}; let all = 0; names.forEach((m, i) => { const ms = Number(q[i * 2 + 1] - q[i * 2]) / 1e6; if (!(ms >= 0 && ms < 5000)) return; t[m] = (t[m] ?? 0) + ms; all += ms; }); if (all > 0) t.all = all;      /* the sum, for not every browser counts from one pass to the next */ for (const m in t) this.times[m] = this.times[m] === undefined ? t[m] : this.times[m] * 0.9 + t[m] * 0.1; this.qRead.unmap(); this.reading = false; }); }
   }
 }

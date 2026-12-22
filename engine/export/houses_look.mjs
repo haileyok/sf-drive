@@ -2,14 +2,14 @@
  * Checks part `houses` and draws a rough picture of it on the CPU (z-buffer, flat colours, one sun), to see shapes before the engine does.
  *   node engine/export/houses_look.mjs [x,z] [yaw] [eye height above ground] [out.png] [width]
  * Colours: tint times base, glass left out so that the rooms show. Not a judge of looks: of where things are.
- * Env: SF_PARTS (as part.mjs), EYE_Y (eye's ground level), DEBUG=1 (rooms red, sash blue, dark walls magenta), PICK=x,y (what is at that pixel).
+ * Env: SF_PARTS (as part.mjs), HOUSES_PART (the part's name, houses or houses@i_j), EYE_Y (eye's ground level), PITCH (degrees up), FOV (degrees across, 62), DEBUG=1 (rooms red, sash blue, dark walls magenta), PICK=x,y (what is at that pixel).
  */
 import { readFileSync, openSync, readSync, closeSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 
-const DIR = join(process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), 'houses'), ORIGIN = [830, 0, 2135];
+const DIR = join(process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), process.env.HOUSES_PART ?? 'houses'), ORIGIN = [830, 0, 2135];
 const [xz = '797,2193', yawS = '135', hS = '1.7', OUT = join(DIR, 'look.png'), WS = '1280'] = process.argv.slice(2);
 const j = JSON.parse(readFileSync(join(DIR, 'part.json'), 'utf8')), fd = openSync(join(DIR, 'part.bin'), 'r');
 const read = (off, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, off); return new T(b.buffer, b.byteOffset, n); };
@@ -32,18 +32,18 @@ console.log(`${j.meshes.length} meshes, ${verts} vertices, ${tris} triangles, ${
 for (const m of j.materials) if (m.family !== 'wall' && !m.flags?.includes('glass') && m.base.some((v) => v > 0.85 || v < 0.02)) console.log('base out of range:', m.name, m.base);
 
 // ---- picture
-const W = +WS, H = Math.round(W * 9 / 16), fov = 62 * Math.PI / 180, f = (W / 2) / Math.tan(fov / 2);
+const W = +WS, H = Math.round(W * 9 / 16), fov = +(process.env.FOV ?? 62) * Math.PI / 180, f = (W / 2) / Math.tan(fov / 2), pitch = +(process.env.PITCH ?? 0) * Math.PI / 180;
 const [ex, ez] = xz.split(',').map(Number), yaw = +yawS * Math.PI / 180;
 // eye height: the lowest vertex of the houses near the eye, plus the height asked for
 let gy = Infinity;
 for (const { m, pos } of meshes) if (/^house/.test(m.name)) for (let v = 0; v < m.verts; v++) { const dx = pos[v * 3] + ORIGIN[0] - ex, dz = pos[v * 3 + 2] + ORIGIN[2] - ez; if (dx * dx + dz * dz < 900) gy = Math.min(gy, pos[v * 3 + 1]); }
-const E = [ex - ORIGIN[0], (process.env.EYE_Y ? +process.env.EYE_Y : (Number.isFinite(gy) ? gy : 0)) + +hS, ez - ORIGIN[2]], fw = [Math.sin(yaw), 0, Math.cos(yaw)], rt = [Math.cos(yaw), 0, -Math.sin(yaw)];
+const E = [ex - ORIGIN[0], (process.env.EYE_Y ? +process.env.EYE_Y : (Number.isFinite(gy) ? gy : 0)) + +hS, ez - ORIGIN[2]], fw = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)], rt = [Math.cos(yaw), 0, -Math.sin(yaw)], up = [-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)];
 const zb = new Float32Array(W * H).fill(Infinity), img = new Uint8Array(W * H * 3), pick = process.env.PICK ? process.env.PICK.split(',').map(Number) : null;
 let picked = null;
 for (let i = 0; i < W * H; i++) { const v = i / W / H; img[i * 3] = 150 + 60 * v; img[i * 3 + 1] = 180 + 40 * v; img[i * 3 + 2] = 220; }
 const sun = (() => { const a = 135 * Math.PI / 180, e = 40 * Math.PI / 180; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; })();
 const glass = new Set(j.materials.flatMap((m, i) => (m.flags?.includes('glass') ? [i] : [])));
-const proj = (p) => { const d = [p[0] - E[0], p[1] - E[1], p[2] - E[2]], z = d[0] * fw[0] + d[2] * fw[2], x = d[0] * rt[0] + d[2] * rt[2]; return [W / 2 + (x / z) * f, H / 2 - (d[1] / z) * f, z]; };
+const proj = (p) => { const d = [p[0] - E[0], p[1] - E[1], p[2] - E[2]], z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2], x = d[0] * rt[0] + d[2] * rt[2], y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2]; return [W / 2 + (x / z) * f, H / 2 - (y / z) * f, z]; };
 for (const { m, pos, nrm, idx, col, mats } of meshes) {
   for (let t = 0; t < m.tris; t++) {
     const mi = mats ? mats[t] : m.mat;

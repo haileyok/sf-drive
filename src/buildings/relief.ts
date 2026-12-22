@@ -7,7 +7,7 @@ import { furniture } from "./furniture";
 import { BARE, FURNISHED, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
 import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopProbe, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
-import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, SLIM, type Sink, type WinSpec } from "./sink";
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 /** Layers that are laid or cast, not joined: a panel or a board drawn in one of them shows its joints running across it. */
@@ -20,14 +20,37 @@ const CROWN: Prof = [0, 0, 0.1, 0, 0.1, 0.08, 0.13, 0.13, 0.2, 0.19, 0.31, 0.23,
 export const BELT_F: Prof = [0, 0, 0.022, 0.004, 0.04, 0.02, 0.048, 0.042, 0.048, 0.1, 0.062, 0.106, 0.078, 0.122, 0.085, 0.142, 0.085, 0.168, 0, 0.2];
 export const WATER_F: Prof = [0, 0, 0.03, 0, 0.03, 0.15, 0.036, 0.166, 0.052, 0.178, 0.078, 0.183, 0.078, 0.212, 0, 0.262];
 export const scaled = (p: Prof, a: number, b: number): number[] => p.map((v, i) => (i & 1 ? v * b : v * a));
+/** A profile of pairs with the points left out that lie within tol of the line between the ones kept (Douglas and Peucker); ends stay. sx, sy: metres per unit. */
+export function thinProf(p: Prof, tol: number, sx = 1, sy = 1): number[] {
+  const n = p.length / 2;
+  if (n < 3 || tol <= 0) return [...p];
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const stack: [number, number][] = [[0, n - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const ax = p[a * 2] * sx, ay = p[a * 2 + 1] * sy, dx = p[b * 2] * sx - ax, dy = p[b * 2 + 1] * sy - ay, l = Math.hypot(dx, dy);
+    let far = -1, most = tol;
+    for (let i = a + 1; i < b; i++) {
+      const px = p[i * 2] * sx - ax, py = p[i * 2 + 1] * sy - ay, d = l > 1e-9 ? Math.abs(px * dy - py * dx) / l : Math.hypot(px, py);
+      if (d > most) { most = d; far = i; }
+    }
+    if (far >= 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(p[i * 2], p[i * 2 + 1]);
+  return out;
+}
+/** How finely a moulding is drawn at height y: within reach of the eyes as made, above them without what lies within SLIM.tolMid of a line, out of reach within SLIM.tol. */
+const tolAt = (s: Sink, y: number) => (s.high(y) ? SLIM.tol : s.raised(y) ? SLIM.tolMid : 0);
 
 export const metal = (r: number, g: number, b: number, rough: number): Mat => ({ layer: METAL, r, g, b, wear: rough });
 const BRASS = metal(198, 166, 108, 0.3), STEEL = metal(176, 178, 180, 0.3), IRON: Mat = { layer: L.trim, r: 26, g: 26, b: 28, wear: 0.25 };
 const sashMat = (k: Look): Mat => { const c = SASH_COLORS[k.c.sash]; return { layer: L.trim, r: c[0], g: c[1], b: c[2], wear: k.c.trim.wear }; };
 
 /** Mouldings that run round a rectangle on the wall: profile of (distance inwards, height over w). `fill`: closes the middle. */
-export function ring(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1: number, w: number, p: Prof, fill = true, ao = 1): void {
-  const n = p.length / 2;
+export function ring(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1: number, w: number, p0: Prof, fill = true, ao = 1): void {
+  const p = thinProf(p0, tolAt(s, v0) * 0.6), n = p.length / 2;
   if (u1 - u0 < 2.2 * p[p.length - 2] || v1 - v0 < 2.2 * p[p.length - 2]) { if (fill) s.front(F, u0, u1, v0, v1, w + p[1], ao, ao); return; }
   const Q = (u: number, v: number, d: number): [number, number, number] => [F.x(u, w + d), v, F.z(u, w + d)];
   s.only(SEEN, () => { for (let i = 0; i + 1 < n; i++) {
@@ -46,7 +69,9 @@ const FIELD: Prof = [0, 0, 0.004, -0.009, 0.014, -0.012, 0.022, -0.013, 0.052, -
 export const FRAME: Prof = [0, 0, 0, 0.012, 0.006, 0.02, 0.018, 0.022, 0.026, 0.014, 0.034, 0.012, 0.04, 0.003, 0.04, 0];
 
 /** Turned on an axis that points out of the wall: knobs, rosettes. Profile of (radius, height), from the wall outwards. */
-export function boss(s: Sink, F: Frame, u: number, v: number, w: number, p: Prof, n: number, ao = 1): void {
+export function boss(s: Sink, F: Frame, u: number, v: number, w: number, p0: Prof, n0: number, ao = 1): void {
+  // above the eyes a rosette of a few centimetres needs neither twelve sides nor every step of its rings (a square plate stays square)
+  const t = tolAt(s, v), p = thinProf(p0, t * 0.8), n = t > 0 && n0 > 6 ? Math.max(6, Math.round((n0 * 2) / 3)) : n0;
   s.only(SEEN, () => { for (let i = 0; i + 3 < p.length; i += 2)
     for (let j = 0; j < n; j++) {
       const a = (j / n) * Math.PI * 2, b = ((j + 1) / n) * Math.PI * 2;
@@ -73,7 +98,10 @@ function sash(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1: number,
 
 /** Crown with mitred returns over an opening or a door: from a to b, standing t in front of w. */
 export function crownOver(s: Sink, F: Frame, a: number, b: number, v: number, w: number, t: number, p: number, h: number, ao = 1): void {
-  s.sweep(world(F, [a, w, a, w + t, b, w + t, b, w]), false, v, scaled(CROWN, p, h), false, ao);
+  let prof = thinProf(scaled(CROWN, p, h), tolAt(s, v));
+  // out of reach nobody sees the top of a crown over a window: it ends at its upper edge (the last point runs back over the wall)
+  if (s.high(v) && prof.length > 6) prof = prof.slice(0, -2);
+  s.sweep(world(F, [a, w, a, w + t, b, w + t, b, w]), false, v, prof, false, ao);
 }
 
 /** Small console under a sill or hood. */
@@ -531,18 +559,31 @@ export function columnF(k: Look, F: Frame, u: number, w: number, r: number, y0: 
   for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { const x = G.x(a * r * 1.12, b * r * 1.12), z = G.z(a * r * 1.12, b * r * 1.12); s.lathe(x, z, y1 - 0.105, [0.006, 0, r * 0.2, 0.012, r * 0.26, 0.035, r * 0.18, 0.058, r * 0.22, 0.066], 6, 0.9); }
 }
 
-/** Slim turned post on the corner of a bay, with rings at every storey. */
-export function colonetteF(k: Look, x: number, z: number, y0: number, y1: number, floors: number[]): void {
+/** Slim turned post on the corner of a bay, with rings at every storey. `walls`: the directions (x, z) of the two walls that meet at the post; the part of it between them is inside the bay and not made. */
+export function colonetteF(k: Look, x: number, z: number, y0: number, y1: number, floors: number[], walls?: readonly number[]): void {
   const { s, c } = k, r = 0.045, p: number[] = [r * 1.5, 0, r * 1.5, 0.1, r * 1.2, 0.115, r * 1.3, 0.13, r * 1.3, 0.15, r, 0.165];
   s.use(c.trim);
   for (const f of floors) {
     const h = f - y0;
     if (h < 0.7 || h > y1 - y0 - 0.5) continue;
-    for (const d of [-0.42, 0.32]) p.push(r, h + d, r * 1.35, h + d + 0.012, r * 1.35, h + d + 0.03, r * 1.1, h + d + 0.04, r * 1.35, h + d + 0.05, r * 1.35, h + d + 0.068, r, h + d + 0.08);
+    for (const d of [-0.42, 0.32]) {
+      // out of reach the groove of a centimetre in the ring is a line for the normal map
+      const band = s.high(y0 + h + d) ? [r, h + d, r * 1.35, h + d + 0.012, r * 1.35, h + d + 0.068, r, h + d + 0.08] : [r, h + d, r * 1.35, h + d + 0.012, r * 1.35, h + d + 0.03, r * 1.1, h + d + 0.04, r * 1.35, h + d + 0.05, r * 1.35, h + d + 0.068, r, h + d + 0.08];
+      p.push(...band);
+    }
   }
   const h = y1 - y0;
-  p.push(r * 0.95, h - 0.2, r * 1.2, h - 0.19, r * 1.2, h - 0.17, r, h - 0.16, r * 1.1, h - 0.1, r * 1.5, h - 0.05, r * 1.5, h);
-  s.lathe(x, z, y0, p, 10, 0.95);
+  p.push(...thinProf([r * 0.95, h - 0.2, r * 1.2, h - 0.19, r * 1.2, h - 0.17, r, h - 0.16, r * 1.1, h - 0.1, r * 1.5, h - 0.05, r * 1.5, h], tolAt(s, y1 - 0.2)));
+  let from = 0, span = Math.PI * 2, n = 10;
+  if (walls && SLIM.on) {
+    // what lies between the walls is in the bay; the rest, and a little more for the rings, is turned with as fine a step as before
+    const ta = Math.atan2(walls[1], walls[0]), tb = Math.atan2(walls[3], walls[2]);
+    let inner = tb - ta;
+    inner = Math.atan2(Math.sin(inner), Math.cos(inner));
+    const m = 0.15;
+    if (Math.abs(inner) > 0.3 && Math.abs(inner) < Math.PI - 0.2) { from = (inner > 0 ? tb : ta) - m; span = Math.PI * 2 - Math.abs(inner) + 2 * m; n = Math.max(6, Math.ceil((10 * span) / (Math.PI * 2))); }
+  }
+  s.lathe(x, z, y0, p, n, 0.95, from, span);
 }
 
 // ------------------------------------------------------------------------------------------------ cornices
@@ -554,12 +595,20 @@ const SCROLLS: Prof[] = [
   [0, -1, 0.3, -0.98, 0.42, -0.9, 0.46, -0.78, 0.4, -0.66, 0.44, -0.5, 0.58, -0.36, 0.78, -0.27, 0.95, -0.24, 1, -0.16, 1, 0],
 ];
 export function bracketsF(k: Look, path: number[], y: number, h: number, d: number, width: number, gap: number, sort: number, face: Mat, pairs = false): void {
-  const { s, c } = k, P = SCROLLS[sort % SCROLLS.length];
+  const { s, c } = k, P0 = SCROLLS[sort % SCROLLS.length], t0 = tolAt(s, y - h), P = thinProf(P0, t0, d, h);
+  // the raised strip runs from the scroll's fifth point (or the last kept one below it) to two points before its end
+  let st = 0;
+  for (let q = 0; q < P.length / 2; q++) if (P[q * 2 + 1] <= P0[9] + 1e-9) st = q;
+  const DROP = [0, 0, 0.016, 0.01, 0.024, 0.03, 0.014, 0.048, 0.022, 0.056, 0.022, 0.075], drop = thinProf(DROP, t0 * 0.6), dn = t0 > 0 ? 6 : 8;
   for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     if (F.len < width * 2.2) continue;
     const n = Math.max(1, Math.round((F.len - width * 1.6) / gap)), us: number[] = [];
     for (let j = 0; j <= n; j++) { const u = width * 0.8 + ((F.len - width * 1.6) * j) / n; if (pairs && n > 1 && j > 0 && j < n) us.push(u - width * 0.85, u + width * 0.85); else us.push(u); }
+    // each side one flat outline: the wall from foot to top, the scroll back down
+    const out: number[] = [];
+    for (let p = 0; p < P.length; p += 2) out.push(P[p] * d, P[p + 1] * h);
+    out.push(0, 0);
     for (const u of us) {
       const a = u - width / 2, b = u + width / 2;
       s.use(c.trim);
@@ -568,16 +617,16 @@ export function bracketsF(k: Look, path: number[], y: number, h: number, d: numb
       for (let p = 0; p + 3 < P.length; p += 2) {
         const d0 = P[p] * d, v0 = y + P[p + 1] * h, d1 = P[p + 2] * d, v1 = y + P[p + 3] * h, o = p === 0 ? 0.6 : 0.92;
         s.quad(F.x(a, d0), v0, F.z(a, d0), F.x(a, d1), v1, F.z(a, d1), F.x(b, d1), v1, F.z(b, d1), F.x(b, d0), v0, F.z(b, d0), o);
-        s.quad(F.x(a, 0), v0, F.z(a, 0), F.x(a, 0), v1, F.z(a, 0), F.x(a, d1), v1, F.z(a, d1), F.x(a, d0), v0, F.z(a, d0), 0.78);
-        s.quad(F.x(b, d0), v0, F.z(b, d0), F.x(b, d1), v1, F.z(b, d1), F.x(b, 0), v1, F.z(b, 0), F.x(b, 0), v0, F.z(b, 0), 0.78);
       }
+      s.side(F, a, -1, y, out, 0.78);
+      s.side(F, b, 1, y, out, 0.78);
       if (h > 0.3) {
         // a raised strip down the front in the second colour, and a drop below
         s.use(face);
         const e = width * 0.24, t = 0.01;
-        for (let p = 8; p + 5 < P.length; p += 2) { const d0 = P[p] * d + t, v0 = y + P[p + 1] * h, d1 = P[p + 2] * d + t, v1 = y + P[p + 3] * h; s.quad(F.x(u - e, d0), v0, F.z(u - e, d0), F.x(u - e, d1), v1, F.z(u - e, d1), F.x(u + e, d1), v1, F.z(u + e, d1), F.x(u + e, d0), v0, F.z(u + e, d0), 0.95); }
+        for (let p = st * 2; p + 5 < P.length; p += 2) { const d0 = P[p] * d + t, v0 = y + P[p + 1] * h, d1 = P[p + 2] * d + t, v1 = y + P[p + 3] * h; s.quad(F.x(u - e, d0), v0, F.z(u - e, d0), F.x(u - e, d1), v1, F.z(u - e, d1), F.x(u + e, d1), v1, F.z(u + e, d1), F.x(u + e, d0), v0, F.z(u + e, d0), 0.95); }
         s.use(c.trim);
-        s.lathe(F.x(u, d * 0.13), F.z(u, d * 0.13), y - h - 0.075, [0, 0, 0.016, 0.01, 0.024, 0.03, 0.014, 0.048, 0.022, 0.056, 0.022, 0.075], 8, 0.9);
+        s.lathe(F.x(u, d * 0.13), F.z(u, d * 0.13), y - h - 0.075, drop, dn, 0.9);
         s.bevel(F, a - 0.012, b + 0.012, y - 0.03, y, 0, d + 0.012, 0.004, ALL & ~F_TOP, 0.85);
       }
       });

@@ -24,7 +24,9 @@ struct Env {
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
   more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
-  mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`
+  mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
+  skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
+  skyLayer: vec4u,     // x the older map's layer, y the newer's
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -47,7 +49,7 @@ struct Env {
 @group(1) @binding(12) var plain4: texture_2d_array<f32>;
 @group(1) @binding(13) var plain5: texture_2d_array<f32>;
 @group(1) @binding(14) var plain6: texture_2d_array<f32>;
-@group(1) @binding(15) var skyMap: texture_2d<f32>;
+@group(1) @binding(15) var skyMap: texture_2d_array<f32>;        // three layers: the two drawn last and the next, drawn in tiles (renderer.ts skyTick)
 @group(1) @binding(16) var skySmp: sampler;
 @group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
@@ -85,8 +87,10 @@ fn tell(r: u32, dx: vec2f, dy: vec2f) {
   if (!telling || tolds >= 8u) { return; } let a = dot(dx, dx); let b = dot(dy, dy); let g = max(min(a, b), max(a, b) / 64.0);
   told[tolds] = vec2u((r >> 16u) * 2048u + (r & 0xffffu), u32(clamp(ceil(-0.5 * log2(max(g, 1e-12)) - 0.35), 0.0, 12.0)) + 1u); tolds++;
 }
+/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. */
+fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; return unpack4x8unorm(words[i >> 2u][i & 3u]); }
 fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
-  if (r == NONE) { return vec4f(1.0); }
+  if (r >= 0x80000000u) { if (r == NONE) { return vec4f(1.0); } let q = mean_of(r); return vec4f(select(pow((q.rgb + 0.055) / 1.055, vec3f(2.4)), q.rgb / 12.92, q.rgb <= vec3f(0.04045)), q.a); }
   let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(colour0, smp, uv, l, dx, dy); }
@@ -99,7 +103,7 @@ fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   }
 }
 fn tex_detail(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
-  if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); }
+  if (r >= 0x80000000u) { if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); } return mean_of(r); }
   let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(plain0, smp, uv, l, dx, dy); }
@@ -115,7 +119,7 @@ fn tex_part(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { ret
 fn tex_part_detail(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_detail(texref(m, n), uv, dx, dy); }
 /** Only the opacity, for rays that ask in passing. `w`: width of the ray there in uv. */
 fn tex_alpha(r: u32, uv: vec2f, w: f32) -> f32 {
-  if (r == NONE) { return 1.0; }
+  if (r >= 0x80000000u) { if (r == NONE) { return 1.0; } return mean_of(r).a; }
   let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> min(c, 5u))));
   switch (c) {
     case 0u: { return textureSampleLevel(plain0, smp, uv, l, lod).a; }
@@ -159,10 +163,20 @@ fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -
 const SKY_UP = 0.857142857;
 fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI);
   return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, select(SKY_UP * (1.0 - pow(max(e, 0.0), 0.6666667)), SKY_UP + (1.0 - SKY_UP) * sqrt(-e), e < 0.0)); }
+// The clouds drift: the two maps drawn last hold two moments, and the sky shown lies between them. Each map is read where the clouds seen now
+// were at its moment (moved with the drift at the height the clouds of this kind mostly have), so that the mix does not show the same cloud
+// twice side by side, also in sharp reflections. The same wind as sky.wgsl's; its clouds move against it.
+const SKY_WIND = vec2f(0.0064, -0.0018);
+fn sky_map(d: vec3f) -> vec4f {
+  var a = sky_uv(d); var b = a; let h = env.skyMix.w;
+  if (h > 0.0 && d.y > 0.002) {
+    let r = 6360.12; let R = 6360.0 + h; let t = -r * d.y + sqrt(max(0.0, r * r * (d.y * d.y - 1.0) + R * R));
+    let p = d * t; let m = vec3f(-SKY_WIND.x, 0.0, -SKY_WIND.y); a = sky_uv(normalize(p - m * env.skyMix.y)); b = sky_uv(normalize(p + m * env.skyMix.z)); }
+  return mix(textureSampleLevel(skyMap, skySmp, a, env.skyLayer.x, 0.0), textureSampleLevel(skyMap, skySmp, b, env.skyLayer.y, 0.0), env.skyMix.x); }
 // the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
-fn sky(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + stars(d) * m.a; }
+fn sky(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
-fn sky_seen(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
+fn sky_seen(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
 
 // ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)
 // Stars: one place in each cell of a cube round the sky, about 6000 down to magnitude 6 (N(<m) ~ 10^(0.45 m)), each a point of light of

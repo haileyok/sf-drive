@@ -1,6 +1,6 @@
 // Pictures arrive as ordinary files; here they get their smaller steps and are packed into BC7 blocks (mode 6: one line through all four channels; mode 5: one through three and
 // the fourth by itself, four ways), the closest wins. The same method as src/core/bc7.ts, for a compute shader.
-struct How { size: u32, use_: u32, gain: f32, first: u32, row: u32, a: u32, b: u32, c: u32 }     // row: the line of blocks this piece of the work begins with
+struct How { size: u32, use_: u32, gain: f32, first: u32, row: u32, a: u32, b: u32, c: u32 }     // row: the line of blocks (or of pixels) this piece of the work begins with
                  // use_: 0 colour, 1 cut-out, 2 detail, 3 linear
 @group(0) @binding(0) var<uniform> H: How;
 @group(0) @binding(1) var src: texture_2d<f32>;
@@ -8,8 +8,8 @@ struct How { size: u32, use_: u32, gain: f32, first: u32, row: u32, a: u32, b: u
 @group(0) @binding(3) var<storage, read_write> blocks: array<vec4u>;
 fn lin(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 fn srgb(c: vec3f) -> vec3f { return select(1.055 * pow(max(c, vec3f(0.0)), vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
-@compute @workgroup_size(8, 8) fn copy(@builtin(global_invocation_id) g: vec3u) { if (any(g.xy >= vec2u(H.size))) { return; } textureStore(dst, g.xy, textureLoad(src, g.xy, 0)); }
-@compute @workgroup_size(8, 8) fn half_(@builtin(global_invocation_id) g: vec3u) {
+@compute @workgroup_size(8, 8) fn half_(@builtin(global_invocation_id) g0: vec3u) {
+  let g = g0 + vec3u(0u, H.row, 0u);
   if (any(g.xy >= vec2u(H.size))) { return; } var s = vec4f(0.0); var w = 0.0; var n = vec3f(0.0); let last = textureDimensions(src) - 1u;
   for (var k = 0u; k < 4u; k++) { let q = textureLoad(src, min(g.xy * 2u + vec2u(k & 1u, k >> 1u), last), 0);
     if (H.use_ == 2u) { let e = q.xy * 2.0 - 1.0; n += vec3f(e, sqrt(max(0.0, 1.0 - dot(e, e)))); let r = q.z * q.z; s += vec4f(0.0, 0.0, r * r, q.w); w += 1.0; }
@@ -57,4 +57,8 @@ fn line(fine: bool) -> f32 {
     bits(u32(a0), 50u, 8u); bits(u32(a1), 58u, 8u); bits(I[0], 66u, 1u); bits(K[0], 97u, 1u); for (var i = 1u; i < 16u; i++) { bits(I[i], 65u + i * 2u, 2u); bits(K[i], 96u + i * 2u, 2u); } block = o;
   }
   blocks[H.first + g.y * max(16u, across) + g.x] = vec4u(block[0], block[1], block[2], block[3]);
+}
+/** The mask of a cut-out picture: a line of 128 bits each, set where something is. */
+@compute @workgroup_size(32) fn mask(@builtin(global_invocation_id) g: vec3u) {
+  var l = vec4u(0u); for (var x = 0u; x < 128u; x++) { if (textureLoad(src, vec2u(x, g.x), 0).a >= 0.5) { l[x >> 5u] |= 1u << (x & 31u); } } blocks[g.x] = l;
 }

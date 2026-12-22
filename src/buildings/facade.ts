@@ -519,7 +519,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       let top = -Infinity;
       for (let u = m - h; u <= m + h + 1e-6; u += h / 4) top = Math.max(top, f.gnd(u));
       const first = floors.findIndex((y, i) => i < n && y - 0.11 - top >= 2.4);
-      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < (b.district === "chinatown" ? 0.12 : 0.5) ? undefined : { ...c.trim, wear: 0.6 }); }
     }
   }
 }
@@ -575,7 +575,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
   if (k.hi && (vic || st === "edwardian")) {
     // slim posts on the edges of the bay
     s.use(c.trim);
-    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; if (k.fine) colonetteF(k, F.x(px, pw), F.z(px, pw), from < 0 ? f.gmin : floors[0], top - 0.45, floors.slice(0, n)); else s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
+    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; if (k.fine) { const cx = F.x(px, pw), cz = F.z(px, pw), w0 = (j - 1) * 2, w1 = (j + 1) * 2; colonetteF(k, cx, cz, from < 0 ? f.gmin : floors[0], top - 0.45, floors.slice(0, n), [F.x(pl[w0], pl[w0 + 1]) - cx, F.z(pl[w0], pl[w0 + 1]) - cz, F.x(pl[w1], pl[w1 + 1]) - cx, F.z(pl[w1], pl[w1 + 1]) - cz]); } else s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
   }
   if (from >= 0 && start > f.gmin + 0.5) {
     // underside, with a moulding that leads back to the wall
@@ -1191,7 +1191,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
     let high = -Infinity;
     for (let u = m - h; u <= m + h + 1e-6; u += h / 4) high = Math.max(high, f.gnd(u));
     const first = floors.findIndex((y, i) => i < n && y - 0.11 - high >= 2.8);
-    if (h > 1.1 && first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(60) < 0.6 ? undefined : { ...c.trim, wear: 0.6 }); }
+    if (h > 1.1 && first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(60) < (b.district === "chinatown" ? 0.12 : 0.6) ? undefined : { ...c.trim, wear: 0.6 }); }
   }
   if (!k.hi) return;
   s.use(st === "tower_glass" || st === "office_mid" ? c.body : c.trim);
