@@ -17,7 +17,11 @@ struct Env {
   grid: vec4f,         // light grid: low x, low z, 1 / cell, cells per side
   hour: f32, night: f32, wet: f32, time: f32,
   haze: vec4f,         // rgb: colour of far air, w: 1 / metres
-  clamp_: f32, bounces: f32, mode: f32, spare: f32,
+  clamp_: f32, bounces: f32, mode: f32, frame: f32,
+  // the live picture: where the eye was one frame ago, and by how much of a pixel this frame is shifted
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
+  shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
+  live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;

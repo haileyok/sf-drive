@@ -6,8 +6,7 @@ export interface Scene {
   /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number };
   textures: GPUTexture[]; bytes: number;
 }
-const MOST_LIGHTS = 65536, GRID_WORDS = 1 << 22;
-export const GRID = 200;
+const MOST_LIGHTS = 65536, TREE_WORDS = MOST_LIGHTS * 16;
 
 async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void) {
   const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -30,7 +29,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
   const verts = await big("verts"), tris = await big("tris"), nodes = await big("nodes"), btris = await big("btris");
   const small = ["inst", "mats", "recs", "texrefs", "tlas"], off: Record<string, number> = {}; let w = 0;
   for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16); }
-  const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += GRID_WORDS / 4;
+  const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
   const words = device.createBuffer({ label: "words", size: w * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   for (const n of small) await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(words, off[n] * 16 + at, p), step("shapes"));
   const textures: GPUTexture[] = [];
@@ -62,8 +61,8 @@ export function kelvin(k: number): number[] {
 }
 const on = (l: LightJson, hour: number, night: number) => l.when === undefined || l.when === "always" || (l.when === "night" ? night > 0.35 : Array.isArray(l.when) && (l.when[0] <= l.when[1] ? hour >= l.when[0] && hour < l.when[1] : hour >= l.when[0] || hour < l.when[1]));
 
-/** Puts the lights of this hour into `words`, with a list of the strongest for every square of the ground. Returns the grid and how many burn. */
-export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { grid: [number, number, number, number]; n: number } {
+/** Puts the lights of this hour into `words`. Returns how many burn. */
+export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { n: number } {
   const burn = s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
   burn.forEach((l, i) => {
     const o = i * 16, col = l.color ?? kelvin(l.kelvin ?? 3000), sum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2], kind = l.kind === "rect" ? 2 : l.kind === "spot" ? 1 : 0, d = l.dir ?? [0, -1, 0], dl = Math.hypot(d[0], d[1], d[2]) || 1;
@@ -74,21 +73,19 @@ export function placeLights(device: GPUDevice, s: Scene, hour: number, night: nu
     power[i] = kind === 2 ? k * l.size![0] * l.size![1] : k;
   });
   device.queue.writeBuffer(s.words, s.at.lights * 16, f);
-  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-  for (const l of burn) { x0 = Math.min(x0, l.pos[0]); x1 = Math.max(x1, l.pos[0]); z0 = Math.min(z0, l.pos[2]); z1 = Math.max(z1, l.pos[2]); }
-  if (!n) return { grid: [0, 0, 1, 0], n: 0 };
-  x0 = Math.max(x0 - 60, -800); z0 = Math.max(z0 - 60, -800); x1 = Math.min(x1 + 60, 800); z1 = Math.min(z1 + 60, 800);
-  const cell = Math.max(3, Math.max(x1 - x0, z1 - z0) / GRID), lists: { i: number; e: number }[][] = Array.from({ length: GRID * GRID }, () => []);
-  for (let i = 0; i < n; i++) {
-    const p = burn[i].pos, reach = Math.min(250, Math.sqrt(power[i] / 0.03)), cx = (p[0] - x0) / cell, cz = (p[2] - z0) / cell, r = reach / cell;
-    for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(GRID - 1, cz + r); z++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(GRID - 1, cx + r); x++) {
-      const dx = Math.max(0, Math.abs(x + 0.5 - cx) - 0.5) * cell, dz = Math.max(0, Math.abs(z + 0.5 - cz) - 0.5) * cell, d2 = dx * dx + dz * dz; if (d2 > reach * reach) continue;
-      lists[z * GRID + x].push({ i, e: power[i] / (d2 + 4) });
-    }
+  // a tree over them: every branch knows where its lamps are and how strong they are together, so that one can be drawn by chance without looking at the others
+  const u = new Uint32Array(Math.max(1, 2 * n) * 8), g = new Float32Array(u.buffer), ids = Array.from({ length: n }, (_, i) => i); let used = 1;
+  const stack: [number, number, number][] = n ? [[0, 0, n]] : [];
+  while (stack.length) {
+    const [k, a, b] = stack.pop()!, o = k * 8, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let w = 0;
+    for (let i = a; i < b; i++) { const p = burn[ids[i]].pos; w += power[ids[i]]; for (let c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; } }
+    g.set([...lo, w, ...hi], o);
+    if (b - a === 1) { u[o + 7] = (0x80000000 | ids[a]) >>> 0; continue; }
+    const e = hi.map((v, c) => v - lo[c]), ax = e[0] > e[1] ? (e[0] > e[2] ? 0 : 2) : e[1] > e[2] ? 1 : 2, mid = (lo[ax] + hi[ax]) / 2; let i = a, j = b - 1;
+    while (i <= j) if (burn[ids[i]].pos[ax] < mid) i++; else { const t = ids[i]; ids[i] = ids[j]; ids[j--] = t; }
+    if (i === a || i === b) i = (a + b) >> 1;
+    u[o + 7] = used; stack.push([used + 1, i, b], [used, a, i]); used += 2;
   }
-  const head = GRID * GRID * 2, u = new Uint32Array(GRID_WORDS); let at = head; const room = Math.floor((GRID_WORDS - head) / (GRID * GRID));
-  const cap = Math.min(128, room);
-  lists.forEach((l, c) => { l.sort((a, b) => b.e - a.e); const m = Math.min(l.length, cap, GRID_WORDS - at); u[c * 2] = s.at.grid * 4 + at; u[c * 2 + 1] = m; for (let k = 0; k < m; k++) u[at++] = l[k].i; });
   device.queue.writeBuffer(s.words, s.at.grid * 16, u);
-  return { grid: [x0, z0, 1 / cell, GRID], n };
+  return { n };
 }
