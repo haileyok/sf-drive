@@ -49,7 +49,7 @@
     T *= e.f / e.pdf; pdf = e.pdf; soft = !sharp; o = away(h.p, select(h.ng, -h.ng, through)); d = l; first = false; bounces++; fan = max(fan, select(0.35, 0.02 + s.rough * 0.3, u < k.pc + k.ps)); fan = min(fan, 0.35);
     if (bounces > 2u) { let p = clamp(max(T.x, max(T.y, T.z)), 0.05, 1.0); if (rnd1() > p) { break; } T /= p; }
   }
-  if (any(L != L)) { L = vec3f(0.0); }
+  if (bad(L)) { L = vec3f(0.0); }
   let keep = env.mode > 0.5; let old = sum[at]; sum[at] = select(vec4f(L, 1.0), old + vec4f(L, 1.0), keep);
   let k = at * 2u; if (!keep) { aux[k] = n1; aux[k + 1u] = vec4f(c1, 1.0); } else { aux[k] += n1; aux[k + 1u] += vec4f(c1, 1.0); }
 }

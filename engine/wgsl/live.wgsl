@@ -31,7 +31,7 @@ fn remembered(p: vec3f, n: vec3f, u: vec2f) -> vec4f {
   atomicStore(&cells[c + 1u], u32(env.frame)); return vec4f(bitcast<f32>(atomicLoad(&cells[c + 3u])), bitcast<f32>(atomicLoad(&cells[c + 4u])), bitcast<f32>(atomicLoad(&cells[c + 5u])), f32(m));
 }
 fn learn(p: vec3f, n: vec3f, u: vec2f, e: vec3f) {
-  let c = find(cell_key(p, n, u), true); if (c == NONE || any(e != e)) { return; } let m = atomicLoad(&cells[c + 2u]) + 1u; let k = 1.0 / f32(min(m, 160u));
+  let c = find(cell_key(p, n, u), true); if (c == NONE || bad(e)) { return; } let m = atomicLoad(&cells[c + 2u]) + 1u; let k = 1.0 / f32(min(m, 160u));
   let old = vec3f(bitcast<f32>(atomicLoad(&cells[c + 3u])), bitcast<f32>(atomicLoad(&cells[c + 4u])), bitcast<f32>(atomicLoad(&cells[c + 5u]))); let v = select(mix(old, e, k), e, m == 1u);
   atomicStore(&cells[c + 3u], bitcast<u32>(v.x)); atomicStore(&cells[c + 4u], bitcast<u32>(v.y)); atomicStore(&cells[c + 5u], bitcast<u32>(v.z)); atomicStore(&cells[c + 1u], u32(env.frame)); atomicStore(&cells[c + 2u], min(m, 1000u));
 }
@@ -72,7 +72,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     let k = mix(vec3f(s.f0), s.base, s.metal); let thin = lum(s.through) / max(lum(s.base), 0.02);
     seen[at] = vec4u(bitcast<u32>(t), to_oct(s.n), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
     seen[at + 1u] = vec4u(pack4x8unorm(vec4f(sqrt(k), coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside), 0u);
-    seen[at + 2u] = bitcast<vec4u>(vec4f(add, under)); return;
+    if (bad(add)) { add = vec3f(0.0); } seen[at + 2u] = bitcast<vec4u>(vec4f(add, under)); return;
   }
   seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add, 0.0));
 }
@@ -115,6 +115,7 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
     if (r.some) { probe = vec4f(r.p, bitcast<f32>((to_oct(r.n) & 0xfffffffeu) | select(0u, 1u, indoors))); hit = 1.0; }
   }
   let to_spec = 1.0 / max(k.f0 * ab.x + ab.y, vec3f(0.01)) / k.comp;                 // without the mirror's own colour, so that the cleaning doesn't blur it
+  if (bad(D)) { D = vec3f(0.0); } if (bad(S)) { S = vec3f(0.0); }
   noisy[at] = vec4f(D * PI, sun); noisy[at + 1u] = vec4f(S * to_spec, dist * select(-1.0, 1.0, hit > 0.0)); noisy[at + 2u] = probe;
 }
 

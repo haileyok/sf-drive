@@ -74,6 +74,7 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   else if (tt.w > 0.0) { sun = base * tt.w * -nl / PI; }
   c += sun * env.sunLight.rgb * D.w; c = add.rgb + T * c * add.w;
   if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i + 2u].z / 32.0) * 5000.0; }
+  if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; }
   textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), t));
 }
 
