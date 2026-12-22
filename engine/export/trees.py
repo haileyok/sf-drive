@@ -83,7 +83,7 @@ class Stage:
         if name.endswith(" leaves"):
             top, under = TG.leaf_top(sp), TG.lin(sp.leaf_under)
             c, d = tex / f"leaf_{sp.name}_c.png", tex / f"leaf_{sp.name}_d.png"
-            if sp.name in FAST:                                # a leaf of 8 cm in a cell of 128 px: 1600 px a metre, more than the screen has at 1 m
+            if not sp.spray and sp.leaf_len <= .08:            # a leaf of 8 cm in a cell of 128 px: 1600 px a metre, more than the screen has at 1 m
                 c, d = TT.smaller(c, tex), TT.smaller(d, tex)
             m = dict(name=f"trees/{name}", family="tree", flags=["cutout", "thin"], color=str(c), detail=str(d), rough=1, metal=0, bump=.6,
                      p=[sp.through, sp.gloss, min(1, sp.gloss + .3), sp.coat, *under.round(4).tolist(), sp.under_mix,
@@ -95,7 +95,7 @@ class Stage:
                      detail=dict(normal=str(raw / f"{b}_nor_gl_2k.jpg"), gl=True, rough=[str(raw / f"{b}_rough_2k.jpg"), 0]),
                      height=str(tex / f"{b}_h.png"), base=self.bark[f"base {sp.name}"], rough=1, metal=0, bump=1)
         elif name.endswith(" twig") or name.endswith(" frond"):
-            m = dict(name=f"trees/{name}", flags=["thin" if sp.name in FAST else "cutout"], rough=.75, metal=0)       # cutout or thin lets the far levels thin twigs as leaves; thin needs no test on each hit
+            m = dict(name=f"trees/{name}", flags=["thin"], rough=.75, metal=0)       # thin lets the far levels thin twigs as leaves and needs no cut-out test on each hit
         elif name.endswith(" cut"):
             m = dict(name=f"trees/{name}", rough=.85, metal=0)
         elif name.endswith(" fruit"):
@@ -136,9 +136,13 @@ TILE, ORIGIN_X, ORIGIN_Z = 256.0, 830.0, 2135.0
 AREA = (446.0, 1751.0, 1214.0, 2519.0)                      # the first 3 x 3 tiles: world x0, z0, x1, z1
 TILE_TRIS = 3_000_000                                      # triangles of trees a tile, before slimming (CONTRACT, Tiles of the city)
 VERSION = "t2"                                             # of the looks in the cache: change it when the trees change
-# species made for speed (rays through a crown): the card of each leaf drawn tight round it with k corners, pictures of 512 px, twigs solid
-# without a cut-out test (flag thin); their looks are cached under VERSION + the tag. (tag, k): k - 2 triangles a leaf, against the template's
-FAST = {"ficus": ("f1", 5)}
+# species made for speed (rays through a crown): the card of each leaf drawn tight round it with k corners, k - 2 triangles against the
+# template's (fewer, larger leaves where that has more; as many where it has fewer); a spray's card (elm, olive) cut along its twiglet into
+# k pieces of 4 corners, 2 k triangles. Their looks are cached under VERSION + the tag. (Twigs of every species are solid, without a
+# cut-out test; leaves of 8 cm or less have pictures of 512 px.)
+FAST = {"ficus": ("f1", 5), "pittosporum": ("f1", 5), "brisbane": ("f1", 5), "plum": ("f1", 5), "metrosideros": ("f1", 5), "cherry": ("f3", 5),
+        "magnolia": ("f3", 5), "eucalyptus": ("f3", 5), "poplar": ("f3", 5), "plane": ("f1", 6), "ginkgo": ("f1", 6), "elm": ("f2", 3),
+        "olive": ("f2", 3)}
 WORK = SF / "work/items/trees"
 SPEC_OF = {**{f"tree_{k}": k for k in TG.SPECIES if not TG.SPECIES[k].palm}, "tree_young": "young", "palm_queen": "palm_queen",
            "palm_canary": "palm_canary"}
@@ -409,11 +413,20 @@ def look_plan(rows, looks=4):
     return plan
 
 
+def as_template(s):
+    """how many times as many triangles the leaves of a look of species s would have on the template's cards (a tight card with fewer
+    triangles than the template's and as many leaves: Mesher.fewer). The budgets of a tree and of a tile count leaves so, so that a tree
+    held to its budget keeps the leaves it had, a tile keeps the looks it had, and what the tight cards save is saved"""
+    sp = TG.SPECIES.get(s)
+    own = TG.outlined(sp) if sp is not None else None
+    return 1.0 if own is None else max(1.0, len(TG.template(sp)["tris"]) / len(own[1]))
+
+
 def grown(key, v, s, h, young):
     """one look, from the cache if it is there (the same look must be the same in every tile)"""
     f = WORK / "cache" / f"{VERSION}{FAST[s][0] if s in FAST else ''}_{key}_{v}.npz"
     if s in FAST and s not in TG.CELLS:
-        TG.CELLS[s] = TT.leaf_outlines(s, WORK / "tex", FAST[s][1])
+        TG.CELLS[s] = (TT.leaf_strips if TG.SPECIES[s].spray else TT.leaf_outlines)(s, WORK / "tex", FAST[s][1])
     if f.exists():
         z = np.load(f)
         P = {}
@@ -423,13 +436,15 @@ def grown(key, v, s, h, young):
         return P
     k = 1.0
     seed = 1000 + 37 * v + len(key)
+    as_tpl = as_template(s)
     for _ in range(3):                                     # at most BUDGET triangles a tree: fewer leaves if need be
         tree, pieces = TG.grow(s, h, seed=seed, young=young, leaf_k=k, park=s in WILD)
         n = sum(len(d["idx"]) for d in pieces.values())
-        lv = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
-        if n <= BUDGET or not lv:
+        lr = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
+        lv = lr * as_tpl
+        if n - lr + lv <= BUDGET or not lv:
             break
-        k *= max(.3, (BUDGET * .97 - (n - lv)) / lv)
+        k *= max(.3, (BUDGET * .97 - (n - lr)) / lv)
     np.savez(f, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
     return pieces
 
@@ -585,9 +600,11 @@ def main():
         need.setdefault(r["species"], []).append(r["want"])
     tris = {}
 
-    def cost(p):
+    def cost(p):                                           # as the template's cards would have it (as_template)
         if p not in tris:
-            tris[p] = sum(len(d["idx"]) for d in grown(*p).values())
+            P = grown(*p)
+            lr = sum(len(d["idx"]) for m, d in P.items() if m.endswith("leaves"))
+            tris[p] = sum(len(d["idx"]) for d in P.values()) + lr * (as_template(p[2]) - 1)
         return tris[p]
     chosen = {}
     for spn, w in need.items():

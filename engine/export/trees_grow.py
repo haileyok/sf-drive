@@ -777,7 +777,7 @@ class Mesher:
         t, sp, g = self.t, self.sp, self.g
         S = self.shoots()
         own = outlined(sp)
-        self.fewer = 1.0 if own is None else len(template(sp)["tris"]) / (own.shape[1] - 2)
+        self.fewer = 1.0 if own is None else min(1.0, len(template(sp)["tris"]) / len(own[1]))     # never more leaves than the template's
         want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k * self.fewer)
         # leaves per shoot so that the tree has about as many as it should
         per = np.array([g.integers(sp.per_shoot[0], sp.per_shoot[1] + 1) for _ in S], float)
@@ -874,15 +874,15 @@ class Mesher:
         if cell_is is not None:
             cell = np.full(n, cell_is)
         # the card: the template's, or drawn tight round the blade of its cell (CELLS, trees_tex.leaf_outlines: corners from the lowest round),
-        # so that rays meet less of it empty; such a blade sits on the shoot without its stalk, larger, and there are fewer (outlined())
+        # so that rays meet less of it empty; such a blade sits on the shoot without its stalk, larger, and there are fewer (outlined()). A
+        # spray's card is cut into pieces along its twiglet (trees_tex.leaf_strips), its foot where the template's is
         U0 = np.array(tpl["uv"], float)
         own = outlined(sp)
         if own is not None:
-            U = own[cell]
-            TR = np.array([(0, i, i + 1) for i in range(1, U.shape[1] - 1)])
+            U, TR = own[0][cell], own[1]
             g_ = 1 / math.sqrt(self.fewer)
             lcell, wcell = lcell * g_, wcell * g_
-            V = U[..., 1] - U[:, :1, 1]
+            V = U[..., 1] if sp.spray else U[..., 1] - U[:, :1, 1]
         else:
             U = np.broadcast_to(U0, (n, *U0.shape))
             V = U[..., 1]
@@ -1062,16 +1062,30 @@ TEMPLATES = {
 }
 
 
-CELLS = {}      # species -> the outlines of the blades of its 16 cells, k corners each: trees.py fills it from trees_tex.leaf_outlines
+CELLS = {}      # species -> the outlines of the blades of its 16 cells, k corners each (a spray's: its strip): trees.py fills it from trees_tex
 
 
 def outlined(sp):
-    """(16, k, 2) corners of the species' blades, or None: then the template's card. A blade of k corners has k - 2 triangles, where the
-    template's has t: so the tree has t / (k - 2) as many leaves, each as much larger, and the same leaf area (Mesher.fewer)"""
+    """(16, k, 2) corners of the species' blades and their triangles, or None: then the template's card. A blade (a fan of k corners)
+    has k - 2 triangles, a spray cut into P pieces along its twiglet (a strip, trees_tex.strip) 2 P, where the template's has t: so the
+    tree has t / that as many leaves (never more), each as much larger, and the same leaf area (Mesher.fewer)"""
     c = CELLS.get(sp.name)
-    if c is None or sp.spray or sp.compound or template(sp) is TEMPLATES["palm"] or any(q is None for q in c) or len({len(q) for q in c}) != 1:
+    if c is None or sp.compound or template(sp) is TEMPLATES["palm"]:
         return None
-    return np.array(c, float)
+    if sp.spray:
+        c = np.asarray(c, float)
+        if c.ndim != 3 or c.shape[1] % 2 or c.shape[1] < 4:
+            return None
+        return c, np.array(strip_tris(c.shape[1] // 2 - 1))
+    if any(q is None for q in c) or len({len(q) for q in c}) != 1:
+        return None
+    c = np.array(c, float)
+    return c, np.array([(0, i, i + 1) for i in range(1, c.shape[1] - 1)])
+
+
+def strip_tris(P):
+    """the triangles of a spray's strip of P pieces (trees_tex.strip): two to a piece, turning as the template's do"""
+    return [t for j in range(P) for t in ((2 * j, 2 * j + 1, 2 * j + 3), (2 * j, 2 * j + 3, 2 * j + 2))]
 
 
 def template(sp):

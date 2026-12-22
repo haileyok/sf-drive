@@ -496,6 +496,82 @@ def leaf_outlines(name, out: Path, k=5):
     return cells
 
 
+def _side(Y, xm, sign, N):
+    """the line through rows Y (bent only there) that keeps to one side of the drawn pixels, xm the first (sign 1) or past the last (-1)
+    in each row, with the least area between it and the middle; its x at each Y, and that area as a sum"""
+    from scipy.optimize import linprog
+    K = len(Y)
+    A, b = [], []
+    for k in range(K - 1):
+        h = Y[k + 1] - Y[k]
+        for y in range(Y[k], Y[k + 1]):
+            if np.isfinite(xm[y]):
+                for yy in (y, y + 1):
+                    t = (yy - Y[k]) / h
+                    row = np.zeros(K)
+                    row[k], row[k + 1] = 1 - t, t
+                    A.append(sign * row)
+                    b.append(sign * xm[y])
+    c = np.zeros(K)
+    for k in range(K - 1):
+        c[k] += (Y[k + 1] - Y[k]) / 2
+        c[k + 1] += (Y[k + 1] - Y[k]) / 2
+    r = linprog(-sign * c, A_ub=np.array(A), b_ub=np.array(b), bounds=[(0, N)] * K, method="highs")
+    return r.x, float(c @ r.x)
+
+
+def strip(a, P=3, thr=.5, step=8):
+    """a spray of leaves on its twiglet drawn in a cell (alpha a, rows from the top) cut across into P pieces of 4 corners that follow it
+    from the foot up: P + 1 lines across, each with a corner on the left and one on the right shared with the next piece, the lines'
+    rows and the corners' places those that cover the least (a linear program for the places, a search for the rows). Corners in u
+    (across, 0..1) and v (from the bottom, 0..1): left and right of the lowest line first, then upwards"""
+    import itertools
+    N = a.shape[0]
+    on = a > thr
+    rows = np.nonzero(on.any(1))[0]
+    xmin, xmax = np.full(N, np.inf), np.full(N, -np.inf)
+    for y in rows:
+        xs = np.nonzero(on[y])[0]
+        xmin[y], xmax[y] = xs[0], xs[-1] + 1
+    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+
+    def cover(Y):
+        L, al = _side(Y, xmin, 1, N)
+        R, ar = _side(Y, xmax, -1, N)
+        return ar - al, Y, L, R
+    best = min((cover([y0, *c, y1]) for c in itertools.combinations(range(y0 + step, y1 - step + 1, step), P - 1)), key=lambda q: q[0])
+    for _ in range(2):                                    # each row to the pixel
+        for k in range(1, P):
+            for d in range(1 - step, step):
+                Y = list(best[1])
+                Y[k] += d
+                if Y[k - 1] < Y[k] < Y[k + 1]:
+                    q = cover(Y)
+                    if q[0] < best[0]:
+                        best = q
+    _, Y, L, R = best
+    U = []
+    for k in range(P, -1, -1):                            # from the foot up
+        l, r = L[k], R[k]
+        if r - l < 2:                                     # no line of no width: a triangle of no area
+            l, r = max(0, (l + r) / 2 - 1), min(N, (l + r) / 2 + 1)
+        U += [(l / N, 1 - Y[k] / N), (r / N, 1 - Y[k] / N)]
+    return np.array(U)
+
+
+def leaf_strips(name, out: Path, P=3):
+    """the strip (strip()) of each of the 16 sprays of a species' sheet, kept beside it as leaf_<name>_strip<P>.json"""
+    import json
+    f = out / f"leaf_{name}_strip{P}.json"
+    if f.exists():
+        return np.array(json.loads(f.read_text()))
+    a = np.asarray(Image.open(out / f"leaf_{name}_c.png").convert("RGBA"))[..., 3] / 255
+    N = a.shape[0] // 4
+    cells = np.array([strip(a[(c // 4) * N:(c // 4 + 1) * N, (c % 4) * N:(c % 4 + 1) * N], P) for c in range(16)])
+    f.write_text(json.dumps(np.round(cells, 5).tolist()))
+    return cells
+
+
 def smaller(src: Path, out: Path, size=512):
     """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png"""
     f = out / f"{src.stem}_{size}.png"
