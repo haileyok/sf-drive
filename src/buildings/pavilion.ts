@@ -22,12 +22,17 @@ export function pavilion(x: Ctx, part: Part, outline: Wall[]): void {
   const k: Look = { s, c: x.c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use, signs: [0, CAFES[Math.floor(r(31) * CAFES.length)]] };
   // people come in from the street, through the longest front there, and through one more if there is a second long one
   const ways = walls.filter((w) => wallLength(w) > 4.5).sort((p, q) => wallLength(q) * (q.k === "street" ? 2 : 1) - wallLength(p) * (p.k === "street" ? 2 : 1)).slice(0, 2);
-  // which corners stand out (a column there, the slats meet on the diagonal) and which go in
+  // which corners stand out (a column there, an arm on the diagonal) and which go in
   let area = 0;
   for (const w of walls) area += w.x0 * w.z1 - w.x1 * w.z0;
   const out = walls.map((b, i) => { const a = walls[(i + walls.length - 1) % walls.length]; return ((a.x1 - a.x0) * (b.z1 - b.z0) - (a.z1 - a.z0) * (b.x1 - b.x0)) * area > 0; });
+  // how far a slat at 1 m out runs on past each end of its side (less than nothing where the corner goes in), so that the slats of two sides meet on the mitre whatever the angle
+  const one = offsetRing(walls, () => 1), past = walls.map((w, j) => {
+    const l = wallLength(w) || 1, tx = (w.x1 - w.x0) / l, tz = (w.z1 - w.z0) / l, k = (j + 1) % walls.length;
+    return [-((one[2 * j] - w.x0) * tx + (one[2 * j + 1] - w.z0) * tz), (one[2 * k] - w.x1) * tx + (one[2 * k + 1] - w.z1) * tz];
+  });
   for (const [j, w] of walls.entries()) {
-    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), low = Math.min(w.ga, w.gb, part.y0), o0 = out[j] ? 1 : -1, o1 = out[(j + 1) % walls.length] ? 1 : -1;
+    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), low = Math.min(w.ga, w.gb, part.y0), [o0, o1] = past[j];
     if (x.far || F.len < 0.9) { s.use(STEEL); s.front(F, 0, F.len, low - 0.5, eaves); continue; }
     s.use(STEEL);
     s.front(F, 0, F.len, beam, eaves, 0, 0.6, 0.45);
@@ -42,16 +47,19 @@ export function pavilion(x: Ctx, part: Part, outline: Wall[]): void {
     // columns before the glass, between them the arms of the sunshade, and its slats along the side
     const c = Math.max(1, Math.round(F.len / 3.6)), top = eaves - 0.04;
     for (let i = 0; i < c; i++) {
-      const u = (F.len * i) / c, at = i ? 0.24 : 0;
-      if (i) s.shaft(F.x(u, at), F.z(u, at), COLUMN, COLUMN, low - 0.1, top - 0.2, lod === 0 ? 14 : 8, false, 0.9);
+      const u = (F.len * i) / c;
+      // at an outer corner the arm runs out on the diagonal, to where the slats meet
+      const arm = i ? new Frame(F.x(u, 0), F.z(u, 0), F.nx, F.nz, SHADE + 0.06) : out[j] ? Frame.between(w.x0, w.z0, F.x(-o0 * (SHADE + 0.06), SHADE + 0.06), F.z(-o0 * (SHADE + 0.06), SHADE + 0.06)) : null;
+      if (i) s.shaft(F.x(u, 0.24), F.z(u, 0.24), COLUMN, COLUMN, low - 0.1, top - 0.2, lod === 0 ? 14 : 8, false, 0.9);
       s.use(WHITE);
-      s.box(new Frame(F.x(u, 0), F.z(u, 0), F.nx, F.nz, 1), 0, SHADE + 0.06, top - 0.2, top, -0.04, 0.04, F_FRONT | F_BACK | F_RIGHT | F_BOTTOM, 0.9);
+      if (arm) s.box(arm, 0, arm.len, top - 0.2, top, -0.04, 0.04, F_FRONT | F_BACK | F_RIGHT | F_BOTTOM, 0.9);
       s.use(STEEL);
     }
     s.use(WHITE);
     for (let d = 0.36; d < SHADE; d += lod === 0 ? 0.13 : 0.39) if (F.len + (o0 + o1) * d > 0.1) s.box(F, -o0 * d, F.len + o1 * d, top - 0.07, top - 0.01, d - 0.012, d + 0.012, F_FRONT | F_BACK | F_BOTTOM, 0.95);
-    const e = SHADE + 0.06;
-    if (F.len + (o0 + o1) * e > 0.1) s.box(F, -o0 * e, F.len + o1 * e, top - 0.12, top + 0.02, SHADE, e, F_FRONT | F_BACK | F_BOTTOM | F_TOP, 0.95);
+    // the edge: its outer side to the mitre where the corner stands out, its inner side where it goes in, so that the two meet without a slit
+    const e = SHADE + 0.06, e0 = o0 * (o0 > 0 ? e : SHADE), e1 = o1 * (o1 > 0 ? e : SHADE);
+    if (F.len + e0 + e1 > 0.1) s.box(F, -e0, F.len + e1, top - 0.12, top + 0.02, SHADE, e, F_FRONT | F_BACK | F_BOTTOM | F_TOP, 0.95);
   }
   // a column at each corner, out on the diagonal
   if (!x.far && lod < 2) {
