@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { escapes, doorways, type Doorway } from "../../src/buildings/facade";
-import type { Frame } from "../../src/buildings/sink";
+import { Sink, SHADE, SLIM, type Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
@@ -26,6 +26,51 @@ import { outline } from "../../src/buildings/outline";
 import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
+
+/**
+ * SINK_PROFILE=1: which calls of the generator make the triangles one sees (not those for the sun alone), by layer, primitive and the three functions above it.
+ * Printed at the end, the largest first. Only for looking; it slows the export down.
+ */
+const sinkProfile = new Map<string, number>();
+// NO_SLIM=1: the trim as it was before SLIM, to compare
+if (process.env.NO_SLIM) SLIM.on = false;
+if (process.env.SINK_PROFILE) {
+  const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+  type B = { m: number; sorts: number[] };
+  // triangles of [m0, m1) whose sort is drawn (below SHADE)
+  const drawn = (b: B, m0: number, m1: number) => {
+    const S = b.sorts;
+    if (!S.length) return (m1 - m0) / 3;
+    // before the first change of sort everything is SEEN; from S[k] on, sort S[k + 1]
+    let n = S[0] > m0 ? Math.min(S[0], m1) - m0 : 0, k = S.length - 2;
+    while (k > 0 && S[k] > m0) k -= 2;
+    for (; k < S.length; k += 2) { const from = Math.max(m0, S[k]), to = Math.min(m1, S[k + 2] ?? m1); if (to > from && S[k + 1] < SHADE) n += to - from; }
+    return n / 3;
+  };
+  const name = (l?: string) => (l ?? "").trim().replace(/^at (new )?/, "").replace(/ \(.*$/, "").replace(/^Sink\./, "");
+  let depth = 0;
+  for (const nm of ["front", "stain", "frontSlant", "decal", "flat", "cross", "box", "quad", "tri", "cap", "sweep", "shaft", "lathe", "bevel", "pull", "bar", "window", "plate", "wedge", "bracket", "side"]) {
+    const f = P[nm];
+    if (typeof f !== "function") continue;
+    P[nm] = function (this: { solid: B; layer: number }, ...a: unknown[]) {
+      if (depth++) { try { return f.apply(this, a); } finally { depth--; } }
+      const b = this.solid as B & { n: number; pos: Float32Array }, m0 = b.m, n0 = b.n, layer = this.layer;
+      try { return f.apply(this, a); } finally {
+        depth--;
+        const n = drawn(b, m0, b.m);
+        if (n > 0) {
+          const st = (new Error().stack ?? "").split("\n").slice(2).map(name).filter((q) => q && !q.startsWith("/") && q !== "only" && !q.startsWith("Array."));
+          let lo = Infinity;
+          for (let v = n0; v < b.n; v++) lo = Math.min(lo, b.pos[v * 3 + 1]);
+          const hg = lo - (this as unknown as { ground: number }).ground, band = hg < 3 ? "low" : hg < 6 ? "mid" : "high";
+          const key = `${LAYERS[layer]?.name ?? layer}|${nm}|${band}|${st.slice(0, 3).join(" < ")}`;
+          sinkProfile.set(key, (sinkProfile.get(key) ?? 0) + n);
+        }
+      }
+    };
+  }
+  Error.stackTraceLimit = 12;
+}
 
 const HOME = homedir(), R7 = join(HOME, "scratch-ref/sf-drive/round7"), TEX = join(HOME, "scratch-ref/sf-drive/engine/cache/houses_tex");
 const BLOCK = [700, 2010, 960, 2260], RING = { A: 25, B: 120, C: 400 };
@@ -4860,6 +4905,13 @@ if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in fu
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
+if (sinkProfile.size) {
+  const rows = [...sinkProfile].sort((x, y) => y[1] - x[1]), tot = rows.reduce((t, r) => t + r[1], 0);
+  const by = new Map<string, number>();
+  for (const [k, v] of rows) { const l = k.split("|")[0]; by.set(l, (by.get(l) ?? 0) + v); }
+  console.log("generator triangles drawn, by layer:", JSON.stringify([...by].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([l, v]) => [l, Math.round(v)])), "of", Math.round(tot));
+  for (const [k, v] of rows.slice(0, Number(process.env.SINK_PROFILE) > 1 ? Number(process.env.SINK_PROFILE) : 80)) console.log("profile", Math.round(v), k);
+}
 if (part) {
   for (const { m } of mats) part.material(m);
   part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));

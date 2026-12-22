@@ -575,7 +575,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
   if (k.hi && (vic || st === "edwardian")) {
     // slim posts on the edges of the bay
     s.use(c.trim);
-    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; if (k.fine) colonetteF(k, F.x(px, pw), F.z(px, pw), from < 0 ? f.gmin : floors[0], top - 0.45, floors.slice(0, n)); else s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
+    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; if (k.fine) { const cx = F.x(px, pw), cz = F.z(px, pw), w0 = (j - 1) * 2, w1 = (j + 1) * 2; colonetteF(k, cx, cz, from < 0 ? f.gmin : floors[0], top - 0.45, floors.slice(0, n), [F.x(pl[w0], pl[w0 + 1]) - cx, F.z(pl[w0], pl[w0 + 1]) - cz, F.x(pl[w1], pl[w1 + 1]) - cx, F.z(pl[w1], pl[w1 + 1]) - cz]); } else s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
   }
   if (from >= 0 && start > f.gmin + 0.5) {
     // underside, with a moulding that leads back to the wall
