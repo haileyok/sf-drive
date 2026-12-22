@@ -16,6 +16,7 @@ const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/e
 const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
+const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
 
 /** SFM1: [{name, material, attrs: {position, normal, uv, ...}: {data, size}, index}] */
 function readSfm(file) {
@@ -41,14 +42,16 @@ const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 // our materials: scan, reflectance it should have on average, roughness scale, tint
 const KINDS = {
   asphalt: { scan: 'asphalt_02', refl: 0.10 },
-  walk: { scan: 'concrete_pavement_02', refl: 0.30 },
-  kerb: { scan: 'concrete_wall_008', refl: 0.32 },
+  walk: { scan: 'granular_concrete', refl: 0.30, tint: [0.97, 0.98, 1.02] },
+  kerb: { scan: 'granular_concrete', refl: 0.33 },
   lot: { scan: 'dirty_concrete', refl: 0.22 },
   paving: { scan: 'floor_pavement', refl: 0.28 },
   brick: { scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42] },
   grass: { scan: 'Grass004', refl: 0.08 },
   wild: { scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7] },
   dirt: { scan: 'park_dirt', refl: 0.12 },
+  soil: { scan: 'park_dirt', refl: 0.08, tint: [0.9, 0.85, 0.8] },
+  joint: { scan: 'dirty_concrete', refl: 0.14 },
   rock: { scan: 'granular_concrete', refl: 0.20 },
   concrete: { scan: 'concrete_wall_008', refl: 0.35 },
   tactile: { plain: [0.50, 0.36, 0.05], rough: 0.6 },
@@ -66,6 +69,7 @@ const BY_NAME = {
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
+  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
@@ -118,9 +122,10 @@ for (const [i, j] of tiles) {
   grid = [Math.min(grid[0], i * TILE), Math.min(grid[1], j * TILE), Math.max(grid[2], (i + 1) * TILE), Math.max(grid[3], (j + 1) * TILE)];
   const d = dist(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE), off = [i * TILE, 0, j * TILE];
   if (d <= NEAR) {
-    const list = readSfm(join(R7, `data/ground/${i}_${j}.sfm`));
+    const fine = join(FINE, `${i}_${j}.sfm`);
+    const list = existsSync(fine) ? readSfm(fine) : readSfm(join(R7, `data/ground/${i}_${j}.sfm`));
     const mk = join(R7, `data/markings/${i}_${j}.sfm`);
-    if (existsSync(mk)) list.push(...readSfm(mk));
+    if (!existsSync(fine) && existsSync(mk)) list.push(...readSfm(mk));
     const m = merge(`ground ${i}_${j} near`, list, off);
     if (m !== null) { part.instance(m); near++; }
   } else {
@@ -129,6 +134,11 @@ for (const [i, j] of tiles) {
     const m = merge(`ground ${i}_${j} far`, readSfm(f), off);
     if (m !== null) { part.instance(m); far++; }
   }
+}
+// what fine/build.py rebuilt in ring A, in world coordinates
+if (existsSync(join(FINE, 'fine.sfm'))) {
+  const f = readSfm(join(FINE, 'fine.sfm'));
+  for (const m of f) { const k = merge(`ring A ${m.name}`, [m], [0, 0, 0]); if (k !== null) part.instance(k); }
 }
 // the land and the sea around the city, but not what lies wholly over its tiles
 const land = readSfm(process.env.SF_GROUND_LAND ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/far_land_plain.sfm')).filter((m) => {

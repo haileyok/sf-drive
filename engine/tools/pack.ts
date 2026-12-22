@@ -1,16 +1,21 @@
 /**
  * Puts parts (engine/CONTRACT.md) together into one scene that the renderer loads as it is: one list of corners, one of triangles, search trees, materials, lights, and the
  * list of pictures. The trees come from engine/tools/bvh.cpp, the packed pictures from engine/tools/textures.py (build.sh first).
- *   node engine/tools/pack.ts <scene> <part> [<part> ...]
+ *   node engine/tools/pack.ts <scene> <part> [<part> ...] [--slim 0.8]
+ * --slim: leaves out what nobody inside the block can see: shapes may move by so many pixels of a 1440 lines high picture, seen from the nearest place in the block, and what is
+ * smaller than half of that goes.
  */
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
+import type { Job } from './slim.worker.ts';
 
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine');
 const PARTS = process.env.SF_PARTS ?? join(BASE, 'parts');
-const [scene, ...names] = process.argv.slice(2);
+const args = process.argv.slice(2), slimAt = args.indexOf('--slim'), SLIM = slimAt < 0 ? 0 : Number(args.splice(slimAt, 2)[1]) * 0.0006;
+const [scene, ...names] = args;
 if (!names.length) { console.log('node engine/tools/pack.ts <scene> <part> ...'); process.exit(2); }
 const t0 = performance.now(), say = (s: string) => console.log(`${((performance.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 
@@ -72,7 +77,34 @@ const tris = new Uint32Array(nt * 4);
 const mats: number[] = [], matNames: string[] = [], families: string[] = ['pbr'], texrefs: number[] = [], recs: Uint32Array[] = [], lights: object[] = [];
 let nrec = 0; const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer), F = (v: number) => { f32[0] = v; return u32[0]; };
 const oct = (x: number, y: number, z: number) => { const l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; let a = x / l, b = y / l; if (z < 0) { const c = (1 - Math.abs(b)) * (a >= 0 ? 1 : -1); b = (1 - Math.abs(a)) * (b >= 0 ? 1 : -1); a = c; } return ((Math.round(a * 32767) & 0xffff) | ((Math.round(b * 32767) & 0xffff) << 16)) >>> 0; };
-const where = new Map<string, { first: number; count: number }>(); let v0 = 0, tr0 = 0, turned = 0, flat = 0;
+/** How far a box is from the nearest place inside the block where one can stand (world x 700..960, z 2010..2260, eyes up to 3 m above the ground there). */
+const BLOCK = [700 - 830, 2010 - 2135, 960 - 830, 2260 - 2135];
+const near = (b: number[]) => Math.max(2.2, Math.hypot(Math.max(0, b[0] - BLOCK[2], BLOCK[0] - b[3]), Math.max(0, b[2] - BLOCK[3], BLOCK[1] - b[5]), Math.max(0, b[1] - 40)));
+const reachOf = new Map<string, number>(); let gone = 0, slimmed = 0;
+const placed = (m: number[], b: number[]) => { const w = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (let j = 0; j < 8; j++) { const X = b[j & 1 ? 3 : 0], Y = b[j & 2 ? 4 : 1], Z = b[j & 4 ? 5 : 2]; for (let g = 0; g < 3; g++) { const v = m[g * 4] * X + m[g * 4 + 1] * Y + m[g * 4 + 2] * Z + m[g * 4 + 3]; w[g] = Math.min(w[g], v); w[g + 3] = Math.max(w[g + 3], v); } } return w; };
+if (SLIM) {
+  for (const p of parts) {
+    const boxes = p.json.meshes.map((m, k) => { if (!used.has(`${p.n}:${k}`)) return null; const a = new Float32Array(p.read(m.pos, m.verts * 12)), b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (let i = 0; i < a.length; i += 3) for (let c = 0; c < 3; c++) { if (a[i + c] < b[c]) b[c] = a[i + c]; if (a[i + c] > b[c + 3]) b[c + 3] = a[i + c]; } return b; });
+    p.json.instances = p.json.instances.filter((i) => {
+      const b = boxes[i.mesh]!, w = placed(i.m, b), d = near(w), size = Math.hypot(w[3] - w[0], w[4] - w[1], w[5] - w[2]); if (size < d * SLIM * 1.5) { gone++; return false; }
+      const s = Math.hypot(i.m[0], i.m[4], i.m[8]) || 1, key = `${p.n}:${i.mesh}`; reachOf.set(key, Math.min(reachOf.get(key) ?? Infinity, d / s)); return true;
+    });
+  }
+  used.clear(); for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`);
+}
+const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
+if (SLIM) {
+  const cache = join(BASE, 'cache/slim'); mkdirSync(cache, { recursive: true }); const jobs: Job[] = [], keys: string[] = [];
+  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key)) return; jobs.push({ id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
+  jobs.sort((a, b) => a.tris - b.tris);
+  await Promise.all(Array.from({ length: Number(process.env.SF_THREADS ?? 10) }, () => new Promise<void>((res, rej) => {
+    const w = new Worker(new URL('./slim.worker.ts', import.meta.url)), next = () => { const j = jobs.pop(); if (j) w.postMessage(j); else { void w.terminate(); res(); } };
+    w.on('message', (r: { id: number; idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }) => { thin.set(keys[r.id], r); next(); }); w.on('error', rej); next();
+  })));
+  say(`${keys.length} meshes made as fine as one can see, ${gone} things that nobody could see left out`);
+  for (const p of parts) { const t = [0, 0, 0, 0], c = [0, 0, 0, 0]; p.json.meshes.forEach((m, k) => { const r = thin.get(`${p.n}:${k}`); if (!r) return; const d = reachOf.get(`${p.n}:${k}`) ?? 0, q = d < 25 ? 0 : d < 120 ? 1 : d < 400 ? 2 : 3; t[q] += r.idx.length / 3; c[q] += m.tris; }); console.log(`         ${p.n.padEnd(10)} M triangles up to 25 m, 120 m, 400 m, further: ${t.map((v, q) => `${(v / 1e6).toFixed(2)} of ${(c[q] / 1e6).toFixed(2)}`).join('   ')}`); }
+}
+const where = new Map<string, { first: number; count: number }>(); let newOf = new Int32Array(0); let v0 = 0, tr0 = 0, turned = 0, flat = 0;
 
 function takeMeshes(which: (key: string) => boolean) {
   for (const p of parts) {
@@ -81,26 +113,31 @@ function takeMeshes(which: (key: string) => boolean) {
       const key = `${p.n}:${k}`; if (!used.has(key) || !which(key)) return;
       const pos = new Float32Array(p.read(m.pos, m.verts * 12)), o16 = m.nrmFormat === 'oct16', nr = p.read(m.nrm, m.verts * (o16 ? 4 : 12)), nf = new Float32Array(o16 ? new ArrayBuffer(0) : nr), nu = new Uint32Array(o16 ? nr : new ArrayBuffer(0));
       const uv = m.uv !== undefined ? new Float32Array(p.read(m.uv, m.verts * 8)) : null, col = m.col !== undefined ? new Uint32Array(p.read(m.col, m.verts * 4)) : null, x = m.x !== undefined ? new Uint32Array(p.read(m.x, m.verts * 4)) : null;
-      const idx = new Uint32Array(p.read(m.idx, m.tris * 12)), mm = m.mats !== undefined ? new Uint16Array(p.read(m.mats, m.tris * 2)) : null;
-      for (let i = 0; i < m.verts; i++) {
-        const o = (v0 + i) * 8; vf[o] = pos[i * 3]; vf[o + 1] = pos[i * 3 + 1]; vf[o + 2] = pos[i * 3 + 2];
+      let idx = new Uint32Array(p.read(m.idx, m.tris * 12)), mm = m.mats !== undefined ? new Uint16Array(p.read(m.mats, m.tris * 2)) : null, verts = m.verts, take: Int32Array | null = null;
+      if (SLIM) {
+        const before = idx.length, r = thin.get(key)!;
+        const map = new Int32Array(m.verts).fill(-1); verts = 0; for (const v of r.idx) if (map[v] < 0) map[v] = verts++; take = new Int32Array(verts); for (let v = 0; v < m.verts; v++) if (map[v] >= 0) take[map[v]] = v;
+        idx = r.idx; mm = r.mm; slimmed += (before - idx.length) / 3; newOf = map;
+      }
+      for (let k2 = 0; k2 < verts; k2++) {
+        const i = take ? take[k2] : k2, o = (v0 + k2) * 8; vf[o] = pos[i * 3]; vf[o + 1] = pos[i * 3 + 1]; vf[o + 2] = pos[i * 3 + 2];
         vu[o + 3] = o16 ? nu[i] : oct(nf[i * 3], nf[i * 3 + 1], nf[i * 3 + 2]);
         if (uv) { vf[o + 4] = uv[i * 2]; vf[o + 5] = uv[i * 2 + 1]; }
         vu[o + 6] = col ? col[i] : NONE; vu[o + 7] = x ? x[i] : 0;
       }
       const first = tr0; let put = 0;
-      for (let i = 0; i < m.tris; i++) {
+      for (let i = 0; i < idx.length / 3; i++) {
         let a = idx[i * 3]; let b = idx[i * 3 + 1], c = idx[i * 3 + 2];
         const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2], bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2], cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
         const ux = bx - ax, uy = by - ay, uz = bz - az, wx = cx - ax, wy = cy - ay, wz = cz - az, gx = uy * wz - uz * wy, gy = uz * wx - ux * wz, gz = ux * wy - uy * wx;
         if (!(gx * gx + gy * gy + gz * gz > 1e-18)) { flat++; continue; }
         if (!o16) { const s = nf[a * 3] + nf[b * 3] + nf[c * 3], t = nf[a * 3 + 1] + nf[b * 3 + 1] + nf[c * 3 + 1], u = nf[a * 3 + 2] + nf[b * 3 + 2] + nf[c * 3 + 2]; if (gx * s + gy * t + gz * u < 0) { const q = b; b = c; c = q; turned++; } }
         const o = (first + put) * 4;
-        tris[o] = v0 + a; tris[o + 1] = v0 + b; tris[o + 2] = v0 + c; tris[o + 3] = base + (mm ? mm[i] : m.mat ?? 0);
+        const N = take ? newOf : null; tris[o] = v0 + (N ? N[a] : a); tris[o + 1] = v0 + (N ? N[b] : b); tris[o + 2] = v0 + (N ? N[c] : c); tris[o + 3] = base + (mm ? mm[i] : m.mat ?? 0);
         put++;
       }
       if (put) where.set(key, { first, count: put });
-      v0 += m.verts; tr0 += put;
+      v0 += verts; tr0 += put;
     });
   }
 }
@@ -126,7 +163,7 @@ for (const p of parts) {
 // --- triangles: first all that stands still, as one mesh
 takeMeshes((k) => still.has(k)); const nStill = tr0;
 takeMeshes((k) => !still.has(k));
-say(`read; ${turned} triangles turned round by their normals, ${flat} without area dropped`);
+say(`read; ${turned} triangles turned round by their normals, ${flat} without area dropped${SLIM ? `; slim: ${(slimmed / 1e6).toFixed(2)} M triangles less, ${(tr0 / 1e6).toFixed(2)} M stay` : ''}`);
 
 // --- which mesh stands where; the trees come from the helper
 const out = join(BASE, 'scene', `${scene}.new`); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });

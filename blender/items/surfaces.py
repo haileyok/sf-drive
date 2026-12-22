@@ -18,8 +18,9 @@ from PIL import Image, ImageDraw, ImageFilter
 
 REPO = Path(__file__).resolve().parents[2]
 RAW = Path(os.environ.get("SF_RAW", Path.home() / "scratch-ref/sf-drive/raw"))
-OUT = REPO / "public/assets/items/surf"
+OUT = Path(os.environ["SURF_OUT"]) if os.environ.get("SURF_OUT") else REPO / "public/assets/items/surf"
 S, MEAN = 1024, 0.3
+Z = int(os.environ.get("SURF_SIZE") or S)       # size of what is written: the scans give 2048 (the engine takes them whole), what is drawn is drawn at S and enlarged
 STEEL, RUST, GREY = (.42, .41, .39), (.17, .065, .025), (.09, .078, .062)
 
 # name: source (acg/ph/fn), metres, then options.
@@ -63,6 +64,15 @@ L = {
 }
 NAMES = list(L)
 assert len(NAMES) <= 32
+
+
+def up(a):
+    """a picture of S, enlarged to Z"""
+    a = np.asarray(a, np.float32)
+    if a.shape[0] == Z:
+        return a
+    one = lambda x: np.asarray(Image.fromarray(np.ascontiguousarray(x)).resize((Z, Z), Image.BICUBIC), np.float32)
+    return one(a) if a.ndim == 2 else np.dstack([one(a[..., i]) for i in range(a.shape[2])])
 
 
 # ---------------------------------------------------------------- noise that tiles
@@ -273,7 +283,7 @@ def load(f, mode, crop=1.0):
         w = t.reshape((m, 1) + (1,) * (a.ndim - 2))
         a[:m] = a[:m] * w + a[q:q + m] * (1 - w)
         a = a[:q, :q]
-    one = lambda x: np.asarray(Image.fromarray(x).resize((S, S), Image.LANCZOS), np.float32)
+    one = lambda x: np.asarray(Image.fromarray(x).resize((Z, Z), Image.LANCZOS), np.float32)
     return one(a) if a.ndim == 2 else np.dstack([one(a[..., i].copy()) for i in range(3)])
 
 
@@ -283,17 +293,17 @@ def pack(name):
     kind, sn = src.split(":")
     if kind == "fn":
         lin, nr, rough, h = globals()["fn_" + sn]()
-        nxy = nr[..., :2] * .5 + .5
-        rough = np.asarray(rough, np.float32)
+        nxy = up(nr[..., :2] * .5 + .5)
+        lin, rough, h = up(lin), up(rough), up(h)
     else:
         crop = o.get("crop", 1.0)
         fc = find(kind, sn, "c")
         assert fc, f"{name}: no colour map"
         lin = np.clip(load(fc, "RGB", crop), 0, 1) ** 2.2
         nxy = load(find(kind, sn, "n"), "RGB", crop)
-        nxy = nxy[..., :2] if nxy is not None else np.full((S, S, 2), .5, np.float32)
+        nxy = nxy[..., :2] if nxy is not None else np.full((Z, Z, 2), .5, np.float32)
         rough = load(find(kind, sn, "r"), "L", crop)
-        rough = rough if rough is not None else np.full((S, S), .6, np.float32)
+        rough = rough if rough is not None else np.full((Z, Z), .6, np.float32)
         h = load(find(kind, sn, "h"), "L", crop)
         h = h if h is not None else lin.mean(-1)
     if o.get("turn"):
@@ -307,11 +317,11 @@ def pack(name):
         rough, lin, h = rough + s * .3, lin * (1 + s[..., None] * .5), h - s * .5
     mean = lin.mean((0, 1))
     k = o.get("flat", .7)
-    slow = np.stack([np.asarray(Image.fromarray(lin[..., i].astype(np.float32)).resize((4, 4), Image.BOX).resize((S, S), Image.BICUBIC)) for i in range(3)], -1)
+    slow = np.stack([np.asarray(Image.fromarray(lin[..., i].astype(np.float32)).resize((4, 4), Image.BOX).resize((Z, Z), Image.BICUBIC)) for i in range(3)], -1)
     c = lin / np.maximum(slow * k + mean * (1 - k), 1e-3)
     c = 1 + (c - 1) * o.get("con", 1.0)
     if o.get("blotch"):
-        c = c * (1 + o["blotch"] * noise(100 + n, 2.0, 1, 40)[..., None])
+        c = c * (1 + o["blotch"] * up(noise(100 + n, 2.0, 1, 40))[..., None])
     c = np.maximum(c, 0)
     c = c / c.mean((0, 1)) * MEAN
     Image.fromarray((np.clip(c, 0, 1) ** (1 / 2.2) * 255 + .5).astype(np.uint8)).save(OUT / f"{n}_c.webp", quality=86, method=6)
@@ -328,7 +338,7 @@ def main():
     want = [a for a in sys.argv[1:] if a in L] or NAMES
     old = OUT / "layers.json"
     stat = {l["name"]: (l["mean"], l["rough"]) for l in json.loads(old.read_text())["layers"]} if old.exists() else {}
-    with ProcessPoolExecutor(10) as ex:
+    with ProcessPoolExecutor(int(os.environ.get("SURF_JOBS") or 10)) as ex:
         for nm, mean, rough in ex.map(pack, want):
             stat[nm] = (mean, rough)
             print(nm, mean, rough, flush=True)
@@ -337,9 +347,11 @@ def main():
         u = o.get("under", ((.4, .4, .4), 0, .8))
         layers.append({"name": nm, "metres": metres, "mean": stat[nm][0], "rough": stat[nm][1], "under": list(u[0]), "underMetal": u[1], "underRough": u[2],
                        "dirt": list(o.get("dirt", GREY)), "trans": o.get("trans", 0), "source": src})
-    old.write_text(json.dumps({"size": S, "mean": MEAN, "grime": 0, "layers": layers}, indent=0))
+    old.write_text(json.dumps({"size": Z, "mean": MEAN, "grime": 0, "layers": layers}, indent=0))
     mb = {k: round(sum(f.stat().st_size for f in OUT.glob(f"*_{k}.webp")) / 1e6, 1) for k in "cdh"}
     print(len(layers), "layers", mb, "MB")
+    if os.environ.get("SURF_OUT"):
+        return
     q = 220
     im = Image.new("RGB", (8 * q, -(-len(NAMES) // 8) * q))
     dr = ImageDraw.Draw(im)
