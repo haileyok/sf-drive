@@ -49,9 +49,12 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
   if (ask.ids)
-    for (const [k, i] of ask.ids.entries()) {
+    // the slabs of one house one after the other, so that it is made once (`slab`)
+    for (const [k, id] of [...ask.ids.entries()].sort((p, q) => Math.floor(p[1]) - Math.floor(q[1]))) {
+      const i = Math.floor(id), p = Math.round((id - i) * SLABS) - 1, b = list[i];
+      if (b && p >= 0) { for (const m of slab(b, p, lod, !!ask.fine, ask.at ? MOST : Infinity, ask.at) ?? []) out.push({ ...m, name: `${m.name} ${id}` }); continue; }
       // a whole block of flats gets less where nobody comes near, or stays at the level before this one
-      const b = list[i], eye = ask.fine && ask.eye, tries = eye ? AROUND : ALL;
+      const eye = ask.fine && ask.eye, tries = eye ? AROUND : ALL;
       for (let n = (eye && ask.from?.[k]) || (eye && b && large.has(b) ? 1 : 0); b && n < tries.length; n++) {
         const [less, reach, more] = tries[n], most = ask.at ? more * MOST : Infinity, s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1, most);
         let made: MeshData[] | null = null;
@@ -68,11 +71,18 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   else {
     const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
     const rows: number[] = [], [ax, az] = ask.at ?? [0, 0];
+    // the city's coordinates, or the tile's
+    const shift = (box: number[]) => box.map((v, k) => v + (k % 3 === 0 ? ax : k % 3 === 2 ? az : 0));
     for (const i of ask.rows ? neighbours(list) : list.keys()) {
-      const b = list[i], n0 = s.solid.n, w0 = s.glass.n;
+      const b = list[i], n0 = s.solid.n, w0 = s.glass.n, m0 = s.solid.m, g0 = s.glass.m, sl = ask.rows ? pieces(b) : null;
       put(s, b, lod);
-      // the city's coordinates, or the tile's
-      if (s.end() && ask.rows) rows.push(i, ...[...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n])].map((v, k) => v + (k % 3 === 0 ? ax : k % 3 === 2 ? az : 0)));
+      if (sl) {
+        const front = frontBox(b);
+        for (const { k, solid, glass } of s.slabs([m0, g0], [n0, w0], sl.d, sl.at)) {
+          const box = boxOf([s.solid.pos, ...solid], [s.glass.pos, ...glass]), f = front.map((v, c) => (c < 3 ? Math.max(v, box[c]) : Math.min(v, box[c])));
+          rows.push(i + (k + 1) / SLABS, ...shift([...(f[3] > f[0] && f[5] > f[2] ? f : [Infinity, b.base, Infinity, -Infinity, -Infinity, -Infinity]), ...box]));
+        }
+      } else if (s.end() && ask.rows) rows.push(i, ...shift([...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n])]));
     }
     const together = ask.rows ? blocks(rows) : undefined;
     out.push(...s.finish(together, [ax, az]));
@@ -91,6 +101,46 @@ const MOST = 250e3;
 const ALL = [[1, Infinity, 1], [2, Infinity, 1], [4, Infinity, 1], [8, Infinity, 1]], AROUND = [[1, Infinity, 1], [1, 36, 1], [2, 36, 1], [4, 36, 1], [8, 36, 1], [8, 36, 1.4], [8, 24, 1.4], [8, 14, 1.4]];
 /** Those that have been found to be too large with everything. */
 const large = new WeakSet<Building>();
+
+/** The place of a slab of a large house in the table: the house's place, and (slab + 1) / SLABS. */
+const SLABS = 32;
+/**
+ * Large houses come in slabs side by side, or one above the other, as the data says (`Building.slabs`), each with about as many vertices as the next: each has its own forms, as if it were a
+ * house of its own, so that only what is near gets joinery and nothing of 10 MB goes to the graphics card at once. `at`: where they meet, along d.
+ */
+interface Slabs { d: number[]; at: number[] }
+const cache = new WeakMap<Building, Slabs | null>();
+export function pieces(b: Building): Slabs | null {
+  let out = cache.get(b);
+  if (out !== undefined) return out;
+  const c = b.slabs;
+  out = !b.landmark && c && c.length > 3 && c.length - 2 < SLABS && c.every(Number.isFinite) ? { d: c.slice(0, 3), at: c.slice(3).sort((p, q) => p - q) } : null;
+  cache.set(b, out);
+  return out;
+}
+
+/** The large house made last, whole and laid out in slabs: those of one house are mostly asked for together, or one after the other. Forgotten after a while. */
+let last: { b: Building; lod: Lod; fine: boolean; less: number; s: Sink; ends: ReturnType<Sink["layOut"]> } | null = null, forget: ReturnType<typeof setTimeout> | undefined;
+
+/** Slab p of a large house, with its joinery all over it (`fine`), or null if it has none. */
+function slab(b: Building, p: number, lod: Lod, fine: boolean, most: number, at?: [number, number]): MeshData[] | null {
+  const sl = pieces(b);
+  if (!sl || p > sl.at.length) return null;
+  for (const [less] of ALL) {
+    if (!last || last.b !== b || last.lod !== lod || last.fine !== fine || last.less !== less) {
+      last = null;
+      const s = new Sink(fine ? 40000 : 9000, fine ? 0 : 1);
+      put(s, b, lod, fine, less);
+      last = { b, lod, fine, less, s, ends: s.layOut(sl.d, sl.at) };
+    }
+    clearTimeout(forget);
+    forget = setTimeout(() => { last = null; }, 20000);
+    (forget as { unref?: () => void }).unref?.();
+    const made = last.s.piece(last.ends, p).finish(undefined, at);
+    if (made.reduce((a, m) => a + m.vertexCount, 0) <= most) return made;
+  }
+  return null;
+}
 
 const numbers = (name: string, size: number, a: number[]): MeshData => ({ name, material: "", vertexCount: a.length / size, index: new Uint32Array(0), attributes: { [name]: { data: new Float32Array(a), size, normalized: false } } });
 

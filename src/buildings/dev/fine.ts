@@ -6,14 +6,14 @@ import { ROW } from "../types";
 
 for (const t of process.argv.slice(2)) {
   const json = JSON.parse(readFileSync(`${process.env.SFROOT ?? process.cwd()}/public/data/buildings/${t}.json`, "utf8"));
-  const tile = buildTile(json, 0, { rows: true }) as HouseMesh[], base = buildTile(json, 0) as HouseMesh[], table = tile.find((m) => m.name === "table")!.attributes.table.data, n = table.length / ROW;
-  // every triangle is somewhere in the table of the blocks
-  for (const [k, m] of base.entries()) if (tile[k].uses[1] !== m.uses[1] || tile[k].faces.at(-1) !== m.uses[1]) console.log(t, "TABLE DOES NOT ADD UP", m.name, m.uses[1], tile[k].uses[1], tile[k].faces.at(-1));
+  const tile = buildTile(json, 0, { rows: true }) as HouseMesh[], table = tile.find((m) => m.name === "table")!.attributes.table.data, n = table.length / ROW;
+  // every triangle is somewhere in the table of the blocks (large houses come in slabs there, index.ts `pieces`)
+  for (const m of tile) if (m.uses && m.faces.at(-1) !== m.uses[1]) console.log(t, "TABLE DOES NOT ADD UP", m.name, m.uses[1], m.faces.at(-1));
   const by: Record<string, number[]> = {}, worst: [number, string][] = [];
   let bytes = 0, bad = 0, flip = 0, ms = 0, out = 0;
   const flips: Record<string, number> = {};
   for (let i = 0; i < n; i++) {
-    const o = i * ROW, b = json.buildings[table[o]];
+    const o = i * ROW, b = json.buildings[Math.floor(table[o])];
     if (!Number.isFinite(table[o + 1])) continue;
     const a = performance.now(), m = buildTile(json, 0, { ids: [table[o]], fine: true });
     ms += performance.now() - a;

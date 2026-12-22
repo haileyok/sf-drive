@@ -61,6 +61,8 @@ export interface Building {
   keep?: number[][];
   /** 0: no fire escape, its lowest deck would hang over a public flight of steps or too low over the ground (pipeline/buildings_escapes.py). */
   escape?: 0;
+  /** A large house comes in slabs (index.ts `pieces`): a direction dx, dy, dz, then where (x, y, z)·d is cut, ascending (dev/slabs.ts, pipeline/buildings_slabs.py). */
+  slabs?: number[];
   /** Boards or shingles outside, whatever the style says (houseboats). */
   wood?: 1;
   /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */
