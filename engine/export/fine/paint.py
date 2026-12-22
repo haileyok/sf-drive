@@ -178,8 +178,8 @@ class Road:
         return a * xz[:, 0] + b * xz[:, 1] + c
 
 
-def drape(road, P):
-    """Top triangles and wall quads of one painted polygon: (V, N, F) lists in world metres."""
+def drape(road, P, thick=THICK):
+    """Top triangles and wall quads of one polygon laid `thick` over the road: (V, N, F) lists in world metres."""
     Vs, Ns, Fs, n = [], [], [], 0
     cand = road.tree.query(P, predicate="intersects")
     if not len(cand):
@@ -192,7 +192,7 @@ def drape(road, P):
             V2, F = triangulate(q)
             if not len(F):
                 continue
-            y = road.y(k, V2) + THICK
+            y = road.y(k, V2) + thick
             Vs.append(np.column_stack([V2[:, 0], y, V2[:, 1]])); Ns.append(np.tile(road.n[k], (len(V2), 1))); Fs.append(F + n); n += len(V2)
             for ring in (q.exterior, *q.interiors):
                 c = np.asarray(ring.coords)[:-1]
@@ -207,7 +207,7 @@ def drape(road, P):
                 nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
                 ya, yb = road.y(k, a), road.y(k, b)
                 m = len(a)
-                Q = np.concatenate([np.column_stack([a[:, 0], ya + THICK, a[:, 1]]), np.column_stack([b[:, 0], yb + THICK, b[:, 1]]),
+                Q = np.concatenate([np.column_stack([a[:, 0], ya + thick, a[:, 1]]), np.column_stack([b[:, 0], yb + thick, b[:, 1]]),
                                     np.column_stack([b[:, 0], yb - SINK, b[:, 1]]), np.column_stack([a[:, 0], ya - SINK, a[:, 1]])])
                 i = np.arange(m)
                 Vs.append(Q); Ns.append(np.tile(nrm, (4, 1)))
@@ -228,3 +228,34 @@ def meshes(road, shapes):
         if Vs:
             out[mat] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
     return out
+
+
+def drape_tris(road, T, A, lift):
+    """Flat triangles T (m, 3, 2) with attributes A (m, 3, k), cut along the road's triangles and laid `lift` above them, the attributes carried
+    over by where each new corner lies in its old triangle: (V, N, F, A). Both are convex, so is every piece, and a fan triangulates it."""
+    src = shapely.polygons(T)
+    ok = shapely.area(src) > 1e-10
+    i_src, i_road = road.tree.query(src[ok], predicate="intersects")
+    i_src = np.flatnonzero(ok)[i_src]
+    pieces = shapely.intersection(src[i_src], road.poly[i_road], grid_size=None)
+    Vs, Ns, Fs, As, n = [], [], [], [], 0
+    for s, k, g in zip(i_src, i_road, pieces):
+        for q in shapely.get_parts(g):
+            if q.geom_type != "Polygon" or q.area < 1e-9:
+                continue
+            c = np.asarray(shapely.orient_polygons(q, exterior_cw=False).exterior.coords)[:-1]
+            if len(c) < 3:
+                continue
+            a, b, d = T[s]
+            M = np.array([[b[0] - a[0], d[0] - a[0]], [b[1] - a[1], d[1] - a[1]]])
+            w = np.linalg.solve(M, (c - a).T).T
+            bary = np.column_stack([1 - w.sum(1), w])
+            m = len(c)
+            Vs.append(np.column_stack([c[:, 0], road.y(k, c) + lift, c[:, 1]]))
+            Ns.append(np.tile(road.n[k], (m, 1)))
+            As.append(bary @ A[s])
+            Fs.append(np.column_stack([np.zeros(m - 2, int), np.arange(1, m - 1), np.arange(2, m)]) + n)
+            n += m
+    if not Vs:
+        return None
+    return np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(As)
