@@ -30,8 +30,8 @@ async function main() {
   const api = {
     v, r, errors, live, mark: (rounds: number) => { r.look(v); return mark(r, floor, rounds); },
     /** The live picture after `frames` frames; `move` is added to the view in each of them. */
-    async liveShot(change: Partial<View> & { h?: number; part?: number; share?: number }, frames: number, move: Partial<View> = {}, type = "image/jpeg") {
-      const { h, part, share, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; const t = performance.now();
+    async liveShot(change: Partial<View> & { h?: number; part?: number; share?: number; cut?: number }, frames: number, move: Partial<View> = {}, type = "image/jpeg") {
+      const { h, part, share, cut, ...rest } = change; live.cut = cut ?? 0; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; const t = performance.now();
       for (let k = 0; k < frames; k++) { const w = v as unknown as Record<string, number>; if (k) for (const [m, x] of Object.entries(move)) w[m] += x as number; r.look(v); live.draw(k > 4); if (k % 2) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); await new Promise((s) => setTimeout(s, 50)); return { ...(await picture(type)), ms: (performance.now() - t) / frames, times: live.times };
     },
     async shot(change: Partial<View> & { h?: number }, passes: number, type = "image/jpeg") {
@@ -54,5 +54,10 @@ async function main() {
     $("info").textContent = `${reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms`}  ·  ${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}  ·  W A S D walk, drag to look, wheel for the hour, R for the reference`;
   };
   frame();
+  // tells the server how it runs here: numbers only
+  const paces: number[] = []; let lastT = performance.now(); const tick = () => { const now = performance.now(); paces.push(now - lastT); lastT = now; requestAnimationFrame(tick); }; tick();
+  const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }) }).catch(() => undefined); };
+  const L = adapter.limits; tell("engine-start", { loaded: Math.round(performance.now() - t0), card: `${adapter.info.vendor} ${adapter.info.architecture}`, size: [canvas.width, canvas.height], limits: { sampled: L.maxSampledTexturesPerShaderStage, storage: L.maxStorageBuffersPerShaderStage, binding: L.maxStorageBufferBindingSize, buffer: L.maxBufferSize }, features: [...adapter.features].join(" "), errors });
+  setInterval(() => { if (document.hidden || paces.length < 30) { paces.length = 0; return; } const p = paces.splice(0).sort((a, b) => a - b), q = (x: number) => Math.round(p[Math.floor((p.length - 1) * x)] * 10) / 10; tell("engine-pace", { n: p.length, median: q(0.5), p95: q(0.95), worst: q(1), card: Object.fromEntries(Object.entries(live.times).map(([k, v]) => [k, Math.round(v * 100) / 100])), traced: [live.w, live.h], size: [canvas.width, canvas.height], hour: v.hour, errors }); }, 10000);
 }
-main().catch((e: Error) => { console.error(e.message); window.__failed = e.message; $("load").hidden = false; $("what").textContent = e.message; });
+main().catch((e: Error) => { console.error(e.message); void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what: "engine-failed", why: e.message.slice(0, 1500) }) }).catch(() => undefined); window.__failed = e.message; $("load").hidden = false; $("what").textContent = e.message; });

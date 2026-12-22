@@ -18,7 +18,7 @@ const squeeze = promisify(brotliCompress), sizes: Record<string, [number, number
 /** Words go in four planes, lowest bytes first: what is alike lies together. */
 const put = (f: string, a: Uint32Array, planes = true) => {
   const n = a.length, b = new Uint8Array(n * 4); if (planes) for (let i = 0; i < n; i++) { const v = a[i]; b[i] = v; b[n + i] = v >>> 8; b[n * 2 + i] = v >>> 16; b[n * 3 + i] = v >>> 24; } else b.set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
-  jobs.push(squeeze(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).then((z) => { writeFileSync(join(tmp, `${f}.br`), z); sizes[f] = [b.length, z.length]; }));
+  jobs.push(squeeze(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 7, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).then((z) => { writeFileSync(join(tmp, `${f}.bin.br`), z); writeFileSync(join(tmp, `${f}.bin`), ''); sizes[f] = [b.length, z.length]; }));
 };
 const json = JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')), V = load('verts.bin'), Vf = new Float32Array(V.buffer, V.byteOffset, V.length), T = load('tris.bin'), B = load('btris.bin');
 
@@ -57,8 +57,8 @@ for (let k = 0; k * 256 < all; k++) {
   }
 }
 // what follows each other is alike: differences to the one before, block by block, would save more; brotli finds most of it
-put('corners', c6); put('cornerblocks', cb); put('triangles', t2); put('triangleblocks', base);
-const N = load('nodes.bin'), nn = N.length / 20, turned = new Uint32Array(N.length); for (let i = 0; i < nn; i++) for (let w = 0; w < 20; w++) turned[w * nn + i] = N[i * 20 + w]; put('nodes', turned);
+for (let k = 0; k < 6; k++) put(`corners${k}`, c6.slice(all * k, all * (k + 1))); put('cornerblocks', cb); put('triangles', t2); put('triangleblocks', base);
+const N = load('nodes.bin'), nn = N.length / 20, turned = new Uint32Array(N.length); for (let i = 0; i < nn; i++) for (let w = 0; w < 20; w++) turned[w * nn + i] = N[i * 20 + w]; for (let k = 0; k < 4; k++) put(`nodes${k}`, turned.slice(nn * 5 * k, nn * 5 * (k + 1)));
 for (const f of ['inst', 'mats', 'recs', 'texrefs', 'tlas']) put(f, load(`${f}.bin`).slice()); copyFileSync(join(from, 'ground.bin'), join(tmp, 'ground.bin'));
 await Promise.all(jobs); say(Object.entries(sizes).map(([k, [a, b]]) => `${k} ${(a / 1e6).toFixed(1)} -> ${(b / 1e6).toFixed(1)} MB`).join(', '));
 execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'ship_pictures.py'), from, PARTS, BASE, tmp, quality], { stdio: 'inherit' });

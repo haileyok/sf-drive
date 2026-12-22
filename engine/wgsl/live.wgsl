@@ -49,7 +49,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; }
     var E = vec3f(0.0); let ns = select(h.ng, s.n, sharp); let c = dot(ns, env.sun.xyz);
     if (env.sunLight.y > 1e-6 && c > 0.0 && dot(h.ng, env.sun.xyz) > 0.0) { passed = vec3f(1.0); spread = vec2f(0.02, 0.0093); if (shadow(away(h.p, h.ng), sun_way(rnd2()), 1e30).tri == NONE) { E = env.sunLight.rgb * passed * c; } }
-    let q = remembered(h.p, h.ng, rnd2()); E += select(env.haze.rgb * PI * 0.25, q.rgb, q.w > 0.0);
+    let q = remembered(h.p, h.ng, rnd2()); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
     r.L += T * col * E / PI; return r;
   }
   return r;
@@ -101,23 +101,28 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
   var s = Surface(a.rgb * a.rgb, from_oct(s0.y), a.w, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); let v = -d; let nv = max(dot(s.n, v), 1e-3); var k: Lobes; let ar = max(s.rough * s.rough, 0.002); k.a2 = ar * ar; k.f0 = f0.rgb * f0.rgb; let ab = env_ab(s.rough, nv); k.comp = 1.0 + k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); k.sigma = s.rough * 0.5;
   indoors = s1.z != 0u; let o = away(p, ng); var D = vec3f(0.0); var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * t;
   let ls = sun_way(rnd2()); let toward = dot(ng, ls) > 0.0;
-  if (env.sunLight.y > 1e-6 && ((toward && dot(s.n, ls) > 0.0) || thin > 0.0)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(p, -ng), o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
+  let cut = u32(env.time);
+  if ((cut & 1u) == 0u && env.sunLight.y > 1e-6 && ((toward && dot(s.n, ls) > 0.0) || thin > 0.0)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(p, -ng), o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
   lamp_parts(p, ng, s, k, v, thin, &D, &S);
   // one ray for all the rest: by the cosine, or towards the mirrored side for smoother things; both kinds of light learn from it
   let B = basis(s.n); let pick = rnd1(); let q = rnd2(); let pm = clamp(select(0.35, 0.5, s.rough < 0.35) * select(1.0, 1.6, lum(k.f0) > 0.2), 0.0, 0.9) * select(1.0, 0.0, s.rough > 0.85); var l: vec3f; var back = false;
   if (pick < pm) { l = reflect(-v, B * ggx_normal(v * B, sqrt(k.a2), q)); } else { l = B * cosine(q); if (thin > 0.0 && fract(pick * 97.0) < thin * 0.5) { l = -l; back = true; } }
-  let nl = dot(s.n, l); var dist = 1e4;
-  if ((dot(ng, l) > 0.0) != back) {
+  let nl = dot(s.n, l); var dist = 1e4; var probe = vec4f(0.0); var hit = 0.0;
+  if ((cut & 2u) == 0u && (dot(ng, l) > 0.0) != back) {
     var pdf = (1.0 - pm) * abs(nl) / PI; if (thin > 0.0) { pdf *= select(1.0 - thin * 0.5, thin * 0.5, back); }
     if (!back && nl > 0.0) { let h = normalize(v + l); let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); pdf += pm * ggx_d(k.a2, dot(s.n, h)) * lam / max(4.0 * nv, 1e-6); }
     let r = come(select(o, away(p, -ng), back), l, W, 0.03 + s.rough * 0.25, false); let L = r.L * min(1.0, env.clamp_ / max(lum(r.L), 1e-9)); dist = r.t; let f = parts(s, k, v, l, thin); if (pdf > 1e-6) { D += L * f.matt / pdf; S += L * f.mirror / pdf; }
-    // now and then the place that was hit looks round itself and tells its cell
-    if (r.some && (((g.x ^ g.y ^ u32(env.frame)) & 1u) == 0u || env.live.y > 0.5)) {
-      let b2 = basis(r.n); let e2 = rnd2(); let w = b2 * cosine(e2); let r2 = come(away(r.p, r.n), w, 0.1, 0.3, false); var E = r2.L * PI; var Dl = vec3f(0.0); var Sl = vec3f(0.0);
-      var fs = default_surface_n(r.n); var fk: Lobes; fk.a2 = 1.0; fk.comp = vec3f(1.0); lamp_parts(r.p, r.n, fs, fk, r.n, 0.0, &Dl, &Sl); E += Dl * PI; learn(r.p, r.n, rnd2(), min(E, vec3f(env.clamp_ * 3.0)));
-    }
+    if (r.some) { probe = vec4f(r.p, bitcast<f32>((to_oct(r.n) & 0xfffffffeu) | select(0u, 1u, indoors))); hit = 1.0; }
   }
   let to_spec = 1.0 / max(k.f0 * ab.x + ab.y, vec3f(0.01)) / k.comp;                 // without the mirror's own colour, so that the cleaning doesn't blur it
-  noisy[at] = vec4f(D * PI, sun); noisy[at + 1u] = vec4f(S * to_spec, dist);
+  noisy[at] = vec4f(D * PI, sun); noisy[at + 1u] = vec4f(S * to_spec, dist * select(-1.0, 1.0, hit > 0.0)); noisy[at + 2u] = probe;
+}
+
+/** One of every sixteen places that the last step hit looks round itself and tells its cell what falls there. A step of its own, so that all rays of a group have work. */
+@compute @workgroup_size(8, 8) fn learn_(@builtin(global_invocation_id) g: vec3u) {
+  let k = hashu(u32(env.frame)) & 15u; let px = g.xy * 4u + vec2u(k & 3u, k >> 2u); if (any(px >= env.size.xy)) { return; } let at = (px.y * env.size.x + px.x) * 3u; if (!(noisy[at + 1u].w > 0.0)) { return; }
+  let q = noisy[at + 2u]; let w = bitcast<u32>(q.w); let n = from_oct(w); indoors = (w & 1u) != 0u; sample_ = u32(env.frame) / 16u; seed = hashu(px.x + px.y * 65537u + 99u); dim_ = 0u;
+  let was = indoors; let r = come(away(q.xyz, n), basis(n) * cosine(rnd2()), 0.1, 0.3, false); var E = r.L * PI; indoors = was; var D = vec3f(0.0); var S = vec3f(0.0); var f: Lobes; f.a2 = 1.0; f.comp = vec3f(1.0); lamp_parts(q.xyz, n, default_surface_n(n), f, n, 0.0, &D, &S);
+  learn(q.xyz, n, rnd2(), min(E + D * PI, vec3f(env.clamp_ * 3.0)));
 }
 fn default_surface_n(n: vec3f) -> Surface { return Surface(vec3f(1.0), n, 1.0, 0.0, 0.0, 0.0, vec3f(0.0), vec3f(0.0)); }

@@ -35,11 +35,13 @@ async function loadSmall(device: GPUDevice, base: string, json: SceneJson & { sm
   };
   /** One file, its bytes woven back into words; into `to` from word `first`, or into a buffer of its own. */
   const words = async (f: string, to?: GPUBuffer, first = 0, more = 0) => {
-    const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.br`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
+    const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.bin`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
   };
   const off: Record<string, number> = {}; let w = 0; for (const n of ["inst", "mats", "recs", "texrefs", "tlas"]) { off[n] = w; w += Math.ceil(small.files[n] / 16); } const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
   const wordsBuf = buf(w * 16, "words"); await Promise.all(["inst", "mats", "recs", "texrefs", "tlas"].map((n) => words(n, wordsBuf, off[n] * 4)));
-  const [c, cb, t, tb, n0] = await Promise.all(["corners", "cornerblocks", "triangles", "triangleblocks", "nodes"].map((f) => words(f)));
+  // the big ones come in pieces
+  const pieces = async (f: string, k: number) => { let n = 0; const at: number[] = []; for (let i = 0; i < k; i++) { at.push(n); n += small.files[`${f}${i}`]; } const out = buf(n, f); await Promise.all(at.map((a, i) => words(`${f}${i}`, out, a / 4))); return out; };
+  const [c, cb, t, tb, n0] = await Promise.all([pieces("corners", 6), words("cornerblocks"), words("triangles"), words("triangleblocks"), pieces("nodes", 4)]);
   const verts = buf(small.corners * 32, "verts"), tris = buf(small.triangles * 16, "tris"), nodes = buf(small.nodes * 80, "nodes"), btris = buf(small.triangles * 48, "btris"), matsOnly = buf(small.files.mats, "mats");
   await run("corners", small.corners, c, verts, 0, cb); await run("triangles", small.triangles, t, tris, 0, tb); await run("turn", small.nodes * 20, n0, nodes); await words("mats", matsOnly); await run("edges", small.triangles, matsOnly, btris, 0, none[0], verts, tris);
   await device.queue.onSubmittedWorkDone(); for (const b of [c, cb, t, tb, n0, matsOnly]) b.destroy();

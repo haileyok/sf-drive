@@ -24,7 +24,7 @@ fn ray(px: vec2f) -> vec3f { let q = (px + 0.5 + env.shift.xy) / vec2f(env.size.
 fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, far); let z = dot(v, env.wasAhead.xyz); if (z <= 1e-3) { return vec3f(-1e6); } let R = env.wasRight.xyz; let U = env.wasUp.xyz; let x = dot(v, R) / dot(R, R) / z; let y = -dot(v, U) / dot(U, U) / z; return vec3f((vec2f(x, y) * 0.5 + 0.5) * vec2f(env.size.xy), length(v)); }
 
 @compute @workgroup_size(8, 8) fn settle(@builtin(global_invocation_id) g: vec3u) {
-  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); var D = a[i]; var M = a[i + 1u];
+  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); var D = a[i]; var M = vec4f(a[i + 1u].rgb, abs(a[i + 1u].w));
   if (t > 9e5) { o[i] = vec4f(0.0); o[i + 1u] = vec4f(0.0); o[i + 2u] = vec4f(0.0); return; }
   // sparks: nothing may outshine all its neighbours by far
   var hiD = 0.0; var hiM = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; hiD = max(hiD, lum(a[k].rgb)); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
