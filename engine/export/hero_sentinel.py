@@ -314,6 +314,8 @@ def furnish(B, P, M, W, d, u0, u1, f0, c0, r, key):
     if L < 1.5 or D < 1.6:
         return
     h = LE.hours(r)
+    if r.random() < 1 / 3:                       # a third work late: the tower stands in the middle of the night views
+        h = (h[0] if h and h[1] < 24 else r.choice((8, 8.5, 9)), r.choice((21.5, 22, 22, 22.5, 23)))
     if D > 2.6:
         LE.desk(B, R, .3 + r.random() * max(0, L - 2.2), .7 + r.random() * .4, f0, r, M)
     if D > 3.4 and L > 2.2:
