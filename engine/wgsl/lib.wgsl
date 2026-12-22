@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres
@@ -41,7 +41,7 @@ struct Env {
 
 struct Material {
   id: u32, family: u32, flags: u32, color: u32, detail: u32, height: u32, emissive: u32, tex0: u32, rec0: u32,
-  base: vec3f, rough: f32, metal: f32, bump: f32, emit: vec3f, p: array<f32, 12>,
+  base: vec3f, rough: f32, metal: f32, bump: f32, when: vec2f, emit: vec3f, p: array<f32, 12>,
 }
 struct Hit {
   p: vec3f, ng: vec3f, ns: vec3f, t: vec3f, b: vec3f, uv: vec2f, ddx: vec2f, ddy: vec2f, px: f32,
@@ -55,7 +55,7 @@ fn material(i: u32) -> Material {
   let a = env.at0.y + i * 8u; let w0 = words[a]; let w1 = words[a + 1u]; let w2 = bitcast<vec4f>(words[a + 2u]); let w3 = bitcast<vec4f>(words[a + 3u]); let w4 = bitcast<vec4f>(words[a + 4u]);
   var m: Material;
   m.id = i; m.family = w0.x; m.flags = w0.y; m.color = w0.z; m.detail = w0.w; m.height = w1.x; m.emissive = w1.y; m.tex0 = w1.z; m.rec0 = w1.w;
-  m.base = w2.xyz; m.rough = w2.w; m.metal = w3.x; m.bump = w3.y; m.emit = w4.xyz;
+  m.base = w2.xyz; m.rough = w2.w; m.metal = w3.x; m.bump = w3.y; m.when = w3.zw; m.emit = w4.xyz;
   let p0 = bitcast<vec4f>(words[a + 5u]); let p1 = bitcast<vec4f>(words[a + 6u]); let p2 = bitcast<vec4f>(words[a + 7u]);
   m.p = array<f32, 12>(p0.x, p0.y, p0.z, p0.w, p1.x, p1.y, p1.z, p1.w, p2.x, p2.y, p2.z, p2.w);
   return m;
@@ -141,6 +141,12 @@ fn rnd2() -> vec2f {
 }
 fn rnd1() -> f32 { return rnd2().x; }
 
+/** Does a thing that burns at certain hours burn now? */
+fn burns(m: Material, x: u32) -> bool {
+  var a = m.when; if ((m.flags & TIMED) != 0u) { a = vec2f(f32(x & 0xffffu), f32(x >> 16u)) * 0.01; }
+  if (a.x < 0.0) { return env.night > 0.35; } if (a.x == a.y) { return true; }
+  if (a.x < a.y) { return env.hour >= a.x && env.hour < a.y; } return env.hour >= a.x || env.hour < a.y;
+}
 fn default_surface(h: Hit) -> Surface { return Surface(vec3f(0.5), h.ns, 0.8, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); }
 fn surface_pbr(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);

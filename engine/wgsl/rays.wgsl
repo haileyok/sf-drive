@@ -62,9 +62,9 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
           let P = cross(D, e2); let det = dot(e1, P); let id = 1.0 / det; let T = O - bitcast<vec3f>(w2.xyz);
           let u = dot(T, P) * id; let Q = cross(T, e1); let v = dot(D, Q) * id; let t = dot(e2, Q) * id;
           if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < f.t)) { continue; }
-          if ((w0.w & (CUTOUT | GLASS | NOCAST)) != 0u) {
+          if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT)) != 0u) {
             if ((w0.w & CUTOUT) != 0u && opening(w2.w, vec2f(u, v), t, 1.0) < 0.5) { continue; }
-            if (SHADOW && (w0.w & NOCAST) != 0u) { continue; }
+            if (SHADOW && (w0.w & (NOCAST | LIT)) != 0u) { continue; }      // a shade doesn't stand in the way of the lamp in it
             if (SHADOW && (w0.w & GLASS) != 0u) {
               let n = normalize(cross(e1, e2)); let c = abs(dot(n, normalize(D))); let r = 0.04 + 0.96 * pow(1.0 - c, 5.0);
               passed *= bitcast<vec3f>(words[env.at0.y + w1.w * 8u + 2u].xyz) * (1.0 - r) / (1.0 + r); continue;

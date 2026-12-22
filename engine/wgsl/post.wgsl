@@ -19,7 +19,7 @@ fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
   for (var i = 0; i < 64; i++) { let a = max(lo, acc); acc += bins[i]; let b = min(hi, acc); if (b > a) { m += (b - a) * ((f32(i) + 0.5) / 2.0 - 16.0); t += b - a; } }
   let mean = m / max(t, 1e-6);
   // the eye leaves evenings darker than noon
-  let key = 0.17 * exp2(clamp((mean - 9.0) * 0.16, -1.9, 0.25)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
+  let key = 0.40 * exp2(clamp((mean - 10.0) * 0.17, -2.1, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
   meter[2] = select(exp2(-P.ev) / 1.2, key / exp2(mean) * exp2(-P.ev), P.auto_ > 0.5);
 }
 @compute @workgroup_size(8, 8) fn expose(@builtin(global_invocation_id) g: vec3u) {
@@ -40,7 +40,7 @@ fn agx(c0: vec3f) -> vec3f {
   let inn = mat3x3f(vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051), vec3f(0.0784335999999992, 0.878468636469772, 0.0784336), vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
   let ret = mat3x3f(vec3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438), vec3f(-0.0980208811401368, 1.15190312990417, -0.0980434501171241), vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
   var c = inn * max(c0, vec3f(1e-10)); c = clamp((clamp(log2(c), vec3f(-12.47393), vec3f(4.026069)) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0)); c = curve(c);
-  c = pow(max(c, vec3f(0.0)), vec3f(1.22)); let l = lum(c); c = l + (c - l) * 1.24; return clamp(ret * c, vec3f(0.0), vec3f(1.0));
+  c = pow(max(c, vec3f(0.0)), vec3f(1.28)); let l = lum(c); c = l + (c - l) * 1.22; return clamp(ret * c, vec3f(0.0), vec3f(1.0));
 }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
 @compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) g: vec3u) {

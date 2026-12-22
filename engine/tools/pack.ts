@@ -14,10 +14,10 @@ const [scene, ...names] = process.argv.slice(2);
 if (!names.length) { console.log('node engine/tools/pack.ts <scene> <part> ...'); process.exit(2); }
 const t0 = performance.now(), say = (s: string) => console.log(`${((performance.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 
-export const FLAG = { cutout: 1, thin: 2, glass: 4, lit: 8, nocast: 16 } as Record<string, number>;
+export const FLAG = { cutout: 1, thin: 2, glass: 4, lit: 8, nocast: 16, timed: 32 } as Record<string, number>;
 interface Mesh { name: string; verts: number; tris: number; pos: number; nrm: number; nrmFormat?: string; uv?: number; col?: number; x?: number; idx: number; mat?: number; mats?: number }
 type Map1 = string | [string, number];
-interface Mat { name: string; family?: string; flags?: string[]; color?: string; detail?: string | { normal?: string; gl?: boolean; rough?: Map1; metal?: Map1 }; height?: string; emissive?: string; base?: number[]; rough?: number; metal?: number; bump?: number; emit?: number[]; p?: number[] }
+interface Mat { name: string; family?: string; flags?: string[]; color?: string; detail?: string | { normal?: string; gl?: boolean; rough?: Map1; metal?: Map1 }; height?: string; emissive?: string; base?: number[]; rough?: number; metal?: number; bump?: number; emit?: number[]; p?: number[]; when?: string | number[] }
 interface PartFile { bin: string; meshes: Mesh[]; instances: { mesh: number; m: number[]; x?: number; tint?: number[] }[]; records?: { offset: number; count: number }; materials: Mat[]; textures?: { file: string; use: string }[]; lights?: object[] }
 
 const parts = names.map((n) => {
@@ -117,7 +117,7 @@ for (const p of parts) {
     let fl = 0; for (const g of m.flags ?? []) { if (!FLAG[g]) throw new Error(`${p.n}/${m.name}: flag ${g}?`); fl |= FLAG[g]; }
     const b = m.base ?? [1, 1, 1], e = m.emit ?? [0, 0, 0], q = m.p ?? [];
     mats.push(f, fl, picture(p, m.color, fl & 1 ? 'cutout' : 'color'), picture(p, m.detail, 'detail'), picture(p, m.height, 'linear'), picture(p, m.emissive, 'color'), texBase, recBase,
-      F(b[0]), F(b[1]), F(b[2]), F(m.rough ?? 1), F(m.metal ?? (m.detail ? 1 : 0)), F(m.bump ?? 1), 0, 0, F(e[0]), F(e[1]), F(e[2]), 0, ...Array.from({ length: 12 }, (_, i) => F(q[i] ?? 0)));
+      F(b[0]), F(b[1]), F(b[2]), F(m.rough ?? 1), F(m.metal ?? (m.detail ? 1 : 0)), F(m.bump ?? 1), ...(m.when === 'night' ? [F(-1), F(-1)] : Array.isArray(m.when) ? [F(m.when[0]), F(m.when[1])] : [F(0), F(0)]), F(e[0]), F(e[1]), F(e[2]), 0, ...Array.from({ length: 12 }, (_, i) => F(q[i] ?? 0)));
     matNames.push(`${p.n}/${m.name}`);
   }
   for (const l of p.json.lights ?? []) lights.push({ ...l, part: p.n });

@@ -6,7 +6,7 @@ export interface Scene {
   /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number };
   textures: GPUTexture[]; bytes: number;
 }
-const MOST_LIGHTS = 16384, GRID_WORDS = 1 << 20;
+const MOST_LIGHTS = 65536, GRID_WORDS = 1 << 22;
 export const GRID = 200;
 
 async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void) {
@@ -87,7 +87,7 @@ export function placeLights(device: GPUDevice, s: Scene, hour: number, night: nu
     }
   }
   const head = GRID * GRID * 2, u = new Uint32Array(GRID_WORDS); let at = head; const room = Math.floor((GRID_WORDS - head) / (GRID * GRID));
-  const cap = Math.max(16, Math.min(96, room > 0 ? room * 4 : 16));
+  const cap = Math.min(128, room);
   lists.forEach((l, c) => { l.sort((a, b) => b.e - a.e); const m = Math.min(l.length, cap, GRID_WORDS - at); u[c * 2] = s.at.grid * 4 + at; u[c * 2 + 1] = m; for (let k = 0; k < m; k++) u[at++] = l[k].i; });
   device.queue.writeBuffer(s.words, s.at.grid * 16, u);
   return { grid: [x0, z0, 1 / cell, GRID], n };

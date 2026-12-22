@@ -87,7 +87,7 @@ export class Renderer {
 
   /** Sets what is looked at; the picture starts anew if anything changed. */
   look(v: View) {
-    const key = JSON.stringify(v); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
+    this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud) this.drawSky(v);
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
@@ -100,10 +100,10 @@ export class Renderer {
   private drawSky(v: View) {
     const d = this.device, s = sunAt(v.hour); this.sun = s; const o: [number, number, number] = [0, 0, 0]; this.model.sunTransmittance(RB + 0.05, s[1], o); this.sunLight = o.map((c) => c * 128000);
     this.night = Math.min(1, Math.max(0, (0.02 - s[1]) / 0.16)); const k = this.night;
-    d.queue.writeBuffer(this.skyBuf, 0, new Float32Array([...s, 0, 0, 1, 0, 0, v.cloud, 1.1, 0.55, 7.3, 0.030 * k, 0.021 * k, 0.014 * k, k > 0.5 ? (k - 0.5) * 2 : 0]));
+    d.queue.writeBuffer(this.skyBuf, 0, new Float32Array([...s, 0, 0, 1, 0, 0, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0]));
     const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, d.createBindGroup({ layout: this.skyPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.skyBuf } }, { binding: 1, resource: { buffer: this.tables } }, { binding: 2, resource: this.skyTex.createView() }] })); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end(); d.queue.submit([enc.finish()]);
     const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
-    this.air = [a[0] + 0.05 * k, a[1] + 0.035 * k, a[2] + 0.024 * k];
+    this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
     if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
