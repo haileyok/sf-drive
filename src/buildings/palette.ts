@@ -36,6 +36,13 @@ b7bcbd efefed 2f4a5c|efece4 ffffff 5a6b58|7a6a5c e6e0d6 2a2623|a04f37 e9e4da 2b2
 /** Render of the large apartment houses: cream, buff, sand, greys. */
 const MASONRY = `
 ddd2ba efe9da 6e5a46|d3c4a4 ece3cf 5d4a3a|cfcabd ebe8df 4c4f50|e4dcca f5f1e6 7a6148|c2b8a4 e8e1d0 54453a|b9b8b1 e6e5df 3f4447|d9c7ab f0e6d2 6b4a38|c9bda9 efe7d8 3d4a44|e2d8c6 cbbd9f 5a4f45|a9a59b dcd8cd 383b3d`.trim().split(/[|\n]/).map(list);
+/**
+ * Trim of brick and plastered apartment and shop houses where it is painted, not the stone's own: cornices of sheet metal, window casings, belt courses. Off-whites and greys
+ * most, then tans and browns, the dark greens, oxblood and black that North Beach paints its cornices, now and then a slate blue or a terracotta red.
+ */
+const MASONRY_TRIM = list(`
+f2efe6 ebe6da e4ddcc d8d2c4 c9c6be b4b1aa a39f97 8e8a82 cbb48c b99d72 d6c9a6 9a8467
+7a5e48 5e4636 2f463a 263a30 3f5a52 6e2c28 581f1f 3a3d3f 242628 4e5d6c b5683f 6b5d4f`);
 /** Metal and boards on new houses besides black: zinc, bronze, rust, white, sage. */
 const CLADDING = list("8b8f90 6b5f52 8a5238 dedcd6 76806f a89f92 5a666e c4b9a6");
 const STONE = list("ddd2bd cfc4b0 e4dccb c8c0b2 d6cdbf bfb6a6 e0d6c2 d9d0c0 c4b8a2 e6dfd2");
@@ -167,9 +174,12 @@ export function scheme(b: Building): Scheme {
     body = k < plain ? mat(L.stucco, trio[0], wear) : k < stone ? mat(L.ashlar, pick(TERRACOTTA, q(10)), wear) : k < 0.72 ? mat(L.brickred, mul([238, 230, 224], 0.8 + 0.25 * q(9)), wear) : k < 0.88 ? mat(L.brickbuff, mul([245, 240, 232], 0.8 + 0.2 * q(9)), wear) : mat(L.brickdark, [255, 245, 240], wear);
     body2 = body;
     if (k >= plain) { const t = pick(TERRACOTTA, q(10)); trio = [t, t, trio[2]]; trimLayer = L.trim; }
+    // brick or plaster: the trim painted in a colour of its own in half the houses (stone keeps its own)
+    if ((k < plain || k >= stone) && q(17) < 0.55) trio = [trio[0], pick(MASONRY_TRIM, q(18)), trio[2]];
   } else if (st === "commercial_old") {
     const k = q(5), t = pick(q(6) < 0.5 ? TERRACOTTA : STONE, q(4));
     trio = [t, mul(t, 1.03), pick(GRANITE, q(7))];
+    if ((k < 0.6 || k >= 0.86) && q(17) < 0.5) trio[1] = pick(MASONRY_TRIM, q(18));
     body = k < 0.3 ? mat(L.brickred, [225, 218, 212], wear) : k < 0.5 ? mat(L.brickbuff, [240, 235, 228], wear) : k < 0.6 ? mat(L.brickdark, [255, 248, 244], wear) : k < 0.86 ? mat(L.ashlar, t, wear) : mat(L.stucco, t, wear);
     body2 = mat(L.ashlar, t, wear);
     base = q(11) < 0.5 ? mat(L.granite, pick(GRANITE, q(12)), 0.4) : body2;
