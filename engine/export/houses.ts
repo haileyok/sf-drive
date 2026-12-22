@@ -32,13 +32,21 @@ const EYE = [797, 2193], LOOK = (135 * Math.PI) / 180, WIDE = (Number(process.en
  * The height of the pavement (round7 height.json and .bin: a grid of u16 at road level, a kerb's height to add behind kerbs), bilinear, in the scene's coordinates. Walls get
  * their height above it in col.a, for the dirt that gathers at their foot and the streaks under sills (wall.wgsl).
  */
-const HGT = JSON.parse(readFileSync(join(R7, "data/height.json"), "utf8")) as { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; curb: number };
-const HGT_A = (() => { const b = readFileSync(join(R7, "data/height.bin")); return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); })();
+type Grid = { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; curb: number; a: Uint16Array };
+const grid = (dir: string): Grid => {
+  const b = readFileSync(join(dir, "height.bin"));
+  return { ...JSON.parse(readFileSync(join(dir, "height.json"), "utf8")), a: new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) };
+};
+/** Ring C's rows north of round7's tiles (houses_ringc.py): their tiles, and the ground under them where round7's height stops (houses_ringc_height.py). */
+const NORTH = join(HOME, "scratch-ref/sf-drive/work/houses/ringc/out");
+const HGT = grid(join(R7, "data")), HGT_N = existsSync(join(NORTH, "height.json")) ? grid(NORTH) : null;
 function pavement(x: number, z: number) {
-  const fx = Math.min(HGT.nx - 1.001, Math.max(0, (x + ORIGIN[0] - HGT.x0) / HGT.step)), fz = Math.min(HGT.nz - 1.001, Math.max(0, (z + ORIGIN[2] - HGT.z0) / HGT.step));
-  const i = Math.floor(fx), k = Math.floor(fz), u = fx - i, v = fz - k, A = HGT_A, n = HGT.nx;
+  const xw = x + ORIGIN[0], zw = z + ORIGIN[2];
+  const G = HGT_N && zw > HGT.z0 + (HGT.nz - 2) * HGT.step && xw >= HGT_N.x0 && zw >= HGT_N.z0 && xw <= HGT_N.x0 + (HGT_N.nx - 1) * HGT_N.step ? HGT_N : HGT;
+  const fx = Math.min(G.nx - 1.001, Math.max(0, (xw - G.x0) / G.step)), fz = Math.min(G.nz - 1.001, Math.max(0, (zw - G.z0) / G.step));
+  const i = Math.floor(fx), k = Math.floor(fz), u = fx - i, v = fz - k, A = G.a, n = G.nx;
   const q = (A[k * n + i] * (1 - u) + A[k * n + i + 1] * u) * (1 - v) + (A[(k + 1) * n + i] * (1 - u) + A[(k + 1) * n + i + 1] * u) * v;
-  return HGT.base + q * HGT.scale + HGT.curb - ORIGIN[1];
+  return G.base + q * G.scale + G.curb - ORIGIN[1];
 }
 /** Height above the pavement as wall.wgsl reads it from col.a and from the sill byte of x: 15 cm steps from 2 m under it to 36 m over it. */
 const hagByte = (h: number) => Math.max(0, Math.min(255, Math.round((h + 2) / 0.15)));
@@ -1476,6 +1484,12 @@ function bladeTube(c: number[], a: number, r: number, m: number, W: (a: number, 
 
 // ------------------------------------------------------------------------------------------------ the city in rings
 
+/** The tiles of houses: round7's, and ring C's northern rows where round7 has none. */
+const tileDir = (d: string) => (existsSync(d) ? readdirSync(d).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5)) : []);
+const R7_TILES = new Set(tileDir(join(R7, "data/buildings")));
+const tiles = [...R7_TILES, ...tileDir(join(NORTH, "buildings")).filter((t) => !R7_TILES.has(t))];
+const tileFile = (t: string) => (R7_TILES.has(t) ? join(R7, "data/buildings", `${t}.json`) : join(NORTH, "buildings", `${t}.json`));
+
 /**
  * Houses that a landmark of part `landmarks` stands in: the generated house it replaces is marked `landmark` in the tiles only for those in landmarks.json; the others (Embarcadero
  * One to Four, Sentinel, St. Francis, the Painted Ladies, the Russian Hill towers, …) are found here. Each landmark mesh is split into the buildings it holds (pieces joined by its
@@ -1543,8 +1557,8 @@ function underLandmarks() {
     }
   }
   console.log("landmark outlines:", Object.entries(hulls.reduce((o, L) => ((o[L.name] = (o[L.name] ?? 0) + 1), o), {} as Record<string, number>)).map(([n, k]) => (k > 1 ? `${n} ${k}` : n)).join(", "));
-  for (const tile of readdirSync(join(R7, "data/buildings")).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5))) {
-    const [ti, tj] = tile.split("_").map(Number), json = JSON.parse(readFileSync(join(R7, "data/buildings", `${tile}.json`), "utf8")) as TileJson;
+  for (const tile of tiles) {
+    const [ti, tj] = tile.split("_").map(Number), json = JSON.parse(readFileSync(tileFile(tile), "utf8")) as TileJson;
     for (const b of (json.buildings ?? []) as Building[]) {
       if (b.landmark) continue;
       const id = String(b.id), parts = new Set<number>();
@@ -1568,15 +1582,17 @@ function underLandmarks() {
   return gone;
 }
 const UNDER = underLandmarks();
+console.log("tiles of ring C's northern rows:", tiles.filter((t) => tileFile(t).startsWith(NORTH)).join(" "));
 console.log("houses left out because a landmark stands there:", [...UNDER].filter(([, e]) => e.all).map(([id, e]) => `${id} (${e.name})`).join(", "));
 console.log("parts of houses left out for a landmark:", [...UNDER].filter(([, e]) => !e.all).map(([id, e]) => `${id} ${[...e.parts].join("+")} (${e.name})`).join(", "));
 
-const tiles = readdirSync(join(R7, "data/buildings")).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5));
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number }[] = [];
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean }[] = [];
+let northCount = 0;
+const northTally = [0, 0];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
 for (const tile of tiles) {
-  const json = JSON.parse(readFileSync(join(R7, "data/buildings", `${tile}.json`), "utf8")) as TileJson, [ti, tj] = tile.split("_").map(Number);
+  const json = JSON.parse(readFileSync(tileFile(tile), "utf8")) as TileJson, [ti, tj] = tile.split("_").map(Number), north = tileFile(tile).startsWith(NORTH);
   (json.buildings ?? []).forEach((b: Building, i: number) => {
     const under = UNDER.get(String(b.id));
     if (b.landmark || under?.all) return;
@@ -1584,22 +1600,23 @@ for (const tile of tiles) {
     const bb = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of b.parts) for (let k = 0; k < p.ring.length; k += 2) { const x = p.ring[k] + ti * 256, z = p.ring[k + 1] + tj * 256; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); }
     const d = dist(bb), ring = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";
-    if (ring === "D") {
+    if (ring === "D" && !north) {
       const cx = (bb[0] + bb[2]) / 2 - EYE[0], cz = (bb[1] + bb[3]) / 2 - EYE[1];
       let da = Math.atan2(cx, cz) - LOOK; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > WIDE) return;
     }
     if (!ONLY.includes(ring)) return;
-    want.push({ tile, json, i, ring, d }); count[ring]++;
+    want.push({ tile, json, i, ring, d, north }); count[ring]++;
+    if (north) northCount++;
   });
 }
-console.log("houses by ring", count, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log("houses by ring", count, "of them in ring C's northern rows", northCount, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
 const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, number[]>;
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
 let made = 0;
 const byFar: Record<string, number> = {};
-for (const { tile, json, i, ring, d } of want) {
+for (const { tile, json, i, ring, d, north } of want) {
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
   houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = [];
@@ -1645,6 +1662,7 @@ for (const { tile, json, i, ring, d } of want) {
     if (outside.length) console.log("rooms outside", b.id, b.style, `${outside.length}/${probe.length}`, JSON.stringify(outside.slice(0, 2).map((q) => q.map((v) => +v.toFixed(2)))));
   }
   tally[ring][0] += out.verts - v0; tally[ring][1] += out.idx.n / 3 - f0;
+  if (north) { northTally[0] += out.verts - v0; northTally[1] += out.idx.n / 3 - f0; }
   if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
@@ -1668,6 +1686,7 @@ console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.str
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
+console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
 if (part) {
   for (const { m } of mats) part.material(m);
   part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));
