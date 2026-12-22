@@ -802,11 +802,10 @@ def write(S, out, only_near=False):
     json.dump(dict(origin=ORIGIN.tolist(), her=HER, cafe=cafe, coupe=COUPE, people=keep), open(out / "scene.json", "w"), indent=1)
 
 
-def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=None, **more):
-    """one person staged by herself: <file>.json and <file>.bin (her body, her hair as strands in two forms, or none while people_her.LIGHT: her
-    cards are in the body's mesh then), all in her own frame, placed by m"""
+def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=True, **more):
+    """one person staged by herself: <file>.json and <file>.bin (her body, her hair as strands in two forms, or in one while people_her.LIGHT), all in
+    her own frame, placed by m"""
     import people_her
-    hair = not people_her.LIGHT if hair is None else hair
     blob = open(out / f"{file}.bin", "wb")
     at = 0
 
@@ -827,8 +826,8 @@ def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=None, **mor
     info = {}
     if hair:
         colour = dict(people_her.HAIR, base=[round(float(c), 4) for c in her.hair_colour], **({"p": her.hair_p} if getattr(her, "hair_p", None) else {}))
-        for form, (hv, hn, hu, hf, hx, info[form]) in people_her.hair(her):
-            meshes.append(dict(name=f"{title}'s hair ({form})", form=form, verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
+        for form, (hv, hn, hu, hf, hx, info[form or "light"]) in people_her.hair(her):
+            meshes.append(dict(name=f"{title}'s hair" + (f" ({form})" if form else ""), **({"form": form} if form else {}), verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
                                uv=put(hu.astype("<f4")), idx=put(hf.astype("<u4")), x=put(hx.astype("<u4")), mats=put(np.zeros(len(hf), "<u2")),
                                materials=[dict(name=f"{her.label} hair", **colour)], m=m))
     blob.close()

@@ -155,9 +155,9 @@ def to_her(S, her):
     return move, turn, float(np.percentile(d, 99))
 
 
-def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
+def ribbons(her, M, seed=11, every=1, widen=1.0, S=None, along=1):
     """posed ribbons in her frame: positions, normals, uv, triangles, vertex words; and what was checked. every/widen: a lighter form of the same hair,
-    every n-th strand, that much wider (the live picture's); S: strands made already"""
+    every n-th strand, that much wider (the live picture's); along: every n-th point of a strand (and its last); S: strands made already"""
     S = strands(seed, name=her.name) if S is None else S
     move, turn, fit = to_her(S, her)
     hair = her.meshes["hair"]
@@ -196,6 +196,9 @@ def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
                                                                         # all of them together draw a ridge where they arrive
             p = p + (scalp[j] + scalp_n[j] * 3e-4 - p[0]) * (t_ * t_ * (3 - 2 * t_))[:, None]
             grown += 1
+        if along > 1:                                   # the first three steps whole: where it leaves the skin it bends, and a long first step stands up
+            keep = np.unique(np.r_[0:min(3, len(p)), np.arange(3, len(p) - 1, along), len(p) - 1])
+            p, n = p[keep], n[keep]
         k = len(p)
         g = unit(np.gradient(p, axis=0))
         n = unit(n - g * (n * g).sum(1, keepdims=True))
@@ -204,6 +207,9 @@ def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
         nrm = unit(np.cross(side, g))
         s = np.linspace(0, 1, k)
         w = (WIDTH[0] + (WIDTH[1] - WIDTH[0]) * s ** 1.5)[:, None] * .5 * widen
+        if along > 1:                                   # a wide ribbon comes out of the skin thin, or the hairline is a brush
+            arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            w = w * (.25 + .75 * np.clip(arc / .012, 0, 1) ** 2)[:, None]
         V.append(np.stack([p - side * w, p + side * w], 1).reshape(-1, 3))
         Nn.append(np.repeat(nrm, 2, 0))
         U.append(np.stack(np.broadcast_arrays(np.array([0., 1.])[None, :], s[:, None]), -1).reshape(-1, 2))
@@ -217,7 +223,7 @@ def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
     A = np.einsum("vk,vkij->vij", hair["w"][j], M[hair["b"][j]])
     Vp = np.einsum("vij,vj->vi", A[:, :, :3], V) + A[:, :, 3]
     Np = unit(np.einsum("vij,vj->vi", A[:, :, :3], Nn))
-    return Vp, Np, U, F, X, dict(strands=len(range(0, len(S), every)), out_of_the_skin=grown, fit_mm=round(fit * 1e3, 2), triangles=len(F),
+    return Vp, Np, U, F, X, dict(strands=len(range(0, len(S), every)), out_of_the_skin=grown, fit_mm=round(fit * 1e3, 2), triangles=len(F), along=along,
                                  width_mm=[round(w * widen * 1e3, 3) for w in WIDTH])
 
 
