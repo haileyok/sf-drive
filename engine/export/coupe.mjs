@@ -8,6 +8,7 @@
  * every 2 m out to ring C, as engine/src/solid.ts's Heights).
  *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>] [--ground <ground.json>]
  * The model: blender/props/cars (body "sport", hero.py), built with build.py sport --drive and written by export.py --drive --textures.
+ * Then engine/export/coupe_seen.py and engine/export/coupe_trim.mjs take out the triangles that nobody ever sees (12 % of them).
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
