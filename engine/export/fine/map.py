@@ -1,5 +1,6 @@
-"""The ground map of ring A: one picture over the block and 25 m round it that tells the `ground` surface program what the eye can't get from the
-scans alone. 4096 x 4096, about 8 cm a pixel, row 0 at the south edge (z = Z0), linear:
+"""The ground map: a picture that tells the `ground` surface program what the eye can't get from the scans alone, row 0 at the south edge,
+linear. Either over ring A (the block and 25 m round it, 4096 x 4096, about 8 cm a pixel), or over one city tile of 256 m (4096 x 4096,
+6.25 cm a pixel, worked out over the tile and 16 m round it, so that neighbours agree at the seam):
 
   r  tyre polish: the two wheel paths of every lane, where tyres have worn the asphalt smooth and lighter
   g  oil: the drip line down the middle of a lane, darker where cars wait at stop lines, spots in the middle of parking bays
@@ -7,9 +8,13 @@ scans alone. 4096 x 4096, about 8 cm a pixel, row 0 at the south edge (z = Z0), 
   a  hollow: how far the surface lies below the level water stands at when it can't run off, 0.1 mm a step (0..25.5 mm): puddles fill from it
 
 From roadwear.py's wear strips (uv.x = metres from the middle of the lane, + 16 in parking lanes; colour = age, nearness to a stop line, seed, fade)
-and from the heights of the rebuilt ground.
+and from the heights of the rebuilt ground. Its noise hangs on the world (a pixel's noise is the same in every picture that holds it).
 
-  python map.py <out.png> [fine dir]
+For a tile also the heights for whoever walks (--bin): 1024 x 1024 cells of 25 cm over the tile, row 0 at the south edge, f32 heights (world y of
+the highest flat ground in the cell's middle, NaN where there is none: in buildings), then u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk,
+255 none).
+
+  python map.py <out.png> [fine dir] [--tile i,j [--bin ground.bin]]
 """
 from __future__ import annotations
 
@@ -26,8 +31,24 @@ from scipy import ndimage
 
 from tiles import R7, TILE, sfm
 
+# ring A's map; a city tile's map instead: (702 + 256 i, 2007 + 256 j, 256) with 4096 pixels and a margin of 16 m worked out round it
 X0, Z0, SIZE, N = 670.0, 1975.0, 320.0, 4096
 PX = SIZE / N
+CORE, MARGIN = 0, 0                    # the picture is img[MARGIN:MARGIN + CORE] of the N x N worked out (ring A: all of it)
+GRID0 = (X0, Z0)                       # where pixel (0, 0) of the world's pixel grid lies: the noise hangs on it
+CITY0, CITY = (702.0, 2007.0), 256.0   # city tile (i, j) covers x 702 + 256 i .. + 256, z 2007 + 256 j .. + 256
+
+
+def use_tile(i, j, margin=16.0):
+    """Work over city tile (i, j) instead of ring A."""
+    global X0, Z0, SIZE, N, PX, CORE, MARGIN, GRID0
+    PX = CITY / 4096
+    MARGIN = int(round(margin / PX))
+    CORE = 4096
+    N = CORE + 2 * MARGIN
+    X0, Z0 = CITY0[0] + CITY * i - MARGIN * PX, CITY0[1] + CITY * j - MARGIN * PX
+    SIZE = N * PX
+    GRID0 = CITY0
 
 
 @numba.njit(cache=True)
@@ -65,14 +86,32 @@ def raster(T, A, mode=0):
     return img, cov
 
 
-def noise(shape, scale, rng):
-    """Smooth noise 0..1 with features of about `scale` pixels."""
-    a = ndimage.gaussian_filter(rng.random(shape).astype(np.float32), scale, mode="wrap")
-    a -= a.mean()
-    return np.clip(0.5 + a / (6 * a.std() + 1e-9), 0, 1)
+def _hash01(gi, gj, seed):
+    """White noise 0..1 of the world's pixel (gi, gj): splitmix64 of the pair."""
+    h = (gi.astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ (gj.astype(np.uint64) * np.uint64(0xC2B2AE3D27D4EB4F)) ^ np.uint64(seed * 0x165667B19E3779F9 % 2**64)
+    h ^= h >> np.uint64(30); h *= np.uint64(0xBF58476D1CE4E5B9)
+    h ^= h >> np.uint64(27); h *= np.uint64(0x94D049BB133111EB)
+    h ^= h >> np.uint64(31)
+    return ((h >> np.uint64(40)).astype(np.float32) + 0.5) / np.float32(2 ** 24)
 
 
-def main(out, fine):
+def noise(metres, seed):
+    """Smooth noise 0..1 with features of about `metres` (a gaussian of that sigma over white noise per pixel of the world's grid): the same
+    value at the same place in every picture, whatever part of the world it covers."""
+    s = metres / PX
+    pad = int(4 * s + 0.5) + 2
+    o = np.rint(np.array([X0 - GRID0[0], Z0 - GRID0[1]]) / PX).astype(np.int64)
+    gi = np.arange(-pad, N + pad, dtype=np.int64) + o[0]
+    gj = np.arange(-pad, N + pad, dtype=np.int64) + o[1]
+    w = _hash01(gi[None, :] + (1 << 20), gj[:, None] + (1 << 20), seed)
+    a = ndimage.gaussian_filter(w, s, mode="nearest")[pad:pad + N, pad:pad + N]
+    d = np.zeros(2 * pad + 1); d[pad] = 1
+    k = ndimage.gaussian_filter1d(d, s, mode="constant")
+    std = np.sqrt(1 / 12) * float((k ** 2).sum())                  # the 2-d kernel is k x k: its norm is |k|^2
+    return np.clip(0.5 + (a - 0.5) / (6 * std), 0, 1)
+
+
+def main(out, fine, bin_out=None):
     t0 = time.time()
     tiles = [(i, j) for i in range(int(X0 // TILE), int((X0 + SIZE) // TILE) + 1) for j in range(int(Z0 // TILE), int((Z0 + SIZE) // TILE) + 1)]
     wear, tops = [], []
@@ -83,7 +122,9 @@ def main(out, fine):
                 V = np.asarray(m["position"], float)[:, [0, 2]] + [i * TILE, j * TILE]
                 F = np.asarray(m["index"], np.int64).reshape(-1, 3)
                 A = np.column_stack([np.asarray(m["uv"], float), np.asarray(m["color"], float) / 255])
-                wear.append((V[F], A[F]))
+                T = V[F]
+                k = (T[:, :, 0].max(1) >= X0) & (T[:, :, 0].min(1) <= X0 + SIZE) & (T[:, :, 1].max(1) >= Z0) & (T[:, :, 1].min(1) <= Z0 + SIZE)
+                wear.append((T[k], A[F][k]))
     for f in [Path(fine) / f"{i}_{j}.sfm" for i, j in tiles] + [Path(fine) / "fine.sfm"]:
         if not f.exists():
             continue
@@ -96,6 +137,8 @@ def main(out, fine):
             V = np.asarray(m["position"], float) + off
             F = np.asarray(m["index"], np.int64).reshape(-1, 3)
             T = V[F]
+            lo, hi = T.min(1), T.max(1)
+            T = T[(hi[:, 0] >= X0) & (lo[:, 0] <= X0 + SIZE) & (hi[:, 2] >= Z0) & (lo[:, 2] <= Z0 + SIZE)]
             n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
             up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
             kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
@@ -120,30 +163,29 @@ def main(out, fine):
         hcov = hcov | gap
     print(f"{gap.sum()} pixels of steep walls filled in", flush=True)
     print(f"rastered; {time.time() - t0:.1f} s", flush=True)
-    rng = np.random.default_rng(11)
     lane, along, age, stop, seed, fade = (W[..., k] for k in range(6))
     park = wcov & (lane > 12)
     drive = wcov & ~park
     x = np.abs(lane)
     # wheel paths: a car's track is 1.55 m, so the paths lie 0.78 m either side of the middle, each some 35 cm wide, fainter at the ends of a strip
-    n1 = noise((N, N), 6, rng)
+    n1 = noise(0.46875, 1)
     polish = np.exp(-((x - 0.78) / 0.20) ** 2) * (0.55 + 0.45 * n1) * (0.4 + 0.6 * age) * fade
     polish = np.where(drive, polish, 0)
     # the drip line: 25 cm either side of the middle, patchy along, much heavier where cars stand before a stop line
-    n2 = noise((N, N), 3, rng)
+    n2 = noise(0.234375, 2)
     oil = np.exp(-(x / 0.28) ** 2) * np.clip(n2 * 1.6 - 0.35, 0, 1) * (0.35 + 0.65 * stop) * fade
     oil = np.where(drive, oil, 0)
     # parking: a spot of oil in the middle of each 6 m bay, where the engine stands
     q = np.abs(lane - 16.0)
     bay = np.abs(((along + seed * 6) % 6.1) - 3.0)
-    spots = np.exp(-(q / 0.55) ** 2 - (bay / 1.1) ** 2) * np.clip(noise((N, N), 2, rng) * 2 - 0.4, 0, 1)
+    spots = np.exp(-(q / 0.55) ** 2 - (bay / 1.1) ** 2) * np.clip(noise(0.15625, 3) * 2 - 0.4, 0, 1)
     oil = np.maximum(oil, np.where(park, spots, 0))
     # grime: within some 50 cm of the kerb on the road, heavier in corners (where the kerb bends round)
     road = hcov & (H[..., 1] > 0.5) & (H[..., 1] < 1.5)
     d = ndimage.distance_transform_edt(road) * PX
-    n3 = noise((N, N), 10, rng)
+    n3 = noise(0.78125, 4)
     grime = np.where(road, np.exp(-(d / 0.35) ** 1.5), 0) * (0.5 + 0.5 * n3)
-    corner = ndimage.gaussian_filter((~road & hcov).astype(np.float32), 12)         # more than half of the 1 m round is kerb: a corner
+    corner = ndimage.gaussian_filter((~road & hcov).astype(np.float32), 0.9375 / PX)         # more than half of the 1 m round is kerb: a corner
     grime = np.clip(grime * (0.8 + 1.5 * np.clip(corner - 0.35, 0, 1)), 0, 1)
     # hollows: how deep water could stand. The heights of the rebuilt ground (the slabs with their settling and tipping) and some low noise
     # that no model has (the road's sags of a few mm over metres, the walk's trowelled undulation), filled the way water fills them: from the
@@ -154,11 +196,11 @@ def main(out, fine):
     from skimage.morphology import reconstruction
     kind = np.where(hcov, np.rint(H[..., 1]), -1)
     y = H[..., 0].astype(np.float64)
-    sag = (noise((N, N), 2.5 / PX / 3, rng) - 0.5) * 0.012 + (noise((N, N), 6 / PX / 3, rng) - 0.5) * 0.012
-    und = (noise((N, N), 1.2 / PX / 3, rng) - 0.5) * 0.002
+    sag = (noise(2.5 / 3, 5) - 0.5) * 0.012 + (noise(6 / 3, 6) - 0.5) * 0.012
+    und = (noise(1.2 / 3, 7) - 0.5) * 0.002
     # ruts: the wheel paths pressed down by heavy wheels, most where they stand and brake before a stop line, in dips a metre or two long
     # that come and go along them, so that water stands in some
-    patch = np.clip(noise((N, N), 1.1 / PX / 3, rng) * 2.2 - 0.7, 0, 1)
+    patch = np.clip(noise(1.1 / 3, 8) * 2.2 - 0.7, 0, 1)
     rut = (0.0015 + 0.007 * stop) * np.exp(-((x - 0.78) / 0.24) ** 2) * patch * fade
     sag -= np.where(drive, rut, 0)
     # the road settled round its lids and boxes (covers.py): deepest at the frame, gone some 40 cm out
@@ -199,11 +241,15 @@ def main(out, fine):
     # the gutter carries what runs off the road and the walk: a film along the kerb's foot, deepest at it, gone some 30 cm out
     road = kind == 1
     dk = ndimage.distance_transform_edt(kind != 2) * PX
-    flow = 14 * np.clip(1 - dk / 0.3, 0, 1) ** 1.5 * (0.6 + 0.4 * noise((N, N), 0.6 / PX / 3, rng))
+    flow = 14 * np.clip(1 - dk / 0.3, 0, 1) ** 1.5 * (0.6 + 0.4 * noise(0.6 / 3, 9))
     hollow = np.where(road, np.maximum(hollow, flow), hollow)
     ground = (kind == 1) | (kind == 3)
     dist, idx = ndimage.distance_transform_edt(~ground, return_indices=True)
     hollow = np.where(~ground & (dist <= 3), hollow[idx[0], idx[1]], hollow)
+    if CORE:
+        c = slice(MARGIN, MARGIN + CORE)
+        hollow, kind, polish, oil, grime = hollow[c, c], kind[c, c], polish[c, c], oil[c, c], grime[c, c]
+        H, hcov = H[c, c], hcov[c, c]
     lab, nl = ndimage.label(hollow > 10)
     sizes = np.bincount(lab.ravel())[1:] * PX * PX
     for k, nm in ((1, "road"), (3, "walk")):
@@ -214,7 +260,37 @@ def main(out, fine):
     img = np.stack([np.clip(polish, 0, 1) * 255, np.clip(oil, 0, 1) * 255, np.clip(grime, 0, 1) * 255, hollow], -1)
     Image.fromarray(np.rint(img).astype(np.uint8), "RGBA").save(out, optimize=False, compress_level=6)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
+    if bin_out:
+        write_bin(bin_out, H, hcov)
+
+
+def write_bin(out, H, hcov, cell=0.25):
+    """The heights for whoever walks: per cell of 25 cm the mean height of the flat ground in its middle 2 x 2 pixels (NaN where none is) and the
+    kind of the highest of them."""
+    s = int(round(cell / PX))
+    n = H.shape[0] // s
+    m = s // 2 - 1
+    h = H[..., 0].reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
+    k = np.rint(H[..., 1]).reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
+    c = hcov.reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
+    cnt = c.sum((1, 3))
+    hm = np.where(cnt > 0, np.where(c, h, 0).sum((1, 3)) / np.maximum(cnt, 1), np.nan).astype(np.float32)
+    top = np.where(c, h, -np.inf).reshape(n, 2, n, 2).transpose(0, 2, 1, 3).reshape(n, n, 4)
+    kk = np.take_along_axis(k.transpose(0, 2, 1, 3).reshape(n, n, 4), top.argmax(2)[..., None], 2)[..., 0]
+    kind = np.where(cnt > 0, kk, 255).astype(np.uint8)
+    with open(out, "wb") as f:
+        f.write(hm.tobytes())
+        f.write(kind.tobytes())
+    print(f"written {out}: {n} x {n} cells of {cell} m, {np.isnan(hm).mean():.3f} without ground", flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else str(Path.home() / "scratch-ref/sf-drive/engine/cache/fine"))
+    a = sys.argv[1:]
+    tile = bin_out = None
+    if "--tile" in a:
+        k = a.index("--tile"); tile = tuple(map(int, a[k + 1].split(","))); del a[k:k + 2]
+    if "--bin" in a:
+        k = a.index("--bin"); bin_out = a[k + 1]; del a[k:k + 2]
+    if tile:
+        use_tile(*tile)
+    main(a[0], a[1] if len(a) > 1 else str(Path.home() / "scratch-ref/sf-drive/engine/cache/fine"), bin_out)
