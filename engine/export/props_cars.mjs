@@ -110,3 +110,22 @@ export function decalMesh(part, shape, w, h, x, y, mat, name) {
   for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const a = j * (NX + 1) + i, b = a + 1, c = a + NX + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
   return part.mesh({ name, pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), uv: Float32Array.from(uv), idx: Uint32Array.from(idx), mat });
 }
+
+/**
+ * Where the driver of a car sits, in its own frame: the steering wheel is the densest cluster of triangles on the left of the cabin at the
+ * height of a dashboard. Returns { wheel, hip, eye } or null where none is found (a body without an inside).
+ */
+export function driverSeat(shape) {
+  const { lo, hi } = shape, H = hi[1] - lo[1], L = hi[2] - lo[2], bins = new Map(), bus = L > 8;
+  const cen = (q) => [(q[0] + q[3] + q[6]) / 3, (q[1] + q[4] + q[7]) / 3, (q[2] + q[5] + q[8]) / 3];
+  const [y0, y1, z0, z1, x1] = bus ? [0.25, 0.5, 0.8, 0.97, -1.3] : [0.42, 0.7, 0.2, 0.8, -0.8]; // a bus driver sits low, right behind the windscreen
+  const inBand = (c) => c[0] < -0.12 && c[0] > x1 && c[1] > lo[1] + y0 * H && c[1] < lo[1] + y1 * H && c[2] > lo[2] + z0 * L && c[2] < lo[2] + z1 * L;
+  for (const q of shape.tris) { const c = cen(q); if (inBand(c)) { const b = Math.round(c[2] / 0.06); bins.set(b, (bins.get(b) ?? 0) + 1); } }
+  let best = null, most = 0;
+  for (const [b, n] of bins) if (n > most) [best, most] = [b, n];
+  if (best === null || most < 250) return null;
+  const s = [0, 0, 0]; let n = 0;
+  for (const q of shape.tris) { const c = cen(q); if (inBand(c) && Math.abs(c[2] - best * 0.06) < 0.12) { s[0] += c[0]; s[1] += c[1]; s[2] += c[2]; n++; } }
+  const w = s.map((v) => v / n);
+  return { wheel: w, hip: [w[0], w[1] - 0.36, w[2] - 0.5], eye: [w[0], w[1] + 0.32, w[2] - 0.62] };
+}
