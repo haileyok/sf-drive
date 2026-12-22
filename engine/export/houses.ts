@@ -12,18 +12,21 @@
  * in front of shops are left out: the engine makes its own light. Houses that a landmark of part `landmarks` replaces are left out.
  * No baked occlusion: the vertex colour's alpha is the wear, not shade.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, TileJson } from "../../src/buildings/types";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
+import earcut from "earcut";
 
 const HOME = homedir(), R7 = join(HOME, "scratch-ref/sf-drive/round7"), TEX = join(HOME, "scratch-ref/sf-drive/engine/cache/houses_tex");
 const BLOCK = [700, 2010, 960, 2260], RING = { A: 25, B: 120, C: 400 };
 /** Where the first picture is taken from, and which way it looks: ring D is what lies in that half of the city. */
-const EYE = [797, 2193], LOOK = (135 * Math.PI) / 180, WIDE = (44 * Math.PI) / 180;
+/** Beyond this many metres from the block houses come at the generator's coarsest level: walls simplified to 0.8 m, no cornices, roofs from the outline (a pixel there is 0.9 m). */
+const FAR2 = 1500;
+const EYE = [797, 2193], LOOK = (135 * Math.PI) / 180, WIDE = (Number(process.env.WIDE ?? 44) * Math.PI) / 180;
 const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD", DRY = args.includes("--dry");
 
 // ------------------------------------------------------------------------------------------------ growing arrays
@@ -108,12 +111,23 @@ type Gen = { name: string; vertexCount: number; attributes: Record<string, { dat
 const at = (k: string, m: Gen) => m.attributes[k]?.data as ArrayLike<number>;
 
 /** Walls, trim, roofs: the triangles for the picture (not those that only the sun's maps had), each vertex once. */
-function solid(out: Mesh, g: Gen, ox: number, oz: number) {
+function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null = null) {
   const P = at("position", g), N = at("normal", g), U = at("fuv", g), T = at("ftint", g), D = at("fdat", g);
   const count = g.uses ? g.uses[1] : g.index.length, map = new Int32Array(g.vertexCount).fill(-1);
-  const n = [0, 0, 0], p = [0, 0, 0], c = [0, 0, 0, 0];
+  const n = [0, 0, 0], p = [0, 0, 0], c = [0, 0, 0, 0], took = new Set<number>();
   for (let t = 0; t < count; t += 3) {
-    const v0 = g.index[t], l = D[v0 * 4], m = l >= FURNITURE ? M.furniture() : l >= METAL ? M.metal() : l < LAYERS.length ? layerMat(l) : M.metal();
+    const v0 = g.index[t], l = D[v0 * 4];
+    // the name on a sign board (a decal of the sheets of names) or the lens of a lamp over one: made anew as letters and lamps (signs.ts of this file), where boards are asked for
+    if (boards && l >= NAMES0 && l <= NAMES0 + 2 && D[v0 * 4 + 2] >> 5 <= BOARD.lens) {
+      const a = Math.min(g.index[t], g.index[t + 1], g.index[t + 2]);
+      if (!took.has(a)) {
+        took.add(a);
+        const q = [0, 1, 2, 3].map((k) => [P[(a + k) * 3] + ox - ORIGIN[0], P[(a + k) * 3 + 1] - ORIGIN[1], P[(a + k) * 3 + 2] + oz - ORIGIN[2]]);
+        boards.push({ q, uv: [U[a * 2], U[a * 2 + 1], U[(a + 2) * 2], U[(a + 2) * 2 + 1]], n: [N[a * 4] / 127, 0, N[a * 4 + 2] / 127], name: D[a * 4 + 3], mark: D[a * 4 + 2], tint: [T[a * 4], T[a * 4 + 1], T[a * 4 + 2]] });
+      }
+      continue;
+    }
+    const m = l >= FURNITURE ? M.furniture() : l >= METAL ? M.metal() : l < LAYERS.length ? layerMat(l) : M.metal();
     const vs = [0, 0, 0];
     for (let k = 0; k < 3; k++) {
       const v = g.index[t + k];
@@ -529,7 +543,7 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
     for (let q = 0; q < n; q++) {
       const a = a0 + ((a1 - a0) * (q + 0.5)) / n, c = P(a, y, wm), t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
       out.quad([P(a - s, y, wm - s), P(a + s, y, wm - s), P(a + s, y, wm + s), P(a - s, y, wm + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
-      part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + 1) % 4]), kelvin, when: when.map(r2), why });
+      part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + 1) % 4]), kelvin, when: when.map(r2), inside: true, why });
     }
     return;
   }
@@ -541,7 +555,7 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
     for (const [y, rr] of [[c[1] - H * 0.5, R], [c[1] + H * 0.5, R * 0.7]] as const) out.vert([c[0] + cx * rr, y, c[2] + cz * rr], [cx, 0.3, cz].map((x, i, a) => x / Math.hypot(a[0], a[1], a[2])), q / seg, y > c[1] ? 1 : 0, tone, hours);
   }
   for (let q = 0; q < seg; q++) { const p = v + q * 2; out.tri(p, p + 2, p + 3, m); out.tri(p, p + 3, p + 1, m); }
-  part.light({ kind: "point", pos: c.map(r2), radius: 0.04, lumens: Math.round(1500 + 1500 * h[3]), kelvin, when: when.map(r2), why });
+  part.light({ kind: "point", pos: c.map(r2), radius: 0.04, lumens: Math.round(1500 + 1500 * h[3]), kelvin, when: when.map(r2), inside: true, why });
 }
 
 /** The bays and turned shop panes of one house: per outer wall and floor one room behind the wall, and the bay's floor and ceiling out to its panes. */
@@ -607,6 +621,501 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
   bays.length = 0;
 }
 
+// ------------------------------------------------------------------------------------------------ sign boards: letters, light boxes, neon
+
+const NAMES0 = LAYERS.findIndex((l) => l.name === "names0");
+const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6, band: 7 } as const;
+/** A name decal of the generator, or the lens of a lamp over a board: corners (lower left, upper left, upper right, lower right), uv at the first and third, which name, how it shines. */
+type Board = { q: number[][]; uv: number[]; n: number[]; name: number; mark: number; tint: number[] };
+/** The 96 invented names of the shops, in the order of the sheets of names (blender/facades/build_textures.py, SIGNS), and how they were set there. */
+const SIGN_NAMES = [
+  "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|HOUSEWARES|DRY GOODS|PHARMACY|Wobbly Wheel Variety|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",
+  "Velvet Moth|Stitch & Bobbin|SHOES|Hat Trick Hats|Little Socks|BRIDAL|THRIFT|SECOND HAND CLOTHING|TAILOR & ALTERATIONS|STARCHED CLEANERS",
+  "COFFEE|Little Crumb Bakery|Slow Drip Society|MORNING LOAF|TEA ANNEX|Gelato Piccino|Donut Parliament|JUICE|BOBA BUREAU|Crepe Errant|Teacup & Saucer|PIE",
+  "Taqueria Ola Chica|Forno Nonna Pia|PHO LANTERN|Jade Kettle|SUSHI NAMIKO|Thai Basil Boat|NOODLE HOUSE|The Briny Pail|Patty Parade|El Comal Azul|SALT & EMBER|KIKU RAMEN|Mama Odile|TIN SPOON DINER|Saffron Cart|DUMPLINGS|Trattoria Zitta|SMOKE ALLEY BBQ|Curry Leaf Lane|Crab & Lemon",
+  "SUDS & SPIN LAUNDROMAT|WASH DRY FOLD|Bubble Time Laundry|COIN LAUNDRY|LAUNDROMAT",
+  "BARBER SHOP|NAILS & SPA|Shear Mischief Salon|Beard & Brothers|HAIR|INKWELL TATTOO|Skin & Lash",
+  "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|Small Hours Gallery|POSTERS & PRINTS|PLANTS|Room for Lamps",
+  "TIDEWRACK LIQUORS|ALCOVE MARKET|FRESH PRODUCE|LIQUOR & DELI|CORNER GROCERY|7 DAY MARKET|Mercado Girasol|TOBACCO  NEWS|Sunny Side Produce",
+  "WINE BAR|The Barnacle Tap|NIGHT HERON|COCKTAILS|Low Tide Lounge",
+  "The Crooked Spine Books|USED BOOKS",
+  "FOR LEASE",
+].flatMap((g) => g.split("|"));
+type Font = { asc: number; desc: number; cap: number; g: Record<string, { adv: number; c: number[][] }> };
+let GLYPHS: Record<string, Font> | null = null;
+const glyphs = () => (GLYPHS ??= JSON.parse(readFileSync(join(TEX, "glyphs.json"), "utf8")) as Record<string, Font>);
+const title = (s: string) => s.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+/** The font and the spelling a name was set in on the sheets (as build_textures.py chose them). */
+function signFont(name: number): [Font, string] {
+  const files = Object.keys(glyphs()).sort(), c = Math.floor(name / 32), i = name % 32;
+  let f = files[(i * 7 + c * 5) % files.length], s = SIGN_NAMES[name] ?? "OPEN";
+  if (f.includes("Monoton")) f = files.filter((q) => /Righteous|Limelight|Abril/.test(q))[i % 3];
+  if (s === s.toUpperCase() && /[A-Z]/.test(s) && /Lobster|Pacifico/.test(f)) s = title(s).replace("Bbq", "BBQ");
+  return [glyphs()[f], s];
+}
+
+/** A closed outline with fewer points: none further than tol from the line it is dropped from (Douglas and Peucker, on the ring cut at its farthest pair). */
+function simplify(c: number[], tol: number): number[] {
+  const n = c.length / 2;
+  if (n <= 4) return c;
+  let far = 0, fd = -1;
+  for (let i = 1; i < n; i++) { const d = (c[i * 2] - c[0]) ** 2 + (c[i * 2 + 1] - c[1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  const keep = new Uint8Array(n);
+  const dp = (a: number, b: number) => {
+    const ax = c[a * 2], ay = c[a * 2 + 1], bx = c[(b % n) * 2], by = c[(b % n) * 2 + 1], l = Math.hypot(bx - ax, by - ay) || 1e-9;
+    let best = -1, bd = tol;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((bx - ax) * (ay - c[(i % n) * 2 + 1]) - (ax - c[(i % n) * 2]) * (by - ay)) / l; if (d > bd) { bd = d; best = i; } }
+    if (best < 0) return;
+    keep[best % n] = 1; dp(a, best); dp(best, b);
+  };
+  keep[0] = keep[far] = 1; dp(0, far); dp(far, n);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(c[i * 2], c[i * 2 + 1]);
+  return out.length >= 6 ? out : c;
+}
+const area = (c: number[]) => { let a = 0; for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) a += (c[j] - c[i]) * (c[j + 1] + c[i + 1]); return a / 2; };
+const inC = (c: number[], x: number, y: number) => { let o = false; for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) if (c[i + 1] > y !== c[j + 1] > y && x < ((c[j] - c[i]) * (y - c[i + 1])) / (c[j + 1] - c[i + 1]) + c[i]) o = !o; return o; };
+
+/** A word set in a font to fit w x h metres, centred on 0, 0: per letter its shapes, each an outline and the holes in it. tol: metres a simplified outline may stray. */
+function setText(F: Font, str: string, w: number, h: number, tol: number): { shapes: number[][][]; contours: { c: number[]; hole: boolean }[] } {
+  const raw: { x: number; c: number[][] }[] = [];
+  let x = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const ch of str) {
+    const g = F.g[ch] ?? F.g["?"];
+    if (!g) continue;
+    if (g.c.length) raw.push({ x, c: g.c });
+    for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i] + x); x1 = Math.max(x1, c[i] + x); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); }
+    x += g.adv;
+  }
+  const shapes: number[][][] = [], contours: { c: number[]; hole: boolean }[] = [];
+  if (!raw.length) return { shapes, contours };
+  const k = Math.min(w / (x1 - x0), h / (y1 - y0)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  for (const g of raw) classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * k : (v + g.x - mx) * k)), tol)), shapes, contours);
+  return { shapes, contours };
+}
+/** The outlines of one letter sorted into shapes: a hole lies in an odd number of the letter's other outlines and belongs to the smallest outline round it. */
+function classify(all: number[][], shapes: number[][][], contours: { c: number[]; hole: boolean }[]) {
+  const cs = all.filter((c) => c.length >= 6 && Math.abs(area(c)) > 1e-7);
+  const hole = cs.map((c, i) => cs.filter((d, j) => j !== i && inC(d, c[0], c[1])).length % 2 === 1);
+  cs.forEach((c, i) => contours.push({ c, hole: hole[i] }));
+  for (let i = 0; i < cs.length; i++) {
+    if (hole[i]) continue;
+    const shape = [cs[i]];
+    for (let j = 0; j < cs.length; j++) if (hole[j] && inC(cs[i], cs[j][0], cs[j][1])) {
+      const owner = cs.map((d, o) => (!hole[o] && inC(d, cs[j][0], cs[j][1]) ? o : -1)).filter((o) => o >= 0).sort((a, b) => Math.abs(area(cs[a])) - Math.abs(area(cs[b])))[0];
+      if (owner === i) shape.push(cs[j]);
+    }
+    shapes.push(shape);
+  }
+}
+/** One capital at k metres per em, centred across on its own width and up and down on the height of the capitals; its width in metres. */
+function capital(F: Font, ch: string, k: number, tol: number) {
+  const g = F.g[ch] ?? F.g["?"], shapes: number[][][] = [], contours: { c: number[]; hole: boolean }[] = [];
+  if (!g?.c.length) return { shapes, contours, w: 0 };
+  let x0 = Infinity, x1 = -Infinity;
+  for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); }
+  const cap = capOf(F), mx = (x0 + x1) / 2;
+  classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - cap / 2) * k : (v - mx) * k)), tol)), shapes, contours);
+  return { shapes, contours, w: (x1 - x0) * k };
+}
+/** Height of the capitals in em, from the H itself (one font's table has it wrong). */
+const capOf = (F: Font) => { const H = F.g.H; let y = 0; for (const c of H?.c ?? []) for (let i = 1; i < c.length; i += 2) y = Math.max(y, c[i]); return y || F.cap; };
+
+/** Colours of light, by the tone in a board's mark as the generator has them (F_TONES, shader.ts): red, orange, warm white, pink, sky blue, blue, green, cool white; brightest channel 1. */
+const TONES = [[1, 0.07, 0.035], [1, 0.27, 0.04], [1, 0.72, 0.43], [1, 0.13, 0.36], [0.1, 0.72, 1], [0.1, 0.22, 1], [0.08, 1, 0.3], [0.92, 0.97, 1]];
+const SIGN_HOURS = [17.5, 23.5];
+const SM = {
+  paint: () => mat("sign paint", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0 }),
+  gold: () => mat("gold leaf", { family: "pbr", base: [0.85, 0.62, 0.3], rough: 0.22, metal: 1 }),
+  ret: () => mat("letter returns", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.45, metal: 0 }),
+  face: (t: number) => mat(`lit letters ${t}`, { family: "pbr", base: [0.75, 0.75, 0.75], rough: 0.3, metal: 0, emit: TONES[t].map((v) => Math.round(v * 900)), when: SIGN_HOURS }),
+  neon: (t: number) => mat(`neon ${t}`, { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.08, metal: 0, emit: TONES[t].map((v) => Math.round(v * 6000)), when: "night" }),
+  halo: (t: number) => mat(`halo light ${t}`, { family: "pbr", base: [0.7, 0.7, 0.7], rough: 0.4, metal: 0, emit: TONES[t].map((v) => Math.round(v * 1500)), when: SIGN_HOURS }),
+  steel: () => mat("brushed steel", { family: "pbr", base: [0.62, 0.6, 0.58], rough: 0.32, metal: 1 }),
+  box: (c: number[]) => { const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] || 1; return mat(`light box ${c.map((v) => v.toFixed(2)).join(" ")}`, { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.4, metal: 0, emit: c.map((v) => Math.round((v / l) * 300)), when: SIGN_HOURS }); },
+  lens: (t: number) => mat(`sign lamp lens ${t}`, { family: "pbr", flags: ["lit", "nocast"], base: [0.8, 0.8, 0.8], rough: 0.2, metal: 0, emit: TONES[t].map((v) => Math.round(v * 20000)), when: SIGN_HOURS }),
+};
+let signCount = [0, 0, 0, 0, 0, 0, 0], signTris = 0, signTrisBy = [0, 0, 0, 0, 0, 0, 0];
+
+/** The boards of one house: each name made as letters for the way its board shines (BOARD in the generator's mark), lenses of its lamps lit. */
+function signs(out: Mesh, boards: Board[], fine: boolean) {
+  const t0 = out.idx.n;
+  for (const b of boards) {
+    let kind = b.mark >> 5;
+    const tone = (b.mark >> 2) & 7;
+    // on Columbus and Broadway near the corner many painted boards are neon instead
+    if ((kind === BOARD.plain || kind === BOARD.lamps) && STREETS.length) {
+      const cx = (b.q[0][0] + b.q[2][0]) / 2, cz = (b.q[0][2] + b.q[2][2]) / 2, st = street(cx, cz);
+      if (Math.hypot(cx - CROSS[0], cz - CROSS[1]) < 110 && st.d < st.s.w / 2 + 9 && fh(b.name * 0.917 + cx * 0.31 + cz * 0.17) < 0.45) kind = BOARD.neon;
+    }
+    signCount[kind]++;
+    const tk = out.idx.n;
+    if (kind === BOARD.lens) {
+      const c = [0, 1, 2].map((k) => (b.q[0][k] + b.q[2][k]) / 2);
+      out.quad(b.q, [0, -1, 0], [0, 0, 0, 1, 1, 1, 1, 0], [255, 255, 255, 255], 0, SM.lens(tone));
+      part?.light({ kind: "point", pos: [c[0], c[1] - 0.02, c[2]].map((v) => Math.round(v * 100) / 100), radius: 0.04, lumens: 600, kelvin: tone === 7 ? 4000 : 2700, when: SIGN_HOURS, why: "lamp over a sign or a door" });
+      continue;
+    }
+    const [ll, ul, ur, lr] = b.q, W = Math.hypot(lr[0] - ll[0], lr[2] - ll[2]), H = ul[1] - ll[1];
+    if (W < 0.2 || H < 0.08) continue;
+    const t = [(lr[0] - ll[0]) / W, 0, (lr[2] - ll[2]) / W], nl = Math.hypot(b.n[0], b.n[2]) || 1, n = [b.n[0] / nl, 0, b.n[2] / nl];
+    const C = [0, 1, 2].map((k) => (ll[k] + ur[k]) / 2), [s0, v0, s1, v1] = b.uv;
+    const cw = W / Math.max(1e-3, s1 - s0), ch = H / Math.max(1e-3, v1 - v0);
+    const Q = (x: number, y: number, w: number) => [C[0] + t[0] * x + n[0] * w, C[1] + y, C[2] + t[2] * x + n[2] * w];
+    const [F, str] = signFont(b.name);
+    // how far a simplified outline may stray: a share of the letters' height, finer for tubes of light (a kink in a glowing line shows)
+    const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1)), { shapes, contours } = setText(F, str, Math.min(cw * 0.88, W - 0.08), th, tol);
+    const lum = 0.2126 * lin(b.tint[0]) + 0.7152 * lin(b.tint[1]) + 0.0722 * lin(b.tint[2]);
+    const face = (w: number, nrm: number[], col: number[], m: number, x = 0) => {
+      for (const sh of shapes) {
+        const flatPts = sh.flat(), holes: number[] = [];
+        let k = 0;
+        for (let i = 0; i < sh.length - 1; i++) { k += sh[i].length / 2; holes.push(k); }
+        const tri = earcut(flatPts, holes, 2), v = out.verts;
+        for (let i = 0; i < flatPts.length; i += 2) out.vert(Q(flatPts[i], flatPts[i + 1], w), nrm, flatPts[i], flatPts[i + 1], col, x);
+        for (let i = 0; i < tri.length; i += 3) out.tri(v + tri[i], v + tri[i + 1], v + tri[i + 2], m);
+      }
+    };
+    const sides = (w0: number, w1: number, col: number[], m: number) => {
+      for (const { c, hole } of contours) {
+        const sg = (area(c) > 0 ? 1 : -1) * (hole ? -1 : 1);
+        for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) {
+          const dx = c[i] - c[j], dy = c[i + 1] - c[j + 1], l = Math.hypot(dx, dy) || 1, nx = (sg * dy) / l, ny = (-sg * dx) / l;
+          out.quad([Q(c[j], c[j + 1], w0), Q(c[j], c[j + 1], w1), Q(c[i], c[i + 1], w1), Q(c[i], c[i + 1], w0)], [t[0] * nx, ny, t[2] * nx], [0, 0, 0, 1, 1, 1, 1, 0], col, 0, m);
+        }
+      }
+    };
+    const tubes = (w: number, r: number, m: number) => {
+      for (const { c } of contours) {
+        const k = c.length / 2, v = out.verts;
+        for (let i = 0; i < k; i++) {
+          const a = (i + k - 1) % k, z = (i + 1) % k, tx = c[z * 2] - c[a * 2], ty = c[z * 2 + 1] - c[a * 2 + 1], l = Math.hypot(tx, ty) || 1, px = -ty / l, py = tx / l;
+          // the half towards the street: its back is never seen against the board, three rows of vertices with round normals
+          for (let q = 0; q < 3; q++) {
+            const ca = Math.cos((q * Math.PI) / 2), sa = Math.sin((q * Math.PI) / 2), off = [px * ca * r, py * ca * r], nrm = [t[0] * px * ca + n[0] * sa, py * ca, t[2] * px * ca + n[2] * sa];
+            out.vert(Q(c[i * 2] + off[0], c[i * 2 + 1] + off[1], w + sa * r), nrm, i / k, q / 2, [255, 255, 255, 255], 0);
+          }
+        }
+        for (let i = 0; i < k; i++) for (let q = 0; q < 2; q++) {
+          const a = v + i * 3 + q, b2 = v + i * 3 + q + 1, c2 = v + ((i + 1) % k) * 3 + q + 1, d = v + ((i + 1) % k) * 3 + q;
+          out.tri(a, b2, c2, m); out.tri(a, c2, d, m);
+        }
+      }
+    };
+    if (kind === BOARD.box) {
+      // a light box: its face glows in the board's colour, the name on it in dark film
+      out.quad([Q(-W / 2, -H / 2, 0.001), Q(-W / 2, H / 2, 0.001), Q(W / 2, H / 2, 0.001), Q(W / 2, -H / 2, 0.001)], n, [0, 0, 0, 1, 1, 1, 1, 0], [...b.tint.slice(0, 3), 255], 0, SM.box(b.tint.map(lin)));
+      face(0.003, n, lum > 0.4 ? [40, 36, 34, 255] : [236, 232, 224, 255], SM.paint());
+    } else if (kind === BOARD.letters) {
+      // channel letters: faces of lit acrylic, returns of painted metal, 5 cm deep, 1.5 cm off the board
+      face(0.065, n, [255, 255, 255, 255], SM.face(tone));
+      if (fine) sides(0.015, 0.065, [46, 44, 42, 255], SM.ret());
+    } else if (kind === BOARD.halo) {
+      // letters of steel lit from behind: their backs glow onto the board
+      face(0.07, n, [255, 255, 255, 255], SM.steel());
+      if (fine) sides(0.03, 0.07, [255, 255, 255, 255], SM.steel());
+      face(0.03, [-n[0], 0, -n[2]], [255, 255, 255, 255], SM.halo(tone));
+    } else if (kind === BOARD.neon) {
+      // neon tubes along the letters, 4 cm off the board
+      tubes(0.04, fine ? 0.006 : 0.008, SM.neon(tone));
+    } else {
+      // painted by hand: gold leaf on dark boards now and then, else a paint that stands out from the board
+      const gold = lum < 0.08 && fh(b.name * 1.7 + C[0]) < 0.45;
+      face(0.0015, n, gold ? [255, 255, 255, 255] : lum > 0.35 ? [[38, 34, 32], [92, 24, 22], [22, 46, 38], [26, 32, 64]][tone & 3].concat(255) : [[238, 230, 212], [236, 196, 92], [226, 226, 222], [244, 220, 170]][tone & 3].concat(255), gold ? SM.gold() : SM.paint());
+    }
+    signTrisBy[kind] += (out.idx.n - tk) / 3;
+  }
+  signTris += (out.idx.n - t0) / 3;
+}
+
+// ------------------------------------------------------------------------------------------------ blade signs on Columbus and Broadway
+
+/** Where Columbus Avenue crosses Broadway, in the scene's coordinates: the corner known for its big neon. */
+const CROSS = [810 - ORIGIN[0], 2178 - ORIGIN[2]];
+type Street = { name: string; w: number; p: number[] };
+const STREETS: Street[] = (JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; width: number; points: number[][] }[])
+  .filter((e) => e.name === "Columbus Avenue" || e.name === "Broadway")
+  .map((e) => ({ name: e.name!, w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }))
+  .filter((q) => q.p.some((v, i) => i % 2 === 0 && Math.hypot(v - CROSS[0], q.p[i + 1] - CROSS[1]) < 500));
+/** The nearest piece of either street: how far, along which way, which street. */
+function street(x: number, z: number) {
+  let best = { d: Infinity, t: [1, 0], q: [x, z], s: STREETS[0] };
+  for (const q of STREETS) for (let i = 0; i + 3 < q.p.length; i += 2) {
+    const ax = q.p[i], az = q.p[i + 1], dx = q.p[i + 2] - ax, dz = q.p[i + 3] - az, l2 = dx * dx + dz * dz;
+    if (l2 < 1e-6) continue;
+    const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), qx = ax + dx * u, qz = az + dz * u, d = Math.hypot(x - qx, z - qz);
+    if (d < best.d) { const l = Math.sqrt(l2); best = { d, t: [dx / l, dz / l], q: [qx, qz], s: q }; }
+  }
+  return best;
+}
+/** Boxes round what the parts items and props stand near the corner (scene coordinates, x0 y0 z0 x1 y1 z1): awnings, their own small signs, lamps, trees. Read from the real parts, never written. */
+const OBST: number[][] = (() => {
+  const out: number[][] = [], dir = join(HOME, "scratch-ref/sf-drive/engine/parts");
+  for (const name of ["items", "props"]) {
+    const f = join(dir, name, "part.json");
+    if (!existsSync(f)) continue;
+    const j = JSON.parse(readFileSync(f, "utf8")) as { meshes: { pos: number; verts: number }[]; instances: { mesh: number; m?: number[] }[] }, fd = openSync(join(dir, name, "part.bin"), "r"), boxes = new Map<number, number[]>();
+    for (const ins of j.instances) {
+      const m = ins.m;
+      if (!m || Math.hypot(m[3] - CROSS[0], m[11] - CROSS[1]) > 260) continue;
+      let b = boxes.get(ins.mesh);
+      if (!b) {
+        const me = j.meshes[ins.mesh], buf = Buffer.alloc(me.verts * 12);
+        readSync(fd, buf, 0, buf.length, me.pos);
+        const p = new Float32Array(buf.buffer, buf.byteOffset, me.verts * 3);
+        b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        for (let v = 0; v < me.verts; v++) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], p[v * 3 + k]); b[k + 3] = Math.max(b[k + 3], p[v * 3 + k]); }
+        boxes.set(ins.mesh, b);
+      }
+      const w = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) {
+        const p = [b[c & 1 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 4 ? 5 : 2]];
+        for (let r = 0; r < 3; r++) { const v = m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]; w[r] = Math.min(w[r], v); w[r + 3] = Math.max(w[r + 3], v); }
+      }
+      // what is flat or as big as a block (ground, a whole street of something) does not stand in the way of one sign
+      if (w[4] - w[1] > 0.05 && w[3] - w[0] < 30 && w[5] - w[2] < 30) out.push(w);
+    }
+    closeSync(fd);
+  }
+  return out;
+})();
+
+/** Does a triangle (in the box's frame, centred) touch a box of half sizes h? Separating axes (Akenine-Möller). */
+function triBox(v0: number[], v1: number[], v2: number[], h: number[]): boolean {
+  const V = [v0, v1, v2];
+  for (let k = 0; k < 3; k++) if (Math.min(v0[k], v1[k], v2[k]) > h[k] || Math.max(v0[k], v1[k], v2[k]) < -h[k]) return false;
+  const e = [[v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]], [v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2]], [v0[0] - v2[0], v0[1] - v2[1], v0[2] - v2[2]]];
+  const sep = (ax: number[]) => {
+    const r = h[0] * Math.abs(ax[0]) + h[1] * Math.abs(ax[1]) + h[2] * Math.abs(ax[2]);
+    let lo = Infinity, hi = -Infinity;
+    for (const p of V) { const d = p[0] * ax[0] + p[1] * ax[1] + p[2] * ax[2]; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+    return lo > r || hi < -r;
+  };
+  const nrm = [e[0][1] * e[1][2] - e[0][2] * e[1][1], e[0][2] * e[1][0] - e[0][0] * e[1][2], e[0][0] * e[1][1] - e[0][1] * e[1][0]];
+  if (sep(nrm)) return false;
+  for (const ed of e) for (let k = 0; k < 3; k++) {
+    const u = [0, 0, 0]; u[k] = 1;
+    const ax = [u[1] * ed[2] - u[2] * ed[1], u[2] * ed[0] - u[0] * ed[2], u[0] * ed[1] - u[1] * ed[0]];
+    if (Math.abs(ax[0]) + Math.abs(ax[1]) + Math.abs(ax[2]) > 1e-9 && sep(ax)) return false;
+  }
+  return true;
+}
+
+/** Invented names, short enough to stand letter over letter: clubs and bars on Broadway, cafés and trattorias on Columbus. */
+const BLADE_NAMES: Record<string, string[]> = {
+  Broadway: ["MOONGLOW", "CABARET", "PELICAN", "FLAMINGO", "STARLITE", "NITE OWL", "CASBAH", "JAZZ", "LUCKY STAR", "TROPIC", "VELVET", "LANTERN", "PARADISO", "TOPAZ", "ZANZIBAR", "SHOWBOAT", "COMEDY", "BURLESQUE", "DANCING", "COCKTAILS", "LIQUORS", "HOTEL", "LOUNGE", "SAPPHIRE", "GIRLS GIRLS"],
+  "Columbus Avenue": ["CAFFE", "TRATTORIA", "PIZZA", "GELATO", "VOLPE", "AURORA", "OSTERIA", "BAR", "LIQUORS", "HOTEL", "DELI", "SALUMERIA", "BUONASERA", "ESPRESSO", "VINO", "AMALFI", "CINZIA", "BELLAVISTA", "COCKTAILS", "RAVIOLI"],
+};
+const BLADE_FONTS = ["Anton-Regular.ttf", "BebasNeue-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Staatliches-Regular.ttf", "Righteous-Regular.ttf", "Limelight-Regular.ttf", "AbrilFatface-Regular.ttf", "Rye-Regular.ttf"];
+/** Painted sheet metal of the boxes (sRGB) and the paint of their letters on it. */
+const BLADE_BODY = [[112, 20, 18], [24, 24, 26], [20, 30, 72], [16, 72, 70], [226, 212, 178], [232, 180, 40], [220, 220, 214], [70, 18, 60]];
+const BLADE_INK = [[240, 228, 200], [236, 196, 92], [240, 236, 228], [236, 196, 92], [150, 24, 20], [28, 26, 24], [160, 22, 22], [236, 196, 92]];
+const BM = {
+  bulb: () => mat("sign bulbs", { family: "pbr", base: [0.8, 0.78, 0.7], rough: 0.1, metal: 0, emit: [4000, 2900, 1700], when: "night" }),
+};
+const blades: { x: number; z: number; word: string }[] = [];
+const bladeOut = new Mesh();
+let bladeTris = 0;
+
+/**
+ * Big blade signs where a house fronts Columbus or Broadway near the corner: a box of painted sheet metal standing out from the wall on brackets, its name letter over
+ * letter on both faces, neon round the letters and the edge, bulbs down its outer edge. Placed where nothing of the house (bays, cornices) or of items and props is in the way.
+ */
+function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boolean) {
+  type Spot = { E: number[]; n: number[]; t: number[]; part: number; name: string; score: number };
+  const spots: Spot[] = [];
+  const edges: { a: number[]; b: number[]; n: number[]; t: number[]; part: number; name: string; ok: boolean }[][] = [];
+  foot.rings.forEach((r, pi) => {
+    const list: (typeof edges)[number] = [];
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const ax = r[j], az = r[j + 1], dx = r[i] - ax, dz = r[i + 1] - az, l = Math.hypot(dx, dz);
+      const tx = dx / (l || 1), tz = dz / (l || 1), mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
+      let ok = l >= 1 && !foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3), name = "";
+      if (ok) {
+        const st = street(mx, mz), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+        ok = off > 0.8 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8 && Math.abs(tx * st.t[0] + tz * st.t[1]) > 0.85;
+        name = st.s.name;
+      }
+      list.push({ a: [ax, az], b: [r[i], r[i + 1]], n, t: [tx, tz], part: pi, name, ok });
+    }
+    edges.push(list);
+  });
+  for (const list of edges) list.forEach((e, k) => {
+    if (!e.ok) return;
+    const L = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+    // the corner of two street fronts: a sign square to neither, on the bisector
+    const nx = list[(k + 1) % list.length];
+    if (nx.ok && e.n[0] * nx.n[0] + e.n[1] * nx.n[1] < 0.85) {
+      const bx = e.n[0] + nx.n[0], bz = e.n[1] + nx.n[1], bl = Math.hypot(bx, bz);
+      if (bl > 0.2 && !foot.inside(e.b[0] + (bx / bl) * 0.4, e.b[1] + (bz / bl) * 0.4)) spots.push({ E: e.b, n: [bx / bl, bz / bl], t: [bz / bl, -bx / bl], part: e.part, name: e.name, score: 3 });
+    }
+    if (L < 3) return;
+    // over a shop where there is one, else along the front
+    const us = seen.filter((q) => Math.abs((q.x - e.a[0]) * e.n[0] + (q.z - e.a[1]) * e.n[1]) < 0.8);
+    const at = us.length ? us.map((q) => { const s0 = (q.x - e.a[0]) * e.t[0] + (q.z - e.a[1]) * e.t[1]; return [s0 + q.wide / 2, s0 - q.wide / 2]; }).flat() : [L / 2, L * 0.25, L * 0.75];
+    for (const u of at) if (u > 0.7 && u < L - 0.7) spots.push({ E: [e.a[0] + e.t[0] * u, e.a[1] + e.t[1] * u], n: e.n, t: e.t, part: e.part, name: e.name, score: us.length ? 2 : 1 });
+  });
+  if (!spots.length) return;
+  const near = Math.min(...spots.map((p) => Math.hypot(p.E[0] - CROSS[0], p.E[1] - CROSS[1])));
+  // every house near the corner has one, half of them further on; some near the corner two
+  const want = near < 75 ? (fh(hid * 0.37) < 0.35 ? 2 : 1) : near < 160 && fh(hid * 0.61) < 0.5 ? 1 : 0;
+  if (!want) return;
+  spots.sort((p, q) => q.score - p.score + (fh(p.E[0] * 3.1 + p.E[1]) - fh(q.E[0] * 3.1 + q.E[1])) * 0.9);
+  const P = out.pos.a, I = out.idx.a, nT = out.idx.n / 3;
+  let placed = 0;
+  for (const sp of spots) {
+    if (placed >= want) break;
+    for (const du of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
+      const E = [sp.E[0] + sp.t[0] * du, sp.E[1] + sp.t[1] * du];
+      if (du && !foot.inside(E[0] - sp.n[0] * 0.15, E[1] - sp.n[1] * 0.15)) continue;
+      if (blades.some((b) => Math.hypot(b.x - E[0], b.z - E[1]) < 5)) continue;
+      const r = (q: number) => fh(hid * 1.3 + q * 7.7 + E[0] * 0.11);
+      const close = Math.hypot(E[0] - CROSS[0], E[1] - CROSS[1]) < 90;
+      const S = 0.38, Pw = close ? 1.15 + 0.4 * r(1) : 0.9 + 0.35 * r(1), T = 0.3, gy = foot.ys[sp.part][0], top = foot.ys[sp.part][1];
+      const Hwant = close ? 4.5 + 4 * r(2) : 3.2 + 2.5 * r(2);
+      // what is in the way, in the sign's frame: a along the street, b up, c out from the wall
+      const loc = (x: number, y: number, z: number) => [(x - E[0]) * sp.t[0] + (z - E[1]) * sp.t[1], y, (x - E[0]) * sp.n[0] + (z - E[1]) * sp.n[1]];
+      const A = T / 2 + 0.12, C0 = 0.3, C1 = S + Pw + 0.12, Y0 = gy + 3.6, Y1 = Math.min(top - 0.4, gy + 3.9 + Hwant + 2.5);
+      if (Y1 - Y0 < 2.6) continue;
+      const tris: number[][][] = [];
+      for (let q = 0; q < nT; q++) {
+        const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3; return loc(P[a], P[a + 1], P[a + 2]); });
+        if (Math.min(v[0][0], v[1][0], v[2][0]) > A || Math.max(v[0][0], v[1][0], v[2][0]) < -A) continue;
+        if (Math.min(v[0][2], v[1][2], v[2][2]) > C1 || Math.max(v[0][2], v[1][2], v[2][2]) < C0) continue;
+        if (Math.min(v[0][1], v[1][1], v[2][1]) > Y1 || Math.max(v[0][1], v[1][1], v[2][1]) < Y0) continue;
+        tris.push(v);
+      }
+      const boxes = OBST.flatMap((w) => {
+        const cs = [0, 1, 2, 3].map((c) => loc(w[c & 1 ? 3 : 0], 0, w[c & 2 ? 5 : 2]));
+        const a0 = Math.min(...cs.map((c) => c[0])) - 0.6, a1 = Math.max(...cs.map((c) => c[0])) + 0.6, c0 = Math.min(...cs.map((c) => c[2])), c1 = Math.max(...cs.map((c) => c[2]));
+        return a0 < A && a1 > -A && c0 < C1 + 0.4 && c1 > C0 ? [[w[1] - 0.3, w[4] + 0.3]] : [];
+      });
+      const free = (y0: number, y1: number) => {
+        const h = [A, (y1 - y0) / 2, (C1 - C0) / 2], c = [0, (y0 + y1) / 2, (C0 + C1) / 2];
+        if (boxes.some(([b0, b1]) => b0 < y1 && b1 > y0)) return false;
+        return !tris.some((v) => triBox(v[0].map((x, k) => x - c[k]), v[1].map((x, k) => x - c[k]), v[2].map((x, k) => x - c[k]), h));
+      };
+      let yb = Y0;
+      while (yb < gy + 6.5 && !free(yb, yb + 0.3)) yb += 0.3;
+      if (yb >= gy + 6.5) continue;
+      let yt = yb;
+      while (yt + 0.3 <= Math.min(Y1, yb + Hwant) && free(yt, yt + 0.3)) yt += 0.3;
+      yt -= 0.05;
+      if (yt - yb < 2.4) continue;
+      blades.push({ x: E[0], z: E[1], word: bladeBuild(sp, E, S, Pw, T, yb, yt, hid * 3 + placed, fine) });
+      placed++;
+      break;
+    }
+  }
+}
+
+/** One blade sign at wall point E: outline in the plane out from the wall (c) and up (b), made a box T thick; letters, neon, bulbs and brackets. */
+function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[], S: number, Pw: number, T: number, yb: number, yt: number, seed: number, fine: boolean) {
+  const o = bladeOut, t0 = o.idx.n / 3, r = (q: number) => fh(seed * 0.731 + q * 3.17);
+  const W = (a: number, b: number, c: number) => [E[0] + sp.t[0] * a + sp.n[0] * c, b, E[1] + sp.t[1] * a + sp.n[1] * c];
+  const Wn = (a: number, b: number, c: number) => [sp.t[0] * a + sp.n[0] * c, b, sp.t[1] * a + sp.n[1] * c];
+  const topKind = Math.floor(r(1) * 3), pointed = r(2) < 0.35;
+  /** The outline (c, b pairs), d in from the edge. */
+  const outline = (d: number) => {
+    const c0 = S + d, c1 = S + Pw - d, b0 = yb + d, b1 = yt - d, p: number[] = [];
+    if (pointed) p.push(c0, b0 + Pw * 0.45, (c0 + c1) / 2, b0, c1, b0 + Pw * 0.45); else p.push(c0, b0, c1, b0);
+    if (topKind === 1) {
+      const rr = (c1 - c0) / 2, cy = b1 - rr;
+      for (let q = 0; q <= 10; q++) { const a = (q / 10) * Math.PI; p.push((c0 + c1) / 2 + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+    } else if (topKind === 2) {
+      const s = Math.min(0.18, (c1 - c0) * 0.18);
+      p.push(c1, b1 - 0.45, c1 - s, b1 - 0.45, c1 - s, b1, c0 + s, b1, c0 + s, b1 - 0.45, c0, b1 - 0.45);
+    } else p.push(c1, b1, c0, b1);
+    return p;
+  };
+  const bi = Math.floor(r(3) * BLADE_BODY.length), ink = BLADE_INK[bi].concat(255), col = BLADE_BODY[bi].concat(255);
+  const toneL = [0, 3, 4, 6, 1, 2, 7, 5][Math.floor(r(4) * 8)], tb = [2, 0, 7, 4, 3, 6][Math.floor(r(5) * 6)], toneB = tb === toneL ? 2 : tb;
+  // the box: two faces and the edge round them
+  const poly = outline(0), tri = earcut(poly, [], 2);
+  for (const s of [-1, 1]) {
+    const v = o.verts, nn = Wn(s, 0, 0);
+    for (let i = 0; i < poly.length; i += 2) o.vert(W((s * T) / 2, poly[i + 1], poly[i]), nn, poly[i], poly[i + 1], col, 0);
+    for (let i = 0; i < tri.length; i += 3) o.tri(v + tri[i], v + tri[i + 1], v + tri[i + 2], SM.paint());
+  }
+  const ccw = area(poly) > 0 ? 1 : -1;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const dc = poly[i] - poly[j], db = poly[i + 1] - poly[j + 1], l = Math.hypot(dc, db) || 1, nc = (ccw * db) / l, nb = (-ccw * dc) / l;
+    o.quad([W(-T / 2, poly[j + 1], poly[j]), W(T / 2, poly[j + 1], poly[j]), W(T / 2, poly[i + 1], poly[i]), W(-T / 2, poly[i + 1], poly[i])], Wn(0, nb, nc), [0, 0, 1, 0, 1, 1, 0, 1], col, 0, SM.paint());
+  }
+  // brackets: steel arms from the wall to the box, and a tie rod from higher on the wall to the outer top
+  const bar = (p0: number[], p1: number[], w: number) => {
+    const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], dl = Math.hypot(...d), u = d.map((x) => x / dl);
+    const s1 = Math.abs(u[1]) < 0.9 ? [u[2], 0, -u[0]] : [1, 0, 0], sl = Math.hypot(...s1), a1 = s1.map((x) => x / sl);
+    const a2 = [u[1] * a1[2] - u[2] * a1[1], u[2] * a1[0] - u[0] * a1[2], u[0] * a1[1] - u[1] * a1[0]];
+    const cn = (p: number[], i: number) => { const ca = [1, -1, -1, 1][i], cb = [1, 1, -1, -1][i]; return [0, 1, 2].map((k) => p[k] + ((a1[k] * ca + a2[k] * cb) * w) / 2); };
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4, A0 = cn(p0, i), A1 = cn(p0, j), B1 = cn(p1, j), B0 = cn(p1, i), m = [0, 1, 2].map((k) => (A0[k] + A1[k]) / 2 - p0[k]), ml = Math.hypot(...m) || 1;
+      o.quad([W(A0[0], A0[1], A0[2]), W(B0[0], B0[1], B0[2]), W(B1[0], B1[1], B1[2]), W(A1[0], A1[1], A1[2])], Wn(m[0] / ml, m[1] / ml, m[2] / ml), [0, 0, 0, 1, 1, 1, 1, 0], [58, 56, 54, 255], 0, M.metal());
+    }
+  };
+  const arms = yt - yb > 4.5 ? [yb + 0.35, (yb + yt) / 2, yt - 0.55] : [yb + 0.35, yt - 0.55];
+  for (const y of arms) for (const a of [-T / 2 + 0.06, T / 2 - 0.06]) bar([a, y, 0.02], [a, y, S + 0.12], 0.05);
+  bar([0, yt + 0.9, 0.02], [0, yt - 0.02, S + Pw * 0.82], 0.028);
+  // letters on both faces, one over another, painted, with neon round them
+  const F = glyphs()[BLADE_FONTS[Math.floor(r(6) * BLADE_FONTS.length)]];
+  const names = BLADE_NAMES[sp.name] ?? BLADE_NAMES.Broadway, taken = new Set(blades.filter((q) => Math.hypot(q.x - E[0], q.z - E[1]) < 90).map((q) => q.word));
+  let word = names[Math.floor(r(7) * names.length)];
+  for (let q = 1; taken.has(word) && q < names.length; q++) word = names[(Math.floor(r(7) * names.length) + q * 7) % names.length];
+  const chars = [...word], m0 = 0.16, top = topKind === 1 ? yt - Pw * 0.42 : topKind === 2 ? yt - 0.55 : yt - m0, bot = pointed ? yb + Pw * 0.5 : yb + m0;
+  const pitch = (top - bot) / chars.length, maxW = Pw - 0.3, hL = Math.min(pitch * 0.78, maxW * 1.35), k0 = hL / capOf(F), tol = fine ? 0.003 : 0.006;
+  const cMid = S + Pw / 2;
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === " ") continue;
+    let g = capital(F, chars[i], k0, tol);
+    if (g.w > maxW) g = capital(F, chars[i], (k0 * maxW) / g.w, tol);
+    const bc = top - (i + 0.5) * pitch;
+    for (const s of [-1, 1]) {
+      // the reader's right on this face, as a sign along c: up x (towards the face), with x east, y up and z north
+      const rc = s * (sp.t[0] * sp.n[1] - sp.t[1] * sp.n[0]) >= 0 ? 1 : -1, nn = Wn(s, 0, 0);
+      for (const sh of g.shapes) {
+        const fl = sh.flat(), holes: number[] = [];
+        let kk = 0;
+        for (let q = 0; q < sh.length - 1; q++) { kk += sh[q].length / 2; holes.push(kk); }
+        const tt = earcut(fl, holes, 2), v = o.verts;
+        for (let q = 0; q < fl.length; q += 2) o.vert(W(s * (T / 2 + 0.002), bc + fl[q + 1], cMid + rc * fl[q]), nn, fl[q], fl[q + 1], ink, 0);
+        for (let q = 0; q < tt.length; q += 3) o.tri(v + tt[q], v + tt[q + 1], v + tt[q + 2], SM.paint());
+      }
+      for (const { c } of g.contours) bladeTube(c.map((x, q) => (q % 2 ? bc + x : cMid + rc * x)), s * (T / 2 + 0.045), 0.0075, SM.neon(toneL), W, sp);
+    }
+  }
+  // neon round the edge of both faces
+  const rim = outline(0.075);
+  for (const s of [-1, 1]) bladeTube(rim, s * (T / 2 + 0.04), 0.0075, SM.neon(toneB), W, sp);
+  // bulbs down the outer edge
+  const bt = topKind === 1 ? yt - Pw / 2 : topKind === 2 ? yt - 0.5 : yt - 0.1, bb = pointed ? yb + Pw * 0.5 : yb + 0.1, nb = Math.max(2, Math.floor((bt - bb) / 0.16));
+  for (let q = 0; q <= nb; q++) {
+    const y = bb + ((bt - bb) * q) / nb, c = S + Pw, rr = 0.028, v = o.verts;
+    const pts = [[0, y, c + rr * 1.6], [rr, y, c + rr * 0.6], [0, y + rr, c + rr * 0.6], [-rr, y, c + rr * 0.6], [0, y - rr, c + rr * 0.6]];
+    for (const p of pts) { const d = [p[0], p[1] - y, p[2] - c - rr * 0.6], dl = Math.hypot(...d) || 1; o.vert(W(p[0], p[1], p[2]), Wn(d[0] / dl, d[1] / dl, d[2] / dl), 0, 0, [255, 255, 255, 255], 0); }
+    for (let k = 1; k <= 4; k++) o.tri(v, v + k, v + (k % 4) + 1, BM.bulb());
+    // the socket behind it
+    o.quad([W(-rr, y - rr, c + 0.001), W(-rr, y + rr, c + 0.001), W(rr, y + rr, c + 0.001), W(rr, y - rr, c + 0.001)], Wn(0, 0, 1), [0, 0, 0, 1, 1, 1, 1, 0], [40, 38, 36, 255], 0, M.metal());
+  }
+  bladeTris += o.idx.n / 3 - t0;
+  return word;
+}
+/** A tube of neon along a closed outline (c, b pairs) at a, r thick: the half towards the reader, three rows of vertices with round normals. */
+function bladeTube(c: number[], a: number, r: number, m: number, W: (a: number, b: number, c: number) => number[], sp: { n: number[]; t: number[] }) {
+  const o = bladeOut, k = c.length / 2, v = o.verts, s = Math.sign(a) || 1;
+  for (let i = 0; i < k; i++) {
+    const p = (i + k - 1) % k, q = (i + 1) % k, tc = c[q * 2] - c[p * 2], tb = c[q * 2 + 1] - c[p * 2 + 1], l = Math.hypot(tc, tb) || 1, pc = -tb / l, pb = tc / l;
+    for (let j = 0; j < 3; j++) {
+      const ca = Math.cos((j * Math.PI) / 2), sa = Math.sin((j * Math.PI) / 2);
+      const nn = [sp.t[0] * s * sa + sp.n[0] * pc * ca, pb * ca, sp.t[1] * s * sa + sp.n[1] * pc * ca];
+      o.vert(W(a + s * sa * r, c[i * 2 + 1] + pb * ca * r, c[i * 2] + pc * ca * r), nn, i / k, j / 2, [255, 255, 255, 255], 0);
+    }
+  }
+  for (let i = 0; i < k; i++) for (let j = 0; j < 2; j++) {
+    const A0 = v + i * 3 + j, A1 = v + i * 3 + j + 1, B1 = v + ((i + 1) % k) * 3 + j + 1, B0 = v + ((i + 1) % k) * 3 + j;
+    o.tri(A0, A1, B1, m); o.tri(A0, B1, B0, m);
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ the city in rings
 
 /**
@@ -656,7 +1165,7 @@ console.log("houses left out because a landmark stands there:", [...UNDER].map((
 
 const tiles = readdirSync(join(R7, "data/buildings")).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5));
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D" }[] = [];
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number }[] = [];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
 for (const tile of tiles) {
   const json = JSON.parse(readFileSync(join(R7, "data/buildings", `${tile}.json`), "utf8")) as TileJson, [ti, tj] = tile.split("_").map(Number);
@@ -671,7 +1180,7 @@ for (const tile of tiles) {
       if (Math.abs(da) > WIDE) return;
     }
     if (!ONLY.includes(ring)) return;
-    want.push({ tile, json, i, ring }); count[ring]++;
+    want.push({ tile, json, i, ring, d }); count[ring]++;
   });
 }
 console.log("houses by ring", count, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -679,37 +1188,62 @@ console.log("houses by ring", count, `${((Date.now() - t0) / 1000).toFixed(1)} s
 const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, number[]>;
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
 let made = 0;
-for (const { tile, json, i, ring } of want) {
+const byFar: Record<string, number> = {};
+for (const { tile, json, i, ring, d } of want) {
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
-  try { gen = buildTile(json, ring === "D" ? 1 : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
+  try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
   const v0 = out.verts, f0 = out.idx.n / 3, seen: Shops = [], foot = new Foot(json.buildings![i], ox, oz);
   ringNow = ring;
+  const boards: Board[] = [];
   if (args.includes("--probe")) probe = [];
   for (const g of gen) {
     if (g.name.startsWith("cut:")) continue;
     const w0 = out.idx.n;
     if (g.name.startsWith("facade_glass")) windows(out, g, ox, oz, near, false, seen, foot, ring === "D");
     else if (g.name.startsWith("facade_panes")) windows(out, g, ox, oz, near, true, seen, foot, ring === "D");
-    else solid(out, g, ox, oz);
+    else solid(out, g, ox, oz, near ? boards : null);
     if (!g.name.startsWith("facade ") && g.name !== "facade") glassTris[ring] += (out.idx.n - w0) / 3;
   }
   bayRooms(out, foot, probe);
+  if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
+    // what of this house stands out of its outline, tilted: by material and how far out
+    const P = out.pos.a, N = out.nrm.a, I = out.idx.a, C = out.col.a, X = out.x.a, groups = new Map<string, { n: number; box: number[]; col: number[]; nrm: number[]; out: number; x: number }>();
+    for (let q = f0; q < out.idx.n / 3; q++) {
+      const v = [I[q * 3], I[q * 3 + 1], I[q * 3 + 2]], c = [0, 1, 2].map((k) => (P[v[0] * 3 + k] + P[v[1] * 3 + k] + P[v[2] * 3 + k]) / 3), ny = N[v[0] * 3 + 1];
+      if (foot.solid(c[0], c[2])) continue;
+      const e = foot.nearest(c[0], c[2]), d = (c[0] - e.o[0]) * e.n[0] + (c[2] - e.o[1]) * e.n[2];
+      if (d < 0.45) continue;
+      const key = `${mats[out.mats.a[q]].name} ny ${ny.toFixed(1)} out ${d.toFixed(0)}`;
+      const g = groups.get(key) ?? { n: 0, box: [1e9, 1e9, 1e9, -1e9, -1e9, -1e9], col: [...C.slice(v[0] * 4, v[0] * 4 + 4)], nrm: [N[v[0] * 3], ny, N[v[0] * 3 + 2]].map((x) => +x.toFixed(2)), out: d, x: X[v[0]] };
+      g.n++; g.out = Math.max(g.out, d);
+      for (const w of v) for (let k = 0; k < 3; k++) { g.box[k] = Math.min(g.box[k], P[w * 3 + k]); g.box[k + 3] = Math.max(g.box[k + 3], P[w * 3 + k]); }
+      groups.set(key, g);
+    }
+    for (const [k, g] of [...groups].sort((a, b) => b[1].out - a[1].out).slice(0, 40)) console.log("out:", k, g.n, g.box.map((x) => x.toFixed(2)).join(" "), "col", g.col.join(","), "n", g.nrm.join(","), "x", g.x & 255, g.x >> 8);
+  }
+  if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
+  if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
     const b = json.buildings![i], outside = probe;
     if (outside.length) console.log("rooms outside", b.id, b.style, `${outside.length}/${probe.length}`, JSON.stringify(outside.slice(0, 2).map((q) => q.map((v) => +v.toFixed(2)))));
   }
   tally[ring][0] += out.verts - v0; tally[ring][1] += out.idx.n / 3 - f0;
+  if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
 }
 for (const [key, m] of byTile) if (part) m.write(part, key);
+if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
+console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
+console.log("sign boards (plain, lamps, box, letters, halo, neon, lenses):", signCount.join(", "), "triangles", signTris, signTrisBy.join(", "));
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
+console.log("ring D by distance from the block", JSON.stringify(byFar));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 if (part) {
   for (const { m } of mats) part.material(m);
