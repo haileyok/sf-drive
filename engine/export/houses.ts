@@ -135,6 +135,9 @@ const M = {
   metal: () => mat("metal", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.38, metal: 1 }),
   furniture: () => mat("furniture", { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.6, metal: 0 }),
   glass: () => mat("glass", { family: "pbr", flags: ["glass"], base: [0.96, 0.97, 0.96], rough: 0.02, metal: 0 }),
+  // the same glass, dusty and grimy: darker through, the mirror softer
+  glassDusty: () => mat("glass dusty", { family: "pbr", flags: ["glass"], base: [0.88, 0.88, 0.86], rough: 0.07, metal: 0 }),
+  glassGrimy: () => mat("glass grimy", { family: "pbr", flags: ["glass"], base: [0.76, 0.76, 0.72], rough: 0.14, metal: 0 }),
   spandrel: () => mat("spandrel", { family: "pbr", base: [0.5, 0.5, 0.5], rough: 0.08, metal: 0 }),
   sash: () => mat("sash paint", { family: "pbr", base: [0.82, 0.82, 0.82], rough: 0.42, metal: 0 }),
   roomWall: () => mat("room wall", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0 }),
@@ -691,6 +694,7 @@ function streetTags(out: Mesh, f0: number, foot: Foot, hk: number, fine: boolean
 /** Hairline cracks drawn from window corners (windows), laid once the house is whole: each piece only where the wall is there under it, flat and plain. */
 type Crack = { start: number[]; t: number[]; n: number[]; segs: { p: number[][]; uv: number[]; end: number[] }[]; c: number[]; x: number; m: number };
 let cracksNow: Crack[] = [];
+const paneStats = { panes: 0, wavy: 0, open: 0 };
 const crackStats = { cracks: 0, segments: 0, cut: 0, cutStart: 0, tris: 0 };
 function cracks(out: Mesh, f0: number) {
   const f1 = out.idx.n / 3, t0 = f1, M = out.mats.a, N = out.nrm.a, I = out.idx.a, X = out.x.a;
@@ -851,20 +855,68 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       out.quad([pt(x1, y0, -R), pt(x1, y0, 0), pt(x1, y1, 0), pt(x1, y1, -R)], [-t[0], 0, -t[2]], [0, 0, R, 0, R, (y1 - y0), 0, (y1 - y0)], rc, wallX, rm);
       out.quad([pt(x0, y1, 0), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y1, 0)], [0, -1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
       out.quad([pt(x0, y0, -R), pt(x0, y0, 0), pt(x1, y0, 0), pt(x1, y0, -R)], [0, 1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
-      // the pane
-      flat(x0, x1, y0, y1, -R, [255, 255, 255, 255], M.glass(), 0, 1);
-      // sash and bars in front of it, unless the generator made them (BARE) or it is a shop or curtain wall
-      if (fine && !bare && !shop && !curtain) {
-        const S = SASH_TABLE[k] ?? SASH_TABLE[0], fw = Math.min(S[5], (x1 - x0) / 4, (y1 - y0) / 4), mw = S[6], split = S[4], d0 = -R, d1 = -R + 0.045, sm = M.sash();
+      // sash and bars in front of the panes, unless the generator made them (BARE) or it is a shop or curtain wall
+      const S = SASH_TABLE[k] ?? SASH_TABLE[0], drawSash = fine && !bare && !shop && !curtain, sm = M.sash(), d0 = -R, d1 = -R + 0.045;
+      const fw = drawSash ? Math.min(S[5], (x1 - x0) / 4, (y1 - y0) / 4) : 0, mw = S[6], ym = drawSash && S[4] > 0 && S[4] < 1 ? y0 + (y1 - y0) * S[4] : -1;
+      // a hung window open by a hand's breadth or more: its lower sash raised behind the upper one
+      const hung = drawSash && ym > 0 && (k === SASH.hung || k === SASH.hung2 || k === SASH.hungMulti);
+      const lift = hung && fh(hh * 5.13 + seed * 0.29) < 0.06 ? Math.min((ym - y0) * 0.8, 0.07 + 0.2 * fh(hh * 2.7 + seed * 0.53) ** 2) : 0, back = lift ? 0.045 : 0;
+      // the panes: old glass is wavy, so each pane is tilted by 0.1 to 0.4 degrees and bent a little (its corners' normals apart), and the reflections break from pane to
+      // pane; some panes are dustier or grimier than others, more on worn houses
+      const year = foot.b?.year, wavy = fine && !curtain && (!year || year < 1950), wd = fh(hh * 9.7 + seed * 0.37);
+      const pane = (u0: number, u1: number, v0: number, v1: number, w: number) => {
+        const q1 = fh(u0 * 7.13 + v0 * 5.31 + seed * 0.117 + hh), q2 = fh(u1 * 3.71 + v1 * 9.13 + seed * 0.71 + hh), q3 = fh(u0 * 2.9 + v1 * 4.7 + hh * 3.1);
+        const ang = wavy ? ((0.1 + 0.3 * q1) * Math.PI) / 180 : 0, ax = Math.tan(ang) * Math.cos(q2 * 6.283), ay = Math.tan(ang) * Math.sin(q2 * 6.283), uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+        const dirt = wd * 0.6 + q3 * 0.4, gm = !fine ? M.glass() : dirt > 0.97 - 0.12 * condNow.cond ? M.glassGrimy() : dirt > 0.78 - 0.2 * condNow.cond ? M.glassDusty() : M.glass();
+        const nt = [n[0] - t[0] * ax, -ay, n[2] - t[2] * ax], v00 = out.verts;
+        [[u0, v0], [u0, v1], [u1, v1], [u1, v0]].forEach(([u, v], ci) => {
+          const e1 = wavy ? (fh(q1 * 13.1 + ci * 1.7) - 0.5) * 0.007 : 0, e2 = wavy ? (fh(q2 * 11.3 + ci * 2.9) - 0.5) * 0.007 : 0;
+          const nn = [nt[0] + t[0] * e1, nt[1] + e2, nt[2] + t[2] * e1], l = Math.hypot(nn[0], nn[1], nn[2]);
+          out.vert(pt(u, v, w + ax * (u - uc) * su + ay * (v - vc) * sv), nn.map((z) => z / l), ci === 2 || ci === 3 ? 1 : 0, ci === 1 || ci === 2 ? 1 : 0, [255, 255, 255, 255], 0);
+        });
+        // corners lower left, upper left, upper right, lower right: clockwise seen from the street (Frame), so (0, 2, 1) faces n
+        const e1 = [pt(u0, v1, 0), pt(u0, v0, 0), pt(u1, v0, 0)], c1 = [e1[0][0] - e1[1][0], e1[0][1] - e1[1][1], e1[0][2] - e1[1][2]], c2 = [e1[2][0] - e1[1][0], e1[2][1] - e1[1][1], e1[2][2] - e1[1][2]];
+        const f = (c1[1] * c2[2] - c1[2] * c2[1]) * n[0] + (c1[2] * c2[0] - c1[0] * c2[2]) * n[1] + (c1[0] * c2[1] - c1[1] * c2[0]) * n[2];
+        if (f > 0) { out.tri(v00, v00 + 1, v00 + 2, gm); out.tri(v00, v00 + 2, v00 + 3, gm); } else { out.tri(v00, v00 + 2, v00 + 1, gm); out.tri(v00, v00 + 3, v00 + 2, gm); }
+        paneStats.panes++;
+        if (wavy) paneStats.wavy++;
+      };
+      /** The panes of one sash between its bars, from x0 to x1 and v0 to v1 (the bars between b0 and b1), at depth w. */
+      const panesOf = (cols: number, rows: number, v0: number, v1: number, b0: number, b1: number, w: number) => {
+        const xs2 = [x0, ...Array.from({ length: cols - 1 }, (_, q) => x0 + fw + ((x1 - x0 - 2 * fw) * (q + 1)) / cols), x1], ys2 = [v0, ...Array.from({ length: rows - 1 }, (_, q) => b0 + ((b1 - b0) * (q + 1)) / rows), v1];
+        for (let a2 = 0; a2 < cols; a2++) for (let b2 = 0; b2 < rows; b2++) pane(xs2[a2], xs2[a2 + 1], ys2[b2], ys2[b2 + 1], w);
+      };
+      const bars = (cols: number, rows: number, b0: number, b1: number, w: number) => {
+        for (let q = 1; q < cols; q++) { const u = x0 + fw + ((x1 - x0 - 2 * fw) * q) / cols; box(u - mw / 2, u + mw / 2, b0, b1, w, w + 0.03, sashC, sm); }
+        for (let q = 1; q < rows; q++) { const v = b0 + ((b1 - b0) * q) / rows; box(x0 + fw, x1 - fw, v - mw / 2, v + mw / 2, w, w + 0.03, sashC, sm); }
+      };
+      if (!drawSash) pane(x0, x1, y0, y1, -R);
+      else if (lift) {
+        paneStats.open++;
+        if (process.env.WALL_LOG) { const q = pt((x0 + x1) / 2, y0, 0); console.log("open", (q[0] + ORIGIN[0]).toFixed(1), q[1].toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "lift", lift.toFixed(2)); }
+        // the frame and the upper sash where they were; of the lower part only the jambs and the sill
+        box(x0, x1, y1 - fw, y1, d0, d1, sashC, sm);
+        box(x0, x0 + fw, ym - fw / 2, y1 - fw, d0, d1, sashC, sm); box(x1 - fw, x1, ym - fw / 2, y1 - fw, d0, d1, sashC, sm);
+        box(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d0, d1 + 0.01, sashC, sm);
+        box(x0, x0 + 0.025, y0, ym - fw / 2, d0, d1, sashC, sm); box(x1 - 0.025, x1, y0, ym - fw / 2, d0, d1, sashC, sm);
+        box(x0, x1, y0, y0 + 0.02, d0, d1, sashC, sm);
+        bars(S[0], S[1], ym + fw / 2, y1 - fw, d0);
+        panesOf(S[0], S[1], ym, y1, ym + fw / 2, y1 - fw, d0);
+        // the lower sash, raised by lift and one sash deeper
+        const l0 = y0 + lift, lt = ym + lift, b0 = d0 - back, b1 = d1 - back;
+        box(x0 + 0.025, x1 - 0.025, l0, l0 + fw, b0, b1, sashC, sm);
+        box(x0 + 0.025, x0 + fw, l0 + fw, lt - fw / 2, b0, b1, sashC, sm); box(x1 - fw, x1 - 0.025, l0 + fw, lt - fw / 2, b0, b1, sashC, sm);
+        box(x0 + fw, x1 - fw, lt - fw / 2, lt + fw / 2, b0, b1, sashC, sm);
+        bars(S[2], S[3], l0 + fw, lt - fw / 2, b0);
+        panesOf(S[2], S[3], l0 + fw * 0.5, lt, l0 + fw, lt - fw / 2, b0);
+      } else {
         box(x0, x1, y0, y0 + fw, d0, d1, sashC, sm); box(x0, x1, y1 - fw, y1, d0, d1, sashC, sm);
         box(x0, x0 + fw, y0 + fw, y1 - fw, d0, d1, sashC, sm); box(x1 - fw, x1, y0 + fw, y1 - fw, d0, d1, sashC, sm);
-        const ym = split > 0 && split < 1 ? y0 + (y1 - y0) * split : -1;
-        if (ym > 0) box(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d0, d1 + 0.01, sashC, sm);
-        const bars = (cols: number, rows: number, b0: number, b1: number) => {
-          for (let q = 1; q < cols; q++) { const u = x0 + fw + ((x1 - x0 - 2 * fw) * q) / cols; box(u - mw / 2, u + mw / 2, b0, b1, d0, d0 + 0.03, sashC, sm); }
-          for (let q = 1; q < rows; q++) { const v = b0 + ((b1 - b0) * q) / rows; box(x0 + fw, x1 - fw, v - mw / 2, v + mw / 2, d0, d0 + 0.03, sashC, sm); }
-        };
-        if (ym > 0) { bars(S[0], S[1], ym + fw / 2, y1 - fw); bars(S[2], S[3], y0 + fw, ym - fw / 2); } else bars(S[0], S[1], y0 + fw, y1 - fw);
+        if (ym > 0) {
+          box(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d0, d1 + 0.01, sashC, sm);
+          bars(S[0], S[1], ym + fw / 2, y1 - fw, d0); bars(S[2], S[3], y0 + fw, ym - fw / 2, d0);
+          panesOf(S[0], S[1], ym, y1, ym + fw / 2, y1 - fw, d0); panesOf(S[2], S[3], y0, ym, y0 + fw, ym - fw / 2, d0);
+        } else { bars(S[0], S[1], y0 + fw, y1 - fw, d0); panesOf(S[0], S[1], y0, y1, y0 + fw, y1 - fw, d0); }
       }
       // behind it: a room
       const i = Math.floor(((x0 + x1) / 2) / cw), j = Math.floor(((y0 + y1) / 2) / ch);
@@ -889,7 +941,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         if (sk !== undefined) shopRoomsNow[sk].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
         // what hangs behind it
         const Pw = (q: number, y: number, w: number) => [o[0] + t[0] * q + n[0] * w, y, o[2] + t[2] * q + n[2] * w];
-        if (!shop) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh);
+        if (!shop) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh, !got, lift > 0);
         if (made) continue;
         if (!was) roomsLeft++;
         dark(out, [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], n);
@@ -936,7 +988,7 @@ const SHADES = [[0.84, 0.82, 0.76], [0.78, 0.73, 0.62], [0.7, 0.7, 0.68], [0.58,
 const SLATS = [[0.84, 0.84, 0.82], [0.62, 0.63, 0.64], [0.42, 0.29, 0.18], [0.8, 0.77, 0.7]];
 /** A dye as a vertex colour: the picture (mean 0.92) and the base (0.85) make about 0.78 of it. */
 const dye = (c: number[]) => [...c.map((v) => srgb(Math.min(1, v / 0.78))), 255];
-const dressed = [0, 0, 0, 0, 0, 0, 0];
+const dressed = [0, 0, 0, 0, 0, 0, 0], dressCuts = { crooked: 0, tied: 0, cafe: 0, valance: 0, sheet: 0 };
 let ringNow = "A";
 /**
  * For part items, who puts goods in the shops and things on the inner sills (rings A and B): the shop rooms as made, with their glass, door and free walls, and the upper
@@ -947,7 +999,7 @@ type Inside = { kind: number | null; fixed: Record<string, unknown>[]; backDoor:
 type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null };
 let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
-function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room) {
+function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room, push = false) {
   if (use === USE.shop || use === USE.service || use === USE.church || use === USE.lobby || yt - yb < 0.3) return;
   const office = use === USE.office, hotel = use === USE.hotel, hh = fh(house * 0.731 + 0.17), fl = fh(house * 1.7 + floor * 3.3 + 0.41), fine = ringNow === "A";
   let kind: number;
@@ -957,6 +1009,10 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   else kind = fl < 0.14 ? DRESS.none : fl < 0.3 ? DRESS.sheer : fl < 0.55 ? DRESS.roller : fl < 0.66 ? (fine ? DRESS.venetian : DRESS.roller) : fl < 0.84 ? DRESS.curtains : DRESS.curtainsSheer;
   // without a room (or in a bay) only what hangs right behind the glass; where it hides a dark wall, drawn far
   if (!room) kind = kind === DRESS.venetian ? DRESS.venetian : kind === DRESS.none && !hide ? DRESS.none : kind === DRESS.sheer || kind === DRESS.none ? DRESS.sheer : DRESS.roller;
+  // a window open at the foot (windows, lift): its lower sash stands where shades and blinds would hang
+  if (push && (kind === DRESS.roller || kind === DRESS.venetian || (!room && kind === DRESS.sheer))) kind = room ? DRESS.curtains : DRESS.none;
+  // how this household hangs it: blinds crooked, curtains tied back, cafe curtains, a valance, a sheet tacked up
+  const cut = fh(house * 8.31 + floor * 1.93 + 0.6), cut2 = fh(house * 2.17 + floor * 5.1 + h * 3.7);
   const drawn = hide ? 0.8 + 0.2 * h : kind === DRESS.heavy ? 0.3 + 0.7 * h : 0.05 + 0.9 * h * h;
   const x = (Math.round(drawn * 1000) | (kind << 16)) >>> 0;
   dressed[kind]++;
@@ -973,6 +1029,12 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
     FOR_ITEMS.windows.push({ house: houseNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
       dress: DRESS_NAMES[kind], drawn: r3(drawn), hangsAt: DRESS_AT[kind] });
   }
+  // now and then a cat on the inner sill, between the glass and the curtains, looking out
+  if (room && ledge && half > 0.3 && yt - yb > 0.7 && (kind === DRESS.none || kind === DRESS.curtains || kind === DRESS.heavy) && fh(house * 13.71 + floor * 7.13 + h * 29.3) < 0.0045) {
+    const ca = (fh(house * 3.3 + h) - 0.5) * (half - 0.2) * 1.4;
+    cat(out, P, ca, yb + 0.02, -0.075, fh(house * 7.7 + floor));
+    (FOR_ITEMS.windows[FOR_ITEMS.windows.length - 1] as Record<string, unknown>).cat = [r3(ca - 0.12), r3(ca + 0.12)];
+  }
   if (kind === DRESS.none) return;
   const lo = room ? Math.max(room[2] + 0.03, -half - 0.16) : -half + 0.005, hi = room ? Math.min(room[3] - 0.03, half + 0.16) : half - 0.005;
   const bar = (a0: number, a1: number, y0: number, y1: number, w0: number, w1: number, c: number[], m: number) => {
@@ -983,9 +1045,12 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   const H = yt - yb;
   if (kind === DRESS.roller) {
     // a roller shade in the opening, 4.5 cm behind the glass: pulled down by `drawn`, a bar at its hem, the roll in its case at the top
-    const c = dye(SHADES[Math.floor(fh(house * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), yh = Math.max(yb + (ledge ? 0.04 : 0), yt - 0.06 - (H - 0.06) * drawn), a0 = -half + 0.01, a1 = half - 0.01;
-    out.quad([P(a0, yh, -0.045), P(a0, yt - 0.03, -0.045), P(a1, yt - 0.03, -0.045), P(a1, yh, -0.045)], n, [a0 / 0.27, (yt - yh) / 0.27, a0 / 0.27, 0.1, a1 / 0.27, 0.1, a1 / 0.27, (yt - yh) / 0.27], c, x, M.roller());
-    bar(a0, a1, yh - 0.018, yh, -0.055, -0.04, dye([0.7, 0.7, 0.7]), M.metal());
+    const c = dye(SHADES[Math.floor(fh(house * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), yh = Math.max(yb + (ledge ? 0.04 : 0) + 0.03, yt - 0.06 - (H - 0.06) * drawn), a0 = -half + 0.01, a1 = half - 0.01;
+    // crooked in some flats: rolled up unevenly, the hem lower on one side
+    const sk = !office && cut < 0.3 && yh > yb + 0.08 ? (cut2 - 0.5) * Math.min(0.07, (yh - yb) * 0.5) : 0, yl = yh - sk, yr2 = yh + sk;
+    out.quad([P(a0, yl, -0.045), P(a0, yt - 0.03, -0.045), P(a1, yt - 0.03, -0.045), P(a1, yr2, -0.045)], n, [a0 / 0.27, (yt - yl) / 0.27, a0 / 0.27, 0.1, a1 / 0.27, 0.1, a1 / 0.27, (yt - yr2) / 0.27], c, x, M.roller());
+    if (sk) { out.quad([P(a0, yl - 0.018, -0.04), P(a0, yl, -0.04), P(a1, yr2, -0.04), P(a1, yr2 - 0.018, -0.04)], n, [0, 0, 0, 1, 1, 1, 1, 0], dye([0.7, 0.7, 0.7]), x, M.metal()); dressCuts.crooked++; }
+    else bar(a0, a1, yh - 0.018, yh, -0.055, -0.04, dye([0.7, 0.7, 0.7]), M.metal());
     bar(-half + 0.005, half - 0.005, yt - 0.06, yt - 0.005, -0.08, -0.03, c, M.slat());
     return;
   }
@@ -994,9 +1059,19 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
     const c = dye(SLATS[Math.floor(fh(house * 5.3) * SLATS.length)]), tilt = office ? 0.35 : 0.15 + 1.1 * fh(house * 2.9 + fl), cs = Math.cos(tilt) * 0.025, sn = Math.sin(tilt) * 0.025, m = M.slat();
     const top = yt - 0.05, low = Math.max(yb + (ledge ? 0.04 : 0.02), top - (H - 0.08) * drawn), wc = -0.06, nrm = [n[0] * Math.sin(tilt), Math.cos(tilt), n[2] * Math.sin(tilt)], a0 = -half + 0.012, a1 = half - 0.012;
     bar(-half + 0.005, half - 0.005, top, yt - 0.005, -0.09, -0.03, c, m);
-    for (let y = top - 0.03; y > low; y -= 0.045) out.quad([P(a0, y + sn, wc - cs), P(a0, y - sn, wc + cs), P(a1, y - sn, wc + cs), P(a1, y + sn, wc - cs)], nrm, [0, 0, 0, 1, 1, 1, 1, 0], c, x, m);
+    // crooked in some flats: one cord pulled further than the other, the slats sloping more the lower they hang, a few bent or gone
+    const slope = !office && cut < 0.35 ? (cut2 - 0.5) * Math.min(0.16, (top - low) * 0.3) : 0, worn = slope !== 0 && cut2 > 0.3;
+    if (slope) dressCuts.crooked++;
+    let si = 0;
+    for (let y = top - 0.03; y > low; y -= 0.045, si++) {
+      const f = (top - y) / Math.max(0.05, top - low), dl = -slope * f, dr = slope * f, q = fh(house * 0.37 + si * 1.71 + floor);
+      if (worn && q < 0.05) continue;
+      const bend = worn && q > 0.95 ? -0.035 : 0;
+      out.quad([P(a0, y + sn + dl, wc - cs), P(a0, y - sn + dl, wc + cs), P(a1, y - sn + dr + bend, wc + cs), P(a1, y + sn + dr + bend, wc - cs)], nrm, [0, 0, 0, 1, 1, 1, 1, 0], c, x, m);
+    }
     if (drawn < 0.97) bar(a0, a1, top - 0.02 - 0.12 * (1 - drawn), top, -0.085, -0.035, c, m);
-    bar(a0, a1, low - 0.02, low, -0.085, -0.035, c, m);
+    if (slope) out.quad([P(a0, low - 0.02 + slope * -1, -0.035), P(a0, low + slope * -1, -0.035), P(a1, low + slope, -0.035), P(a1, low - 0.02 + slope, -0.035)], n, [0, 0, 0, 1, 1, 1, 1, 0], c, x, m);
+    else bar(a0, a1, low - 0.02, low, -0.085, -0.035, c, m);
     return;
   }
   if (kind === DRESS.sheer || kind === DRESS.curtainsSheer) {
@@ -1009,9 +1084,116 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   const heavy = kind === DRESS.heavy, c = dye(DYES[Math.floor(fh(house * 4.7 + fl * 3) * DYES.length)]), m = heavy ? M.heavy() : M.drape();
   const yr = Math.min(yt + 0.14, room![1] - 0.04), toFloor = heavy || fh(house * 6.1 + fl) < 0.6, y0 = toFloor ? room![0] + 0.015 : Math.max(room![0] + 0.02, yb - 0.1);
   const open = 1 - drawn, reach = (hi - lo) / 2, each = Math.min(reach, 0.14 + (reach - 0.14) * drawn);
+  const flat = !office && !hotel && !heavy;
+  if (flat && cut >= 0.6 && cut < 0.68) {
+    // a sheet or a throw tacked over the opening at a few points, sagging between them, hanging to the sill
+    const tacks = 3 + Math.floor(cut2 * 2), dropTo = Math.max(yb - 0.05, room![0] + 0.02), m2 = M.drape(), v0 = out.verts, cols = tacks * 2, rows = 3, a0 = -half - 0.06, a1 = half + 0.06;
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+      const sa = i / cols, sag = (i % 2) * (0.04 + 0.03 * cut2) * (1 - j / rows), y = yt + 0.04 - sag - ((yt + 0.04 - dropTo) * j) / rows, a = a0 + (a1 - a0) * sa;
+      out.vert(P(a, y, -0.035 - 0.012 * (i % 2) - 0.02 * fh(i * 1.3 + j * 7.1 + house)), n, a / 0.27, (yt - y) / 0.27, c, x);
+    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const p = v0 + j * (cols + 1) + i; out.tri(p, p + 1, p + cols + 2, m2); out.tri(p, p + cols + 2, p + cols + 1, m2); }
+    dressCuts.sheet++;
+    return;
+  }
+  if (flat && cut >= 0.3 && cut < 0.45 && H > 1) {
+    // cafe curtains: the lower half on a rod across the middle of the window, the top left open or with a valance
+    const ymid = yb + H * (0.45 + 0.1 * cut2), yl = Math.max(yb - 0.02, room![0] + 0.02);
+    bar(-half - 0.03, half + 0.03, ymid + 0.01, ymid + 0.025, -0.07, -0.055, dye([0.5, 0.48, 0.45]), M.metal());
+    pleats(out, P, n, t, -half, half, yl, ymid, -0.065, 0.025, fine ? 0.11 : 0.18, c, m, x, yt);
+    if (cut2 < 0.5) pleats(out, P, n, t, lo, hi, yt - 0.02, yt + 0.22, -0.2, 0.035, fine ? 0.09 : 0.15, c, m, x, yt);
+    dressCuts.cafe++;
+    if (process.env.WALL_LOG) { const q = P(0, yb, 1.2); console.log("cafe", (q[0] + ORIGIN[0]).toFixed(1), yb.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "H", H.toFixed(2)); }
+    return;
+  }
   bar(lo - 0.02, hi + 0.02, yr + 0.01, yr + 0.035, -0.2, -0.175, dye([0.5, 0.48, 0.45]), M.metal());
-  pleats(out, P, n, t, lo, lo + each, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
-  pleats(out, P, n, t, hi - each, hi, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
+  if (flat && cut < 0.3 && yr - y0 > 1.3) {
+    // tied back: each curtain gathered at a tie a third of the way up, to its side, and flaring below
+    const yTie = Math.min(yr - 0.5, Math.max(y0 + 0.5, yb + H * (0.3 + 0.15 * cut2)));
+    tied(out, P, n, t, lo, lo + Math.max(each, reach * 0.8), lo + 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2, c, m, x, yt);
+    tied(out, P, n, t, hi, hi - Math.max(each, reach * 0.8), hi - 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2, c, m, x, yt);
+    dressCuts.tied++;
+    if (process.env.WALL_LOG) { const q = P(0, yb, 1.2); console.log("tied", (q[0] + ORIGIN[0]).toFixed(1), yb.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "H", H.toFixed(2)); }
+  } else {
+    pleats(out, P, n, t, lo, lo + each, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
+    pleats(out, P, n, t, hi - each, hi, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
+  }
+  // a valance over it all in some
+  if (flat && cut >= 0.45 && cut < 0.6) { pleats(out, P, n, t, lo - 0.03, hi + 0.03, yr - 0.26 - 0.08 * cut2, yr + 0.03, -0.215, 0.04, fine ? 0.08 : 0.14, c, m, x, yt); dressCuts.valance++; }
+}
+
+/**
+ * A cat sitting on a sill, looking out: a pear of a body, a head with two ears, the tail round its feet. In the frame of a window (a along the wall, w towards the street),
+ * at a, standing on y, its middle at depth w. Black, grey tabby, ginger, white, or black with a white front.
+ */
+const catStats = { cats: 0, tris: 0 };
+function cat(out: Mesh, P: (a: number, y: number, w: number) => number[], a: number, y: number, w: number, k: number) {
+  const t0 = out.idx.n / 3, m = mat("cat fur", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.95, metal: 0 });
+  const coat = [[0.03, 0.028, 0.026], [0.22, 0.2, 0.18], [0.55, 0.28, 0.1], [0.72, 0.71, 0.68], [0.03, 0.028, 0.026]][Math.floor(k * 5)], front = Math.floor(k * 5) === 4 ? [0.72, 0.71, 0.68] : coat;
+  const o = P(0, 0, 0), ta = [P(1, 0, 0)[0] - o[0], 0, P(1, 0, 0)[2] - o[2]], na = [P(0, 0, 1)[0] - o[0], 0, P(0, 0, 1)[2] - o[2]];
+  /** An ellipsoid round (a, y, w) with radii along a, up and w; `fr` colours what faces the street below its middle. */
+  const blob = (ca: number, cy: number, cw: number, ra: number, ry: number, rw: number, nu: number, nv: number, fr: boolean) => {
+    const v0 = out.verts;
+    for (let j = 0; j <= nv; j++) {
+      const th = (j / nv) * Math.PI, sy = -Math.cos(th), r = Math.sin(th);
+      for (let i = 0; i <= nu; i++) {
+        const ph = (i / nu) * Math.PI * 2, sa = Math.cos(ph) * r, sw = Math.sin(ph) * r;
+        const nl = [sa / ra, sy / ry, sw / rw], l = Math.hypot(nl[0], nl[1], nl[2]) || 1, nn = [(ta[0] * nl[0] + na[0] * nl[2]) / l, nl[1] / l, (ta[2] * nl[0] + na[2] * nl[2]) / l];
+        const c = fr && sw > 0.35 && sy < 0.3 ? front : coat;
+        out.vert(P(ca + sa * ra, cy + sy * ry, cw + sw * rw), nn, i / nu, j / nv, [...c.map((v) => srgb(Math.min(1, v / 0.85))), 255], 0);
+      }
+    }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const p = v0 + j * (nu + 1) + i, q = p + nu + 1; out.tri(p, p + 1, q + 1, m); out.tri(p, q + 1, q, m); }
+  };
+  blob(a, y + 0.12, w, 0.085, 0.125, 0.075, 10, 6, true);
+  blob(a, y + 0.05, w + 0.01, 0.1, 0.05, 0.085, 10, 4, true);
+  blob(a, y + 0.275, w + 0.012, 0.055, 0.05, 0.052, 8, 5, true);
+  // ears: two small pyramids on the head
+  for (const s of [-1, 1]) {
+    const b0 = P(a + s * 0.035, y + 0.305, w + 0.022), b1 = P(a + s * 0.012, y + 0.31, w + 0.016), b2 = P(a + s * 0.03, y + 0.305, w - 0.012), tip = P(a + s * 0.034, y + 0.35, w + 0.006), v0 = out.verts;
+    const cc = [...coat.map((v) => srgb(Math.min(1, v / 0.85))), 255];
+    for (const p of [b0, b1, b2, tip]) out.vert(p, [na[0] * 0.8, 0.6, na[2] * 0.8], 0, 0, cc, 0);
+    out.tri(v0, v0 + 1, v0 + 3, m); out.tri(v0 + 1, v0 + 2, v0 + 3, m); out.tri(v0 + 2, v0, v0 + 3, m);
+  }
+  // the tail: round the front of its feet on the sill
+  const v0 = out.verts, segs = 7, sides = 5, cc = [...coat.map((v) => srgb(Math.min(1, v / 0.85))), 255];
+  for (let i = 0; i <= segs; i++) {
+    const f = i / segs, an = -0.4 + f * 2.4, ca = a + Math.cos(an) * 0.12, cw = w + Math.sin(an) * 0.08, cy = y + 0.015, r = 0.018 * (1 - 0.5 * f);
+    for (let j = 0; j <= sides; j++) {
+      const ph = (j / sides) * Math.PI * 2, nu = [-Math.sin(an) * Math.cos(ph), Math.sin(ph), Math.cos(an) * Math.cos(ph)], nn = [ta[0] * nu[0] + na[0] * nu[2], nu[1], ta[2] * nu[0] + na[2] * nu[2]], l = Math.hypot(nn[0], nn[1], nn[2]) || 1;
+      out.vert(P(ca + nu[0] * r, cy + nu[1] * r, cw + nu[2] * r), nn.map((z) => z / l), f, j / sides, cc, 0);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < sides; j++) { const p = v0 + i * (sides + 1) + j, q = p + sides + 1; out.tri(p, q, q + 1, m); out.tri(p, q + 1, p + 1, m); }
+  catStats.cats++;
+  if (process.env.WALL_LOG) { const q = P(a, y, w + 0.6); console.log("cat", (q[0] + ORIGIN[0]).toFixed(1), y.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", na[0].toFixed(2), na[2].toFixed(2)); }
+  catStats.tris += out.idx.n / 3 - t0;
+}
+
+/**
+ * A curtain tied back: from its end of the rod (aOut) across to aIn at the rod, gathered to aTie at yTie, flaring below to the floor or sill. Folds deeper where it is
+ * gathered. Rows at the rod, above the tie, at the tie and at the foot.
+ */
+function tied(out: Mesh, P: (a: number, y: number, w: number) => number[], n: number[], t: number[], aOut: number, aIn: number, aTie: number, y0: number, yr: number, yTie: number, w: number, fold: number, c: number[], m: number, x: number, yt: number) {
+  const span = Math.abs(aIn - aOut), q = Math.max(2, Math.round(span / (fold / 2))), ys = [y0, yTie - 0.12, yTie, yTie + 0.2, yr], v = out.verts;
+  const inner = (y: number) => {
+    if (y >= yTie + 0.2) { const f = (y - yTie - 0.2) / Math.max(0.01, yr - yTie - 0.2); return aTie + (aIn - aTie) * Math.sqrt(Math.max(0, Math.min(1, f))); }
+    if (y >= yTie) return aTie + (aIn - aTie) * 0.06;
+    const f = (yTie - y) / Math.max(0.01, yTie - y0); return aTie + (aIn - aTie) * (0.05 + 0.35 * f);
+  };
+  for (const y of ys) {
+    const ai = inner(y), wide = Math.abs(ai - aOut), deep = Math.min(0.09, 0.03 + (0.06 * (span - wide)) / Math.max(0.01, span));
+    for (let i = 0; i <= q; i++) {
+      const a = aOut + ((ai - aOut) * i) / q, d = (i % 2 ? 1 : -1) * deep * 0.5, s = i === 0 || i === q ? 0 : i % 2 ? -1 : 1;
+      const nn = [n[0] + t[0] * s * 0.6, 0, n[2] + t[2] * s * 0.6], l = Math.hypot(nn[0], nn[2]);
+      out.vert(P(a, y, w + d), [nn[0] / l, 0, nn[2] / l], (i * fold) / 2 / 0.27, (yt - y) / 0.27, c, x);
+    }
+  }
+  for (let r2 = 0; r2 + 1 < ys.length; r2++) for (let i = 0; i < q; i++) {
+    const p = v + r2 * (q + 1) + i, up = p + q + 1;
+    // wound for either side (aIn left or right of aOut)
+    if (aIn > aOut) { out.tri(p, up, up + 1, m); out.tri(p, up + 1, p + 1, m); } else { out.tri(p, up + 1, up, m); out.tri(p, p + 1, up + 1, m); }
+  }
 }
 
 /** A gathered sheet of cloth: folds across it from a0 to a1, `deep` from front to back, `fold` apart, hanging from yr to y0 at depth w. uv in units of the linen picture. */
@@ -1327,7 +1509,7 @@ const theirLamps = new Map<string, number[][]>();
     theirLamps.set(key, [...(theirLamps.get(key) ?? []), [...l.pos, l.lumens]]);
   }
 }
-let shopsLitByItems = 0;
+let shopsLitByItems = 0, floorLamps = 0;
 function litByItems(P: (a: number, y: number, w: number) => number[], a0: number, a1: number, w0: number, w1: number, y0: number, y1: number) {
   const o = P(0, 0, 0), t = [P(1, 0, 0)[0] - o[0], P(1, 0, 0)[2] - o[2]], n = [P(0, 0, 1)[0] - o[0], P(0, 0, 1)[2] - o[2]];
   const cs = [P(a0, 0, w0), P(a1, 0, w0), P(a0, 0, w1), P(a1, 0, w1)], x0 = Math.min(...cs.map((c) => c[0])), x1 = Math.max(...cs.map((c) => c[0])), z0 = Math.min(...cs.map((c) => c[2])), z1 = Math.max(...cs.map((c) => c[2]));
@@ -1361,6 +1543,27 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
       out.quad([P(a - s, y, wq - s), P(a + s, y, wq - s), P(a + s, y, wq + s), P(a - s, y, wq + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
       part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + j + 1) % 4]), kelvin, when: when.map(r2), inside: true, why });
     }
+    return;
+  }
+  // in some flats a floor lamp by the window instead: a drum shade on a stem, a round foot
+  const lampy = !hotel && k.use === USE.home && fh(k.key * 3.7 + 0.29) < 0.35 && a1 - a0 > 1.4 && w0 - w1 > 1.6 && k.y1 - k.y0 > 2.3;
+  if (lampy) {
+    const side = fh(k.key * 1.9) < 0.5 ? -1 : 1, la = side < 0 ? a0 + 0.3 : a1 - 0.3, lw = w0 - 0.38, ys = k.y0 + 1.32 + 0.12 * h[2], R2 = 0.19 + 0.04 * h[1], H2 = 0.28, seg = 12, m = M.shade();
+    const tone = [255, Math.round(236 - 30 * h[1]), Math.round(205 - 50 * h[1]), 255], base = P(la, k.y0, lw), v = out.verts;
+    for (let q = 0; q <= seg; q++) {
+      const an = (q / seg) * Math.PI * 2, cx = Math.cos(an), cz = Math.sin(an);
+      for (const y of [ys, ys + H2]) out.vert([base[0] + cx * R2, y, base[2] + cz * R2], [cx, 0, cz], q / seg, y > ys ? 1 : 0, tone, hours);
+    }
+    for (let q = 0; q < seg; q++) { const p = v + q * 2; out.tri(p, p + 2, p + 3, m); out.tri(p, p + 3, p + 1, m); }
+    const mm = M.metal(), dk = [70, 66, 60, 255], v2 = out.verts;
+    for (let q = 0; q <= 6; q++) { const an = (q / 6) * Math.PI * 2, cx = Math.cos(an), cz = Math.sin(an); for (const y of [k.y0 + 0.02, ys + 0.12]) out.vert([base[0] + cx * 0.011, y, base[2] + cz * 0.011], [cx, 0, cz], 0, 0, dk, 0); }
+    for (let q = 0; q < 6; q++) { const p = v2 + q * 2; out.tri(p, p + 2, p + 3, mm); out.tri(p, p + 3, p + 1, mm); }
+    const v3 = out.verts;
+    out.vert([base[0], k.y0 + 0.022, base[2]], [0, 1, 0], 0, 0, dk, 0);
+    for (let q = 0; q <= 10; q++) { const an = (q / 10) * Math.PI * 2; out.vert([base[0] + Math.cos(an) * 0.14, k.y0 + 0.012, base[2] + Math.sin(an) * 0.14], [0, 1, 0], 0, 0, dk, 0); }
+    for (let q = 0; q < 10; q++) out.tri(v3, v3 + 2 + q, v3 + 1 + q, mm);
+    part.light({ kind: "point", pos: [base[0], ys + H2 * 0.45, base[2]].map(r2), radius: 0.04, lumens: Math.round(1100 + 900 * h[3]), kelvin, when: when.map(r2), inside: true, why: "floor lamp" });
+    floorLamps++;
     return;
   }
   // a pendant: a shade open at both ends, the bulb in it, 0.45 m under the ceiling
@@ -3126,6 +3329,7 @@ for (const { tile, json, i, ring, d, north } of want) {
     const b = json.buildings![i], outside = probe;
     if (outside.length) console.log("rooms outside", b.id, b.style, `${outside.length}/${probe.length}`, JSON.stringify(outside.slice(0, 2).map((q) => q.map((v) => +v.toFixed(2)))));
   }
+  if (process.env.NANCHECK) { const seenM = new Set<string>(); for (let q = f0; q < out.idx.n / 3; q++) for (let c = 0; c < 3; c++) { const v = out.idx.a[q * 3 + c]; if (!Number.isFinite(out.pos.a[v * 3]) || !Number.isFinite(out.nrm.a[v * 3]) || Math.abs(Math.hypot(out.nrm.a[v * 3], out.nrm.a[v * 3 + 1], out.nrm.a[v * 3 + 2]) - 1) > 0.01) seenM.add(mats[out.mats.a[q]].name); } if (seenM.size) console.log("bad", json.buildings![i].id, [...seenM].join(", ")); }
   tally[ring][0] += out.verts - v0; tally[ring][1] += out.idx.n / 3 - f0;
   if (north) { northTally[0] += out.verts - v0; northTally[1] += out.idx.n / 3 - f0; }
   if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
@@ -3145,6 +3349,7 @@ console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats)
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));
+console.log("window panes:", JSON.stringify(paneStats), "dressed in other cuts:", JSON.stringify(dressCuts), "cats:", JSON.stringify(catStats), "floor lamps:", floorLamps);
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
 console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
