@@ -127,8 +127,7 @@ Relief that one could see from 1 m as a step in the outline (boards, sills, kerb
 
 ## Things that move
 
-Rays need a search tree for every shape, and one over all places. So a moving thing is a rigid mesh of the part that gets a new place in every frame; what bends (people, dogs, flags)
-is a flip book: one mesh for each pose, shown one after the other (24 to 30 poses for a second of walking; they are only triangles, 3 to 8 thousand each).
+Rays need a search tree for every shape, and one over all places. So a moving thing is a rigid mesh of the part that gets a new place in every frame. People bend: see below.
 
 - In `part.json`: `"moving": ["taxi body", "taxi wheel", "w02 walk 0", ...]`: names of meshes that stand nowhere by themselves. They stay whole and keep a tree of their own.
   `"data": "moves.json"`: a file of your own beside it, handed to your program.
@@ -145,8 +144,20 @@ export default function start(data: unknown, clock: () => number /* hour */): Mo
 ```
 
 - A slot is one thing for as long as it can be seen: the picture's memory follows the slot from its last place to the new one. Don't swap things between slots.
-- All movers together: at most 512 places and 1 ms of script a frame **without a compiler** (some players' browsers interpret; that is about 20,000 simple steps). Simulate at 10 to 20 steps
+- All movers together: at most 1024 places (320 of them are kept for people) and 1 ms of script a frame **without a compiler** (some players' browsers interpret; that is about 20,000 simple steps). Simulate at 10 to 20 steps
   a second and glide between; only what is near the eye needs detail.
+
+### People: bodies that bend
+
+The card bends them itself, in every frame: clips, bones, corners, triangles and the search tree (`src/figures.ts`, `wgsl/figure.wgsl`). Script only says who stands where and which clips they are in,
+so 85 people cost 0.25 ms of an RTX 4090 and half a millisecond of script without a compiler. Part `walkers` has them; what it needs:
+
+- Two moving meshes for each person: `<name> body`, which bends, and `<name> head`, which is stiff and rides on its bone; long hair may be a third, `<name> tail`.
+- The body's corner word holds its bones: bone a | b << 6 | c << 12 | weight of a << 18 | weight of b << 25, weights as shares of 127, c gets the rest. So no material of a body may read `Hit.x`.
+  A tail keeps the hair's word in bits 0 to 23; bits 24 to 31 say how far down its three bones a corner hangs (0, 128, 255: wholly on the first, second, third).
+- Its data: `{ bones: [{ name, parent, bend }], head, tail, people: [{ name, hip, offsets }], clips: [{ name, first, frames, loop, metres }] }`, and a file `.bin` beside it with every frame as Int16: place of
+  the hips by hip height (/8192), then a turn for each bone relative to its parent (quaternion, /32767). One skeleton for all, rest pose without turns, at most 64 bones.
+- The call: `put.figure(slot, name, m, tint, { clip, at, share, lean, look })`: up to three clips at a time, `metres` per cycle tells how fast one has to go so that no foot slides.
 
 ## Levels of detail
 

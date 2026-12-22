@@ -24,7 +24,8 @@ It is work in progress.
 
 ## A new engine
 
-The city is moving to a renderer of its own, written for this one purpose on WebGPU (`engine/`, Chrome only). So far it draws one block of Columbus Avenue.
+The city is moving to a renderer of its own, written for this one purpose on WebGPU (`engine/`, Chrome only). So far it draws nine tiles of 256 m round Columbus Avenue, Chinatown and
+the Pyramid, with the rest of the city in the distance.
 Nothing in it is painted light: sun, sky and some 28,000 lamps light the street by real light transport, with reflections, bounced colour and soft
 shadows.
 
@@ -33,7 +34,7 @@ shadows.
 | ![Columbus Avenue at Broadway in the afternoon](docs/pictures/engine-day.jpg) | ![The same corner on a wet night](docs/pictures/engine-night.jpg) |
 | ![A woman at a café table](docs/pictures/engine-cafe.jpg) | ![Down Columbus in the coupe](docs/pictures/engine-drive.jpg) |
 
-All are live, 7 to 11 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
+All are live, 5 to 11 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
 
 The city comes in cells with seven levels of detail. What one sees comes first and coarse, then what is near gets fine; pictures start small, and the card asks for
 those it wants sharper.
