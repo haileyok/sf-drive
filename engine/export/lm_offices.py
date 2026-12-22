@@ -1,7 +1,8 @@
 """Blender, CPU: open office floors behind real glass, for the towers of the landmarks (heroes of landmarks_dump.py).
 
 A plate of any outline (counter-clockwise, already moved in behind the glass) round a core: carpet, a ceiling of tiles with troffers on a 2.4 m
-grid that are lit surfaces on the hours of their quarter of the floor (one rect light per quarter stands for them, `inside`), the core's walls with
+grid that are lit surfaces on the hours of their zone of the floor (8 or 4 bands along the core's sides, a third of them dark at any hour;
+one rect light per zone stands for its troffers, `inside`), a desk lamp now and then where the ceiling is dark, the core's walls with
 doors, low partitions and desks near the windows, where they are seen from outside. Blinds behind some panes: `blinds(glass)` while the script
 draws its windows. Lobbies: polished floor, a high ceiling with downlights that burn always.
 """
@@ -24,7 +25,8 @@ def mats():
     M = LE.room_mats()
     M.update(carpet=LE.emat("lme_carpet", "#ffffff", .95, 0), tiles=LE.emat("lme_ceiling_tiles", "#ffffff", .9, 0),
              troffer=LE.lamp_mat("lme_troffer", 1500, (1, .93, .82)), panel=LE.emat("lme_panel", "#ffffff", .9, 0),
-             granite=plain("lme_lobby_floor", "#ffffff", .15, 0), down=LE.lamp_mat("lme_downlight", 6000, (1, .85, .65)))
+             granite=plain("lme_lobby_floor", "#ffffff", .15, 0), down=LE.lamp_mat("lme_downlight", 6000, (1, .85, .65)),
+             lamp=LE.lamp_mat("lme_desk_lamp", 4000))
     return M
 
 
@@ -133,7 +135,7 @@ def down(B, x, y, z, hx, hy, mat):
     LE.quad(B, [(x - hx, y - hy, z), (x - hx, y + hy, z), (x + hx, y + hy, z), (x + hx, y - hy, z)], mat)
 
 
-def plate(B, M, ring, core, zf, zc, r, key, deep=4.6, zones=4):
+def plate(B, M, ring, core, zf, zc, r, key, deep=4.6, zones=8):
     """one open floor: `ring` the outline behind the glass (counter-clockwise), `core` (x0, y0, x1, y1) or None; desks only within `deep` of
     the glass"""
     if core is None:
@@ -168,27 +170,52 @@ def plate(B, M, ring, core, zf, zc, r, key, deep=4.6, zones=4):
                     cells.append((x, y, e))
             x += GRID
         y += GRID
-    # quarters of the floor round the core, each on hours of its own
-    quarter = lambda x, y: (x > cx) * 2 + (y > cy) if zones == 4 else 0
+    # zones: the band of the floor along each side of the core, cut in two along it when zones == 8; each on hours of its own, a third of
+    # them dark at any hour (nobody there, or no lease)
+    hx, hy = ((core[2] - core[0]) / 2, (core[3] - core[1]) / 2) if holes else ((max(xs) - min(xs)) / 2, (max(ys) - min(ys)) / 2)
+
+    def zone(x, y):
+        dx, dy = (x - cx) / max(hx, .1), (y - cy) / max(hy, .1)
+        side = (0 if dy < 0 else 2) if abs(dy) >= abs(dx) else (1 if dx > 0 else 3)
+        if zones == 4:
+            return side
+        along = dx if side in (0, 2) else dy
+        return side * 2 + (along > 0)
+    hours = [None if r.random() < 1 / 3 else LE.hours(r) for _ in range(zones)]
     for q in range(zones):
-        mine = [c for c in cells if quarter(c[0], c[1]) == q]
+        mine = [c for c in cells if zone(c[0], c[1]) == q]
         if not mine:
             continue
-        h = LE.hours(r)
+        h = hours[q]
         B.word = LE.word(h)
         with B.paint((1, 1, 1), 0):
             for x, y, _ in mine:
                 down(B, x, y, zc - .01, .6, .3, M["troffer"])
         B.word = 0
         mx, my = [c[0] for c in mine], [c[1] for c in mine]
-        LE.light("rect", ((min(mx) + max(mx)) / 2, (min(my) + max(my)) / 2, zc - .02), len(mine) * 3500, h, f"troffers of a quarter of an office floor {key}",
+        LE.light("rect", ((min(mx) + max(mx)) / 2, (min(my) + max(my)) / 2, zc - .02), len(mine) * 3500, h, f"troffers of a zone of an office floor {key}",
                  kelvin=3500, inside=True, dir=[0, 0, -1], size=[round(max(mx) - min(mx) + 1.2, 2), round(max(my) - min(my) + .6, 2)], right=[1, 0, 0])
-    furnish(B, M, [c for c in cells if c[2] < deep], zf, r)
+    desks = furnish(B, M, [c for c in cells if c[2] < deep], zf, r)
+    # now and then someone works on by a desk lamp where the ceiling is dark
+    for x, y, F, u, v in desks:
+        if hours[zone(x, y)] is not None or r.random() > .05:
+            continue
+        h = r.choice(((8, 21), (9, 23.5), (17.5, 23), (19, 1.5), (7.5, 19)))
+        a, b = u + r.uniform(-.5, .4), v + r.choice((-.45, .3))
+        B.word = LE.word(h)
+        with B.paint((1, 1, 1), 0):
+            F.box(B, a - .09, b - .09, zf + .97, .18, .18, .04, M["lamp"], "xXyYz")
+        B.word = 0
+        with B.paint((.08, .08, .08), 0):
+            F.box(B, a - .01, b - .01, zf + .74, .02, .02, .23, M["dark"], "xXyY")
+            F.box(B, a - .1, b - .1, zf + 1.01, .2, .2, .03, M["dark"], "xXyYZ")
+        LE.light("point", F.P(a, b, zf + .93), 450, h, f"desk lamp {key}", kelvin=2900, inside=True, radius=.06)
 
 
 def furnish(B, M, cells, zf, r):
     """what one sees of the desks through the glass from the street: under some troffers a pair of desks (one block), the low partition
-    between them, a chair"""
+    between them, a chair; returns where the desks are"""
+    out = []
     for x, y, _ in cells:
         if r.random() > .6:
             continue
@@ -202,6 +229,8 @@ def furnish(B, M, cells, zf, r):
             with B.paint((.05, .05, .05), .1):
                 s = r.choice((-1, 1))
                 F.box(B, u + r.uniform(-.5, .1), v + s * 1.05 - .25, zf, .45, .5, .9, M["dark"], "xXyYZ")
+        out.append((x, y, F, u, v))
+    return out
 
 
 def lobby(B, M, ring, core, zf, zc, r, key):

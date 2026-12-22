@@ -38,4 +38,4 @@ def block(B, D):
             continue
         ring = OF.inset(P, .55)
         z = E.Z0 + E.FL * k
-        OF.plate(B, M, ring, core_of(ring), z + .03, z + E.FL - .45, random.Random(H(D["name"], k)), (D["name"], k), deep=4.6)
+        OF.plate(B, M, ring, core_of(ring), z + .03, z + E.FL - .45, random.Random(H(D["name"], k)), (D["name"], k), deep=4.6, zones=4)
