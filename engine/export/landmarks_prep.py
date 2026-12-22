@@ -4,9 +4,11 @@
 
 - the landmarks: <dump>/<name>.json/.bin from landmarks_dump.py (the scripts' builders, nothing baked), placed by their Site
 - the far land and the bay: round7/data/far_land.sfm (terrain with backdrop.jpg, sea), the bridge: round7/data/bridge.sfm
-- materials: round7's landmark sheets; normal + orm of a sheet become one `detail` picture (r, g normal with y along +v, b roughness, a metal),
-  the occlusion channel is left out. Glows give no light in this plain version (emit 0), rooms behind glass are not there yet: the panes are dark
-  polished glass on a wall.
+- materials: round7's landmark sheets (the one the script names, else the manifest's by the material's name); normal + orm of a sheet become one
+  `detail` picture (r, g normal with y along +v, b roughness, a metal), the occlusion channel is left out. What the dump says for the engine
+  (landmarks_engine.py: glass, rooms, lamps with lights) goes on top. Other glows give no light (emit 0); other panes with pictures of rooms
+  are dark polished glass on a wall.
+- lights: the dump's, into scene coordinates.
 Writes <out>/prep.json and <out>/prep.bin (arrays one after another, each at a multiple of 16 bytes), <out>/tex/*.
 """
 import json
@@ -22,6 +24,7 @@ DUMP = Path(sys.argv[1]) if len(sys.argv) > 1 else H / "scratch-ref/sf-drive/wor
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else H / "scratch-ref/sf-drive/work/landmarks/eng/prep"
 R7 = H / "scratch-ref/sf-drive/round7"
 LMA = R7 / "assets/landmarks"
+LWT = H / "worktrees/sf-drive/landmarks/public/assets/landmarks/tex"     # sheets made since round7 (blender/landmarks writes them here)
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 sys.path.insert(0, str(H / "worktrees/sf-drive/landmarks/pipeline"))
 import sfm  # noqa: E402
@@ -65,7 +68,8 @@ def detail(sheet):
     """normal + orm of a landmark sheet -> one detail picture; the green of the normal turned round, since v runs downwards here"""
     n, o = sheet["normal"], sheet["orm"]
     name = Path(n).stem.removesuffix("_n") + "_d.webp"
-    if not (OUT / "tex" / name).exists():
+    f = OUT / "tex" / name
+    if not f.exists() or f.stat().st_mtime < max((LMA / n).stat().st_mtime, (LMA / o).stat().st_mtime):
         N = np.asarray(Image.open(LMA / n).convert("RGB"))
         O = Image.open(LMA / o).convert("RGB")
         if O.size != (N.shape[1], N.shape[0]):
@@ -77,12 +81,20 @@ def detail(sheet):
 
 
 def material(name, info=None):
-    """one material of the part by its name in the landmark scripts"""
-    if name in MIDX:
-        return MIDX[name]
-    s = SHEETS.get(name, {})
+    """one material of the part by its name in the landmark scripts (and the sheet it names: two scripts may use one name for two things)"""
     info = info or {}
-    m = dict(name=name, family="pbr", flags=[], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0])
+    sheet = info.get("sheet")
+    key = f"{name}:{sheet}" if sheet and sheet not in name else name
+    if key in MIDX:
+        return MIDX[key]
+    s = SHEETS.get(name, {})
+    ds = [d for d in (LMA / "tex", LWT) if (d / f"{sheet}_c.webp").exists()] if sheet else []
+    if ds:
+        d = max(ds, key=lambda d: (d / f"{sheet}_c.webp").stat().st_mtime)          # the newer of round7's and the one made since
+        s = dict(color=str(d / f"{sheet}_c.webp"))
+        if (d / f"{sheet}_n.webp").exists() and (d / f"{sheet}_m.webp").exists():
+            s.update(normal=str(d / f"{sheet}_n.webp"), orm=str(d / f"{sheet}_m.webp"))
+    m = dict(name=key, family="pbr", flags=[], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0])
     col = s.get("color", None)
     if isinstance(col, str) and not col.startswith("#"):
         m["color"] = "src:" + str(LMA / col)
@@ -101,16 +113,23 @@ def material(name, info=None):
         m["flags"] = ["thin"]
         m["p"] = [.25] + [0] * 11
     m["rough"] = 1.0 if "detail" in m else float(min(1, max(.02, m["rough"])))      # perceptual, as in the scripts (Blender, Babylon)
+    e = info.get("engine")
+    if e:
+        m.update({k: v for k, v in e.items() if k in ("flags", "rough", "metal", "emit", "family", "p")})
+        if "base" in e:
+            m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
     MATS.append(m)
-    MIDX[name] = len(MATS) - 1
-    return MIDX[name]
+    MIDX[key] = len(MATS) - 1
+    return MIDX[key]
 
 
 MESHES = []
 
 
-def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None):
+def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None):
     m = dict(name=name, verts=len(pos), tris=len(idx), pos=put(pos.astype(np.float32)), nrm=put(nrm.astype(np.float32)), idx=put(idx.astype(np.uint32)))
+    if x is not None and x.any():
+        m["x"] = put(x.astype(np.uint32))
     if uv is not None:
         m["uv"] = put(uv.astype(np.float32))
     if col is not None:
@@ -123,7 +142,7 @@ def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None):
 
 
 # ------------------------------------------------------------------ the landmarks
-total = 0
+total, LIGHTS = 0, []
 for f in sorted(DUMP.glob("*.json")):
     j = json.loads(f.read_text())
     if j.get("mid"):
@@ -141,24 +160,32 @@ for f in sorted(DUMP.glob("*.json")):
     UV = take(np.float32, n * 2).reshape(-1, 2)
     C = take(np.float32, n * 3).reshape(-1, 3)
     M = take(np.uint16, t)
+    X = take(np.uint32, t) if j.get("words") else np.zeros(t, np.uint32)
     sx, sz, h, by = j["site"]
     c, s = np.cos(h), np.sin(h)
     Lm = np.array([[-c, -s, 0], [0, 0, 1], [s, -c, 0]])          # model X, Y, Z -> world x, y, z
     W = P @ Lm.T + [sx, by, sz] - ORIGIN
+    for L in j.get("lights", ()):
+        L = dict(L, pos=[round(float(v), 4) for v in np.asarray(L["pos"]) @ Lm.T + [sx, by, sz] - ORIGIN])
+        for k in ("dir", "right"):
+            if k in L:
+                L[k] = [round(float(v), 5) for v in np.asarray(L[k]) @ Lm.T]
+        LIGHTS.append(L)
     tri = P.reshape(-1, 3, 3)
     fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     ln = np.linalg.norm(fn, axis=1)
     ok = ln > 1e-12
     fn = (fn[ok] / ln[ok, None]) @ Lm.T
     keep = np.repeat(ok, 3)
-    W, UV, C, M = W[keep], UV[keep], C[keep], M[ok]
+    W, UV, C, M, X = W[keep], UV[keep], C[keep], M[ok], X[ok]
     N = np.repeat(fn, 3, axis=0)
     UV = np.column_stack([UV[:, 0], 1.0 - UV[:, 1]])
     col = np.column_stack([srgb8(C), np.full(len(C), 255, np.uint8)])
     gm = np.array([material(mi["name"], mi) for mi in j["mats"]], np.uint16)[M]
-    key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col], axis=1))
+    Xc = np.repeat(X, 3)
+    key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col, Xc.view(np.uint8).reshape(-1, 4)], axis=1))
     _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
-    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm)      # corners that agree in everything are one vertex
+    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm, x=Xc[first])      # corners that agree in everything are one vertex
     total += len(M)
     print(f"{j['name']}: {len(M)} triangles", flush=True)
 
@@ -199,7 +226,7 @@ land = joined(R7 / "data/far_land.sfm", ("terrain", "sea"))
 bk = MATS.append(dict(name="far land", family="pbr", flags=[], color="src:" + str(R7 / "data/backdrop.jpg"), base=[1, 1, 1], rough=.95, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 sea = MATS.append(dict(name="bay", family="pbr", flags=[], base=[.03, .04, .045], rough=.12, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 P, N, U, C, I = land["terrain"]
-mesh("far land", P, N, I, np.column_stack([U[:, 0], U[:, 1]]) if U is not None else None, None, None, bk)
+mesh("far land", P, N, I, np.column_stack([U[:, 0], 1.0 - U[:, 1]]) if U is not None else None, None, None, bk)      # the picture has north in its first row, the file north at v = 1
 P, N, U, C, I = land["sea"]
 mesh("bay", P, N, I, None, None, None, sea)
 br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete", "rope", "lamp"))
@@ -215,5 +242,5 @@ for k, (P, N, U, C, I) in br.items():
             col = np.column_stack([col, np.full(len(col), 255, np.uint8)])
     mesh(f"bridge {k}", P, N, I, None, col, None, mi)
 fh.close()
-json.dump(dict(meshes=MESHES, materials=MATS), open(OUT / "prep.json", "w"))
-print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {at / 1e6:.0f} MB")
+json.dump(dict(meshes=MESHES, materials=MATS, lights=LIGHTS), open(OUT / "prep.json", "w"))
+print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {len(LIGHTS)} lights, {at / 1e6:.0f} MB")

@@ -13,11 +13,15 @@ struct Env {
   sunLight: vec4f,     // lux on a plane that faces it, at the ground; w: 1 / its solid angle
   size: vec4u,         // width, height, first line of this strip, lines
   at0: vec4u,          // where in `words`: instances, materials, records, texrefs
-  at1: vec4u,          // tree of instances, lights, light grid, number of lights
-  grid: vec4f,         // light grid: low x, low z, 1 / cell, cells per side
+  at1: vec4u,          // tree of instances, lights, trees of lights, number of lights
+  trees: vec4u,        // lights in the open: root, how many; lights in rooms: root, how many
   hour: f32, night: f32, wet: f32, time: f32,
   haze: vec4f,         // rgb: colour of far air, w: 1 / metres
-  clamp_: f32, bounces: f32, mode: f32, spare: f32,
+  clamp_: f32, bounces: f32, mode: f32, frame: f32,
+  // the live picture: where the eye was one frame ago, and by how much of a pixel this frame is shifted
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
+  shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
+  live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -121,6 +125,8 @@ fn noise2(p: vec2f) -> f32 {
 }
 fn fbm3(p0: vec3f) -> f32 { var p = p0; var a = 0.5; var s = 0.0; for (var i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + vec3f(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
+/** Is one of them no number, or endless? Asked of the bits, for a compiler may take `x != x` for never true. */
+fn bad(v: vec3f) -> bool { return any((bitcast<vec3u>(v) & vec3u(0x7f800000u)) == vec3u(0x7f800000u)); }
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn to_linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }

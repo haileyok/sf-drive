@@ -2,13 +2,14 @@
  * Checks part `houses` and draws a rough picture of it on the CPU (z-buffer, flat colours, one sun), to see shapes before the engine does.
  *   node engine/export/houses_look.mjs [x,z] [yaw] [eye height above ground] [out.png] [width]
  * Colours: tint times base, glass left out so that the rooms show. Not a judge of looks: of where things are.
+ * Env: SF_PARTS (as part.mjs), EYE_Y (eye's ground level), DEBUG=1 (rooms red, sash blue, dark walls magenta), PICK=x,y (what is at that pixel).
  */
 import { readFileSync, openSync, readSync, closeSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 
-const DIR = join(homedir(), 'scratch-ref/sf-drive/engine/parts/houses'), ORIGIN = [830, 0, 2135];
+const DIR = join(process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), 'houses'), ORIGIN = [830, 0, 2135];
 const [xz = '797,2193', yawS = '135', hS = '1.7', OUT = join(DIR, 'look.png'), WS = '1280'] = process.argv.slice(2);
 const j = JSON.parse(readFileSync(join(DIR, 'part.json'), 'utf8')), fd = openSync(join(DIR, 'part.bin'), 'r');
 const read = (off, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, off); return new T(b.buffer, b.byteOffset, n); };
@@ -27,7 +28,8 @@ const meshes = j.meshes.map((m) => {
   return { m, pos, nrm, idx, col, mats };
 });
 console.log(`${j.meshes.length} meshes, ${verts} vertices, ${tris} triangles, ${j.materials.length} materials; problems: ${bad}; box`, box.map((v) => v.toFixed(0)).join(' '));
-for (const m of j.materials) for (const k of ['base']) if (m[k].some((v) => v > 0.85 || v < 0.02)) console.log('base out of range:', m.name, m[k]);
+// (a wall's base multiplies its picture, and the surface program keeps the product in range; glass may be clearer than 0.85)
+for (const m of j.materials) if (m.family !== 'wall' && !m.flags?.includes('glass') && m.base.some((v) => v > 0.85 || v < 0.02)) console.log('base out of range:', m.name, m.base);
 
 // ---- picture
 const W = +WS, H = Math.round(W * 9 / 16), fov = 62 * Math.PI / 180, f = (W / 2) / Math.tan(fov / 2);
@@ -36,7 +38,8 @@ const [ex, ez] = xz.split(',').map(Number), yaw = +yawS * Math.PI / 180;
 let gy = Infinity;
 for (const { m, pos } of meshes) if (/^house/.test(m.name)) for (let v = 0; v < m.verts; v++) { const dx = pos[v * 3] + ORIGIN[0] - ex, dz = pos[v * 3 + 2] + ORIGIN[2] - ez; if (dx * dx + dz * dz < 900) gy = Math.min(gy, pos[v * 3 + 1]); }
 const E = [ex - ORIGIN[0], (process.env.EYE_Y ? +process.env.EYE_Y : (Number.isFinite(gy) ? gy : 0)) + +hS, ez - ORIGIN[2]], fw = [Math.sin(yaw), 0, Math.cos(yaw)], rt = [Math.cos(yaw), 0, -Math.sin(yaw)];
-const zb = new Float32Array(W * H).fill(Infinity), img = new Uint8Array(W * H * 3);
+const zb = new Float32Array(W * H).fill(Infinity), img = new Uint8Array(W * H * 3), pick = process.env.PICK ? process.env.PICK.split(',').map(Number) : null;
+let picked = null;
 for (let i = 0; i < W * H; i++) { const v = i / W / H; img[i * 3] = 150 + 60 * v; img[i * 3 + 1] = 180 + 40 * v; img[i * 3 + 2] = 220; }
 const sun = (() => { const a = 135 * Math.PI / 180, e = 40 * Math.PI / 180; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; })();
 const glass = new Set(j.materials.flatMap((m, i) => (m.flags?.includes('glass') ? [i] : [])));
@@ -66,7 +69,10 @@ for (const { m, pos, nrm, idx, col, mats } of meshes) {
       const w0 = ((P[1][0] - px) * (P[2][1] - py) - (P[2][0] - px) * (P[1][1] - py)) / area, w1 = ((P[2][0] - px) * (P[0][1] - py) - (P[0][0] - px) * (P[2][1] - py)) / area, w2 = 1 - w0 - w1;
       if (w0 < 0 || w1 < 0 || w2 < 0) continue;
       const z = 1 / (w0 / P[0][2] + w1 / P[1][2] + w2 / P[2][2]), i = y * W + x;
-      if (z < zb[i]) { zb[i] = z; img[i * 3] = rgb[0]; img[i * 3 + 1] = rgb[1]; img[i * 3 + 2] = rgb[2]; }
+      if (z < zb[i]) {
+        zb[i] = z; img[i * 3] = rgb[0]; img[i * 3 + 1] = rgb[1]; img[i * 3 + 2] = rgb[2];
+        if (pick && x === pick[0] && y === pick[1]) picked = { mesh: m.name, mat: mat.name, z: +z.toFixed(2), at: [0, 1, 2].map((k) => +(w0 * pos[a * 3 + k] + w1 * pos[b * 3 + k] + w2 * pos[c * 3 + k] + ORIGIN[k]).toFixed(2)), n: n.map((v) => +v.toFixed(2)) };
+      }
     }
   }
 }
@@ -79,3 +85,4 @@ const raw = Buffer.alloc((W * 3 + 1) * H); for (let y = 0; y < H; y++) { raw[y *
 const hd = Buffer.alloc(13); hd.writeUInt32BE(W, 0); hd.writeUInt32BE(H, 4); hd[8] = 8; hd[9] = 2;
 writeFileSync(OUT, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hd), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 console.log('eye', E.map((v) => v.toFixed(1)).join(','), 'picture', OUT);
+if (pick) console.log('at', pick.join(','), JSON.stringify(picked));

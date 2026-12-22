@@ -73,6 +73,7 @@ Budget for the first picture: 15 million triangles in memory without repeats, 6 
     "angle": [30, 45],                  // spot: full inside the first, none outside the second, degrees from the axis
     "lumens": 9000, "color": [1,0.72,0.42],   // colour linear, brightest channel 1; or "kelvin": 2700
     "when": "night",                    // always | night | [17.5, 23.5] hours
+    "inside": true,                     // in a room, behind glass: tells the engine which walls to ask first (nothing is lost if it is wrong, only noisier)
     "why": "street lamp"
   }]
 }
