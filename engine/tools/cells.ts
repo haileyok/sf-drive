@@ -24,7 +24,7 @@ const said = scenes.map((n) => JSON.parse(readFileSync(join(BASE, 'scene', n, 's
 /** metres of a cell's side; nearest eye it is made for; how small a leaf may be */
 const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 512, from: 400 }, { size: 2048, from: 1200 }], TOP = LEVELS.length - 1, FIRST = 3;      // FIRST: the level that serves as a first picture of what is near
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
-const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * (l === 2 ? 4 : 5));
+const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 /** where the eye may be, scene coordinates: x, z, x, z */
 const BLOCK = tiles.length ? [Math.min(...tiles.map((t) => t[0])) * 256 - 128, Math.min(...tiles.map((t) => t[1])) * 256 - 128, Math.max(...tiles.map((t) => t[0])) * 256 + 128, Math.max(...tiles.map((t) => t[1])) * 256 + 128] : [-130, -125, 130, 125], farthest = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[0], BLOCK[2] - a[2]), Math.max(0, a[1] - BLOCK[1], BLOCK[3] - a[3])), gap = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[2], BLOCK[0] - a[2]), Math.max(0, a[1] - BLOCK[3], BLOCK[1] - a[3]));
 
@@ -35,6 +35,7 @@ const nm = json.materials.length, kinds = new Uint8Array(nm), readsWord = json.f
 for (let m = 0; m < nm; m++) { const flags = Q[m * 32 + 1], label = json.materials[m]; kinds[m] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : json.families[Q[m * 32]] === 'hair' ? 4 : 0; }
 const timed = Uint8Array.from(kinds, (_, m) => (Q[m * 32 + 1] & 32 ? 1 : 0));                                       // their corners' words say when they burn
 const loose = Uint8Array.from(kinds, (k) => (k === 1 ? 0 : k));                                                       // far off even the ground's borders may give
+const gone = Uint8Array.from(kinds, (_, m) => (/^ground\/(joint|weed)/.test(json.materials[m]) ? 1 : 0));                                    // what lies in cracks a hand wide and less: nobody sees it from 80 m on
 const mirrors = Uint8Array.from(kinds, (k, m) => (json.families[Q[m * 32]] === 'car_paint' ? 3 : k));             // near by, lacquer keeps every triangle: it mirrors the street
 
 // --- the workers
@@ -42,7 +43,7 @@ interface Free { w: Worker; busy: boolean }
 const pool: Free[] = [], waiting: { t: Task; done: (l: Lump) => void }[] = [], open = new Map<number, (l: Lump) => void>(); let tasks = 0;
 const push = () => { for (const f of pool) { if (f.busy) continue; const j = waiting.pop(); if (!j) return; f.busy = true; open.set(j.t.id, j.done); f.w.postMessage(j.t); } };
 for (let i = 0; i < THREADS; i++) { const f: Free = { w: new Worker(new URL('./cells.worker.ts', import.meta.url)), busy: false }; f.w.on('message', (r: { id: number; lump: Lump }) => { f.busy = false; const d = open.get(r.id)!; open.delete(r.id); d(r.lump); push(); }); f.w.on('error', (e) => { throw e; }); pool.push(f); }
-const coarser = (lump: Lump, level: number, scale = 1, lock = 0) => (lump.mats.length ? new Promise<Lump>((done) => { waiting.push({ t: { id: tasks++, lump, lock, tol: tolAt(level) / scale, leaf: leafAt(level) / scale, cover: [1e9, 14, 10, 8, 6, 5, 5][level], corners: [0, 5, 4, 4, 4, 4, 4][level], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][level], stout: [1, 1, 1.7, 1.8, 2, 1, 1][level], hairs: [1, 5, 14, 28, 60, 100, 100][level], skip: [1, 2, 4, 8, 20, 20, 20][level], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][level], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][level], kinds: level < 2 ? mirrors : level > 3 ? loose : kinds, apart: level < 2 ? null : timed }, done }); waiting.sort((a, b) => a.t.lump.mats.length - b.t.lump.mats.length); push(); }) : Promise.resolve(lump));
+const coarser = (lump: Lump, level: number, scale = 1, lock = 0) => (lump.mats.length ? new Promise<Lump>((done) => { waiting.push({ t: { id: tasks++, lump, lock, tol: tolAt(level) / scale, leaf: leafAt(level) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][level], corners: [0, 5, 4, 4, 4, 4, 4][level], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][level], stout: [1, 1, 1.7, 1.8, 2, 1, 1][level], hairs: [1, 5, 14, 28, 60, 100, 100][level], skip: [1, 2, 4, 8, 20, 20, 20][level], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][level], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][level], kinds: level < 2 ? mirrors : level > 2 ? loose : kinds, gone: level > 2 ? gone : null, apart: level < 2 ? null : timed }, done }); waiting.sort((a, b) => a.t.lump.mats.length - b.t.lump.mats.length); push(); }) : Promise.resolve(lump));
 
 /** Some of the scene's triangles with only their own corners. */
 function lumpOf(which: ArrayLike<number>): Lump {
