@@ -5,7 +5,8 @@
 The near form straight from the script's builder, before anything is baked into it (no vertex occlusion, no weather sheets, no light):
 <out>/<name>.json  site, materials (name, the script's own colour, roughness, metal, light, two-sided), counts
 <out>/<name>.bin   per corner of every triangle, in the model's frame (metres, Z up, front -Y): position f32 x3, uv f32 x2, tint f32 x3 (linear);
-                   then per triangle the material u16, then per triangle the family's word u32
+                   then per triangle the material u16, then per triangle the family's word u32, then per triangle the normal it keeps f32 x3
+                   (carved relief keeps the wall's; 0 0 0 = none, smooth by the angle as the game's builder does)
 The heroes (HEROES) are built by a module of their own here, with real glass, rooms and lights (landmarks_engine.py); their json has `engine` for each
 material that the engine sees otherwise than the game, and `lights`.
 """
@@ -42,10 +43,12 @@ def dump(S, build):
 
 
 def write(S, b):
-    P, UV, C, M, X = [], [], [], [], []
+    P, UV, C, M, X, F = [], [], [], [], [], []
     xw = b.__dict__.get("xw", [])
     xw = xw + [0] * (len(b.f) - len(xw))
-    for f, uv, cs, mi, x in zip(b.f, b.uv, b.cols, b.mi, xw):
+    nn = b.__dict__.get("nn", [])
+    nn = nn + [None] * (len(b.f) - len(nn))
+    for f, uv, cs, mi, x, n in zip(b.f, b.uv, b.cols, b.mi, xw, nn):
         for j in range(1, len(f) - 1):
             for k in (0, j, j + 1):
                 P.append(b.v[f[k]])
@@ -53,7 +56,8 @@ def write(S, b):
                 C.append(cs[k])
             M.append(mi)
             X.append(x)
-    P, UV, C = (np.asarray(x, np.float32) for x in (P, UV, C))
+            F.append(n or (0.0, 0.0, 0.0))
+    P, UV, C, F = (np.asarray(x, np.float32).reshape(-1, k) for x, k in ((P, 3), (UV, 2), (C, 3), (F, 3)))
     M, X = np.asarray(M, np.uint16), np.asarray(X, np.uint32)
     mats = []
     for m in b.mats:
@@ -63,10 +67,10 @@ def write(S, b):
     out.mkdir(parents=True, exist_ok=True)
     name = S.name + ("_mid" if mid else "")
     with open(out / f"{name}.bin", "wb") as fh:
-        for x in (P, UV, C, M, X):
+        for x in (P, UV, C, M, X, F):
             fh.write(x.tobytes())
             fh.write(b"\0" * ((16 - x.nbytes % 16) % 16))
-    json.dump(dict(name=S.name, script=mod, site=[S.x, S.z, S.h, S.y], tris=len(M), corners=len(P), mats=mats, mid=mid, words=True, lights=LE.LIGHTS),
+    json.dump(dict(name=S.name, script=mod, site=[S.x, S.z, S.h, S.y], tris=len(M), corners=len(P), mats=mats, mid=mid, words=True, fixed=True, lights=LE.LIGHTS),
               open(out / f"{name}.json", "w"))
     print(f"> {name}: {len(M)} triangles, {len(mats)} materials, {len(LE.LIGHTS)} lights")
 
