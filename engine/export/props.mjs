@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
+import { fineLeaves } from './props_leaves.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, rackMesh, decalMesh } from './props_cars.mjs';
 
@@ -47,7 +48,7 @@ const LIT = {
 
 const man = readManifest(join(R7, 'assets/props'));
 const part = new Part(NAME);
-const count = new Map(), fell = new Map();
+const count = new Map(), fell = new Map(), leafStats = {};
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 
 // ---------------------------------------------------------------- looks (as src/world/props.ts)
@@ -154,11 +155,11 @@ function always(slot, m) {
 const meshes = new Map(); // `${file}>${node}>${tag}` -> mesh
 /** The mesh of a form; `tag` and `override` make a version with other materials (a lit lens). */
 const pieces = new Map(); // same key -> Map(name -> mesh) with the pieces cut out
-async function mesh(file, node, tag = '', override, cut) {
-  const k = `${file}>${node}>${tag}${cut ? '>cut' : ''}`;
+async function mesh(file, node, tag = '', override, cut, reshape) {
+  const k = `${file}>${node}>${tag}${cut ? '>cut' : ''}${reshape ? '>fine' : ''}`;
   if (!meshes.has(k)) {
     const both = (slot, m, g) => (override ? override(slot, always(slot, m), g) : always(slot, m));
-    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node), cut: cut && (() => cut) });
+    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node), cut: cut && (() => cut), reshape });
     meshes.set(k, r.meshes.get(node));
     pieces.set(k, r.meshes);
   }
@@ -285,9 +286,14 @@ let tris = 0;
 // what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
 const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
 const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
+/** Places other parts fill: [x, z, kinds, why]. */
+const fineNodes = new Set();
+const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, "PLAYER's coupe"]];
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
+  const out = LEAVE_OUT.find(([lx, lz, k]) => k.test(kind) && Math.hypot(x - lx, z - lz) < 1.5);
+  if (out) { bump(count, `left out for ${out[3]}`); continue; }
   const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
   let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
@@ -307,7 +313,10 @@ for (const { kind, n, x, z } of rows) {
   const lit = isLamp || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), key, file, node, M) : null;
   const named = name?.text ? { tag: `blade ${name.text} ${name.block}${name.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(name)), base: [1, 1, 1] } : mat) } : null;
   const wheels = kind === 'parked_car' && ring === 0 && node.endsWith('.l0') ? frontWheels(key) : null;
-  const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override, wheels);
+  // small sprigs for big leaf cards in ring A; in ring B the same tree takes that form too where it is made already (the nearest come first)
+  if (tall && ring === 0 && node.endsWith('.l0')) fineNodes.add(`${file}>${node}`);
+  const fine = tall && ring <= 1 && fineNodes.has(`${file}>${node}`) ? (name, geo, mats) => fineLeaves(name, geo, mats, leafStats) : null;
+  const m = await mesh(file, node, fine ? 'fine' : (lit ?? named)?.tag, (lit ?? named)?.override, wheels, fine);
   if (m === undefined) { bump(fell, `${key} (empty)`); continue; }
   const more = {};
   if (kind === 'parked_car') {
@@ -552,3 +561,4 @@ part.done();
 console.log([...count].sort().map(([k, v]) => `${k} ${v}`).join(', '));
 if (fell.size) console.log('without a model:', [...fell].map(([k, v]) => `${k} ${v}`).join(', '));
 console.log(`${(tris / 1e6).toFixed(2)} M triangles drawn`);
+if (leafStats.cards) console.log(`trees in ring A: ${leafStats.cards} big leaf cards became ${leafStats.sprigs} sprigs on ${leafStats.twigTris} twig triangles; ${(leafStats.before / 1e6).toFixed(2)} M -> ${(leafStats.after / 1e6).toFixed(2)} M triangles`);
