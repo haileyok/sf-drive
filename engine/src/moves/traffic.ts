@@ -479,6 +479,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   const pedL = data.pedLenses.map((l) => ({ ...l, g: groups.get(l.group) ?? null }));
   const slots = N * 4 + carL.length + pedL.length;
   let lamps = false, hour = 12, lastHour = -1;
+  const beams = Array.from({ length: LAMPS * 2 }, () => ({ pos: [0, 0, 0], dir: [0, 0, 1], lumens: LAMP.lumens, color: LAMP.color, angle: LAMP.angle })), best: Car[] = [];
 
   return {
     slots,
@@ -507,8 +508,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
         const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && c.blink < 0 ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
         const b = c.body, slot = i * 4;
         put(slot, b.mesh, M, word);
-        // wheels: spin about the axle; the front ones steer about their hub
-        const cs = Math.cos(sp0), ss = Math.sin(sp0), ct = Math.cos(st), sn = Math.sin(st);
+        // wheels: spin about the axle; the front ones steer about their hub (beyond 150 m nobody sees them turn: they stand still in the body)
+        const near = c.d2 < 22500, cs = near ? Math.cos(sp0) : 1, ss = near ? Math.sin(sp0) : 0, ct = near ? Math.cos(st) : 1, sn = near ? Math.sin(st) : 0;
         for (let w = 0; w < 2; w++) {
           const hub = b.hubs[w], fl = hub[0] < 0 ? -1 : 1, W = c.m[1 + w];
           const a = ct * fl, cc = -sn * fl, d = ss * sn, e = ss * ct, g = cs * sn * fl, hh = -ss * fl, kk = cs * ct * fl;
@@ -544,7 +545,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     lights(add) {
       if (!lamps) return;
       // the nearest cars with their lamps on, two beams each, a little down the road
-      const best: Car[] = [];
+      best.length = 0;
       for (const c of pool) {
         if (!c.live || !(hour > 16.9 + c.dusk || hour < 7.2 - c.dusk)) continue;
         if (best.length < LAMPS) best.push(c);
@@ -552,9 +553,15 @@ export default function start(raw: unknown, clock: () => number): Mover {
         else continue;
         for (let i = best.length - 1; i > 0 && best[i].d2 < best[i - 1].d2; i--) { const t = best[i]; best[i] = best[i - 1]; best[i - 1] = t; }
       }
+      let n = 0;
       for (const c of best) {
-        const M = c.m[0], [fx, fy, fz] = c.body.lamp, dir = [M[2], M[6] - 0.03, M[10]];
-        for (const sx of [-fx, fx]) add({ pos: [M[0] * sx + M[1] * fy + M[2] * fz + M[3], M[4] * sx + M[5] * fy + M[6] * fz + M[7], M[8] * sx + M[9] * fy + M[10] * fz + M[11]], dir, lumens: LAMP.lumens, color: LAMP.color, angle: LAMP.angle });
+        const M = c.m[0], fx = c.body.lamp[0], fy = c.body.lamp[1], fz = c.body.lamp[2];
+        for (let side = -1; side <= 1; side += 2) {
+          const l = beams[n++], sx = side * fx, p = l.pos, d = l.dir;
+          p[0] = M[0] * sx + M[1] * fy + M[2] * fz + M[3]; p[1] = M[4] * sx + M[5] * fy + M[6] * fz + M[7]; p[2] = M[8] * sx + M[9] * fy + M[10] * fz + M[11];
+          d[0] = M[2]; d[1] = M[6] - 0.03; d[2] = M[10];
+          add(l);
+        }
       }
     },
   };
