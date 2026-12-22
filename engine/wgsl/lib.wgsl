@@ -1,0 +1,156 @@
+// What every program shares: the scene's lists, pictures, chance, noise. Prepended by src/programs.ts.
+const PI = 3.14159265359;
+const NONE = 0xffffffffu;
+const ORIGIN = vec3f(830.0, 0.0, 2135.0);
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u;
+
+struct Env {
+  eye: vec4f,          // w: lens radius, metres
+  right: vec4f,        // times half the picture's width at distance 1; w: distance in focus
+  up: vec4f,           // the same for the height; w: width of a pixel at distance 1
+  ahead: vec4f,        // w: frame number
+  sun: vec4f,          // direction to the sun; w: cosine of its radius
+  sunLight: vec4f,     // lux on a plane that faces it, at the ground; w: 1 / its solid angle
+  size: vec4u,         // width, height, first line of this strip, lines
+  at0: vec4u,          // where in `words`: instances, materials, records, texrefs
+  at1: vec4u,          // tree of instances, lights, light grid, number of lights
+  grid: vec4f,         // light grid: low x, low z, 1 / cell, cells per side
+  hour: f32, night: f32, wet: f32, time: f32,
+  haze: vec4f,         // rgb: colour of far air, w: 1 / metres
+  clamp_: f32, bounces: f32, mode: f32, spare: f32,
+}
+@group(0) @binding(0) var<uniform> env: Env;
+@group(0) @binding(1) var<storage, read> verts: array<vec4u>;
+@group(0) @binding(2) var<storage, read> tris: array<vec4u>;
+@group(0) @binding(3) var<storage, read> nodes: array<vec4u>;
+@group(0) @binding(4) var<storage, read> btris: array<vec4u>;
+@group(0) @binding(5) var<storage, read> words: array<vec4u>;
+@group(1) @binding(0) var smp: sampler;
+@group(1) @binding(1) var colour0: texture_2d_array<f32>;
+@group(1) @binding(2) var colour1: texture_2d_array<f32>;
+@group(1) @binding(3) var colour2: texture_2d_array<f32>;
+@group(1) @binding(4) var colour3: texture_2d_array<f32>;
+@group(1) @binding(5) var colour4: texture_2d_array<f32>;
+@group(1) @binding(6) var plain0: texture_2d_array<f32>;
+@group(1) @binding(7) var plain1: texture_2d_array<f32>;
+@group(1) @binding(8) var plain2: texture_2d_array<f32>;
+@group(1) @binding(9) var plain3: texture_2d_array<f32>;
+@group(1) @binding(10) var plain4: texture_2d_array<f32>;
+@group(1) @binding(11) var skyMap: texture_2d<f32>;
+@group(1) @binding(12) var skySmp: sampler;
+
+struct Material {
+  id: u32, family: u32, flags: u32, color: u32, detail: u32, height: u32, emissive: u32, tex0: u32, rec0: u32,
+  base: vec3f, rough: f32, metal: f32, bump: f32, emit: vec3f, p: array<f32, 12>,
+}
+struct Hit {
+  p: vec3f, ng: vec3f, ns: vec3f, t: vec3f, b: vec3f, uv: vec2f, ddx: vec2f, ddy: vec2f, px: f32,
+  col: vec4f, x: u32, ix: u32, v: vec3f, mat: u32, front: bool,
+}
+struct Surface {
+  base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
+}
+
+fn material(i: u32) -> Material {
+  let a = env.at0.y + i * 8u; let w0 = words[a]; let w1 = words[a + 1u]; let w2 = bitcast<vec4f>(words[a + 2u]); let w3 = bitcast<vec4f>(words[a + 3u]); let w4 = bitcast<vec4f>(words[a + 4u]);
+  var m: Material;
+  m.id = i; m.family = w0.x; m.flags = w0.y; m.color = w0.z; m.detail = w0.w; m.height = w1.x; m.emissive = w1.y; m.tex0 = w1.z; m.rec0 = w1.w;
+  m.base = w2.xyz; m.rough = w2.w; m.metal = w3.x; m.bump = w3.y; m.emit = w4.xyz;
+  let p0 = bitcast<vec4f>(words[a + 5u]); let p1 = bitcast<vec4f>(words[a + 6u]); let p2 = bitcast<vec4f>(words[a + 7u]);
+  m.p = array<f32, 12>(p0.x, p0.y, p0.z, p0.w, p1.x, p1.y, p1.z, p1.w, p2.x, p2.y, p2.z, p2.w);
+  return m;
+}
+fn record(m: Material, i: u32) -> vec4u { return words[env.at0.z + m.rec0 + i]; }
+fn texref(m: Material, n: u32) -> u32 { let i = m.tex0 + n; return words[env.at0.w + (i >> 2u)][i & 3u]; }
+
+fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+  if (r == NONE) { return vec4f(1.0); }
+  let l = r & 0xffffu;
+  switch (r >> 16u) {
+    case 0u: { return textureSampleGrad(colour0, smp, uv, l, dx, dy); }
+    case 1u: { return textureSampleGrad(colour1, smp, uv, l, dx, dy); }
+    case 2u: { return textureSampleGrad(colour2, smp, uv, l, dx, dy); }
+    case 3u: { return textureSampleGrad(colour3, smp, uv, l, dx, dy); }
+    default: { return textureSampleGrad(colour4, smp, uv, l, dx, dy); }
+  }
+}
+fn tex_detail(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+  if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); }
+  let l = r & 0xffffu;
+  switch (r >> 16u) {
+    case 0u: { return textureSampleGrad(plain0, smp, uv, l, dx, dy); }
+    case 1u: { return textureSampleGrad(plain1, smp, uv, l, dx, dy); }
+    case 2u: { return textureSampleGrad(plain2, smp, uv, l, dx, dy); }
+    case 3u: { return textureSampleGrad(plain3, smp, uv, l, dx, dy); }
+    default: { return textureSampleGrad(plain4, smp, uv, l, dx, dy); }
+  }
+}
+fn tex_part(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_color(texref(m, n), uv, dx, dy); }
+fn tex_part_detail(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_detail(texref(m, n), uv, dx, dy); }
+/** Only the opacity, for rays that ask in passing. `w`: width of the ray there in uv. */
+fn tex_alpha(r: u32, uv: vec2f, w: f32) -> f32 {
+  if (r == NONE) { return 1.0; }
+  let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> c)));
+  switch (c) {
+    case 0u: { return textureSampleLevel(plain0, smp, uv, l, lod).a; }
+    case 1u: { return textureSampleLevel(plain1, smp, uv, l, lod).a; }
+    case 2u: { return textureSampleLevel(plain2, smp, uv, l, lod).a; }
+    case 3u: { return textureSampleLevel(plain3, smp, uv, l, lod).a; }
+    default: { return textureSampleLevel(plain4, smp, uv, l, lod).a; }
+  }
+}
+/** `nxy`: -1..1, along growing u and v */
+fn normal_from(h: Hit, nxy: vec2f, strength: f32) -> vec3f {
+  let q = nxy * strength; let z = sqrt(max(0.05, 1.0 - dot(q, q)));
+  return normalize(h.t * q.x + h.b * q.y + h.ns * z);
+}
+
+fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+fn hash1(p: vec3f) -> f32 { let q = bitcast<vec3u>(vec3i(floor(p))); return f32(hashu(q.x ^ hashu(q.y ^ hashu(q.z ^ 0x9e3779b9u)))) * 2.3283064e-10; }
+fn hash2(p: vec3f) -> vec2f { return vec2f(hash1(p), hash1(p + vec3f(57.0, 113.0, 7.0))); }
+fn hash3(p: vec3f) -> vec3f { return vec3f(hash1(p), hash1(p + vec3f(57.0, 113.0, 7.0)), hash1(p + vec3f(17.0, 59.0, 83.0))); }
+fn noise3(p: vec3f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let a = mix(hash1(i), hash1(i + vec3f(1.0, 0.0, 0.0)), u.x); let b = mix(hash1(i + vec3f(0.0, 1.0, 0.0)), hash1(i + vec3f(1.0, 1.0, 0.0)), u.x);
+  let c = mix(hash1(i + vec3f(0.0, 0.0, 1.0)), hash1(i + vec3f(1.0, 0.0, 1.0)), u.x); let d = mix(hash1(i + vec3f(0.0, 1.0, 1.0)), hash1(i + vec3f(1.0)), u.x);
+  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+}
+fn noise2(p: vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash1(vec3f(i, 0.0)), hash1(vec3f(i.x + 1.0, i.y, 0.0)), u.x), mix(hash1(vec3f(i.x, i.y + 1.0, 0.0)), hash1(vec3f(i + 1.0, 0.0)), u.x), u.y);
+}
+fn fbm3(p0: vec3f) -> f32 { var p = p0; var a = 0.5; var s = 0.0; for (var i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + vec3f(1.7, 9.2, 3.1); a *= 0.5; } return s; }
+
+fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+fn to_linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
+fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
+fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -1.0 / (s + n.z); let b = n.x * n.y * a; return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n); }
+
+// the sky as a map: across by compass, up by the root of the height, so that the horizon has most of it
+fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
+fn sky(d: vec3f) -> vec3f { return textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0).rgb; }
+
+// --- chance: Sobol points, shuffled and scrambled per pixel (Burley 2020), two numbers at a time
+var<private> seed: u32; var<private> dim_: u32; var<private> sample_: u32;
+fn owen(x0: u32, s: u32) -> u32 { var x = reverseBits(x0); x += s; x ^= x * 0x6c50b47cu; x ^= x * 0xb82f1e52u; x ^= x * 0xc7afe638u; x ^= x * 0x8d22f6e6u; return reverseBits(x); }
+fn sobol1(i0: u32) -> u32 { var r = 0u; var v = 0x80000000u; var i = i0; while (i != 0u) { if ((i & 1u) != 0u) { r ^= v; } i >>= 1u; v ^= v >> 1u; } return r; }
+fn rnd2() -> vec2f {
+  dim_ += 1u; let s = hashu(seed ^ (dim_ * 0x9e3779b9u)); let i = owen(sample_, s);
+  let a = owen(reverseBits(i), hashu(s ^ 0x5bd1e995u)); let b = owen(sobol1(i), hashu(s ^ 0x1b873593u));
+  return vec2f(f32(a >> 8u), f32(b >> 8u)) * 5.9604645e-8;
+}
+fn rnd1() -> f32 { return rnd2().x; }
+
+fn default_surface(h: Hit) -> Surface { return Surface(vec3f(0.5), h.ns, 0.8, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); }
+fn surface_pbr(h: Hit, m: Material) -> Surface {
+  var s = default_surface(h);
+  s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;
+  let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
+  if (m.detail != NONE) { s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump); }
+  s.rough = clamp(d.z * m.rough, 0.02, 1.0); s.metal = d.w * m.metal;
+  s.emit = m.emit * select(vec3f(1.0), tex_color(m.emissive, h.uv, h.ddx, h.ddy).rgb, m.emissive != NONE);
+  if ((m.flags & THIN) != 0u) { s.through = s.base * m.p[0]; }
+  if ((m.flags & GLASS) != 0u) { s.through = m.base; }
+  s.coat = m.p[1];
+  return s;
+}

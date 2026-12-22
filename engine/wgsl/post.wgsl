@@ -1,0 +1,51 @@
+// From light to a photograph: exposure, glare of the lens, film curve (AgX, Troy Sobotka; fit by Benjamin Wrensch, MIT).
+struct Post { size: vec2u, step_: u32, mode: u32, ev: f32, bloom: f32, grain: f32, auto_: f32 }
+@group(0) @binding(0) var<uniform> P: Post;
+@group(0) @binding(1) var<storage, read> sum: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> meter: array<f32, 4>;
+@group(0) @binding(3) var from_: texture_2d<f32>;
+@group(0) @binding(4) var add: texture_2d<f32>;
+@group(0) @binding(5) var to: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var smp: sampler;
+@group(0) @binding(7) var done: texture_storage_2d<rgba8unorm, write>;
+fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+@compute @workgroup_size(1) fn measure() {                              // what a camera would choose: mean of the logarithms, the middle counts more, extremes less
+  var bins: array<f32, 64>; var all = 0.0;
+  for (var y = 0u; y < 72u; y++) { for (var x = 0u; x < 128u; x++) {
+    let q = vec2u((vec2f(f32(x), f32(y)) + 0.5) / vec2f(128.0, 72.0) * vec2f(P.size)); let s = sum[q.y * P.size.x + q.x]; let l = log2(max(lum(s.rgb / max(s.w, 1.0)), 1e-5));
+    let c = (vec2f(f32(x), f32(y)) + 0.5) / vec2f(128.0, 72.0) - vec2f(0.5, 0.55); let w = exp(-dot(c, c) * 3.0); bins[u32(clamp((l + 16.0) * 2.0, 0.0, 63.0))] += w; all += w; } }
+  var acc = 0.0; var m = 0.0; var t = 0.0; let lo = all * 0.35; let hi = all * 0.92;
+  for (var i = 0; i < 64; i++) { let a = max(lo, acc); acc += bins[i]; let b = min(hi, acc); if (b > a) { m += (b - a) * ((f32(i) + 0.5) / 2.0 - 16.0); t += b - a; } }
+  let mean = m / max(t, 1e-6);
+  // the eye leaves evenings darker than noon
+  let key = 0.17 * exp2(clamp((mean - 9.0) * 0.16, -1.9, 0.25)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
+  meter[2] = select(exp2(-P.ev) / 1.2, key / exp2(mean) * exp2(-P.ev), P.auto_ > 0.5);
+}
+@compute @workgroup_size(8, 8) fn expose(@builtin(global_invocation_id) g: vec3u) {
+  if (any(g.xy >= P.size)) { return; } let s = sum[g.y * P.size.x + g.x]; textureStore(to, g.xy, vec4f(min(s.rgb / max(s.w, 1.0) * meter[2], vec3f(900.0)), 1.0));
+}
+@compute @workgroup_size(8, 8) fn down(@builtin(global_invocation_id) g: vec3u) {
+  let n = textureDimensions(to); if (any(g.xy >= n)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(n); let d = 1.0 / vec2f(textureDimensions(from_)); var c = vec3f(0.0); var w = 0.0;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = textureSampleLevel(from_, smp, uv + vec2f(f32(x), f32(y)) * d * 1.5, 0.0).rgb; let k = (2.0 - abs(f32(x))) * (2.0 - abs(f32(y))) * select(1.0, 1.0 / (1.0 + lum(q) * 0.05), P.step_ == 0u); c += q * k; w += k; } }
+  textureStore(to, g.xy, vec4f(c / w, 1.0));
+}
+@compute @workgroup_size(8, 8) fn up(@builtin(global_invocation_id) g: vec3u) {
+  let n = textureDimensions(to); if (any(g.xy >= n)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(n); let d = 1.0 / vec2f(textureDimensions(from_)); var c = vec3f(0.0);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { c += textureSampleLevel(from_, smp, uv + vec2f(f32(x), f32(y)) * d, 0.0).rgb * (2.0 - abs(f32(x))) * (2.0 - abs(f32(y))) / 16.0; } }
+  textureStore(to, g.xy, vec4f(textureLoad(add, g.xy, 0).rgb + c * 0.82, 1.0));
+}
+fn curve(x: vec3f) -> vec3f { let a = x * x; let b = a * a; return 15.5 * b * a - 40.14 * b * x + 31.96 * b - 6.868 * a * x + 0.4298 * a + 0.1191 * x - 0.00232; }
+fn agx(c0: vec3f) -> vec3f {
+  let inn = mat3x3f(vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051), vec3f(0.0784335999999992, 0.878468636469772, 0.0784336), vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+  let ret = mat3x3f(vec3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438), vec3f(-0.0980208811401368, 1.15190312990417, -0.0980434501171241), vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+  var c = inn * max(c0, vec3f(1e-10)); c = clamp((clamp(log2(c), vec3f(-12.47393), vec3f(4.026069)) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0)); c = curve(c);
+  c = pow(max(c, vec3f(0.0)), vec3f(1.22)); let l = lum(c); c = l + (c - l) * 1.24; return clamp(ret * c, vec3f(0.0), vec3f(1.0));
+}
+fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+@compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) g: vec3u) {
+  if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = textureLoad(from_, g.xy, 0).rgb;
+  let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2; c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
+  var o = agx(c); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
+  textureStore(done, g.xy, vec4f(clamp(o, vec3f(0.0), vec3f(1.0)), 1.0));
+}
