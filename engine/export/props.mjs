@@ -345,6 +345,56 @@ for (const { kind, n, x, z } of rows) {
   tris += part.json.meshes[m].tris;
 }
 
+// ---------------------------------------------------------------- the trees round Coit Tower, beyond the round's lists: the crowns of the 2023 lidar (LANDMARKS)
+
+const CROWNS = process.env.SF_CROWNS ?? join(homedir(), 'scratch-ref/sf-drive/work/landmarks/pts/coit_crowns.json');
+if (RINGS >= 2 && existsSync(CROWNS)) {
+  // kept clear: the base, the terraces in front of it, and the floodlights 15.5 and 21 m out at 6-10 m, at 22.5 + 45 k degrees from the front
+  const TOWER = [883.04, 2678.62], BASE = 85.6, FRONT = (346 * Math.PI) / 180, fx = Math.sin(FRONT), fz = Math.cos(FRONT), lamps = [];
+  for (let k = 0; k < 8; k++) { const b = FRONT + ((22.5 + 45 * k) * Math.PI) / 180; for (const d of [15.5, 21]) for (const up of [6, 8, 10]) lamps.push([TOWER[0] + Math.sin(b) * d, TOWER[1] + Math.cos(b) * d, BASE + up]); }
+  /** The floodlight that a crown (from 35 % of its height to its top, r wide) comes within a metre of, if any. */
+  const lampIn = (x, z, gy, h, r) => lamps.find(([lx, lz, ly]) => ((lx - x) ** 2 + (lz - z) ** 2) / (r + 1) ** 2 + (ly - gy - 0.675 * h) ** 2 / (0.325 * h + 1) ** 2 < 1);
+  // what grows on Telegraph Hill: tall blue gums and Monterey pines, wide cypresses, and small trees under them
+  const kindOf = (h, r, u) => (h >= 20 ? (u < 0.7 ? 'tree_eucalyptus' : 'tree_pine') : h >= 9 ? (r / h > 0.38 ? 'tree_cypress' : u < 0.5 ? 'tree_pine' : u < 0.75 ? 'tree_eucalyptus' : 'tree_cypress')
+    : ['tree_pittosporum', 'tree_metrosideros', 'tree_olive'][Math.floor(u * 3)]);
+  const tally = new Map();
+  for (const [cx, cz, gy, top, cr] of JSON.parse(readFileSync(CROWNS, 'utf8')).crowns) {
+    const dx = cx - TOWER[0], dz = cz - TOWER[1], along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+    if (Math.hypot(dx, dz) < 12.1 || (along > 0 && along < 32 && Math.abs(across) < 7.2)) { bump(tally, 'on the base or the terraces: left out'); continue; }
+    // a crown round a floodlight moves away from it by up to 4 m, else it is a little smaller, else it goes
+    let got = null;
+    for (const s of [1, 0.85, 0.72]) {
+      for (let m = 0; m <= 4 && !got; m++) {
+        const near = lampIn(cx, cz, gy, (top - gy) * s, cr * s), [lx, lz] = near ?? [cx - 1, cz], l = Math.hypot(cx - lx, cz - lz) || 1;
+        const x = cx + ((cx - lx) / l) * m, z = cz + ((cz - lz) / l) * m;
+        if (!lampIn(x, z, gy, (top - gy) * s, cr * s)) got = { x, z, h: (top - gy) * s, r: cr * s, why: s < 1 ? 'smaller for a floodlight' : m ? 'moved for a floodlight' : 'as the lidar has it' };
+      }
+      if (got) break;
+    }
+    if (!got) { bump(tally, 'round a floodlight: left out'); continue; }
+    // the look as tall and as wide as the lidar says (not only the few that the streets use: these stand alone on the skyline)
+    const u = (placeHash(got.x, got.z) % 1000) / 1000, kind = kindOf(got.h, got.r, u);
+    let t = null, least = Infinity, hh = placeHash(got.z, got.x);
+    for (let k = 0, n = man.looks[kind] ?? 0; k < n; k++) {
+      const key = `${kind}.v${k}`, e = man.kinds[key];
+      if (!e?.size) continue;
+      hh = Math.imul(hh ^ (hh >>> 15), 2246822519) >>> 0;
+      const cost = Math.abs(Math.log(got.h / e.size[1])) + 0.5 * Math.abs(Math.log((got.r * 2 * e.size[1]) / got.h / Math.max(1, e.size[0]))) + (used.has(key) ? 0 : 0.12) + (hh / 4294967296) * 0.15;
+      if (cost < least) [t, least] = [{ key, scale: Math.min(1.35, Math.max(0.75, got.h / e.size[1])) }, cost];
+    }
+    if (!t) { bump(fell, kind); continue; }
+    remember(t.key, got.x, got.z);
+    used.add(t.key);
+    const [file, node] = await form(t.key, 2), m = await mesh(file, node);
+    if (m === undefined) continue;
+    part.instance(m, matrix(got.x, (ground(got.x, got.z, gy) ?? gy) - 0.2, got.z, (u * 43.98) % 6.2832, t.scale));
+    bump(tally, got.why);
+    bump(count, `${kind} by Coit Tower`);
+    tris += part.json.meshes[m].tris;
+  }
+  console.log(`trees round Coit Tower: ${[...tally].map(([k, v]) => `${v} ${k}`).join(', ')}`);
+}
+
 // ---------------------------------------------------------------- signals, as src/world/signals.ts shows them at TIME seconds
 
 const sig = JSON.parse(readFileSync(join(R7, 'data/signals.json'), 'utf8'));
