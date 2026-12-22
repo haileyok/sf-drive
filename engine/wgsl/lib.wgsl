@@ -23,6 +23,7 @@ struct Env {
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
   more: vec4f,         // x: width of a pixel of the finished picture in traced pixels
+  start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -51,6 +52,7 @@ struct Material {
 struct Hit {
   p: vec3f, ng: vec3f, ns: vec3f, t: vec3f, b: vec3f, uv: vec2f, ddx: vec2f, ddy: vec2f, px: f32,
   col: vec4f, x: u32, ix: u32, v: vec3f, mat: u32, front: bool,
+  lift: f32,           // how far the rounded surface that the normals tell of stands above the flat triangle here, metres
 }
 struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,

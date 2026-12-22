@@ -3,6 +3,7 @@ import liveCode from "../wgsl/live.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
 import { shared } from "./programs";
+import type { Movers } from "./movers";
 import { pipeline, type Renderer } from "./renderer";
 
 const CELLS = 1 << 21;
@@ -15,14 +16,14 @@ export class Live {
   private seen: GPUBuffer[] = []; private hist: GPUBuffer[] = []; private tmp: GPUBuffer[] = []; private noisy!: GPUBuffer; private cells!: GPUBuffer; private none: GPUBuffer[] = []; private colour!: GPUTexture; private kept: GPUTexture[] = [];
   private steps: GPUBuffer[] = []; private anew = 1; private shift = [0, 0]; private was = new Float32Array(16); private smp!: GPUSampler; private key = "";
   private query: GPUQuerySet | null = null; private qBuf!: GPUBuffer; private qRead!: GPUBuffer; private reading = false; private names: string[] = [];
-  constructor(private readonly r: Renderer) {}
+  constructor(private readonly r: Renderer, private readonly movers: Movers) {}
 
   async start() {
     const d = this.r.device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     this.l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage"), buf(2, "storage")] });
     const layout = d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.l2] }), code = shared(this.r.scene.json.families) + "\n" + liveCode;
     [this.see, this.lit, this.learn] = await Promise.all(["see", "lit", "learn_"].map((e) => pipeline(d, e, code, e, layout)));
-    this.lClean = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "read-only-storage"), buf(5, "read-only-storage"), buf(6, "storage"), { binding: 7, visibility: C, texture: {} }, { binding: 8, visibility: C, texture: {} }, { binding: 9, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: C, sampler: {} }, buf(11, "storage")] });
+    this.lClean = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "read-only-storage"), buf(5, "read-only-storage"), buf(6, "storage"), { binding: 7, visibility: C, texture: {} }, { binding: 8, visibility: C, texture: {} }, { binding: 9, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: C, sampler: {} }, buf(11, "storage"), buf(12, "read-only-storage")] });
     const cl = d.createPipelineLayout({ bindGroupLayouts: [this.lClean] }); for (const e of ["settle", "smooth_", "compose", "gather"]) this.clean[e] = await pipeline(d, e, cleanCode + hairCode, e, cl);
     this.cells = d.createBuffer({ label: "cells", size: CELLS * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.none = [0, 1, 2, 3, 4, 5].map(() => d.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE }));
@@ -42,7 +43,7 @@ export class Live {
   draw(time = false) {
     const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % 32), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
     const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[51] = this.frame + 1;
-    mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height)], 68); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
+    mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height)], 68); mu.set(r.begin, 80); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;
     const pass = (label: string) => { const i = this.names.length; this.names.push(label); return enc.beginComputePass({ label, ...(time && this.query && i < 16 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}) }); };
     const gx = Math.ceil(this.w / 8), gy = Math.ceil(this.h / 8), scene = d.createBindGroup({ layout: this.l2, entries: [this.seen[cur], this.cells, this.noisy].map((b, binding) => ({ binding, resource: { buffer: b } })) });
@@ -50,7 +51,7 @@ export class Live {
     const N = this.none, ex = Math.max(1e-5, Math.min(2, 0.2 / (r.sunLight[1] * Math.max(r.sun[1], 0.03) * 0.08 + 0.4)));
     const step = (name: string, label: string, a: GPUBuffer, o: GPUBuffer, no: number, x: { was?: GPUBuffer; from?: GPUTexture; old?: GPUTexture; to?: GPUTexture; out?: GPUBuffer } = {}, gw = gx, gh = gy) => {
       let b = this.steps[k]; if (!b) this.steps[k] = b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); k++; const s = new Uint32Array([no, r.width, r.height, 0]); new Float32Array(s.buffer)[3] = ex * 0.12; d.queue.writeBuffer(b, 0, s);
-      const p = pass(label); p.setPipeline(this.clean[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.lClean, entries: [r.envBuf, b, this.seen[cur], this.seen[old], a, x.was ?? N[0], o].map((q, binding): GPUBindGroupEntry => ({ binding, resource: { buffer: q } })).concat([{ binding: 7, resource: (x.from ?? r.blank).createView() }, { binding: 8, resource: (x.old ?? r.blank).createView() }, { binding: 9, resource: (x.to ?? r.blank2).createView() }, { binding: 10, resource: this.smp }, { binding: 11, resource: { buffer: x.out ?? N[1] } }]) })); p.dispatchWorkgroups(gw, gh); p.end();
+      const p = pass(label); p.setPipeline(this.clean[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.lClean, entries: [r.envBuf, b, this.seen[cur], this.seen[old], a, x.was ?? N[0], o].map((q, binding): GPUBindGroupEntry => ({ binding, resource: { buffer: q } })).concat([{ binding: 7, resource: (x.from ?? r.blank).createView() }, { binding: 8, resource: (x.old ?? r.blank).createView() }, { binding: 9, resource: (x.to ?? r.blank2).createView() }, { binding: 10, resource: this.smp }, { binding: 11, resource: { buffer: x.out ?? N[1] } }, { binding: 12, resource: { buffer: this.movers.back } }]) })); p.dispatchWorkgroups(gw, gh); p.end();
     };
     const [A, B] = this.tmp; step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); step("smooth_", "smooth", A, this.hist[cur], 0); step("smooth_", "smooth", this.hist[cur], A, 1); step("smooth_", "smooth", A, B, 2); step("smooth_", "smooth", B, A, 3); step("smooth_", "smooth", A, B, 4);
     step("compose", "compose", r.part === 7 ? this.noisy : B, N[2], 0, { to: this.colour }); step("gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));

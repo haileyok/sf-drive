@@ -2,7 +2,7 @@
 // 2017, "Spatiotemporal Variance-Guided Filtering"), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
-  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f,
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,
 }
 struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(0) var<uniform> env: Env;
@@ -16,10 +16,13 @@ struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(8) var old: texture_2d<f32>;
 @group(0) @binding(9) var to: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(10) var smp: sampler;
+@group(0) @binding(12) var<storage, read> back: array<vec4f>;              // for each moving thing: from where a point is to where it was
 const PI = 3.14159265359;
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
 fn ray(px: vec2f) -> vec3f { let q = (px + 0.5 + env.shift.xy) / vec2f(env.size.xy) * 2.0 - 1.0; return normalize(env.ahead.xyz + env.right.xyz * q.x - env.up.xyz * q.y); }
+/** Where a point of moving thing `id` (1..; 0: nothing moves) was one frame ago. */
+fn moved_back(p: vec3f, id: u32) -> vec3f { if (id == 0u) { return p; } let k = (id - 1u) * 3u; let q = vec4f(p, 1.0); return vec3f(dot(back[k], q), dot(back[k + 1u], q), dot(back[k + 2u], q)); }
 /** Where this place stood in the last picture, in its pixels; z: its distance then. */
 fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, far); let z = dot(v, env.wasAhead.xyz); if (z <= 1e-3) { return vec3f(-1e6); } let R = env.wasRight.xyz; let U = env.wasUp.xyz; let x = dot(v, R) / dot(R, R) / z; let y = -dot(v, U) / dot(U, U) / z; return vec3f((vec2f(x, y) * 0.5 + 0.5) * vec2f(env.size.xy), length(v)); }
 
@@ -28,11 +31,11 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   if (t > 9e5) { o[i] = vec4f(0.0); o[i + 1u] = vec4f(0.0); o[i + 2u] = vec4f(0.0); return; }
   // sparks: nothing may outshine all its neighbours by far
   var hiD = 0.0; var hiM = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; hiD = max(hiD, lum(a[k].rgb)); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
-  let nn = from_oct(s.y); let p = env.eye.xyz + ray(vec2f(g.xy)) * t; let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
+  let nn = from_oct(s.y); let id = seen[i + 1u].w; let p = moved_back(env.eye.xyz + ray(vec2f(g.xy)) * t, id); let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
   var hd = vec4f(0.0); var hm = vec4f(0.0); var hx = vec4f(0.0); var w = 0.0;
   if (env.live.y < 0.5) { for (var k = 0; k < 4; k++) {
     let q = vec2i(c0) + vec2i(k & 1, k >> 1); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let j = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seenWas[j]; let tz = bitcast<f32>(z.x);
-    if (abs(tz - b.z) > 0.04 * b.z + 0.02 || dot(from_oct(z.y), nn) < 0.8) { continue; } let k2 = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, k > 1); hd += was[j] * k2; hm += was[j + 1u] * k2; hx += was[j + 2u] * k2; w += k2;
+    if (seenWas[j + 1u].w != id || abs(tz - b.z) > 0.04 * b.z + 0.02 || dot(from_oct(z.y), nn) < select(0.8, 0.2, id != 0u)) { continue; } let k2 = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, k > 1); hd += was[j] * k2; hm += was[j + 1u] * k2; hx += was[j + 2u] * k2; w += k2;
   } }
   // a rare bright find is real light when it keeps coming: the more this place remembers, the more of it is believed
   if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, lum(hd.rgb) / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
@@ -90,16 +93,20 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
   var sum = vec3f(0.0); var w = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var near = 1e9; var np = vec2f(0.0); var most = 0.0;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let d = q + 0.5 - at; let k = exp(-2.9 * dot(d, d)); let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; m1 += v; m2 += v * v; most = max(most, k); if (c.a < near) { near = c.a; np = q; } } }
   let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let now = sum / w;
-  let r = ray(np + (uv * n - (np + 0.5)) * 0.0); let q0 = (uv * 2.0 - 1.0); let r1 = normalize(env.ahead.xyz + env.right.xyz * q0.x - env.up.xyz * q0.y); let far = near > 9e5; let p = select(env.eye.xyz + r1 * near, r1, far); let b = before(p, far); let bu = b.xy / n; _ = r;
+  let r = ray(np + (uv * n - (np + 0.5)) * 0.0); let q0 = (uv * 2.0 - 1.0); let r1 = normalize(env.ahead.xyz + env.right.xyz * q0.x - env.up.xyz * q0.y); let far = near > 9e5; let p = select(moved_back(env.eye.xyz + r1 * near, seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w), r1, far); let b = before(p, far); let bu = b.xy / n; _ = r;
   var c = now; var k = 1.0;
   if (env.live.y < 0.5 && all(bu > vec2f(0.0)) && all(bu < vec2f(1.0))) {
     // the old picture with a sharp filter (Catmull-Rom in five reads)
     let P = bu * vec2f(N); let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f); let w12 = w1 + w2; let a0 = (t1 - 1.0) / vec2f(N); let a3 = (t1 + 2.0) / vec2f(N); let a12 = (t1 + w2 / w12) / vec2f(N);
     var h = textureSampleLevel(old, smp, vec2f(a12.x, a0.y), 0.0) * (w12.x * w0.y) + textureSampleLevel(old, smp, vec2f(a0.x, a12.y), 0.0) * (w0.x * w12.y) + textureSampleLevel(old, smp, a12, 0.0) * (w12.x * w12.y) + textureSampleLevel(old, smp, vec2f(a3.x, a12.y), 0.0) * (w3.x * w12.y) + textureSampleLevel(old, smp, vec2f(a12.x, a3.y), 0.0) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
-    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 2.6, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
+    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 1.8, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
     // while nothing moves, what isn't there in this frame may be there in the next: tubes and wires thinner than a traced pixel
-    if (still) { hc = mix(hc, hy, 0.94); }
-    let len = min(h.a + 1.0, select(12.0, 40.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len));
+    if (still) {
+      var glows = false; var moves = false; let me = vec2i(at);
+      for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w) != 0u; } }
+      if (glows && !moves) { hc = mix(hc, hy, 0.94); }
+    }
+    let len = min(h.a + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len));
   } else { textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), 1.0)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }

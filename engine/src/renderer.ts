@@ -37,9 +37,10 @@ export async function pipeline(device: GPUDevice, label: string, code: string, e
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(80); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(84); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyTex!: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
+  /** node at which rays begin, number of the first moving instance, how many lamps move, number of the first of them */ begin: [number, number, number, number] = [0, 0xffffffff, 0, 0];
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
   private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number] }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
@@ -111,7 +112,7 @@ export class Renderer {
   pass() {
     const d = this.device, e = this.env, u = this.envU, G = [8, Math.ceil(this.width / 8)];
     for (let y = 0; y < this.height; y += this.lines) {
-      const n = Math.min(this.lines, this.height - y); u.set([this.width, this.height, y, n], 24); e[15] = this.passes; e[48] = this.clampAt(); e[50] = this.passes ? 1 : 0; d.queue.writeBuffer(this.envBuf, 0, e);
+      const n = Math.min(this.lines, this.height - y); u.set([this.width, this.height, y, n], 24); e[15] = this.passes; e[48] = this.clampAt(); e[50] = this.passes ? 1 : 0; u.set(this.begin, 80); d.queue.writeBuffer(this.envBuf, 0, e);
       const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.path); p.setBindGroup(0, this.g0); p.setBindGroup(1, this.g1); p.setBindGroup(2, this.g2); p.dispatchWorkgroups(G[1], Math.ceil(n / 8)); p.end(); d.queue.submit([enc.finish()]);
     }
     this.passes++;

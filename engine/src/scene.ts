@@ -3,13 +3,18 @@ import pictureCode from "../wgsl/pictures.wgsl?raw";
 
 /** Loads a packed scene (engine/tools/pack.ts) into the card's memory. */
 export interface LightJson { kind: "point" | "spot" | "rect"; pos: number[]; dir?: number[]; radius?: number; size?: number[]; right?: number[]; angle?: number[]; lumens: number; color?: number[]; kelvin?: number; when?: string | number[]; why?: string; /** in a room, behind glass */ inside?: boolean }
-export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; lights: LightJson[] }
+export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; lights: LightJson[]; movers?: string[]; moving?: { name: string; node: number; tri: number; box: number[] }[] }
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
   /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number };
-  textures: GPUTexture[]; bytes: number;
+  textures: GPUTexture[]; bytes: number; /** nodes of the tree over what stands still */ tops: number;
 }
-const MOST_LIGHTS = 65536, TREE_WORDS = MOST_LIGHTS * 16;
+/** Room behind the instances and their tree for what moves. */
+const SPARE = 512;
+export const MOST_LIGHTS = 65536, MOVING_LIGHTS = 64;
+const TREE_WORDS = MOST_LIGHTS * 16;
+
+const spare = (n: string) => (n === "inst" ? SPARE * 8 : n === "tlas" ? (SPARE + 1) * 4 : 0);
 
 async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void, bytes = 0) {
   const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); const flow = url.endsWith(".gz") ? r.body!.pipeThrough(new DecompressionStream("gzip")) : r.body!;
@@ -37,7 +42,7 @@ async function loadSmall(device: GPUDevice, base: string, json: SceneJson & { sm
   const words = async (f: string, to?: GPUBuffer, first = 0, more = 0) => {
     const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.gz`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
   };
-  const off: Record<string, number> = {}; let w = 0; for (const n of ["inst", "mats", "recs", "texrefs", "tlas"]) { off[n] = w; w += Math.ceil(small.files[n] / 16); } const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
+  const off: Record<string, number> = {}; let w = 0; for (const n of ["inst", "mats", "recs", "texrefs", "tlas"]) { off[n] = w; w += Math.ceil(small.files[n] / 16) + spare(n); } const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
   const wordsBuf = buf(w * 16, "words"); await Promise.all(["inst", "mats", "recs", "texrefs", "tlas"].map((n) => words(n, wordsBuf, off[n] * 4)));
   // the big ones come in pieces
   const pieces = async (f: string, k: number) => { let n = 0; const at: number[] = []; for (let i = 0; i < k; i++) { at.push(n); n += small.files[`${f}${i}`]; } const out = buf(n, f); await Promise.all(at.map((a, i) => words(`${f}${i}`, out, a / 4))); return out; };
@@ -46,7 +51,7 @@ async function loadSmall(device: GPUDevice, base: string, json: SceneJson & { sm
   await run("corners", small.corners, c, verts, 0, cb); await run("triangles", small.triangles, t, tris, 0, tb); await run("turn", small.nodes * 20, n0, nodes); await words("mats", matsOnly); await run("edges", small.triangles, matsOnly, btris, 0, none[0], verts, tris);
   await device.queue.onSubmittedWorkDone(); for (const b of [c, cb, t, tb, n0, matsOnly]) b.destroy();
   const textures = await loadPictures(device, base, json, step("pictures"));
-  return { json, verts, tris, nodes, btris, words: wordsBuf, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid }, textures, bytes: all };
+  return { json, verts, tris, nodes, btris, words: wordsBuf, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid }, textures, bytes: all, tops: small.files.tlas / 64 };
 }
 interface Small { corners: number; triangles: number; nodes: number; files: Record<string, number>; sent: Record<string, number> }
 interface Pic { class: number; layer: number; use: string; file: string; at: number; bytes: number }
@@ -86,7 +91,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
   const big = async (n: string) => { const b = device.createBuffer({ label: n, size: sizes[n], usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(b, at, p), step("shapes")); return b; };
   const verts = await big("verts"), tris = await big("tris"), nodes = await big("nodes"), btris = await big("btris");
   const small = ["inst", "mats", "recs", "texrefs", "tlas"], off: Record<string, number> = {}; let w = 0;
-  for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16); }
+  for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16) + spare(n); }
   const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
   const words = device.createBuffer({ label: "words", size: w * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   for (const n of small) await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(words, off[n] * 16 + at, p), step("shapes"));
@@ -108,7 +113,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
     }, step("pictures"));
   }
   await device.queue.onSubmittedWorkDone();
-  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid }, textures, bytes: all };
+  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid }, textures, bytes: all, tops: sizes.tlas / 64 };
 }
 
 /** Colour of a glowing body, brightest channel 1 (fit by Tanner Helland, made linear). */
@@ -121,7 +126,7 @@ const on = (l: LightJson, hour: number, night: number) => l.when === undefined |
 
 /** Puts the lights of this hour into `words`. Returns how many burn, and where the trees over those in the open and those in rooms begin, with their numbers. */
 export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { n: number; trees: [number, number, number, number] } {
-  const none = new URLSearchParams(location.search).has("nolamps"), burn = none ? [] : s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
+  const none = new URLSearchParams(location.search).has("nolamps"), burn = none ? [] : s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS - MOVING_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
   burn.forEach((l, i) => {
     const o = i * 16, col = l.color ?? kelvin(l.kelvin ?? 3000), sum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2], kind = l.kind === "rect" ? 2 : l.kind === "spot" ? 1 : 0, d = l.dir ?? [0, -1, 0], dl = Math.hypot(d[0], d[1], d[2]) || 1;
     const [a0, a1] = (l.angle ?? [30, 60]).map((a) => Math.cos((a * Math.PI) / 180)); let k: number;

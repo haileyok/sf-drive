@@ -63,17 +63,25 @@ fn reach(k: u32, at: vec3f, n: vec3f, both: bool) -> f32 {
   if (!both && dot(v, n) + dot(half_, abs(n)) <= -0.05) { return 0.0; }                       // all of it lies behind the surface
   let d2 = dot(v, v); let r2 = dot(half_, half_); return a.w / max(d2, max(r2, 0.04));
 }
-/** Which of the two trees is asked, and one over the chance of that: mostly the one on this side of the glass. x: root + 1 or 0, y: weight */
+/** Which lamps are asked: those in rooms, those in the open, or those that move; and one over the chance of that: mostly the ones on this side of the glass.
+ *  x: 0 none, 1 a tree, 2 the moving ones; y: weight; z: root of the tree */
 var<private> indoors: bool;
-fn which_tree(r: f32) -> vec2f {
-  if (env.trees.y == 0u && env.trees.w == 0u) { return vec2f(0.0); } if (env.trees.w == 0u) { return vec2f(f32(env.trees.x) + 1.0, 1.0); } if (env.trees.y == 0u) { return vec2f(f32(env.trees.z) + 1.0, 1.0); }
-  let q = select(0.18, 0.85, indoors); if (r < q) { return vec2f(f32(env.trees.z) + 1.0, 1.0 / q); } return vec2f(f32(env.trees.x) + 1.0, 1.0 / (1.0 - q));
+fn which_tree(r0: f32) -> vec3f {
+  var r = r0; var w = 1.0;
+  if (env.lampsMoving > 0u) { let q = select(0.3, 0.05, indoors); if (r < q) { return vec3f(2.0, 1.0 / q, 0.0); } r = (r - q) / (1.0 - q); w = 1.0 / (1.0 - q); }
+  if (env.trees.y == 0u && env.trees.w == 0u) { return vec3f(0.0); } if (env.trees.w == 0u) { return vec3f(1.0, w, f32(env.trees.x)); } if (env.trees.y == 0u) { return vec3f(1.0, w, f32(env.trees.z)); }
+  let q = select(0.18, 0.85, indoors); if (r < q) { return vec3f(1.0, w / q, f32(env.trees.z)); } return vec3f(1.0, w / (1.0 - q), f32(env.trees.x));
+}
+/** One lamp of those. x: its number, y: the chance it had. */
+fn draw_from(tree: vec3f, at: vec3f, n: vec3f, both: bool, r: f32) -> vec2f {
+  if (tree.x > 1.5) { return vec2f(f32(env.firstLamp + min(env.lampsMoving - 1u, u32(r * f32(env.lampsMoving)))), 1.0 / f32(env.lampsMoving)); }
+  return draw_lamp(u32(tree.z), at, n, both, r);
 }
 /** Light from the lamps: eight drawn, one of them taken by what it would give, one ray to it. */
 fn lamps(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f) -> vec3f {
-  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let root = u32(tree.x) - 1u; let both = k.pt > 0.0 || is_hair(s); const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
+  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let both = k.pt > 0.0 || is_hair(s); const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
-    let c = draw_lamp(root, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
+    let c = draw_from(tree, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
     let f = eval(s, k, v, to.xyz, false).f * e; let w = lum(f) / c.y; if (!(w > 0.0)) { continue; }
     ws += w; let q = w / ws; if (pick < q) { best = f / lum(f); bt = to; bw = w; pick = pick / q; } else { pick = (pick - q) / (1.0 - q); }
   }

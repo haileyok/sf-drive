@@ -18,7 +18,7 @@ fn inverse(d: vec3f) -> vec3f { return 1.0 / select(d, select(vec3f(-1e-12), vec
 fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
   var f = Found(far, 0.0, 0.0, NONE, 0u);
   let r0 = inverse(d0);
-  var tn = 0u; var cur = 0u;
+  var tn = 0u; var cur = env.start;
   loop {
     if ((cur & 0x80000000u) != 0u) {
       let ii = env.at0.x + (cur & 0x7fffffffu) * 8u;
