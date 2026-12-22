@@ -140,19 +140,17 @@ fn kinds(k: f32) -> vec4f { return max(vec4f(0.0), vec4f(1.0) - abs(vec4f(k) - v
 @compute @workgroup_size(8, 8) fn weather(@builtin(global_invocation_id) g: vec3u) {
   let n = textureDimensions(weatherW); if (any(g.xy >= n)) { return; }
   let q = (vec2f(g.xy) + 0.5) / vec2f(n) * PER; let cover = S.cloud.x; let K = kinds(clamp(S.more.x, 0.0, 3.0)); let base = S.cloud.y; let thick = S.cloud.z;
-  var acc = vec4f(0.0); var wsum = 0.0;
   // 0: fair-weather cumulus (and a few of them under high cloud)
-  let cu = heaps(q, cover * (K.x + 0.3 * K.z), base, thick); let wt = K.x + K.z; let cw = wt * max(cu.v, 0.0) + 1e-4 * wt;
-  acc += cw * vec4f(1.0, cu.foot, cu.top, cu.kind); wsum += cw;
-  var v0 = wt * cu.v;
+  let cu = heaps(q, cover * (K.x + 0.3 * K.z), base, thick); let hv = (K.x + K.z) * cu.v;
   // 1: a deck of stratocumulus, lumps of about a kilometre with gaps between
   let big = fbm2(q, 6.0); let lump = cells2(q + (big - 0.5) * 1.5, 0.8) * 0.6 + fbm2(q, 1.5) * 0.4; let t1 = 0.66 - 0.42 * cover;
-  let sc = smoothstep(t1, t1 + 0.16, lump * 0.75 + big * 0.35); let f1 = base - 0.35 + 0.15 * big;
-  acc += K.y * sc * vec4f(1.0, f1, f1 + 0.22 + 0.4 * lump, 0.45); wsum += K.y * sc; v0 += K.y * sc;
+  let sc = K.y * smoothstep(t1, t1 + 0.16, lump * 0.75 + big * 0.35); let f1 = base - 0.35 + 0.15 * big;
   // 3: overcast, a grey sheet with darker and lighter parts
-  let oc = 0.72 + 0.28 * fbm2(q, 4.0); let f3 = 0.5 + 0.12 * big + 0.12 * fbm2(q + vec2f(3.0, 9.0), 1.5);
-  acc += K.w * oc * vec4f(1.0, f3, f3 + 0.7 + 0.3 * fbm2(q, 2.0), 0.0); wsum += K.w * oc; v0 += K.w * oc;
-  let r = select(vec4f(0.0, base, base + 0.1, 1.0), acc / max(wsum, 1e-5), wsum > 1e-5);
+  let oc = K.w * (0.72 + 0.28 * fbm2(q, 4.0)); let f3 = 0.5 + 0.12 * big + 0.12 * fbm2(q + vec2f(3.0, 9.0), 1.5);
+  let dv = sc + oc; let df = (sc * f1 + oc * f3) / max(dv, 1e-5); let dt = (sc * (f1 + 0.22 + 0.4 * lump) + oc * (f3 + 0.7 + 0.3 * fbm2(q, 2.0))) / max(dv, 1e-5);
+  // one layer a place: where a heap stands out of the deck the heap, else the deck (a heap's ring below 0 must not eat the deck)
+  let wh = select(smoothstep(-0.12, 0.12, hv - dv), 1.0, dv < 1e-4);
+  let r = mix(vec4f(dv, df, dt, 0.0), vec4f(hv, cu.foot, cu.top, cu.kind), wh); let v0 = r.x;
   textureStore(weatherW, g.xy, vec4f(clamp(v0, -1.0, 3.0), r.y, max(r.z, r.y + 0.05), r.w));
 }
 
@@ -165,9 +163,9 @@ fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p k
   let up = S.more.y * 0.0009;                                            // heaps boil slowly upwards
   // the balls (a quarter, eighth and sixteenth of hs) go with the heap's size: towers of a big one, knobs of a small one. Two fixed scales mixed,
   // because a scale that changes from place to place would squeeze the noise into streaks
-  let pq = vec3f(p.x + drift().x * 1.08, p.y - up, p.z + drift().y * 1.08); let big = smoothstep(0.3, 0.85, H) * w.w + (1.0 - w.w);
-  var s = textureSampleLevel(shapeT, smp, pq / 0.8, 0.0); if (big > 0.0) { s = mix(s, textureSampleLevel(shapeT, smp, pq / 2.0, 0.0), big); }
-  let hs = mix(0.8, 2.0, big);
+  let pq = vec3f(p.x + drift().x * 1.08, p.y - up, p.z + drift().y * 1.08); let big = smoothstep(0.25, 0.9, H) * w.w + (1.0 - w.w);
+  var s = textureSampleLevel(shapeT, smp, pq / 0.5, 0.0); if (big > 0.0) { s = mix(s, textureSampleLevel(shapeT, smp, pq / 2.0, 0.0), big); }
+  let hs = mix(0.5, 2.0, big);
   let fd = vec3f(seen(DETAIL / 4.0, fp), seen(DETAIL / 8.0, fp), seen(DETAIL / 16.0, fp)); var e = 0.5;
   if (fd.x > 0.0) { let t = textureSampleLevel(detailT, smp, vec3f(p.x + drift().x * 1.15, p.y - up * 1.3, p.z + drift().y * 1.15) / DETAIL, 0.0);
     e = mix(0.48, t.r, fd.x) * 0.5 + mix(0.48, t.g, fd.y) * 0.3 + mix(0.48, t.b, fd.z) * 0.2; }
@@ -188,6 +186,7 @@ fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p k
   let base = remap(s.r, billow - 1.0, 1.0, 0.0, 1.0);
   var sheet = clamp(remap(base, 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0) * cov;
   sheet = clamp(remap(sheet, (1.0 - e) * 0.3 * fd.x, 1.0, 0.0, 1.0), 0.0, 1.0);
+  heap *= mix(0.5, 1.0, smoothstep(0.08, 0.35, H));                     // the small ones thinner: bits of fractus and humilis, not cotton
   return mix(clamp(sheet * 2.0, 0.0, 1.0), heap, w.w);
 }
 fn density(p: vec3f, fp: f32) -> f32 { let w = wat(p.xz); if (w.x < -0.75) { return 0.0; } return cloud_at(p, w, fp); }
@@ -220,7 +219,7 @@ fn clouds(d: vec3f, j: f32) -> Clouds {
     if (!col) { miss++; if (miss > 6) { near = false; back = 0.0; } t += fdt; continue; }
     miss = 0;
     let fp = max(t * PX, 0.002);                                         // km across a texel of the map there
-    let den = cloud_at(p, w, fp);
+    let den = cloud_at(p, w, fp) * mix(1.0, smoothstep(1.0, 3.5, H * 2.5 / fp), w.w);   // far off, heaps smaller than a few texels fade into the haze (no popcorn)
     if (den > 0.0) {
       var od = 0.0; var s0 = 0.0;
       for (var k = 0; k < 6; k++) { let ds = 0.032 * pow(1.8, f32(k)); od += density(p + sun * (s0 + ds * 0.5), select(1.0, max(fp, ds * 0.5), k < 3)) * ds; s0 += ds; o.nl += 1.0; }
