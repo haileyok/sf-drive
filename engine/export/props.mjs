@@ -22,8 +22,8 @@ import { carShape, rackMesh, decalMesh, driverSeat } from './props_cars.mjs';
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
 const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
-/** --moving: part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens. */
-const MOVING = process.argv.includes('--moving');
+/** Part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens near the block. --standing: as before part traffic, cars standing in their lanes and lenses lit as at TIME. */
+const MOVING = !process.argv.includes('--standing');
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400];
 
 /** metres from the block */
@@ -366,7 +366,7 @@ function state(id) {
   }
   return { light: 'red', left: 0 };
 }
-/** With --moving, part traffic lights the lenses of the heads within its reach that follow a plan (engine/export/traffic.mjs: the same test). */
+/** Unless --standing, part traffic lights the lenses of the heads within its reach that follow a plan (engine/export/traffic.mjs: the same test). */
 const moved = (h) => MOVING && groups.has(String(h.group)) && Math.hypot(h.x - 830, h.z - 2135) < 250;
 const lightOf = (h) => {
   const s = state(h.group);
