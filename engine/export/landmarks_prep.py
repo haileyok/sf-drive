@@ -8,6 +8,9 @@
   `detail` picture (r, g normal with y along +v, b roughness, a metal), the occlusion channel is left out. What the dump says for the engine
   (landmarks_engine.py: glass, rooms, lamps with lights) goes on top. Other glows give no light (emit 0); other panes with pictures of rooms
   are dark polished glass on a wall.
+- normals: smooth across edges under 32 degrees, sharp elsewhere, as the game's builder makes them (lkit finish: corners closer than 0.2 mm are
+  one, Blender's sharp-by-angle); faces with a normal of their own (carved relief) keep it. The bridge the same way.
+- the bridge's ropes and lamps are drawn by the game as ribbons and discs that face the eye; here they become tubes and small glowing balls.
 - lights: the dump's, into scene coordinates.
 Writes <out>/prep.json and <out>/prep.bin (arrays one after another, each at a multiple of 16 bytes), <out>/tex/*.
 """
@@ -126,6 +129,55 @@ def material(name, info=None):
 MESHES = []
 
 
+def smooth(P, fn, fixed=None, sharp=32.0, merge=2e-4):
+    """normals of the corners of a triangle soup P (3T x 3) with face normals fn (T x 3, unit): the faces round a corner that meet it over
+    edges bent less than `sharp` degrees (and shared by just two faces) give it their normal, weighted by their angle there; fixed (T) = keep fn"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    T = len(fn)
+    _, v = np.unique(np.round(P / merge).astype(np.int64), axis=0, return_inverse=True)
+    v = v.reshape(T, 3)
+    a, b = v, np.roll(v, -1, axis=1)                           # edge k of a face: corner k -> corner k + 1
+    lo, hi = np.minimum(a, b).ravel(), np.maximum(a, b).ravel()
+    key = lo.astype(np.int64) * (int(v.max()) + 1) + hi
+    o = np.argsort(key, kind="stable")
+    ks = key[o]
+    start = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    cnt = np.diff(np.r_[start, len(ks)])
+    two = start[cnt == 2]
+    e1, e2 = o[two], o[two + 1]                                # edge ids (face * 3 + k)
+    f1, f2 = e1 // 3, e2 // 3
+    ok = (fn[f1] * fn[f2]).sum(1) > np.cos(np.radians(sharp))
+    if fixed is not None:
+        ok &= ~fixed[f1] & ~fixed[f2]
+    e1, e2, f1, f2 = e1[ok], e2[ok], f1[ok], f2[ok]
+    # the two ends of a shared edge: corners of face 1 and face 2 at the same vertex
+    c1a, c1b = e1, f1 * 3 + (e1 % 3 + 1) % 3
+    va = v.ravel()[c1a]
+    k2 = e2 % 3
+    c2a, c2b = f2 * 3 + k2, f2 * 3 + (k2 + 1) % 3
+    same = v.ravel()[c2a] == va                                # face 2 runs the edge the same way (flipped neighbour)
+    i = np.r_[c1a, c1b]
+    j = np.r_[np.where(same, c2a, c2b), np.where(same, c2b, c2a)]
+    n = 3 * T
+    _, lab = connected_components(coo_matrix((np.ones(len(i), np.int8), (i, j)), shape=(n, n)), directed=False)
+    tri = P.reshape(T, 3, 3).astype(np.float64)
+    ang = np.empty((T, 3))
+    for k in range(3):
+        p, q = tri[:, (k + 1) % 3] - tri[:, k], tri[:, (k + 2) % 3] - tri[:, k]
+        ang[:, k] = np.arctan2(np.linalg.norm(np.cross(p, q), axis=1), (p * q).sum(1))
+    w = (ang.ravel()[:, None] * np.repeat(fn, 3, axis=0))
+    acc = np.stack([np.bincount(lab, w[:, d], lab.max() + 1) for d in range(3)], 1)
+    N = acc[lab]
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+    bad = (N * np.repeat(fn, 3, axis=0)).sum(1) < .2                # a corner whose fan cancels out: its face's own
+    N[bad] = np.repeat(fn, 3, axis=0)[bad]
+    if fixed is not None:
+        fx = np.repeat(fixed, 3)
+        N[fx] = np.repeat(fn, 3, axis=0)[fx]
+    return N
+
+
 def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None):
     m = dict(name=name, verts=len(pos), tris=len(idx), pos=put(pos.astype(np.float32)), nrm=put(nrm.astype(np.float32)), idx=put(idx.astype(np.uint32)))
     if x is not None and x.any():
@@ -161,6 +213,7 @@ for f in sorted(DUMP.glob("*.json")):
     C = take(np.float32, n * 3).reshape(-1, 3)
     M = take(np.uint16, t)
     X = take(np.uint32, t) if j.get("words") else np.zeros(t, np.uint32)
+    F = take(np.float32, t * 3).reshape(-1, 3) if j.get("fixed") else np.zeros((t, 3), np.float32)
     sx, sz, h, by = j["site"]
     c, s = np.cos(h), np.sin(h)
     Lm = np.array([[-c, -s, 0], [0, 0, 1], [s, -c, 0]])          # model X, Y, Z -> world x, y, z
@@ -175,10 +228,12 @@ for f in sorted(DUMP.glob("*.json")):
     fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     ln = np.linalg.norm(fn, axis=1)
     ok = ln > 1e-12
-    fn = (fn[ok] / ln[ok, None]) @ Lm.T
+    fn = fn[ok] / ln[ok, None]
     keep = np.repeat(ok, 3)
-    W, UV, C, M, X = W[keep], UV[keep], C[keep], M[ok], X[ok]
-    N = np.repeat(fn, 3, axis=0)
+    W, UV, C, M, X, F, P = W[keep], UV[keep], C[keep], M[ok], X[ok], F[ok], P[keep]
+    fixed = np.abs(F).sum(1) > 0
+    fn[fixed] = F[fixed] / np.linalg.norm(F[fixed], axis=1)[:, None]
+    N = smooth(P, fn, fixed) @ Lm.T                                 # in the model's frame, where float32 is fine to 0.2 mm
     UV = np.column_stack([UV[:, 0], 1.0 - UV[:, 1]])
     col = np.column_stack([srgb8(C), np.full(len(C), 255, np.uint8)])
     gm = np.array([material(mi["name"], mi) for mi in j["mats"]], np.uint16)[M]
@@ -229,18 +284,124 @@ P, N, U, C, I = land["terrain"]
 mesh("far land", P, N, I, np.column_stack([U[:, 0], 1.0 - U[:, 1]]) if U is not None else None, None, None, bk)      # the picture has north in its first row, the file north at v = 1
 P, N, U, C, I = land["sea"]
 mesh("bay", P, N, I, None, None, None, sea)
-br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete", "rope", "lamp"))
-look = dict(steel=([.30, .31, .32], .45, .9), fine=([.30, .31, .32], .45, .9), concrete=([.35, .34, .32], .85, 0), rope=([.25, .25, .26], .5, .8), lamp=([.6, .6, .6], .3, 0))
-for k, (P, N, U, C, I) in br.items():
-    base, rough, metal = look[k]
-    mi = MATS.append(dict(name=f"bridge {k}", family="pbr", flags=[], base=base, rough=rough, metal=metal, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
+def weld(name, P, N, I, col, mat):
+    """a mesh from corners: those that agree in place, normal and tint are one vertex"""
+    Pc, Nc = P[I.ravel()], N
+    cc = col[I.ravel()] if col is not None else np.zeros((len(Pc), 4), np.uint8)
+    key = np.ascontiguousarray(np.concatenate([Pc.astype(np.float32).view(np.uint8).reshape(len(Pc), -1), Nc.astype(np.float32).view(np.uint8).reshape(len(Pc), -1), cc], axis=1))
+    _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
+    mesh(name, Pc[first], Nc[first], inv.astype(np.uint32).reshape(-1, 3), None, cc[first] if col is not None else None, None, mat)
+    return len(I)
+
+
+def bridge_mat(name, base, rough, metal=0.0, **more):
+    MATS.append(dict(dict(name=name, family="pbr", flags=[], base=base, rough=rough, metal=metal, bump=1, emit=[0, 0, 0]), **more))
+    return len(MATS) - 1
+
+
+# painted steel (the bridge is grey paint, not bare metal) and concrete; the ropes are painted too
+br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete"))
+look = dict(steel=([.30, .31, .32], .5), fine=([.30, .31, .32], .5), concrete=([.35, .34, .32], .85))
+for k, (P, N0, U, C, I) in br.items():
+    tri = P[I]
+    fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    ln = np.linalg.norm(fn, axis=1)
+    ok = ln > 1e-10
+    fn, I = fn[ok] / ln[ok, None], I[ok]
+    fn *= np.sign((fn * N0[I].sum(1)).sum(1) + 1e-12)[:, None]          # the file's normals say which side is out (its winding runs the other way)
+    N = smooth(P[I.ravel()] + ORIGIN, fn, merge=1e-3)
     col = None
     if C is not None:
         col = np.asarray(C)
         col = col if col.dtype == np.uint8 else np.rint(np.clip(col, 0, 1) * 255).astype(np.uint8)
         if col.shape[1] == 3:
             col = np.column_stack([col, np.full(len(col), 255, np.uint8)])
-    mesh(f"bridge {k}", P, N, I, None, col, None, mi)
+    weld(f"bridge {k}", P, N, I, col, bridge_mat(f"bridge {k}", *look[k]))
+
+raw = sfm.read(R7 / "data/bridge.sfm")
+
+
+def ring_frame(d):
+    """two unit vectors across each direction d (n x 3)"""
+    up = np.where(np.abs(d[:, 1:2]) > .9, [[1.0, 0, 0]], [[0, 1.0, 0]])
+    e1 = np.cross(d, up)
+    e1 /= np.linalg.norm(e1, axis=1)[:, None]
+    return e1, np.cross(d, e1)
+
+
+def ropes():
+    """the cables and hangers: the game's ribbons are two corners at each point of the rope's line (uv.y = radius, dir along it); here round tubes"""
+    P, N, I = [], [], []
+    base = 0
+    for m in (m for m in raw if m["name"].split()[0] == "rope"):
+        p, d, r = m["position"].astype(np.float64), m["dir"].astype(np.float64), m["uv"][:, 1].astype(np.float64)
+        c, d, r = p[0::2], d[0::2], r[0::2]                                   # one point per pair of corners
+        d /= np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+        pr = m["index"].astype(np.int64) // 2
+        links = np.unique(np.sort(np.concatenate([pr[:, [0, 1]], pr[:, [1, 2]], pr[:, [0, 2]]]), axis=1), axis=0)
+        links = links[links[:, 0] != links[:, 1]]
+        e1, e2 = ring_frame(d)
+        for seg, sel in ((12, r > .2), (6, (r > .04) & (r <= .2)), (4, r <= .04)):
+            idx = np.flatnonzero(sel)
+            if not len(idx):
+                continue
+            t = 2 * np.pi * np.arange(seg) / seg
+            rad = np.cos(t)[None, :, None] * e1[idx, None] + np.sin(t)[None, :, None] * e2[idx, None]          # n x seg x 3
+            P.append((c[idx, None] + r[idx, None, None] * rad).reshape(-1, 3))
+            N.append(rad.reshape(-1, 3))
+            where = np.full(len(c), -1)
+            where[idx] = np.arange(len(idx))
+            L = links[(where[links[:, 0]] >= 0) & (where[links[:, 1]] >= 0)]
+            a, b = base + where[L[:, 0]] * seg, base + where[L[:, 1]] * seg
+            for q in range(seg):
+                q1 = (q + 1) % seg
+                I.append(np.stack([a + q, b + q, b + q1], 1))
+                I.append(np.stack([a + q, b + q1, a + q1], 1))
+            base += len(idx) * seg
+    P, N, I = np.concatenate(P) - ORIGIN, np.concatenate(N), np.concatenate(I)
+    mesh("bridge ropes", P, N, I.astype(np.uint32), None, None, None, bridge_mat("bridge ropes", [.30, .31, .32], .45))
+    return len(I)
+
+
+def ico():
+    """a ball of 20 faces round 0 with radius 1, faces turned outwards"""
+    g = (1 + 5 ** .5) / 2
+    v = np.array([[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]], float)
+    f = np.array([[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+                  [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]])
+    v /= np.linalg.norm(v, axis=1)[:, None]
+    cen = v[f].mean(1)
+    f = np.where(((np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) * cen).sum(1) < 0)[:, None], f[:, ::-1], f)
+    return v, f
+
+
+def lamps():
+    """the lamps at night (bridge.ts: kind 0 the roadway's, 1 the towers', 2 red for aircraft; x = radius): small balls that glow. They light
+    the deck by themselves (no `lit`), which is slow to settle but right"""
+    v, f = ico()
+    kinds = {0: ("bridge lamp", [1.0, .78, .50], 20000), 1: ("bridge lamp white", [1.0, .86, .66], 20000), 2: ("bridge lamp red", [1.0, .06, .03], 3000)}
+    out = 0
+    ms = [m for m in raw if m["name"].split()[0] == "lamp"]
+    c = np.concatenate([m["position"][0::4] for m in ms]).astype(np.float64)
+    L = np.concatenate([m["lamp"][0::4] for m in ms]).astype(np.float64)
+    for kd, (name, rgb, cd) in kinds.items():
+        sel = np.abs(L[:, 1] - kd) < .5
+        if not sel.any():
+            continue
+        rgb = np.array(rgb)
+        mi = bridge_mat(name, [.8, .8, .8], .2, flags=["nocast"], when="night")
+        MATS[mi]["emit"] = (cd / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(1).tolist()
+        r = L[sel, 0]
+        P = (c[sel, None] + r[:, None, None] * v[None]).reshape(-1, 3) - ORIGIN
+        N = np.tile(v, (int(sel.sum()), 1))
+        I = (f[None] + 12 * np.arange(sel.sum())[:, None, None]).reshape(-1, 3)
+        mesh(name, P, N, I.astype(np.uint32), None, None, None, mi)
+        out += len(I)
+        print(f"  {name}: {int(sel.sum())} lamps")
+    return out
+
+
+print(f"bridge ropes {ropes()} triangles, lamps {lamps()} triangles")
 fh.close()
 json.dump(dict(meshes=MESHES, materials=MATS, lights=LIGHTS), open(OUT / "prep.json", "w"))
 print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {len(LIGHTS)} lights, {at / 1e6:.0f} MB")
