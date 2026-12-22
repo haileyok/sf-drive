@@ -375,40 +375,43 @@ class Export:
         for L in by.values():
             L.sort(key=lambda x: (-x[0], x[1]))
 
-        def fits(q, k):
-            a, b = info[q][1], info[k][1]
-            return a is not None and b is not None and bool(np.all(a <= b + SAME_SIZE)) and a[0] >= .6 * b[0] and a[2] >= .6 * b[2]
+        for slack, least in ((SAME_SIZE, .6), (2 * SAME_SIZE, .45)):      # if the looks that must stay are too many: a looser fit, once
+            def fits(q, k):
+                a, b = info[q][1], info[k][1]
+                return a is not None and b is not None and bool(np.all(a <= b + slack)) and a[0] >= least * b[0] and a[2] >= least * b[2]
 
-        must = {(kind, L[0][1], lod) for (kind, lod), L in by.items()}
-        must |= {k for k in uses if self.cat[k[0]]["group"] in WORDS or k[0] in SET_IN}    # numbers and signs say something; GROUND fits its collars to the lids' looks
-        for _ in range(8):
-            keep = set(must)
-            tot = sum(info[k][0] for k in keep)
-            extra = []
-            for (kind, lod), L in by.items():
-                for r, (n, look) in enumerate(L[1:], 1):
-                    if (kind, look, lod) not in keep:
-                        extra.append((math.sqrt(n) / (r + 1) / max(info[(kind, look, lod)][0], 1), kind, look, lod))
-            extra.sort(key=lambda e: (-e[0], e[1], e[2]))
-            for sc, kind, look, lod in extra:
-                t = info[(kind, look, lod)][0]
-                if tot + t <= TILE_TRIS:
-                    keep.add((kind, look, lod))
-                    tot += t
-            remap, stuck = {}, set()
-            for k in uses:
-                if k in keep:
-                    continue
-                ok = [q for q in keep if q[0] == k[0] and q[2] == k[2] and fits(q, k)]
-                if ok:
-                    remap[k] = min(ok, key=lambda q: (float(np.max(np.abs(info[q][1] - info[k][1]))), q[1]))[1]
-                else:
-                    stuck.add(k)
-            if not stuck:
+            must = {(kind, L[0][1], lod) for (kind, lod), L in by.items()}
+            must |= {k for k in uses if self.cat[k[0]]["group"] in WORDS or k[0] in SET_IN}    # numbers and signs say something; GROUND fits its collars to the lids' looks
+            for _ in range(60):                 # `must` only grows: this ends when every look left out has one that fits
+                keep = set(must)
+                tot = sum(info[k][0] for k in keep)
+                extra = []
+                for (kind, lod), L in by.items():
+                    for r, (n, look) in enumerate(L[1:], 1):
+                        if (kind, look, lod) not in keep:
+                            extra.append((math.sqrt(n) / (r + 1) / max(info[(kind, look, lod)][0], 1), kind, look, lod))
+                extra.sort(key=lambda e: (-e[0], e[1], e[2]))
+                for sc, kind, look, lod in extra:
+                    t = info[(kind, look, lod)][0]
+                    if tot + t <= TILE_TRIS:
+                        keep.add((kind, look, lod))
+                        tot += t
+                remap, stuck = {}, set()
+                for k in uses:
+                    if k in keep:
+                        continue
+                    ok = [q for q in keep if q[0] == k[0] and q[2] == k[2] and fits(q, k)]
+                    if ok:
+                        remap[k] = min(ok, key=lambda q: (float(np.max(np.abs(info[q][1] - info[k][1]))), q[1]))[1]
+                    else:
+                        stuck.add(k)
+                if not stuck:
+                    break
+                must |= stuck
+            for k in stuck:
+                tot += info[k][0]
+            if tot <= TILE_TRIS:
                 break
-            must |= stuck
-        for k in stuck:
-            tot += info[k][0]
         return remap, total, tot
 
     def mesh(self, kind, look, lod):
@@ -569,8 +572,9 @@ class Export:
                         # the block dressed by hand (pipeline/items_dress.py): within R of the middle what the run --near placed, beyond it the city's
                         # (a run --near places all only within its radius; farther out its tiles have little more than the walls' fixtures)
                         E = json.loads((dressed / f.name).read_text())
-                        mine = [q for q in mine if math.hypot(q[1] - ORIGIN[0], q[3] - ORIGIN[2]) >= R] + \
-                               [q for q in ((E["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in E["rows"]) if math.hypot(q[1] - ORIGIN[0], q[3] - ORIGIN[2]) < R]
+                        cx, cz = self.args.dressed_at
+                        mine = [q for q in mine if math.hypot(q[1] - cx, q[3] - cz) >= R] + \
+                               [q for q in ((E["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in E["rows"]) if math.hypot(q[1] - cx, q[3] - cz) < R]
                         took += 1
                     rows += mine
         if tile is None:
@@ -582,15 +586,28 @@ class Export:
         st = self.st
         seen = Counter()
         lods, remap = {}, {}
+        G0 = None
         if tile not in (None, "far"):
             # the ground of the tile (GROUND's ground.bin: 1024 x 1024 cells of 25 cm from the tile's corner, rows along z; none under houses)
             gb = SF / f"engine/parts/ground@{ti}_{tj}/ground.bin"
-            G = None
+            G = G0 = None
             if gb.exists():
                 from scipy.ndimage import distance_transform_edt
-                G = np.fromfile(gb, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
-                ii = distance_transform_edt(np.isnan(G), return_distances=False, return_indices=True)
-                G = G[ii[0], ii[1]]
+                G0 = np.fromfile(gb, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
+                ii = distance_transform_edt(np.isnan(G0), return_distances=False, return_indices=True)
+                G = G0[ii[0], ii[1]]
+
+            def ground(X, Z):
+                """GROUND's height under x, z (bilinear in its 25 cm cells), or None under a house"""
+                fx, fz = (X - box[0]) * 4 - .5, (Z - box[2]) * 4 - .5
+                c0, r0 = int(math.floor(fx)), int(math.floor(fz))
+                if not (0 <= c0 < 1023 and 0 <= r0 < 1023):
+                    return None
+                q = G0[r0:r0 + 2, c0:c0 + 2]
+                if np.isnan(q).any():
+                    return None
+                tx, tz = fx - c0, fz - r0
+                return float((q[0, 0] * (1 - tx) + q[0, 1] * tx) * (1 - tz) + (q[1, 0] * (1 - tx) + q[1, 1] * tx) * tz)
             uses = Counter()
             for n_, ((kind, X, Y, Z, r), g) in enumerate(zip(rows, rg)):
                 if g > 2 or kind not in self.cat:
@@ -626,6 +643,11 @@ class Export:
             sx = r[7] if len(r) > 7 else 0.0
             sz = r[8] if len(r) > 8 else 0.0
             s, c = math.sin(h), math.cos(h)
+            if G0 is not None and kind not in SET_IN:       # standing on round7's ground: on GROUND's now (its slabs lifted by roots, its kerbs)
+                gy = ground(X, Z)
+                if gy is not None and abs(Y - gy) < .12:
+                    self.n["on GROUND's ground"] += 1
+                    Y = gy
             t = np.array([X, Y, Z]) - ORIGIN
             if g == 0 and kind in SET_IN:
                 t[1] -= max(0.0, self.thick(kind, look) - .001) * k
@@ -674,6 +696,7 @@ def main():
     a.add_argument("--placed", default=str(SF / "round7/data/items"))
     a.add_argument("--dressed", help="placement of the part of the map round the block with DRESS set: its tiles take the place of the city's")
     a.add_argument("--dressed-r", type=float, default=225, help="what lies within so many metres of the origin comes from --dressed: the radius of its run --near, round the origin")
+    a.add_argument("--dressed-at", type=lambda v: [float(t) for t in v.split(",")], default=[ORIGIN[0], ORIGIN[2]], help="x,z: the middle of the run --near, if not the origin")
     a.add_argument("--built", default=str(SF / "work/items/built"))
     a.add_argument("--lib", default=str(SF / "work/items/stage18"))
     a.add_argument("--surf", default=str(SF / "work/items/engine/surf2k"))
