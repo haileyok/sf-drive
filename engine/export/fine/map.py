@@ -98,12 +98,27 @@ def main(out, fine):
             T = V[F]
             n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
             up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
-            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
+            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
             A = np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)
             tops.append((T[up][:, :, [0, 2]], A))
     print(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
     W, wcov = raster(np.concatenate([w[0] for w in wear]), np.concatenate([w[1] for w in wear]))
     H, hcov = raster(np.concatenate([t[0] for t in tops]), np.concatenate([t[1] for t in tops]), mode=1)
+    # pixels that no flat triangle covers, a few cm across (the steep walls of potholes, the asphalt's lip over a gutter), are no drains: they
+    # take the height and the kind of the nearest pixel that is covered. Not so the kerbs' faces: the road runs off at them as it always did
+    # (there are no drains in the map, and gutters would hold water from end to end)
+    lab, nl = ndimage.label(~hcov)
+    small = np.bincount(lab.ravel()) < 0.05 / PX / PX
+    small[0] = False
+    gap = small[lab]
+    nextto = ndimage.grey_dilation(np.where(gap, lab, 0), size=(3, 3))
+    at_kerb = np.unique(nextto[hcov & (np.rint(H[..., 1]) == 2)])
+    gap &= ~np.isin(lab, at_kerb[at_kerb > 0])
+    if gap.any():
+        _, near = ndimage.distance_transform_edt(gap, return_indices=True)
+        H = np.where(gap[..., None], H[near[0], near[1]], H)
+        hcov = hcov | gap
+    print(f"{gap.sum()} pixels of steep walls filled in", flush=True)
     print(f"rastered; {time.time() - t0:.1f} s", flush=True)
     rng = np.random.default_rng(11)
     lane, along, age, stop, seed, fade = (W[..., k] for k in range(6))
