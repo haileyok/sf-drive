@@ -1922,7 +1922,10 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
     const Q = (x: number, y: number, w: number) => [C[0] + t[0] * x + n[0] * w, C[1] + y, C[2] + t[2] * x + n[2] * w];
     const [F, str] = signFont(b.name);
     // how far a simplified outline may stray: a share of the letters' height, finer for tubes of light (a kink in a glowing line shows)
-    const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1)), { shapes, contours } = setText(F, str, Math.min(cw * 0.88, W - 0.08), th, tol);
+    const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1));
+    // in Chinatown most boards carry an invented name in Chinese, and under it in English where the board is high enough
+    const china = districtNow === "chinatown" && fh(b.name * 3.7 + C[0] * 0.13 + C[2] * 0.07) < 0.8;
+    const { shapes, contours } = china ? chinaBoard(b.name * 0.371 + C[0] * 0.013, F, Math.min(cw * 0.88, W - 0.08), th, H, tol) : setText(F, str, Math.min(cw * 0.88, W - 0.08), th, tol);
     const lum = 0.2126 * lin(b.tint[0]) + 0.7152 * lin(b.tint[1]) + 0.0722 * lin(b.tint[2]);
     const face = (w: number, nrm: number[], col: number[], m: number, x = 0) => {
       for (const sh of shapes) {
@@ -3577,7 +3580,7 @@ function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boole
   const want = near < 75 ? (fh(hid * 0.37) < 0.35 ? 2 : 1) : near < 160 && fh(hid * 0.61) < 0.5 ? 1 : 0;
   if (!want) return;
   spots.sort((p, q) => q.score - p.score + (fh(p.E[0] * 3.1 + p.E[1]) - fh(q.E[0] * 3.1 + q.E[1])) * 0.9);
-  const P = out.pos.a, I = out.idx.a, nT = out.idx.n / 3;
+  const nT = out.idx.n / 3;
   let placed = 0;
   for (const sp of spots) {
     if (placed >= want) break;
@@ -3590,40 +3593,52 @@ function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boole
       const close = Math.hypot(E[0] - CROSS[0], E[1] - CROSS[1]) < 90;
       const S = 0.38, Pw = close ? 1.15 + 0.4 * r(1) : 0.9 + 0.35 * r(1), T = 0.3, gy = foot.ys[sp.part][0], top = foot.ys[sp.part][1];
       const Hwant = close ? 4.5 + 4 * r(2) : 3.2 + 2.5 * r(2);
-      // what is in the way, in the sign's frame: a along the street, b up, c out from the wall
-      const loc = (x: number, y: number, z: number) => [(x - E[0]) * sp.t[0] + (z - E[1]) * sp.t[1], y, (x - E[0]) * sp.n[0] + (z - E[1]) * sp.n[1]];
-      const A = T / 2 + 0.12, C0 = 0.3, C1 = S + Pw + 0.12, Y0 = gy + 3.6, Y1 = Math.min(top - 0.4, gy + 3.9 + Hwant + 2.5);
+      const Y0 = gy + 3.6, Y1 = Math.min(top - 0.4, gy + 3.9 + Hwant + 2.5);
       if (Y1 - Y0 < 2.6) continue;
-      const tris: number[][][] = [];
-      for (let q = 0; q < nT; q++) {
-        const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3; return loc(P[a], P[a + 1], P[a + 2]); });
-        if (Math.min(v[0][0], v[1][0], v[2][0]) > A || Math.max(v[0][0], v[1][0], v[2][0]) < -A) continue;
-        if (Math.min(v[0][2], v[1][2], v[2][2]) > C1 || Math.max(v[0][2], v[1][2], v[2][2]) < C0) continue;
-        if (Math.min(v[0][1], v[1][1], v[2][1]) > Y1 || Math.max(v[0][1], v[1][1], v[2][1]) < Y0) continue;
-        tris.push(v);
-      }
-      const boxes = OBST.flatMap((w) => {
-        const cs = [0, 1, 2, 3].map((c) => loc(w[c & 1 ? 3 : 0], 0, w[c & 2 ? 5 : 2]));
-        const a0 = Math.min(...cs.map((c) => c[0])) - 0.6, a1 = Math.max(...cs.map((c) => c[0])) + 0.6, c0 = Math.min(...cs.map((c) => c[2])), c1 = Math.max(...cs.map((c) => c[2]));
-        return a0 < A && a1 > -A && c0 < C1 + 0.4 && c1 > C0 ? [[w[1] - 0.3, w[4] + 0.3]] : [];
-      });
-      const free = (y0: number, y1: number) => {
-        const h = [A, (y1 - y0) / 2, (C1 - C0) / 2], c = [0, (y0 + y1) / 2, (C0 + C1) / 2];
-        if (boxes.some(([b0, b1]) => b0 < y1 && b1 > y0)) return false;
-        return !tris.some((v) => triBox(v[0].map((x, k) => x - c[k]), v[1].map((x, k) => x - c[k]), v[2].map((x, k) => x - c[k]), h));
-      };
-      let yb = Y0;
-      while (yb < gy + 6.5 && !free(yb, yb + 0.3)) yb += 0.3;
-      if (yb >= gy + 6.5) continue;
-      let yt = yb;
-      while (yt + 0.3 <= Math.min(Y1, yb + Hwant) && free(yt, yt + 0.3)) yt += 0.3;
-      yt -= 0.05;
-      if (yt - yb < 2.4) continue;
+      const room = bladeRoom(out, nT, E, sp.n, sp.t, S, Pw, T, Y0, Y1, gy + 6.5, Hwant, 2.4);
+      if (!room) continue;
+      const [yb, yt] = room;
       blades.push({ x: E[0], z: E[1], word: bladeBuild(sp, E, S, Pw, T, yb, yt, hid * 3 + placed, fine) });
       placed++;
       break;
     }
   }
+}
+
+/**
+ * Room for a blade sign at wall point E (n out, t along): S out from the wall, Pw wide, T thick. Its foot as low as it can be from Y0 (in steps of 0.3 m, not above ybMax)
+ * where nothing of the house's first nT triangles nor of items and props is in the way, and up from there as far as is free, Hwant at most, not above Y1; null if less
+ * than Hmin. In the sign's frame: a along the street, b up, c out from the wall.
+ */
+function bladeRoom(out: Mesh, nT: number, E: number[], n: number[], t: number[], S: number, Pw: number, T: number, Y0: number, Y1: number, ybMax: number, Hwant: number, Hmin: number): [number, number] | null {
+  const P = out.pos.a, I = out.idx.a;
+  const loc = (x: number, y: number, z: number) => [(x - E[0]) * t[0] + (z - E[1]) * t[1], y, (x - E[0]) * n[0] + (z - E[1]) * n[1]];
+  const A = T / 2 + 0.12, C0 = 0.3, C1 = S + Pw + 0.12;
+  const tris: number[][][] = [];
+  for (let q = 0; q < nT; q++) {
+    const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3; return loc(P[a], P[a + 1], P[a + 2]); });
+    if (Math.min(v[0][0], v[1][0], v[2][0]) > A || Math.max(v[0][0], v[1][0], v[2][0]) < -A) continue;
+    if (Math.min(v[0][2], v[1][2], v[2][2]) > C1 || Math.max(v[0][2], v[1][2], v[2][2]) < C0) continue;
+    if (Math.min(v[0][1], v[1][1], v[2][1]) > Y1 || Math.max(v[0][1], v[1][1], v[2][1]) < Y0) continue;
+    tris.push(v);
+  }
+  const boxes = OBST.flatMap((w) => {
+    const cs = [0, 1, 2, 3].map((c) => loc(w[c & 1 ? 3 : 0], 0, w[c & 2 ? 5 : 2]));
+    const a0 = Math.min(...cs.map((c) => c[0])) - 0.6, a1 = Math.max(...cs.map((c) => c[0])) + 0.6, c0 = Math.min(...cs.map((c) => c[2])), c1 = Math.max(...cs.map((c) => c[2]));
+    return a0 < A && a1 > -A && c0 < C1 + 0.4 && c1 > C0 ? [[w[1] - 0.3, w[4] + 0.3]] : [];
+  });
+  const free = (y0: number, y1: number) => {
+    const h = [A, (y1 - y0) / 2, (C1 - C0) / 2], c = [0, (y0 + y1) / 2, (C0 + C1) / 2];
+    if (boxes.some(([b0, b1]) => b0 < y1 && b1 > y0)) return false;
+    return !tris.some((v) => triBox(v[0].map((x, k) => x - c[k]), v[1].map((x, k) => x - c[k]), v[2].map((x, k) => x - c[k]), h));
+  };
+  let yb = Y0;
+  while (yb < ybMax && !free(yb, yb + 0.3)) yb += 0.3;
+  if (yb >= ybMax) return null;
+  let yt = yb;
+  while (yt + 0.3 <= Math.min(Y1, yb + Hwant) && free(yt, yt + 0.3)) yt += 0.3;
+  yt -= 0.05;
+  return yt - yb < Hmin ? null : [yb, yt];
 }
 
 /** One blade sign at wall point E: outline in the plane out from the wall (c) and up (b), made a box T thick; letters, neon, bulbs and brackets. */
@@ -3736,6 +3751,448 @@ function bladeTube(c: number[], a: number, r: number, m: number, W: (a: number, 
     const A0 = v + i * 3 + j, A1 = v + i * 3 + j + 1, B1 = v + ((i + 1) % k) * 3 + j + 1, B0 = v + ((i + 1) % k) * 3 + j;
     o.tri(A0, A1, B1, m); o.tri(A0, B1, B0, m);
   }
+}
+
+// ------------------------------------------------------------------------------------------------ Chinatown
+
+/**
+ * Chinatown (district "chinatown": Grant, Stockton and the lanes between them), made after the rest of a house in rings A and B: eaves of glazed tile along the top of
+ * the front and over the shops, concave, their ends turned up and out, on painted rafters (and at the top on brackets), a roll along the ridge, round tile ends and drip
+ * tiles along the edge; balconies with fretwork railings (four patterns), lacquered red, green, gold, black or white, on brackets; on Grant the hooks that the lanterns
+ * strung across the street hang from (written for PROPS); vertical signs with an invented name in Chinese, character under character, and in English up their outer
+ * edge. Fire escapes take the trim's colour (facade.ts). Pictures: houses_china_tex.py, houses_glyphs_cjk.py.
+ */
+const CH = {
+  tile: () => mat("glazed roof tile", { family: "pbr", color: pic("china_tile_c.webp"), detail: pic("china_tile_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  glaze: () => mat("glazed ornament", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.3, metal: 0, p: [0, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  fret: () => mat("fretwork railing", { family: "pbr", flags: ["cutout"], color: pic("china_fret_c.webp"), base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  wood: () => mat("lacquered wood", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  slab: () => mat("painted concrete", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.8, metal: 0 }),
+  iron: () => mat("painted iron", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0, p: [0, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+/** Glazes (the tile's picture is pale; these tint it): jade greens most, imperial yellow, blue. Reflectance. */
+const GLAZES = [[0.1, 0.36, 0.16], [0.08, 0.3, 0.2], [0.12, 0.4, 0.24], [0.62, 0.42, 0.06], [0.08, 0.2, 0.42]];
+/** Lacquer and paint: two reds, jade, gold, black, white, blue. */
+const LACQUER = [[0.42, 0.025, 0.02], [0.34, 0.02, 0.015], [0.03, 0.2, 0.09], [0.55, 0.36, 0.06], [0.025, 0.025, 0.025], [0.7, 0.68, 0.62], [0.03, 0.12, 0.25]];
+const chinaStats = { houses: 0, eaves: 0, shopEaves: 0, eaveM: 0, balconies: 0, hooks: 0, signs: 0, tris: 0 };
+/** Hooks for lanterns on Grant's fronts (scene coordinates): PROPS strings the lanterns between them across the street. */
+const HOOKS: { x: number; y: number; z: number; n: number[]; street: string; house: string }[] = [];
+type CFront = { a: number[]; t: number[]; n: number[]; L: number; part: number; street: string; alley: boolean };
+/** Fronts on a street or lane: edges of the outline at least minL long that face a street of the tiles within 11 m or that the tiles (or reground) call street. u = 0 at the left end as seen from outside. */
+function chinaFronts(foot: Foot, minL: number): CFront[] {
+  const out: CFront[] = [];
+  foot.rings.forEach((rg, pi) => {
+    const nC = rg.length / 2, edges = foot.b?.parts[pi]?.edges;
+    for (let i = 0, j = rg.length - 2; i < rg.length; j = i, i += 2) {
+      const ax = rg[j], az = rg[j + 1], dx = rg[i] - ax, dz = rg[i + 1] - az, L = Math.hypot(dx, dz);
+      if (L < minL) continue;
+      const tx = dx / L, tz = dz / L, mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
+      if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
+      const kind = edges?.[(i / 2 - 1 + nC) % nC]?.k;
+      const st = street(mx, mz, WIRE_STREETS), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+      const faces = off > 0.5 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8;
+      if (!faces && kind !== "street") continue;
+      const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [rg[i], rg[i + 1]];
+      out.push({ a, t, n, L, part: pi, street: faces ? st.s.name : "", alley: !faces });
+    }
+  });
+  return out;
+}
+const cAt = (F: CFront, u: number, y: number, w: number) => [F.a[0] + F.t[0] * u + F.n[0] * w, y, F.a[1] + F.t[1] * u + F.n[1] * w];
+const cDir = (F: CFront, du: number, dy: number, dw: number) => unit3([F.t[0] * du + F.n[0] * dw, dy, F.t[1] * du + F.n[1] * dw]);
+/** The pavement's height under a scene point (GROUND's ground in the city's tiles), else dflt. */
+const paveAt = (p: number[], dflt: number) => { const g = GTILES.length ? groundBin(p[0] + ORIGIN[0], p[2] + ORIGIN[2]) : null; return g && Number.isFinite(g.y) ? g.y : dflt; };
+/** A sheet of (nu + 1) x (nv + 1) points p(i, j), its normals from the neighbours, turned towards side; uv per point. */
+function sheet(out: Mesh, nu: number, nv: number, p: (i: number, j: number) => number[], uv: (i: number, j: number) => number[], side: number[], col: number[], m: number) {
+  const pts: number[][] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pts.push(p(i, j));
+  const at = (i: number, j: number) => pts[Math.max(0, Math.min(nv, j)) * (nu + 1) + Math.max(0, Math.min(nu, i))], v0 = out.verts;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const a = at(i + 1, j), b = at(i - 1, j), c = at(i, j + 1), d = at(i, j - 1), cr = cross3([a[0] - b[0], a[1] - b[1], a[2] - b[2]], [c[0] - d[0], c[1] - d[1], c[2] - d[2]]);
+    let nn = Math.hypot(cr[0], cr[1], cr[2]) < 1e-12 ? side : unit3(cr);
+    if (nn[0] * side[0] + nn[1] * side[1] + nn[2] * side[2] < 0) nn = nn.map((x) => -x);
+    const t = uv(i, j);
+    out.vert(at(i, j), nn, t[0], t[1], col, 0);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i; faceTri(out, a, a + 1, a + nu + 2, m); faceTri(out, a, a + nu + 2, a + nu + 1, m); }
+}
+/** A straight bar from p0 to p1 (scene), w wide across `side` and h high across the other way. */
+function chinaBar(out: Mesh, p0: number[], p1: number[], side: number[], w: number, h: number, col: number[], m: number) {
+  const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]);
+  if (L < 1e-4) return;
+  const ax = d.map((x) => x / L), s0 = side[0] * ax[0] + side[1] * ax[1] + side[2] * ax[2], az = unit3([side[0] - ax[0] * s0, side[1] - ax[1] * s0, side[2] - ax[2] * s0]), ay = cross3(az, ax);
+  fbox(out, [0, 1, 2].map((k) => (p0[k] + p1[k]) / 2), ax, ay, az, L / 2, h / 2, w / 2, col, m);
+}
+
+/**
+ * An eave of glazed tile along front F from u0 to u1: its back at depth wb with the ridge at yr, d out and drop down, concave (steep at the ridge, flatter at the edge),
+ * its last metre at both ends turned up by up and out. Covers (round tiles) every 20 cm, 5 cm in, over pans; the underside boarded and painted, rafters under it, and
+ * with brackets, blocks on the wall with an arm out under the eave.
+ */
+function eave(out: Mesh, F: CFront, u0: number, u1: number, yr: number, wb: number, d: number, drop: number, up: number, glaze: number[], under: number[], rafter: number[], fine: boolean, brackets: boolean) {
+  const t0 = out.idx.n / 3, half = (u1 - u0) / 2, um = (u0 + u1) / 2, E = Math.min(1.1, half * 0.45), flare = Math.min(0.22, half * 0.08);
+  const end = (u: number) => Math.max(0, (Math.abs(u - um) - (half - E)) / E);
+  const prof = (s: number) => yr - drop * (0.35 * s + 0.65 * (2 * s - s * s));
+  const Y = (u: number, s: number) => prof(s) + up * end(u) ** 2 * s ** 1.5;
+  const U = (u: number, s: number) => u + Math.sign(u - um) * flare * s * end(u);
+  const W = (s: number) => wb + d * s;
+  // across: on each 20 cm a cover at 5 cm, its edges 4.5 cm to both sides of it, and the middle of the pan between
+  const us: number[] = [u0, u1];
+  for (let c = u0 + 0.05; c < u1 + 0.1; c += 0.2) for (const o of [-0.045, 0, 0.045, 0.1]) if (c + o > u0 + 0.008 && c + o < u1 - 0.008) us.push(c + o);
+  us.sort((a, b) => a - b);
+  const rel = (u: number) => { const x = (((u - u0 - 0.05) % 0.2) + 0.2) % 0.2, dd = Math.min(x, 0.2 - x); return dd < 0.044 ? 0.034 * Math.sqrt(Math.max(0, Math.cos(((dd / 0.045) * Math.PI) / 2))) : -0.008 * Math.sin((Math.min(1, (dd - 0.045) / 0.055) * Math.PI) / 2); };
+  const ss = fine ? [0, 0.2, 0.42, 0.64, 0.84, 1] : [0, 0.5, 1];
+  const slope = Math.hypot(d, drop), upv = cDir(F, 0, 1, 0.5), gl = col8(glaze), ul = col8(under), rl = col8(rafter);
+  const topAt = (u: number, s: number, k = 1) => cAt(F, U(u, s), Y(u, s) + rel(u) * k, W(s));
+  const lowAt = (u: number, s: number) => cAt(F, U(u, s), Y(u, s) - 0.075, W(s));
+  sheet(out, us.length - 1, ss.length - 1, (i, j) => topAt(us[i], ss[j], j === 0 ? 0.6 : 1), (i, j) => [(us[i] - u0) / 0.4, (ss[j] * slope) / 1.2], upv, gl, CH.tile());
+  // the boarded underside, from the wall out; the edge between it and the tiles, where the covers' round ends show
+  const uc: number[] = [];
+  const nc = Math.max(2, Math.ceil((u1 - u0) / 0.3));
+  for (let i = 0; i <= nc; i++) uc.push(u0 + ((u1 - u0) * i) / nc);
+  sheet(out, nc, ss.length - 1, (i, j) => (j === 0 ? cAt(F, uc[i], Y(uc[i], 0) - 0.09, 0) : lowAt(uc[i], ss[j])), (i, j) => [uc[i], ss[j]], cDir(F, 0, -1, -0.2), ul, CH.wood());
+  sheet(out, us.length - 1, 1, (i, j) => (j === 0 ? topAt(us[i], 1) : lowAt(us[i], 1)), (i, j) => [us[i], j], cDir(F, 0, -0.3, 1), gl, CH.glaze());
+  for (const [i, sg] of [[0, -1], [us.length - 1, 1]]) sheet(out, ss.length - 1, 1, (j, k) => (k === 0 ? topAt(us[i], ss[j]) : lowAt(us[i], ss[j])), (j, k) => [j, k], cDir(F, sg, 0, 0), gl, CH.glaze());
+  // the back against the wall, and the ridge: a roll on it, its ends curling up
+  const tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]];
+  fbox(out, cAt(F, um, yr - 0.02, (wb + 0.05) / 2), tv, [0, 1, 0], nv3, half + 0.02, 0.09, (wb + 0.05) / 2, gl, CH.glaze(), 16);
+  const ur: number[] = [u0 - 0.04];
+  const nr = Math.max(2, Math.ceil((u1 - u0 - 1) / 0.4));
+  for (let i = 1; i <= 4; i++) ur.push(u0 - 0.04 + 0.125 * i);
+  for (let i = 1; i < nr; i++) ur.push(u0 + 0.46 + ((u1 - u0 - 0.92) * i) / nr);
+  for (let i = 3; i >= 0; i--) ur.push(u1 + 0.04 - 0.125 * i);
+  const curl = (u: number) => 0.14 * Math.max(0, 1 - Math.min(u - u0 + 0.04, u1 + 0.04 - u) / 0.5) ** 2;
+  const ridge = (u: number, a: number) => cAt(F, u, yr + 0.07 + curl(u) + Math.sin(a) * 0.065, wb + 0.03 + Math.cos(a) * 0.065);
+  sheet(out, ur.length - 1, 4, (i, j) => ridge(ur[i], (j / 4) * Math.PI), (i, j) => [ur[i], j / 4], [0, 1, 0], gl, CH.glaze());
+  for (const [u, sg] of [[ur[0], -1], [ur[ur.length - 1], 1]]) {
+    const v0 = out.verts, nn = [F.t[0] * sg, 0, F.t[1] * sg];
+    out.vert(cAt(F, u, yr + 0.07 + curl(u), wb + 0.03), nn, 0, 0, gl, 0);
+    for (let j = 0; j <= 4; j++) out.vert(ridge(u, (j / 4) * Math.PI), nn, 0, 0, gl, 0);
+    for (let j = 0; j < 4; j++) faceTri(out, v0, v0 + 1 + j, v0 + 2 + j, CH.glaze());
+  }
+  if (fine) {
+    // round tile ends on the covers along the edge, drip tiles between them
+    for (let c = u0 + 0.05; c < u1 - 0.04; c += 0.2) {
+      const e = topAt(c, 1, 0), v0 = out.verts, nn = cDir(F, 0, -0.25, 1);
+      out.vert(at3(e, nn, 0.012), nn, 0, 0, gl, 0);
+      for (let k = 0; k <= 8; k++) { const a = (k / 8) * Math.PI * 2; out.vert([e[0] + nn[0] * 0.012 + F.t[0] * Math.cos(a) * 0.042, e[1] + 0.018 + Math.sin(a) * 0.042, e[2] + nn[2] * 0.012 + F.t[1] * Math.cos(a) * 0.042], nn, 0, 0, gl, 0); }
+      for (let k = 0; k < 8; k++) faceTri(out, v0, v0 + 1 + k, v0 + 2 + k, CH.glaze());
+      const pm = c + 0.1;
+      if (pm < u1 - 0.05) {
+        const q = topAt(pm, 1, 0), v1 = out.verts;
+        out.vert(cAt(F, U(pm, 1) - 0.045, q[1] - 0.004, W(1) + 0.006), nn, 0, 0, gl, 0);
+        out.vert(cAt(F, U(pm, 1) + 0.045, q[1] - 0.004, W(1) + 0.006), nn, 0, 0, gl, 0);
+        out.vert(cAt(F, U(pm, 1), q[1] - 0.075, W(1) + 0.014), nn, 0, 0, gl, 0);
+        faceTri(out, v1, v1 + 1, v1 + 2, CH.glaze());
+      }
+    }
+    // rafters under the boards, every 30 cm
+    const nRa = Math.max(2, Math.round((u1 - u0 - 0.3) / 0.3));
+    for (let i = 0; i <= nRa; i++) {
+      const u = u0 + 0.15 + ((u1 - u0 - 0.3) * i) / nRa, p0 = cAt(F, u, Y(u, 0) - 0.09 - 0.04, 0.01), p1 = cAt(F, U(u, 0.94), Y(u, 0.94) - 0.075 - 0.04, W(0.94));
+      chinaBar(out, p0, p1, tv, 0.06, 0.07, rl, CH.wood());
+    }
+  }
+  if (brackets) {
+    // a block on the wall and an arm from it out under the eave, every 1.6 m or so
+    const nb = Math.max(1, Math.round((u1 - u0 - 1) / 1.6));
+    for (let i = 0; i <= nb; i++) {
+      const u = u0 + 0.5 + ((u1 - u0 - 1) * i) / nb, yb = Y(u, 0) - 0.09;
+      fbox(out, cAt(F, u, yb - 0.42, 0.06), tv, [0, 1, 0], nv3, 0.08, 0.2, 0.06, rl, CH.wood(), 16);
+      chinaBar(out, cAt(F, u, yb - 0.3, 0.02), cAt(F, u, Y(u, 0.5) - 0.13, W(0.5)), tv, 0.09, 0.11, ul, CH.wood());
+      fbox(out, cAt(F, u, Y(u, 0.5) - 0.11, W(0.5)), tv, [0, 1, 0], nv3, 0.07, 0.04, 0.07, rl, CH.wood());
+    }
+  }
+  chinaStats.eaveM += u1 - u0;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** A balcony on front F from u0 to u1, its floor's top at ys, D deep: a slab on brackets, its edge painted, a railing of fretwork (pattern k of four) with posts and rails. */
+function balcony(out: Mesh, F: CFront, u0: number, u1: number, ys: number, D: number, k: number, rail: number[], slab: number[], fine: boolean) {
+  const t0 = out.idx.n / 3, tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]], rc = col8(rail), sc = col8(slab), T = 0.14, um = (u0 + u1) / 2;
+  fbox(out, cAt(F, um, ys - T / 2, D / 2), tv, [0, 1, 0], nv3, (u1 - u0) / 2, T / 2, D / 2, sc, CH.slab(), 16);
+  fbox(out, cAt(F, um, ys - T / 2 + 0.01, D + 0.012), tv, [0, 1, 0], nv3, (u1 - u0) / 2 + 0.012, T / 2 + 0.02, 0.012, rc, CH.iron());
+  // the railing: panels of fretwork from 7 to 91 cm, square (the picture's panel is 1 m), along the front and back along both ends
+  const runs: [number[], number[], number[]][] = [[[u0 + 0.03, D - 0.04], [u1 - 0.03, D - 0.04], nv3], [[u0 + 0.03, 0.02], [u0 + 0.03, D - 0.04], [-F.t[0], 0, -F.t[1]]], [[u1 - 0.03, D - 0.04], [u1 - 0.03, 0.02], tv]];
+  for (const [a, b, nn] of runs) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / 0.84));
+    for (let i = 0; i < n; i++) {
+      const s0 = i / n, s1 = (i + 1) / n, p = (s: number, y: number) => cAt(F, a[0] + (b[0] - a[0]) * s, y, a[1] + (b[1] - a[1]) * s);
+      out.quad([p(s0, ys + 0.07), p(s1, ys + 0.07), p(s1, ys + 0.91), p(s0, ys + 0.91)], nn, [k / 4 + 0.002, 1, (k + 1) / 4 - 0.002, 1, (k + 1) / 4 - 0.002, 0, k / 4 + 0.002, 0], rc, 0, CH.fret());
+    }
+    const p0 = cAt(F, a[0], 0, a[1]), p1 = cAt(F, b[0], 0, b[1]);
+    chinaBar(out, [p0[0], ys + 0.95, p0[2]], [p1[0], ys + 0.95, p1[2]], [0, 1, 0], 0.06, 0.05, rc, CH.iron());
+    if (fine) chinaBar(out, [p0[0], ys + 0.055, p0[2]], [p1[0], ys + 0.055, p1[2]], [0, 1, 0], 0.035, 0.03, rc, CH.iron());
+    const np = Math.max(1, Math.ceil(L / 1.7));
+    for (let i = 0; i <= np; i++) { const q = [p0[0] + ((p1[0] - p0[0]) * i) / np, 0, p0[2] + ((p1[2] - p0[2]) * i) / np]; fbox(out, [q[0], ys + 0.48, q[2]], tv, [0, 1, 0], nv3, 0.025, 0.46, 0.025, rc, CH.iron()); }
+  }
+  // brackets under the slab
+  const nb = Math.max(1, Math.round((u1 - u0 - 0.6) / 1.8));
+  for (let i = 0; i <= nb; i++) {
+    const u = u0 + 0.3 + ((u1 - u0 - 0.6) * i) / nb;
+    chinaBar(out, cAt(F, u, ys - T - 0.5, 0.02), cAt(F, u, ys - T, D * 0.72), tv, 0.05, 0.07, rc, CH.iron());
+    fbox(out, cAt(F, u, ys - T - 0.26, 0.015), tv, [0, 1, 0], nv3, 0.035, 0.28, 0.015, rc, CH.iron(), 16);
+  }
+  chinaStats.balconies++;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** An eye bolt on the wall for a lantern line: a plate, a stem and a ring. */
+function lanternHook(out: Mesh, F: CFront, u: number, y: number, w: number) {
+  const t0 = out.idx.n / 3, tv = [F.t[0], 0, F.t[1]], nv3 = [F.n[0], 0, F.n[1]], c = col8([0.03, 0.03, 0.03]), m = CH.iron();
+  fbox(out, cAt(F, u, y, w + 0.006), tv, [0, 1, 0], nv3, 0.04, 0.04, 0.006, c, m, 16);
+  fcyl(out, cAt(F, u, y, w + 0.012), nv3, tv, 0.007, 0.07, 6, c, m);
+  const R = 0.024, ctr = cAt(F, u, y, w + 0.082 + R);
+  for (let k = 0; k < 8; k++) {
+    const a0 = (k / 8) * Math.PI * 2, a1 = ((k + 1) / 8) * Math.PI * 2, P = (a: number) => [ctr[0] - nv3[0] * Math.cos(a) * R, ctr[1] + Math.sin(a) * R, ctr[2] - nv3[2] * Math.cos(a) * R];
+    chinaBar(out, P(a0), P(a1), tv, 0.008, 0.008, c, m);
+  }
+  chinaStats.hooks++;
+  chinaStats.tris += out.idx.n / 3 - t0;
+}
+
+/** Runs of u (step apart) where ok holds, at least min long: [u0, u1, first index, last index]. */
+function runsOf(ok: boolean[], u0: number, step: number, min: number) {
+  const out: number[][] = [];
+  for (let i = 0; i < ok.length; ) {
+    if (!ok[i]) { i++; continue; }
+    let j = i;
+    while (j + 1 < ok.length && ok[j + 1]) j++;
+    if ((j - i) * step >= min) out.push([u0 + i * step, u0 + j * step, i, j]);
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Chinatown's eaves, balconies and lantern hooks on house hk's fronts; w0: the first of its windows in FOR_ITEMS. */
+function chinatown(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fine: boolean) {
+  if (!foot.b) return;
+  const fronts = chinaFronts(foot, 2.5);
+  if (!fronts.length) return;
+  chinaStats.houses++;
+  const r = (q: number) => fh(hk * 0.613 + q * 4.71), f1 = out.idx.n / 3;
+  const glaze = GLAZES[r(1) < 0.75 ? Math.floor(r(2) * 3) : 3 + Math.floor(r(2) * 2)];
+  const rail = LACQUER[Math.floor(r(3) * LACQUER.length)], under = LACQUER[r(4) < 0.5 ? 0 : r(4) < 0.8 ? 2 : 4], rafter = LACQUER[under === LACQUER[2] ? 0 : r(5) < 0.6 ? 2 : 3];
+  const slab = r(6) < 0.6 ? [0.42, 0.41, 0.38] : rail.map((v) => v * 0.9);
+  const wantTop = r(7) < 0.62, wantShop = r(8) < 0.5, pattern = r(9) < 0.3 ? "all" : r(9) < 0.42 ? "one" : r(9) < 0.55 ? "mid" : "";
+  const kind = Math.floor(r(10) * 4), wins = FOR_ITEMS.windows.slice(w0) as { c: number[]; w: number; sill: number; top: number; n: number[] }[];
+  for (const F of fronts) {
+    const top = foot.ys[F.part][1], gy = foot.ys[F.part][0];
+    let gF = -Infinity;
+    for (let u = 0.5; u < F.L; u += 2) gF = Math.max(gF, paveAt(cAt(F, u, 0, 1), -Infinity));
+    if (!Number.isFinite(gF)) gF = gy;
+    const pr = new Probe(out, f0, f1, F.a, F.t, F.n, F.L, gF + 1.5, top + 2);
+    const mine = wins.map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1] }; })
+      .filter((q) => Math.abs(q.w) < 0.6 && q.dn > 0.9 && q.u > -0.3 && q.u < F.L + 0.3).sort((a, b) => a.sill - b.sill);
+    const floors: (typeof mine)[] = [];
+    // a storey's windows: sills within 2 m of its lowest (a high small window or a transom is on the same floor)
+    for (const q of mine) { const f = floors[floors.length - 1]; if (f && q.sill - f[0].sill < 2) f.push(q); else floors.push([q]); }
+    const step = 0.25, n = Math.floor((F.L - 0.4) / step) + 1, uAt = (i: number) => 0.2 + i * step;
+    // along the top: where the front reaches the top of the house, at most 35 cm higher or lower than its middle, and stands out less than 70 cm just under it
+    if (wantTop && top - gF < 32) {
+      const hi: number[] = [], wm: number[] = [];
+      for (let i = 0; i < n; i++) {
+        let yh = NaN, w = -1;
+        for (let y = top + 1.5; y >= top - 1.0; y -= 0.1) { const h = pr.hit(uAt(i), y); if (h && h.w > -0.4) { yh = y; break; } }
+        if (Number.isFinite(yh)) for (let y = yh - 0.9; y <= yh + 1e-6; y += 0.1) { const h = pr.hit(uAt(i), y); if (h) w = Math.max(w, h.w); }
+        hi.push(yh); wm.push(w);
+      }
+      const fin = hi.filter(Number.isFinite).sort((a, b) => a - b), mid = fin[Math.floor(fin.length / 2)];
+      const ok = hi.map((y, i) => Number.isFinite(y) && Math.abs(y - mid) < 0.35 && wm[i] < 0.95 && wm[i] > -0.35);
+      for (const [a, b, i, j] of runsOf(ok, 0.2, step, 2.5)) {
+        const yr = Math.min(...hi.slice(i, j + 1)) - 0.12, wb = Math.max(0, ...wm.slice(i, j + 1)) + 0.03, d = Math.max(0.55, Math.min(1.55 - wb, 0.8 + 0.3 * r(11)));
+        if (process.env.CHINA_LOG) { const p = cAt(F, (a + b) / 2, yr, 0); console.log("eave", (p[0] + ORIGIN[0]).toFixed(1), p[1].toFixed(1), (p[2] + ORIGIN[2]).toFixed(1), "n", F.n.map((v) => v.toFixed(2)).join(" "), "L", (b - a).toFixed(1)); }
+        eave(out, F, a - 0.1, b + 0.1, yr, wb, d, (0.42 + 0.1 * r(12)) * d, 0.22 + 0.15 * r(13), glaze, under, rafter, fine, true);
+        chinaStats.eaves++;
+      }
+    }
+    // over the shops: under the lowest windows above them, where nothing stands out more than 20 cm round the eave and the wall is there
+    let shopEave = false;
+    const s1 = floors.find((f) => f[0].sill > gF + 3.4)?.[0].sill;
+    if (wantShop && s1 !== undefined) {
+      const yr = s1 - 0.42, d = 0.65 + 0.25 * r(14), drop = 0.42 * d;
+      if (yr - drop - 0.08 >= gF + 2.7) {
+        const ok: boolean[] = [], wbs: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const u = uAt(i), h = pr.hit(u, yr + 0.05);
+          let good = !!h && h.w > -0.35 && h.w < 0.2, wb = 0;
+          for (let y = yr - drop - 0.12; good && y <= yr + 0.13; y += 0.08) { if (pr.face(u, y, 0.2, 1.4, () => true) !== null) good = false; else wb = Math.max(wb, pr.face(u, y, -0.1, 0.2, () => true) ?? 0); }
+          ok.push(good); wbs.push(wb);
+        }
+        for (const [a, b, i, j] of runsOf(ok, 0.2, step, 2)) {
+          eave(out, F, a - 0.05, b + 0.05, yr, Math.max(...wbs.slice(i, j + 1)) + 0.02, d, drop, 0.15 + 0.1 * r(15), glaze, under, rafter, fine, false);
+          chinaStats.shopEaves++; shopEave = true;
+        }
+      }
+    }
+    // balconies: on every floor over the shops, on the first, or before the middle windows of each
+    if (pattern) {
+      const ups = floors.filter((f) => f[0].sill > gF + 3.4).slice(shopEave ? 1 : 0, 7);
+      for (const f of pattern === "one" ? ups.slice(0, 1) : ups) {
+        const ws = pattern === "mid" ? [...f].sort((p, q) => Math.abs(p.u - F.L / 2) - Math.abs(q.u - F.L / 2)).slice(0, 2) : f;
+        const u0 = Math.max(0.15, Math.min(...ws.map((q) => q.u - q.half)) - 0.35), u1 = Math.min(F.L - 0.15, Math.max(...ws.map((q) => q.u + q.half)) + 0.35);
+        if (u1 - u0 < 1.6) continue;
+        const ys = Math.min(...f.map((q) => q.sill)) - 0.84, D = 0.72 + 0.22 * r(16);
+        let good = true;
+        for (let u = u0; good && u <= u1 + 1e-6; u += 0.2) {
+          const h = pr.hit(u, ys + 0.5);
+          if (!h || h.w < -0.6 || h.w > 0.15) good = false;
+          for (let y = ys - 0.1; good && y <= ys + 1.1; y += 0.15) if (pr.face(u, y, 0.15, 1.2, () => true) !== null) good = false;
+        }
+        if (good && ESCAPES.some((e) => [e.a, e.b].some((p) => { const dx = p[0] - F.a[0], dz = p[1] - F.a[1], u = dx * F.t[0] + dz * F.t[1]; return Math.abs(dx * F.n[0] + dz * F.n[1]) < 1 && u > u0 - 2 && u < u1 + 2; }))) good = false;
+        if (good) balcony(out, F, u0, u1, ys, D, kind, rail, slab, fine);
+        if (good && process.env.CHINA_LOG) { const p = cAt(F, (u0 + u1) / 2, ys, 0); console.log("balcony", (p[0] + ORIGIN[0]).toFixed(1), p[1].toFixed(1), (p[2] + ORIGIN[2]).toFixed(1), "n", F.n.map((v) => v.toFixed(2)).join(" ")); }
+      }
+    }
+    // hooks for lanterns on Grant, about every 7 m, on bare wall between 5.6 and 7.4 m over the pavement
+    if (F.street === "Grant Avenue") {
+      const ph = new Probe(out, f0, out.idx.n / 3, F.a, F.t, F.n, F.L, gF + 4, gF + 9);
+      for (let u = 1.2 + 2 * r(17); u < F.L - 1.2; u += 7) {
+        for (let y = gF + 5.6; y <= gF + 7.4; y += 0.3) {
+          const h = ph.hit(u, y);
+          if (!h || h.w < -0.03 || h.w > 0.25) continue;
+          if (![-0.25, 0.25, 0].every((du) => [-0.2, 0.2].every((dy) => { const g = ph.hit(u + du, y + dy); return g && Math.abs(g.w - h.w) < 0.04; }))) continue;
+          if (ph.face(u, y + 0.5, h.w + 0.2, 1.2, () => true) !== null) continue;
+          lanternHook(out, F, u, y, h.w);
+          const p = cAt(F, u, y, h.w + 0.13);
+          HOOKS.push({ x: r3(p[0]), y: r3(p[1]), z: r3(p[2]), n: [r3(F.n[0]), r3(F.n[1])], street: F.street, house: houseNow });
+          break;
+        }
+      }
+    }
+  }
+}
+
+/** The Chinese characters (houses_glyphs_cjk.py): three fonts of the traditional characters. */
+let CJK_FONTS: Record<string, Font> | null = null;
+const cjk = () => (CJK_FONTS ??= JSON.parse(readFileSync(join(TEX, "glyphs_cjk.json"), "utf8")) as Record<string, Font>);
+/** Invented names of Chinatown's shops: a lucky beginning and a trade, in Chinese and as the English on the sign has it. */
+const CHINA_HEAD: [string, string][] = [["金龍", "GOLDEN DRAGON"], ["鳳凰", "PHOENIX"], ["福星", "FOOK SING"], ["永利", "WING LEE"], ["大華", "TAI WAH"], ["新亞", "NEW ASIA"], ["東方", "ORIENTAL"],
+  ["天和", "TIN WO"], ["萬興", "MAN HING"], ["和記", "WO KEE"], ["同昌", "TUNG CHONG"], ["廣合", "KWONG HOP"], ["南美", "NAM MEI"], ["隆遠", "LUNG YUEN"], ["長城", "GREAT WALL"],
+  ["太平", "TAI PING"], ["泰安", "TAI ON"], ["德好", "TAK HO"], ["寶珍", "PO CHUN"], ["彩雲", "CHOI WAN"], ["香港", "HONG KONG"], ["百年", "CENTURY"], ["光明", "KWONG MING"],
+  ["順豐", "SHUN FUNG"], ["榮昇", "WING SING"], ["祥瑞", "CHEUNG SUI"], ["喜樂", "HEI LOK"], ["壽康", "SAU HONG"], ["吉慶", "KAT HING"], ["華僑", "OVERSEAS"], ["茂源", "MAU YUEN"], ["好運", "GOOD LUCK"]];
+const CHINA_TRADE: [string, string][] = [["茶樓", "TEA HOUSE"], ["酒家", "RESTAURANT"], ["餐廳", "CAFE"], ["麵家", "NOODLES"], ["燒臘", "BBQ"], ["藥材", "HERBS"], ["參茸", "GINSENG"],
+  ["珠寶", "JEWELRY"], ["禮品", "GIFTS"], ["餅家", "BAKERY"], ["洗衣", "LAUNDRY"], ["書局", "BOOKS"], ["雜貨", "GROCERY"], ["果菜", "PRODUCE"], ["魚肉", "MEAT & FISH"], ["古玩", "ANTIQUES"],
+  ["傢俬", "FURNITURE"], ["旅店", "HOTEL"], ["會館", "ASSOCIATION"], ["理髮", "BARBER"], ["電器", "ELECTRIC"], ["花莊", "FLOWERS"], ["點心", "DIM SUM"], ["冰室", "CAFE"], ["鐘錶", "WATCHES"],
+  ["眼鏡", "OPTICAL"], ["時裝", "FASHION"], ["報館", "NEWS"], ["粥麵", "CONGEE"], ["銀行", "BANK"], ["醫館", "CLINIC"]];
+function chinaName(q1: number, q2: number, q3: number): [string, string] {
+  const g = cjk()["NotoSansHK-Bold"].g, has = (s: string) => [...s].every((c) => g[c]?.c.length);
+  const heads = CHINA_HEAD.filter((h) => has(h[0])), trades = CHINA_TRADE.filter((t) => has(t[0]));
+  const h = heads[Math.floor(q1 * heads.length)], t = trades[Math.floor(q2 * trades.length)], co = q3 < 0.3 && has("公司");
+  return [h[0] + t[0] + (co ? "公司" : ""), `${h[1]} ${t[1]}${co ? " CO." : ""}`];
+}
+/** The letters of a board in Chinatown, w x h centred on 0, 0: a Chinese name, and where the board is 30 cm high or more its English under it in font Fe. */
+function chinaBoard(seed: number, Fe: Font, w: number, h: number, H: number, tol: number) {
+  const fonts = Object.keys(cjk()).sort(), Fz = cjk()[fonts[Math.floor(fh(seed * 1.3) * fonts.length)]], [zh, en] = chinaName(fh(seed * 2.1), fh(seed * 3.7), fh(seed * 5.3));
+  if (H < 0.3) return setText(Fz, zh, w, h, tol * 0.7);
+  const za = setText(Fz, zh, w, h * 0.6, tol * 0.7), ea = setText(Fe, en, w * 0.9, h * 0.24, tol);
+  for (const c of za.contours) for (let i = 1; i < c.c.length; i += 2) c.c[i] += h * 0.2;
+  for (const c of ea.contours) { for (let i = 1; i < c.c.length; i += 2) c.c[i] -= h * 0.36; c.g = (c.g ?? 0) + 1000; }
+  return { shapes: [...za.shapes, ...ea.shapes], contours: [...za.contours, ...ea.contours] };
+}
+/** A character at size metres (its box's larger side), centred on its box. */
+function cjkChar(F: Font, ch: string, size: number, tol: number) {
+  const g = F.g[ch], shapes: number[][][] = [], contours: Contour[] = [];
+  if (!g?.c.length) return { shapes, contours };
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); }
+  const k = size / Math.max(x1 - x0, y1 - y0, 1e-6), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * k : (v - mx) * k)), tol)), shapes, contours);
+  return { shapes, contours };
+}
+/** Shapes (an outline and its holes) laid flat by map, facing nn. */
+function paintShapes(o: Mesh, shapes: number[][][], map: (x: number, y: number) => number[], nn: number[], col: number[], m: number) {
+  for (const sh of shapes) {
+    const fl = sh.flat(), holes: number[] = [];
+    let kk = 0;
+    for (let q = 0; q < sh.length - 1; q++) { kk += sh[q].length / 2; holes.push(kk); }
+    const tt = earcut(fl, holes, 2), v = o.verts;
+    for (let q = 0; q < fl.length; q += 2) o.vert(map(fl[q], fl[q + 1]), nn, fl[q], fl[q + 1], col, 0);
+    for (let q = 0; q < tt.length; q += 3) o.tri(v + tt[q], v + tt[q + 1], v + tt[q + 2], m);
+  }
+}
+
+/** Chinatown's vertical signs on house hid's fronts: one over each of up to two shops (or along the front), where bladeRoom finds room, 3.5 m from any other blade sign. */
+function chinaSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boolean) {
+  const fronts = chinaFronts(foot, 2.5);
+  if (!fronts.length) return;
+  const r0 = (q: number) => fh(hid * 0.917 + q * 3.31), want = Math.min(3, seen.length + (r0(1) < 0.5 ? 1 : 0));
+  if (!want) return;
+  const spots: { E: number[]; n: number[]; t: number[]; part: number; score: number }[] = [];
+  for (const F of fronts) {
+    const us = seen.filter((q) => Math.abs((q.x - F.a[0]) * F.n[0] + (q.z - F.a[1]) * F.n[1]) < 0.8);
+    const at = us.flatMap((q) => { const s0 = (q.x - F.a[0]) * F.t[0] + (q.z - F.a[1]) * F.t[1]; return [s0 + q.wide / 2 - 0.3, s0 - q.wide / 2 + 0.3]; });
+    for (const u of at) if (u > 0.6 && u < F.L - 0.6) spots.push({ E: [F.a[0] + F.t[0] * u, F.a[1] + F.t[1] * u], n: F.n, t: F.t, part: F.part, score: 2 + (F.alley ? 0 : 0.5) });
+    for (let u = 0.8; u < F.L - 0.6; u += 2.5) spots.push({ E: [F.a[0] + F.t[0] * u, F.a[1] + F.t[1] * u], n: F.n, t: F.t, part: F.part, score: 1 + (F.alley ? 0 : 0.5) });
+  }
+  spots.sort((p, q) => q.score - p.score + (fh(p.E[0] * 3.1 + p.E[1]) - fh(q.E[0] * 3.1 + q.E[1])) * 0.9);
+  const nT = out.idx.n / 3;
+  let placed = 0;
+  for (const sp of spots) {
+    if (placed >= want) break;
+    for (const du of [0, 0.6, -0.6, 1.2, -1.2]) {
+      const E = [sp.E[0] + sp.t[0] * du, sp.E[1] + sp.t[1] * du];
+      if (du && !foot.inside(E[0] - sp.n[0] * 0.15, E[1] - sp.n[1] * 0.15)) continue;
+      if (blades.some((b) => Math.hypot(b.x - E[0], b.z - E[1]) < 3)) continue;
+      if (byEscape(E)) { bladeEscapes++; continue; }
+      const r = (q: number) => fh(hid * 1.7 + q * 5.9 + E[0] * 0.13);
+      const S = 0.28, Pw = 0.7 + 0.35 * r(1), T = 0.14 + 0.06 * r(2), Hwant = 2.4 + 2 * r(3);
+      const g = paveAt([E[0] + sp.n[0], 0, E[1] + sp.n[1]], foot.ys[sp.part][0]), top = foot.ys[sp.part][1];
+      const Y0 = g + 3.2, Y1 = Math.min(top - 0.3, g + 3.4 + Hwant + 3);
+      if (Y1 - Y0 < 2.2) continue;
+      const room = bladeRoom(out, nT, E, sp.n, sp.t, S, Pw, T, Y0, Y1, g + 7.5, Hwant, 1.9);
+      if (!room) continue;
+      blades.push({ x: E[0], z: E[1], word: chinaBlade(sp, E, S, Pw, T, room[0], room[1], hid * 5 + placed, fine) });
+      placed++; chinaStats.signs++;
+      break;
+    }
+  }
+}
+
+/** Body and characters of Chinatown's signs: red and gold, black and gold, white and red, jade and white, gold and red, white and black, blue and white. */
+const CHINA_SIGN = [[[0.4, 0.02, 0.015], [0.62, 0.42, 0.08]], [[0.02, 0.02, 0.02], [0.62, 0.42, 0.08]], [[0.72, 0.7, 0.65], [0.42, 0.02, 0.015]], [[0.03, 0.22, 0.12], [0.75, 0.73, 0.68]],
+  [[0.62, 0.42, 0.08], [0.42, 0.02, 0.015]], [[0.72, 0.7, 0.65], [0.02, 0.02, 0.02]], [[0.04, 0.1, 0.3], [0.75, 0.73, 0.68]]];
+/** One vertical sign at wall point E: a painted box, a frame round each face, the name in Chinese down it and in English up its outer edge, now and then neon round it. */
+function chinaBlade(sp: { n: number[]; t: number[] }, E: number[], S: number, Pw: number, T: number, yb: number, yt: number, seed: number, fine: boolean) {
+  const o = bladeOut, t0 = o.idx.n / 3, r = (q: number) => fh(seed * 0.537 + q * 2.93);
+  const W = (a: number, b: number, c: number) => [E[0] + sp.t[0] * a + sp.n[0] * c, b, E[1] + sp.t[1] * a + sp.n[1] * c];
+  const Wn = (a: number, b: number, c: number) => [sp.t[0] * a + sp.n[0] * c, b, sp.t[1] * a + sp.n[1] * c];
+  const pair = CHINA_SIGN[Math.floor(r(1) * CHINA_SIGN.length)], body = col8(pair[0]), ink = col8(pair[1]), m = SM.paint();
+  const inkM = pair[1][0] > 0.5 && pair[1][2] < 0.2 && r(2) < 0.5 ? SM.gold() : m;
+  const c0 = S, c1 = S + Pw, h = T / 2;
+  for (const s of [-1, 1]) o.quad([W(s * h, yb, c0), W(s * h, yb, c1), W(s * h, yt, c1), W(s * h, yt, c0)], Wn(s, 0, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c0), W(h, yb, c0), W(h, yb, c1), W(-h, yb, c1)], Wn(0, -1, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yt, c0), W(h, yt, c0), W(h, yt, c1), W(-h, yt, c1)], Wn(0, 1, 0), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c0), W(h, yb, c0), W(h, yt, c0), W(-h, yt, c0)], Wn(0, 0, -1), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  o.quad([W(-h, yb, c1), W(h, yb, c1), W(h, yt, c1), W(-h, yt, c1)], Wn(0, 0, 1), [0, 0, 1, 0, 1, 1, 0, 1], body, 0, m);
+  // a frame 4 cm in, 2.5 cm wide, on both faces
+  const fr = (s: number, a0: number, b0: number, a1: number, b1: number) => o.quad([W(s * (h + 0.002), b0, a0), W(s * (h + 0.002), b0, a1), W(s * (h + 0.002), b1, a1), W(s * (h + 0.002), b1, a0)], Wn(s, 0, 0), [0, 0, 1, 0, 1, 1, 0, 1], ink, 0, inkM);
+  for (const s of [-1, 1]) { fr(s, c0 + 0.04, yb + 0.04, c1 - 0.04, yb + 0.065); fr(s, c0 + 0.04, yt - 0.065, c1 - 0.04, yt - 0.04); fr(s, c0 + 0.04, yb + 0.065, c0 + 0.065, yt - 0.065); fr(s, c1 - 0.065, yb + 0.065, c1 - 0.04, yt - 0.065); }
+  // the name
+  const fonts = Object.keys(cjk()).sort(), F = cjk()[fonts[Math.floor(r(3) * fonts.length)]], taken = new Set(blades.filter((q) => Math.hypot(q.x - E[0], q.z - E[1]) < 60).map((q) => q.word));
+  let [zh, en] = chinaName(r(4), r(5), r(6));
+  for (let q = 1; taken.has(zh) && q < 6; q++) [zh, en] = chinaName(fh(r(4) + q * 0.37), r(5), r(6));
+  const ew = Pw >= 0.8 && r(7) < 0.8 ? 0.2 : 0, cw = Pw - ew, chars = [...zh], mg = 0.12, tol = fine ? 0.003 : 0.006;
+  const pitch = (yt - yb - 2 * mg) / chars.length, size = Math.min(pitch * 0.84, cw - 0.16), cMid = c0 + cw / 2 + (ew ? 0.02 : 0);
+  for (const s of [-1, 1]) {
+    const rc = s * (sp.t[0] * sp.n[1] - sp.t[1] * sp.n[0]) >= 0 ? 1 : -1, nn = Wn(s, 0, 0), a = s * (h + 0.003);
+    chars.forEach((ch, i) => { const bc = yt - mg - (i + 0.5) * pitch; paintShapes(o, cjkChar(F, ch, size, tol).shapes, (x, y) => W(a, bc + y, cMid + rc * x), nn, ink, inkM); });
+    if (ew) {
+      // English up the outer edge, reading upwards: the letters' up is the reader's left
+      const Fe = glyphs()[["BebasNeue-Regular.ttf", "Anton-Regular.ttf", "Staatliches-Regular.ttf", "Poppins-SemiBold.ttf"][Math.floor(r(8) * 4)]], cE = c1 - 0.04 - ew / 2;
+      paintShapes(o, setText(Fe, en, yt - yb - 2 * mg, ew * 0.55, tol).shapes, (x, y) => W(a, (yb + yt) / 2 + x, cE - rc * y), nn, ink, inkM);
+      fr(s, c1 - 0.04 - ew - 0.012, yb + 0.065, c1 - 0.04 - ew, yt - 0.065);
+    }
+  }
+  // neon round the edge of both faces on some
+  if (r(9) < 0.4) {
+    const tone = [0, 6, 3, 1, 2][Math.floor(r(10) * 5)], rim = [c0 + 0.07, yb + 0.07, c1 - 0.07, yb + 0.07, c1 - 0.07, yt - 0.07, c0 + 0.07, yt - 0.07], len = 2 * (Pw - 0.14 + yt - yb - 0.14);
+    for (const s of [-1, 1]) { bladeTube(rim, s * (h + 0.03), 0.0075, SM.neon(tone), W, sp); neonLights([rim], len, (a, b) => W(s * (h + 0.03), b, a), tone, 0.015, true); }
+  }
+  // arms from the wall at the top and the foot
+  for (const y of [yb + 0.22, yt - 0.22]) for (const a of [-h + 0.02, h - 0.02]) fbox(o, W(a, y, S / 2 + 0.01), [sp.t[0], 0, sp.t[1]], [0, 1, 0], [sp.n[0], 0, sp.n[1]], 0.008, 0.025, S / 2 + 0.01, [40, 38, 36, 255], M.metal());
+  bladeTris += o.idx.n / 3 - t0;
+  return zh;
 }
 
 // ------------------------------------------------------------------------------------------------ the city in rings
@@ -4067,6 +4524,7 @@ for (const w of want) {
   ringNow = ring;
   const boards: Board[] = [];
   if (args.includes("--probe")) probe = [];
+  const winStart = FOR_ITEMS.windows.length;
   for (const g of gen) {
     if (g.name.startsWith("cut:")) continue;
     const w0 = out.idx.n;
@@ -4102,6 +4560,7 @@ for (const w of want) {
   if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
   if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
   if (shopRoomsNow.length) { emptyShops(out); shopsForItems(); }
+  if (near && districtNow === "chinatown" && !process.env.NO_CHINA) { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); }
   if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
   if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
@@ -4127,6 +4586,12 @@ if (part && !TILE_MODE && ONLY.includes("A") && ONLY.includes("B")) {
 if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
 console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length, "places given up for a fire escape:", bladeEscapes);
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
+console.log("chinatown:", JSON.stringify(chinaStats));
+if (CELL && !DRY) {
+  const f = join(HOME, `scratch-ref/sf-drive/work/houses/lantern_hooks@${CELL[0]}_${CELL[1]}.json`);
+  writeFileSync(f, JSON.stringify({ about: "eye bolts on Chinatown's fronts along Grant Avenue for lanterns strung across the street (houses.ts, chinatown): the eye's middle, the wall's outward normal", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: `${CELL[0]}_${CELL[1]}`, hooks: HOOKS }));
+  console.log("lantern hooks:", HOOKS.length, f);
+}
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));

@@ -519,7 +519,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       let top = -Infinity;
       for (let u = m - h; u <= m + h + 1e-6; u += h / 4) top = Math.max(top, f.gnd(u));
       const first = floors.findIndex((y, i) => i < n && y - 0.11 - top >= 2.4);
-      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < (b.district === "chinatown" ? 0.12 : 0.5) ? undefined : { ...c.trim, wear: 0.6 }); }
     }
   }
 }
@@ -1191,7 +1191,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
     let high = -Infinity;
     for (let u = m - h; u <= m + h + 1e-6; u += h / 4) high = Math.max(high, f.gnd(u));
     const first = floors.findIndex((y, i) => i < n && y - 0.11 - high >= 2.8);
-    if (h > 1.1 && first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(60) < 0.6 ? undefined : { ...c.trim, wear: 0.6 }); }
+    if (h > 1.1 && first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(60) < (b.district === "chinatown" ? 0.12 : 0.6) ? undefined : { ...c.trim, wear: 0.6 }); }
   }
   if (!k.hi) return;
   s.use(st === "tower_glass" || st === "office_mid" ? c.body : c.trim);
