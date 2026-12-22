@@ -22,7 +22,7 @@ export interface Opening { at: [number, number, number, number]; bytes: number; 
 export const GENTLE = 1.5;
 /** Into so many pieces the tree over everything may take cells and things apart, and places in the list of what its leaves name. */
 const PIECES = 16384, TABLE = PIECES * 8, APART = Number(new URLSearchParams(location.search).get("pieces") ?? 0);
-const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, a better one within 50 */ LEAVE = 30;
+const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, the car before it */ LEAVE = 22;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
 class Room {
@@ -70,7 +70,7 @@ export class Stream {
   /** `over`, `seen`: how near the cell above is and whether one sees it: it can only give way when all below it are there, so none of them may be asked for later than it deserves. */
   /** What is to be drawn of a cell: itself or its children. False: something of it is still missing; then what is there is drawn. */
   private cut(i: number, out: number[], coarse: boolean, over = Infinity, seen = false): boolean {
-    const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])) * this.bias, from = this.j.levels[c[0]].from, kids = c[8], near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.j.first) && d < from * (this.open.has(i) ? 1.12 : 1)));
+    const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])) * this.bias, from = this.j.levels[c[0]].from, kids = c[8], near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.rough) && d < from * (this.open.has(i) ? 1.12 : 1)));
     if (near) {
       if (c[5] >= -1 && !this.playing && c[0] === this.j.first) this.ask(c, d);                              // the coarse picture of what is near comes first
       const n = out.length; let all = true; const gives = this.playing && c[5] >= 0, see = gives && (seen || this.sees(c, d)); for (const k of kids) all = this.cut(k, out, coarse, gives ? d : Infinity, see) && all; if (all) { this.open.add(i); return true; } if (c[5] >= -1 && this.playing) this.ask(c, Math.min(d, over), seen); /* until the finer ones are all there, this one is good enough */ if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false; out.length = n; out.push(i); return true;
@@ -87,8 +87,8 @@ export class Stream {
    *  nearest, whatever its level; what one doesn't see from here later. */
   private ask(c: Cell, d: number, seen = false): boolean {
     const sees = seen || this.sees(c, d);
-    // rough and near: 10..22, a level better and very near: 24..29 | the far city, which is light: 100..180 | the rest by distance, coarse before fine
-    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L === this.j.first && d < 50 ? 24 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 30) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
+    // rough and near: 10..22 | the far city, which is light: 100..180 | the rest by distance, coarse before fine
+    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 30) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
@@ -110,7 +110,7 @@ export class Stream {
   async settle(eye: [number, number, number]) { this.changed = true; for (;;) { this.update(eye, 200e6); if (!this.changed && !this.building && !this.want.size && !this.asked && !this.got.length) { this.changed = true; this.last = 0; this.update(eye, 200e6); while (this.building) await new Promise((r) => setTimeout(r, 4)); if (!this.want.size && !this.asked) return; } await this.device.queue.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, 10)); } }
   /** Bytes still to come for a first, coarse picture round the eye, and for everything. */
   left(): { first: number; all: number; near: number } { let first = 0, all = 0, near = 0; for (const list of [this.want, this.way]) for (const [u, p] of list) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; if (p < LEAVE) near += b; } return { first, all, near }; }
-  /** from each square of 32 m in the block, how much one sees of each of 64 x 64 squares of 64 m round the origin (tools/sight.mjs) */ private sight!: Uint8Array; /** everything only as for a first picture (tools/sight.mjs) */ private coarse = new URLSearchParams(location.search).has("coarse");
+  /** from each square of 32 m in the block, how much one sees of each of 64 x 64 squares of 64 m round the origin (tools/sight.mjs) */ private sight!: Uint8Array; /** everything only as for a first picture (tools/sight.mjs) */ private coarse = new URLSearchParams(location.search).has("coarse"); private get rough() { return Number(new URLSearchParams(location.search).get("coarse")) || this.j.first; }
   get block(): number[] { return this.j.block ?? [-160, -128, 160, 128]; }
   /** Can any of a cell be seen from here, with the houses in between? */
   private visible(c: Cell): boolean {

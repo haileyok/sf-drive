@@ -2,8 +2,8 @@
 import { parentPort } from 'node:worker_threads';
 import { MeshoptSimplifier as Simplify } from 'meshoptimizer/simplifier';
 export interface Lump { v: Uint32Array<ArrayBuffer>; idx: Uint32Array<ArrayBuffer>; mats: Uint32Array<ArrayBuffer> }
-/** kinds: for every material 0 plain, 1 ground (its borders stay), 2 leaves, 3 stays as it is, 4 strands of hair (ribbons, two corners to a step), 5 twigs */
-export interface Task { id: number; lump: Lump; tol: number; /** how big a leaf should be at least, metres; 0: leaves stay */ leaf: number; /** corners a leaf may keep: a bent card with ten becomes a flat one with so many; 0: all */ corners: number; /** of so many twigs one stays, and how many times as thick */ twigs: number; stout: number; /** so many times the ground under a crown its leaves may cover; more can't be seen from outside */ cover: number; /** of so many hairs one stays, so many times as wide, with every `skip`th step of it */ hairs: number; skip: number; /** how much a bent normal counts, in tolerances */ bend: number; /** how much a slip of the picture counts beside one of the shape */ slide: number; kinds: Uint8Array; /** materials that are left out here; null: none */ gone: Uint8Array | null; /** corners on lines this many metres apart (the cell's borders) stay where they are, so that neighbours meet; 0: none */ lock: number; /** materials whose corners' words mustn't mix; null: none may */ apart: Uint8Array | null }
+/** kinds: for every material 0 plain, 1 ground (its borders stay), 2 leaves, 3 stays as it is, 4 strands of hair (ribbons, two corners to a step), 5 twigs, 6 ground far off (its borders may give, its slabs grow together) */
+export interface Task { id: number; lump: Lump; tol: number; /** ground far off: joints up to so many metres wide are closed; 0: none */ shut: number; /** how big a leaf should be at least, metres; 0: leaves stay */ leaf: number; /** corners a leaf may keep: a bent card with ten becomes a flat one with so many; 0: all */ corners: number; /** of so many twigs one stays, and how many times as thick */ twigs: number; stout: number; /** so many times the ground under a crown its leaves may cover; more can't be seen from outside */ cover: number; /** of so many hairs one stays, so many times as wide, with every `skip`th step of it */ hairs: number; skip: number; /** how much a bent normal counts, in tolerances */ bend: number; /** how much a slip of the picture counts beside one of the shape */ slide: number; kinds: Uint8Array; /** materials that are left out here; null: none */ gone: Uint8Array | null; /** corners on lines this many metres apart (the cell's borders) stay where they are, so that neighbours meet; 0: none */ lock: number; /** materials whose corners' words mustn't mix; null: none may */ apart: Uint8Array | null }
 await Simplify.ready;
 const word = new Uint32Array(1), asFloat = new Float32Array(word.buffer);
 function normal(w0: number, o: Float32Array, at: number) { const w = w0 | 0; let x = ((w << 16) >> 16) / 32767, y = (w >> 16) / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const c = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(x)) * (y >= 0 ? 1 : -1); x = c; } const l = Math.hypot(x, y, z) || 1; o[at] = x / l; o[at + 1] = y / l; o[at + 2] = z / l; }
@@ -36,6 +36,14 @@ parentPort!.on('message', (t: Task) => {
     const own = [...new Set(l)], c = [0, 1, 2].map((k) => own.reduce((a, i) => a + at3(i, k), 0) / own.length); let u = [0, 0, 0], far = 0; for (const i of own) { const d = [0, 1, 2].map((k) => at3(i, k) - c[k]), q = Math.hypot(d[0], d[1], d[2]); if (q > far) { far = q; u = d.map((x) => x / q); } } if (!(far > 1e-6)) return l;
     const to = new Map(own.map((i) => { const d = [0, 1, 2].map((k) => at3(i, k) - c[k]), a = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]; return [i, moved(i, [0, 1, 2].map((k) => c[k] + u[k] * a + (d[k] - u[k] * a) * by))]; })); return l.map((i) => to.get(i)!);
   };
+  /** Slabs with a joint of up to `gap` metres between them grow together: corners on the rims of different pieces go to the place in the middle. */
+  const shut = (a: Uint32Array, gap: number) => {
+    const key = (x: number, y: number, z: number) => `${x} ${y} ${z}`, grid = new Map<string, number[]>(), mine = [...new Set(a)], up = new Map<number, number>(), root = (i: number) => { let r = i; while (up.get(r) !== r) r = up.get(r)!; while (up.get(i) !== r) { const k = up.get(i)!; up.set(i, r); i = k; } return r; };
+    for (const i of mine) { up.set(i, i); const k = key(Math.floor(P[i * 3] / gap), Math.floor(P[i * 3 + 1] / gap), Math.floor(P[i * 3 + 2] / gap)); const g = grid.get(k); if (g) g.push(i); else grid.set(k, [i]); }
+    for (const i of mine) { const X = Math.floor(P[i * 3] / gap), Y = Math.floor(P[i * 3 + 1] / gap), Z = Math.floor(P[i * 3 + 2] / gap); for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) for (let z = -1; z < 2; z++) for (const j of grid.get(key(X + x, Y + y, Z + z)) ?? []) if (j > i && Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]) < gap) { const p = root(i), q = root(j); if (p !== q) up.set(p, q); } }
+    const sets = new Map<number, number[]>(); for (const i of mine) { const r = root(i); (sets.get(r) ?? sets.set(r, []).get(r)!).push(i); }
+    for (const l of sets.values()) { if (l.length < 2) continue; const fix = l.find((i) => held?.[i]), c = [0, 1, 2].map((k) => (fix !== undefined ? P[fix * 3 + k] : l.reduce((s, i) => s + P[i * 3 + k], 0) / l.length)); let far = 0; for (const i of l) far = Math.max(far, Math.hypot(P[i * 3] - c[0], P[i * 3 + 2] - c[2])); if (far > gap * 3) continue; for (const i of l) { if (held?.[i]) continue; for (let k = 0; k < 3; k++) { P[i * 3 + k] = c[k]; f[i * 8 + k] = c[k]; } } }
+  };
   const out: number[] = [], om: number[] = [], more: number[] = []; let nv = n; type Flag = 'ErrorAbsolute' | 'Prune' | 'Permissive' | 'Sparse' | 'LockBorder';
   for (const [key, g] of groups) {
     const m = Number(key.split(' ')[0]), kind = t.kinds[m]; if (t.gone?.[m]) continue; let a: Uint32Array = Uint32Array.from(g);
@@ -50,6 +58,11 @@ parentPort!.on('message', (t: Task) => {
       continue;
     }
     const uw = t.slide ? metres(a) * t.slide : 0, k = t.tol * t.bend, w = [k, k, k, uw, uw];
+    if (kind === 6) {
+      // slabs lie side by side with colours of their own: with 'Permissive' whole pavements collapsed (a tenth of the ground at level 4)
+      if (t.shut) shut(a, t.shut); const flags: Flag[] = ['ErrorAbsolute']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, at, 5, w, held, 0, t.tol, flags)[0];
+      for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
+    }
     if (kind !== 2 && kind !== 5) {
       const flags: Flag[] = kind === 1 ? ['ErrorAbsolute', 'LockBorder'] : ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, at, 5, w, held, 0, t.tol, flags)[0];
       for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
