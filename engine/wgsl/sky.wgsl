@@ -12,7 +12,7 @@
 struct Sky { sun: vec4f, moon: vec4f, cloud: vec4f, night: vec4f, more: vec4f, tile: vec4u, mixer: vec4f }
 // moon: direction, w: lux it gives outside the air (times the lit share of its face); cloud: cover 0..1, base km, thickness km, seed;
 // night: rgb of the town's glow, w: stars (drawn per pixel in lib.wgsl, not here);
-// more: kind (0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast; between them they blend), seconds (drift),
+// more: kind (0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus over an afternoon's cumulus (fair()), 3 overcast; between them they blend), seconds (drift),
 //       mist 0..1 (the marine layer), hour;
 // tile: number of the first tile, tiles in a row, tile size in texels (0: the whole map at once), w: 0 light, 1 the number of samples, for
 //       checking 2 and 3 the noise, 4 the weather map, 5 the brightness of sky and clear air;
@@ -135,6 +135,88 @@ fn heaps(q: vec2f, cover: f32, base: f32, thick: f32) -> W {             // fair
   let Hs = st / sw; let ve = select(v, pow(D / Hs, 2.4), D > 0.0);
   return W(clamp(ve, -1.0, 3.0), sf / sw, sf / sw + Hs, 1.0);
 }
+// Fair-weather cumulus of an afternoon (the heaps of kind 2): many sizes, from torn scraps of a hundred metres to heaps of a few kilometres,
+// in loose groups and rows along the wind, more scraps round the bigger heaps. Each heap is a few lobes strung along an axis near the wind's,
+// its highest turret off the middle, flatter than wide for the small ones and as tall as wide at most for the big ones; one foot for all. The
+// foot's last metres carry the heap's age (0 young and hard .. 1 old, soft and torn), which cloud_at reads back (fair_age). Stored as heaps()
+// stores its heaps: plan value, foot, top, 1.
+const FAIR_P = array<f32, 4>(0.55, 0.6, 0.5, 0.22);                     // chance of a heap in a cell of 4.8, 2.4, 1.2 and 0.6 km at cover 1, before the groups
+fn vn2v(q: vec2f, n: vec2i) -> f32 {                                     // value noise, n cells to the period along x and z
+  let i = vec2i(floor(q)); let f = fract(q); let u = f * f * (3.0 - 2.0 * f);
+  let a = f01(h2(((i % n) + n) % n, 13u)); let b = f01(h2(((i + vec2i(1, 0)) % n + n) % n, 13u)); let c = f01(h2(((i + vec2i(0, 1)) % n + n) % n, 13u)); let d = f01(h2(((i + vec2i(1, 1)) % n + n) % n, 13u));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+fn fair_group(c: vec2f) -> f32 {                                         // groups: lumps of some 8 km, and rows of 12 by 2.4 km along the wind (east)
+  let p = c / PER; let rows = vn2v(p * vec2f(4.0, 20.0), vec2i(4, 20)) * 0.6 + vn2v(p * vec2f(8.0, 40.0) + 0.5, vec2i(8, 40)) * 0.4;
+  return smoothstep(0.32, 0.72, fbm2(c, 8.0) * 0.55 + rows * 0.45);
+}
+struct FH { c: vec2f, R: f32, h: u32, u: f32, p: f32 }
+fn fair_cell(k: i32, cell: vec2i, cover: f32) -> FH {                    // the heap a cell may hold: middle, radius, hash, its draw and its chance
+  let C = 4.8 / f32(1 << u32(k)); let n = vec2i(i32(round(PER / C)));
+  var h = h2(((cell % n) + n) % n, 41u + u32(k)); let u = f01(h); h = hu(h);
+  let c = (vec2f(cell) + 0.2 + 0.6 * vec2f(f01(h), f01(hu(h)))) * C; h = hu(hu(h));
+  let R = C * (0.15 + 0.17 * f01(h)); h = hu(h);
+  return FH(c, R, h, u, cover * FAIR_P[k] * mix(0.03, 2.6, fair_group(c)));
+}
+// How far from q (km, across) the nearest fair heap stands at least, for the march's leaps through clear air (clouds()). fair() has measured
+// to the lobes of the heaps in its 3 x 3 cells (gap0); here the cells round them, each heap as far as its lobes can reach (scraps counted
+// wherever they might be), and the cells further off no nearer than their own distance.
+fn fair_gap(q: vec2f, cover: f32, warp: vec2f, gap0: f32) -> f32 {
+  var gap = gap0;
+  for (var k = 0; k < 4; k++) {
+    let C = 4.8 / f32(1 << u32(k)); let m = select(2, 1, k == 0) + select(0, 1, k == 3); let i = vec2i(floor(q / C)); let iw = vec2i(floor((q + warp * C * 0.35) / C));
+    gap = min(gap, (f32(m) - 0.75) * C);
+    for (var a = -m; a <= m; a++) { for (var b = -m; b <= m; b++) {
+      let cell = i + vec2i(a, b); if (all(abs(cell - iw) <= vec2i(1))) { continue; }
+      let f = fair_cell(k, cell, cover); if (f.u > f.p * select(1.0, 8.0, k == 3)) { continue; }
+      gap = min(gap, length(q - f.c) - 2.45 * f.R - 0.18 * C); } }
+  }
+  return max(gap * 0.9 - 0.05, 0.0);
+}
+fn fair(q: vec2f, cover: f32, base: f32, thick: f32) -> W {
+  var v = -9.0; var D = 0.0; var sw = 0.0; var sf = 0.0; var st = 0.0; var gap = 9.0;
+  let wd = normalize(WIND); let warp = vec2f(fbm2(q, 1.5), fbm2(q + vec2f(7.0, 3.0), 1.5)) - 0.5;
+  for (var k = 0; k < 4; k++) {
+    let C = 4.8 / f32(1 << u32(k)); let wq = q + warp * C * 0.35; let i = vec2i(floor(wq / C)); let big = f32(3 - k) / 3.0;
+    for (var j = 0; j < 9; j++) {
+      let f = fair_cell(k, i + vec2i(j % 3 - 1, j / 3 - 1), cover); var pr = f.p;
+      if (k == 3) {                                                      // scraps: eight times as many beside a bigger heap, off its skirt
+        if (f.u > pr * 8.0) { continue; }
+        var near = 0.0;
+        for (var pk = 0; pk < 2; pk++) { let Cp = 4.8 / f32(1 << u32(pk)); let b = vec2i(floor(f.c / Cp - 0.5));
+          for (var m = 0; m < 4; m++) { let g = fair_cell(pk, b + vec2i(m & 1, m >> 1), cover);
+            if (g.u < g.p) { let dd = length(f.c - g.c) / g.R; near = max(near, smoothstep(2.8, 1.7, dd) * smoothstep(0.7, 1.1, dd)); } } }
+        pr *= mix(1.0, 8.0, near);
+      }
+      if (f.u > pr) { continue; }
+      var h = f.h; let R = f.R;
+      let tall = clamp(R * mix(mix(0.3, 0.6, f01(h)), mix(0.45, 1.1, f01(h) * f01(h)), big), 0.05, thick * 0.9); h = hu(h);
+      let age = clamp(f01(h) * f01(h) * 0.85 + (1.0 - big) * 0.1 + select(0.0, 0.35, k == 3), 0.0, 1.0); h = hu(h);   // most young or in their prime
+      let foot = base - 0.02 + 0.04 * age;
+      let th = atan2(wd.y, wd.x) + (f01(h) - 0.5) * 1.2; let ax = vec2f(cos(th), sin(th)); let ay = vec2f(-ax.y, ax.x); h = hu(h);
+      let el = mix(1.0, 1.9, f01(h)); h = hu(h);                        // drawn out along its axis
+      // lobes: the body, three to six of them along the axis and about as high as each other, then two to four turrets on it, narrower, one of
+      // them the highest, anywhere along the axis
+      let nb = 3u + (h % 4u); let nl = nb + 2u + ((h >> 3u) % 3u); let ti = nb + ((h >> 6u) % (nl - nb)); h = hu(h);
+      for (var l = 0u; l < nl; l++) {
+        h = hu(h ^ (l * 0x9e3779b9u)); let tur = l >= nb; let a = (f01(h) - 0.5) * select(1.5, 1.1, tur) * el; let b = (f01(hu(h)) - 0.5) * select(0.7, 0.5, tur); h = hu(hu(h));
+        let rl = R * select(0.42 + 0.3 * f01(h), 0.22 + 0.18 * f01(h), tur) * (1.0 - 0.3 * abs(a) / el); h = hu(h);
+        let hl = select(select(0.45 + 0.2 * f01(h), 0.7 + 0.2 * f01(h), tur), 1.0, l == ti);
+        let e = (wq - f.c - (ax * a + ay * b) * R) / rl; let vl = 1.0 - dot(e, e); v = max(v, vl); let H = tall * hl;
+        if (vl > 0.0) { D = max(D, H * pow(vl, 1.0 / 2.4)); }
+        let wt = exp(max(vl, -10.0) * 2.5); sw += wt; sf += wt * foot; st += wt * H;
+        gap = min(gap, (length(e) - 1.4) * rl / (1.0 + 0.12 * C));       // to where the march would look (-0.75), less what the warp may squeeze
+      }
+    }
+  }
+  // beside the heaps, below -0.75 (where the march looks for no cloud): less by how far one may go across without meeting a heap
+  if (sw <= 0.0) { return W(-0.75 - fair_gap(q, cover, warp, gap), base, base + 0.1, 1.0); }
+  let Hs = st / sw; var ve = select(v, pow(D / Hs, 2.4), D > 0.0); if (ve < -0.75) { ve = -0.75 - fair_gap(q, cover, warp, gap); }
+  return W(clamp(ve, -40.0, 3.0), sf / sw, sf / sw + Hs, 1.0);
+}
+var<private> FAIR: bool;                                                 // the heaps are fair()'s (set in main from the kind)
+var<private> LEAP: bool;                                                 // and no deck: the map holds the leaps through clear air
+fn fair_age(w: vec4f) -> f32 { return clamp((w.y - S.cloud.y + 0.02) / 0.04, 0.0, 1.0); }
 fn kinds(k: f32) -> vec4f { return max(vec4f(0.0), vec4f(1.0) - abs(vec4f(k) - vec4f(0.0, 1.0, 2.0, 3.0))); }
 // the kind asked for, or none (below 0): then only high cloud, cirrus and a veil, up to a cover of 0.6, and beyond it the veil thickens into overcast
 fn kind_now() -> vec4f { if (S.more.x < 0.0) { return vec4f(0.0, 0.0, 0.0, smoothstep(0.6, 1.0, S.cloud.x)); } return kinds(clamp(S.more.x, 0.0, 3.0)); }
@@ -143,7 +225,8 @@ fn high_only() -> f32 { return select(0.0, 1.0, S.more.x < 0.0); }
   let n = textureDimensions(weatherW); if (any(g.xy >= n)) { return; }
   let q = (vec2f(g.xy) + 0.5) / vec2f(n) * PER; let cover = S.cloud.x; let K = kind_now(); let base = S.cloud.y; let thick = S.cloud.z;
   // 0: fair-weather cumulus (and a few of them under high cloud)
-  let cu = heaps(q, cover * (K.x + 0.3 * K.z), base, thick); let hv = select(-1.0, (K.x + K.z) * cu.v, K.x + K.z > 0.001);
+  var cu: W; if (K.z > K.x) { cu = fair(q, min(cover, 0.3) * K.z, base, thick); } else { cu = heaps(q, cover * (K.x + 0.3 * K.z), base, thick); }   // 2: fair-weather cumulus under high cloud, no more of them past a cover of 0.3 (the rest is high cloud)
+  let hv = select(-1.0, select((K.x + K.z) * cu.v, cu.v, K.z > K.x), K.x + K.z > 0.001);
   // 1: a deck of stratocumulus, lumps of about a kilometre with gaps between
   let big = fbm2(q, 6.0); let lump = cells2(q + (big - 0.5) * 1.5, 0.8) * 0.6 + fbm2(q, 1.5) * 0.4; let t1 = 0.66 - 0.42 * cover + (1.0 - K.y) * 0.15;  // less of the kind: fewer lumps, and a little thinner
   let sc = sqrt(K.y) * smoothstep(t1, t1 + 0.25, lump * 0.75 + big * 0.35); let f1 = base - 0.35 + 0.15 * big;
@@ -157,18 +240,53 @@ fn high_only() -> f32 { return select(0.0, 1.0, S.more.x < 0.0); }
   // a ring of clear air (as round a cumulus that sinks the air beside it). A texel that mixed both would hang the deck's foot under the heap's
   // top: a curtain, that the low sun lights from the side
   let deck = K.y + K.w > 0.0;
+  if (K.z > K.x && deck) {
+    // fair heaps beside a deck: a ring of clear air of 150 m round each heap (fair() keeps the distance below -0.75), the deck fading in
+    // beyond it, and foot and top changing in the ring's middle, so that no texel nor its filtering hangs the deck's foot under a heap
+    let gp = max(-0.75 - cu.v, 0.0); let inh = cu.v > -0.75;
+    let vv = select(mix(-1.0, select(-1.0, dv, dv > 0.0), smoothstep(0.15, 0.3, gp)), cu.v, inh);
+    let rr = select(vec3f(df, dt, 0.0), vec3f(cu.foot, cu.top, cu.kind), inh || gp < 0.075);
+    textureStore(weatherW, g.xy, vec4f(clamp(vv, -1.0, 3.0), rr.x, max(rr.y, rr.x + 0.05), rr.z)); return;
+  }
   // The ring is -1 over most of the change, and foot, top and kind change from the deck's to the heap's in its middle: so neither this
   // texel nor the filtering between neighbours brings the deck's foot under a heap. In the deck's gaps -1 too, not 0
   let wh = select(1.0, smoothstep(-0.25, 0.25, hv + 0.45 - dv), deck); let ring = smoothstep(0.0, 0.2, 4.0 * wh * (1.0 - wh));
   let r = select(vec4f(df, dt, 0.0, 0.0), vec4f(cu.foot, cu.top, cu.kind, 0.0), wh > 0.5);
   let v0 = mix(mix(select(-1.0, dv, dv > 0.0), hv, wh), -1.0, ring);
-  textureStore(weatherW, g.xy, vec4f(clamp(v0, -1.0, 3.0), r.x, max(r.y, r.x + 0.05), r.z));
+  textureStore(weatherW, g.xy, vec4f(clamp(v0, select(-1.0, -40.0, K.z > K.x && !deck), 3.0), r.x, max(r.y, r.x + 0.05), r.z));   // fair: below -0.75 the leap
 }
 
 // ---------------------------------------------------------------- clouds in the marching layer
 fn drift() -> vec2f { return WIND * S.more.y + vec2f(S.cloud.w * 3.7, S.cloud.w * 1.9); }
 fn wat(xz: vec2f) -> vec4f { return textureSampleLevel(weatherT, smp, (xz + drift()) / PER, 0.0); }
 fn seen(size: f32, fp: f32) -> f32 { return smoothstep(2.5, 5.0, size / fp); }   // how much of a noise of this size (km) shows where a texel is fp km
+// A fair-weather heap's skin (cloud_at, kind 2). The foot flat and one level, a little soft; the big balls make the turrets and the small ones
+// the cauliflower, only up on the young heaps; old heaps (fair_age) sink a little, soften and tear into wisps, and grow thin. Torn edges more
+// low down.
+fn fair_skin(p: vec3f, w: vec4f, fp: f32, h: f32, H: f32, s: vec4f, e: f32, fd: vec3f, hs: f32, up: f32) -> f32 {
+  let age = fair_age(w); let young = 1.0 - age; let top = smoothstep(0.12, 0.55, h);
+  let fs = fp * 2.4;                                                     // the march's step there (clouds()): finer noise than two steps only gives grain
+  let dd = (1.0 - s.gba) / 0.62;
+  let bs = mix(vec3f(0.42), sqrt(max(vec3f(0.0), 1.0 - dd * dd)), vec3f(seen(hs / 4.0, fp), seen(hs / 8.0, fs), seen(hs / 16.0, fs)));
+  let wb = vec3f(0.5, 0.24 * mix(0.45, 1.0, top), 0.08 * top * young);    // the cauliflower only where young and high
+  let balls = smoothstep(0.25, 0.75, s.r) * 0.25 + dot(bs, wb) - 0.125 - 0.42 * (wb.x + wb.y + wb.z);
+  let A = mix(0.3, 2.1, smoothstep(0.02, 0.6, h)) * mix(1.0, 0.8, age);    // turrets a fifth of the heap high; the foot hardly pushed: flat
+  let sh = 1.0 - smoothstep(0.0, 0.12, h);
+  var g = w.x - pow(h, 2.4) - 0.05 * sh * sh + A * balls + mix(0.16, 0.3, h) * (mix(1.0 - e, e, top) - 0.5) - age * 0.05 * top;
+  let fray = clamp(age * 0.8 + (1.0 - smoothstep(0.3, 0.62, s.r)) * mix(0.2, 0.65, age) + (1.0 - top) * 0.3, 0.0, 1.0);
+  var ef = 0.5;
+  if (g > -0.35 && g < 0.35) {
+    let f3 = vec3f(seen(DETAIL / 16.0, fs), seen(DETAIL / 32.0, fs), seen(DETAIL / 64.0, fs));
+    if (f3.x > 0.0) { let t = textureSampleLevel(detailT, smp, vec3f(p.x + drift().x * 1.2, p.y - up * 1.6, p.z + drift().y * 1.2) / (DETAIL * 0.25) + 0.37, 0.0);
+      ef = mix(0.48, t.r, f3.x) * 0.5 + mix(0.48, t.g, f3.y) * 0.3 + mix(0.48, t.b, f3.z) * 0.2;
+      g += mix(0.03, 0.16, fray) * (mix(ef, 1.0 - ef, fray) - 0.5); }
+  }
+  let kk = min(mix(mix(6.0, 11.0, smoothstep(0.1, 0.6, h)), 4.0, fray), max(2.0, H / (3.6 * fp)));   // crisp where young, softer where torn (not blurred)
+  var heap = clamp(g * kk, 0.0, 1.0);
+  heap = clamp(remap(heap, ((1.0 - e) * 0.45 * (1.0 - top) + (1.0 - ef) * 0.85 * fray) * fd.x, 1.0, 0.0, 1.0), 0.0, 1.0);   // wisps torn off, holes in old ones
+  heap *= smoothstep(0.0, mix(0.015, 0.06, age), p.y - w.y);         // the foot soft over 15 to 60 m
+  return heap * mix(1.0, 0.7, age * age) * mix(0.65, 1.0, smoothstep(0.06, 0.3, H));   // old and small ones a little thinner, not cotton
+}
 fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p km (y above the sea); density 0..1; fp: km across one texel there (1 for no fine noise)
   let H = max(w.z - w.y, 0.02); let h = (p.y - w.y) / H; if (h <= 0.0 || h >= 1.35) { return 0.0; }
   let up = S.more.y * 0.0009;                                            // heaps boil slowly upwards
@@ -180,6 +298,8 @@ fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p k
   let fd = vec3f(seen(DETAIL / 4.0, fp), seen(DETAIL / 8.0, fp), seen(DETAIL / 16.0, fp)); var e = 0.5;
   if (fd.x > 0.0) { let t = textureSampleLevel(detailT, smp, vec3f(p.x + drift().x * 1.15, p.y - up * 1.3, p.z + drift().y * 1.15) / DETAIL, 0.0);
     e = mix(0.48, t.r, fd.x) * 0.5 + mix(0.48, t.g, fd.y) * 0.3 + mix(0.48, t.b, fd.z) * 0.2; }
+  var heap = 0.0;
+  if (FAIR) { heap = fair_skin(p, w, fp, h, H, s, e, fd, hs, up); } else {
   // a heap: the plan (1 at its middle, 0 at its radius, below 0 beside it) less the height to the power 2.4, so that the sides stand steep and
   // the top is round; pushed out and in by balls of four sizes, little at the foot and much higher up, so that the outline is turrets and the
   // foot stays flat; then knobs of the detail noise above and torn wisps below. Noise finer than a few texels is left out (it would only flicker)
@@ -200,8 +320,10 @@ fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p k
       g += mix(0.045, 0.12, fray) * (mix(ef, 1.0 - ef, fray) - 0.5); }
   }
   let kk = min(mix(mix(5.0, 9.0, smoothstep(0.1, 0.6, h)), 1.4, fray), max(2.0, H / (3.6 * fp)));   // a crisp skin, a soft one where frayed; never thinner than a texel
-  var heap = clamp(g * kk, 0.0, 1.0);
+  heap = clamp(g * kk, 0.0, 1.0);
   heap = clamp(remap(heap, ((1.0 - e) * 0.4 * (1.0 - top) + (1.0 - ef) * 0.5 * fray) * fd.x, 1.0, 0.0, 1.0), 0.0, 1.0);   // wisps torn off
+  heap *= mix(0.5, 1.0, smoothstep(0.08, 0.35, H));                     // the small ones thinner: bits of fractus and humilis, not cotton
+  }
   // a sheet (stratus, stratocumulus): Nubis' coverage remap of the Perlin-Worley noise, soft above and below
   // its lumps of 2 km carry billows of half a kilometre, and the detail noise eats into its edges
   let billow = clamp((s.g * 0.35 + s.b * 0.2 + s.a * 0.1 + sa.g * 0.2 + sa.b * 0.15 - 0.2) / 0.6, 0.0, 1.0);
@@ -209,7 +331,6 @@ fn cloud_at(p: vec3f, w: vec4f, fp: f32) -> f32 {                         // p k
   let base = remap(mix(s.r, sa.r, 0.4), billow - 1.0, 1.0, 0.0, 1.0);
   var sheet = clamp(remap(base, 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0) * cov;
   sheet = clamp(remap(sheet, (1.0 - e) * 0.38 * fd.x, 1.0, 0.0, 1.0), 0.0, 1.0);
-  heap *= mix(0.5, 1.0, smoothstep(0.08, 0.35, H));                     // the small ones thinner: bits of fractus and humilis, not cotton
   return mix(clamp(sheet * 2.0, 0.0, 1.0), heap, w.w);
 }
 fn density(p: vec3f, fp: f32) -> f32 { let w = wat(p.xz); if (w.x < -0.75) { return 0.0; } return cloud_at(p, w, fp); }
@@ -241,7 +362,9 @@ fn clouds(d: vec3f, j: f32) -> Clouds {
     let fdt = clamp(t * 0.0035, 0.008, 0.25);
     if (!near) {
       keep = false; if (col) { near = true; miss = 0; t = max(t - back + j * fdt, t0); continue; }
-      let dt = clamp(t * 0.014, 0.025, 1.5); t += dt; back = dt; continue;
+      let dt = clamp(t * 0.014, 0.025, 1.5); back = dt;
+      // fair weather: the map says how far (across) the nearest heap is at least, so the ray may leap that far
+      t += select(dt, max(dt, min((-0.75 - w.x) / max(length(d.xz), 0.1), 4.0)), LEAP && w.x < -0.75); continue;
     }
     if (!col) { keep = false; miss++; if (miss > 6) { near = false; back = 0.0; } t += fdt; continue; }
     miss = 0;
@@ -250,11 +373,16 @@ fn clouds(d: vec3f, j: f32) -> Clouds {
     if (den > 0.0) {
       if (!keep || (o.t > 0.5 && odL > 0.5)) {
         var od = 0.0; var s0 = 0.0;
-        for (var k = 0; k < 6; k++) { let ds = 0.032 * pow(1.8, f32(k)); od += density(p + sun * (s0 + ds * 0.5), select(1.0, max(fp, ds * 0.5), k < 3)) * ds; s0 += ds; o.nl += 1.0; }
+        let nk = select(6, 3, FAIR);
+        for (var k = 0; k < nk; k++) { let ds = 0.032 * pow(1.8, f32(k)); od += density(p + sun * (s0 + ds * 0.5), select(1.0, max(fp, ds * 0.5), k < 3)) * ds; s0 += ds; o.nl += 1.0; }
+        // fair heaps: the last three steps (to 1.3 km) guessed from the heap's top: the way still under it, a third of it in cloud
+        if (FAIR) { od += clamp((w.z - p.y) / max(sun.y, 0.02) - s0, 0.0, 1.32 - s0) * 0.33 * select(0.0, 1.0, sun.y > 0.0); }
         od *= SIG;
         let h = clamp((p.y - w.y) / H, 0.0, 1.0);
         var sl = vec3f(0.0); for (var k = 0; k < OCT; k++) { sl += st * ph[k] * exp(-od * pow(MB, f32(k))); }
-        let ou = (density(p + vec3f(0.0, 0.06, 0.0), 1.0) * 0.12 + density(p + vec3f(0.0, 0.25, 0.0), 1.0) * 0.3) * SIG; o.nl += 2.0;   // cloud above shades it from the sky
+        var ou = 0.0;
+        if (FAIR) { let above = w.y + H * pow(max(w.x, 0.0), 1.0 / 2.4) - p.y; ou = (smoothstep(0.02, 0.1, above) * 0.12 + smoothstep(0.12, 0.32, above) * 0.3) * SIG; }   // from the plan's dome
+        else { ou = (density(p + vec3f(0.0, 0.06, 0.0), 1.0) * 0.12 + density(p + vec3f(0.0, 0.25, 0.0), 1.0) * 0.3) * SIG; o.nl += 2.0; }   // cloud above shades it from the sky
         let amb = sky * (0.12 + 0.88 * pow(h, 0.8)) * exp(-ou * 0.25) + (ground + town) * (1.0 - h) * 0.6;
         lit = sl + amb * AMB; odL = od; keep = true;
       } else { keep = false; }
@@ -379,7 +507,7 @@ fn alto_at(q: vec2f) -> f32 {                                            // alto
   let c = dot(d, sun); let pr = 0.0596831 * (1.0 + c * c); let gg = 0.78; let pm = 0.1193662 * ((1.0 - gg * gg) * (1.0 + c * c)) / ((2.0 + gg * gg) * pow(1.0 + gg * gg - 2.0 * gg * c, 1.5));
   var cl = Clouds(vec3f(0.0), 1.0, 1e9, 0.0, 0.0); PX = max(2.0 * PI / size.x * cos(el), row);
   let jit = h3(vec3f(vec2f(g), 3.0 + floor(S.more.y)));
-  let K = kind_now();
+  let K = kind_now(); FAIR = K.z > K.x; LEAP = FAIR && K.y + K.w <= 0.0;
   if (S.cloud.x > 0.0 && d.y > -0.006 && dot(K, vec4f(1.0)) > 0.0) { cl = clouds(d, jit); }   // no low cloud: no march
   if (S.more.z >= 0.05 && d.y > -0.01 && (d.y < 0.12 || morning() > 0.0)) {   // the marine layer and the morning stratus lie in front of the clouds
     let f = fog(d, jit); if (f.t < 0.995) { let w0 = 1.0 - f.t; let w1 = f.t * (1.0 - cl.t);
