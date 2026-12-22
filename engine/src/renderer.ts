@@ -12,7 +12,7 @@ export interface View {
   x: number; y: number; z: number; /** compass, degrees, clockwise from north */ yaw: number; /** up is positive */ pitch: number; /** height of the picture, degrees */ fov: number;
   hour: number; /** cover 0..1 */ cloud: number; /** kind of weather: 0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast (between them they blend) */ kind?: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
 }
-export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
+export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.15, kind: 2, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
 
 const SKY: [number, number] = [2048, 1024];
 /** The sky map is drawn again in tiles while the clouds drift, a few a frame, into a third map; the shown one is the mix of the two drawn last. */

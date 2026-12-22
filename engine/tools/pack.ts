@@ -24,7 +24,7 @@ export const FLAG = { cutout: 1, thin: 2, glass: 4, lit: 8, nocast: 16, timed: 3
 interface Mesh { name: string; verts: number; tris: number; pos: number; nrm: number; nrmFormat?: string; uv?: number; col?: number; x?: number; idx: number; mat?: number; mats?: number }
 type Map1 = string | [string, number];
 interface Mat { name: string; family?: string; flags?: string[]; color?: string; detail?: string | { normal?: string; gl?: boolean; rough?: Map1; metal?: Map1 }; height?: string; emissive?: string; base?: number[]; rough?: number; metal?: number; bump?: number; emit?: number[]; p?: number[]; when?: string | number[] }
-interface PartFile { bin: string; meshes: Mesh[]; instances: { mesh: number; m: number[]; x?: number; tint?: number[] }[]; records?: { offset: number; count: number }; materials: Mat[]; textures?: { file: string; use: string }[]; lights?: object[]; moving?: string[]; data?: string }
+interface PartFile { bin: string; meshes: Mesh[]; instances: { mesh: number; m: number[]; x?: number; tint?: number[]; /** which picture draws it, where a thing comes twice: only `live` is taken */ form?: 'reference' | 'live' }[]; records?: { offset: number; count: number }; materials: Mat[]; textures?: { file: string; use: string }[]; lights?: object[]; moving?: string[]; data?: string }
 
 const parts = names.map((n) => {
   const dir = join(PARTS, n), json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')) as PartFile;
@@ -32,6 +32,8 @@ const parts = names.map((n) => {
   const read = (at: number, bytes: number) => { const b = new Uint8Array(bytes); let d = 0; while (d < bytes) { const k = readSync(fd, b, d, Math.min(bytes - d, 1 << 28), at + d); if (!k) throw new Error(`${n}: the file ends early`); d += k; } return b.buffer; };
   return { n, dir, json, read, close: () => closeSync(fd) };
 });
+
+for (const p of parts) p.json.instances = p.json.instances.filter((i) => i.form !== 'reference');
 
 // --- pictures
 interface Pic { key: string; class: number; layer: number; use: string; from: object }
