@@ -407,8 +407,9 @@ export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 const ENTRY: readonly Mat[] = [[168, 162, 150], [146, 144, 140], [186, 176, 158], [112, 110, 108], [104, 52, 44], [70, 82, 76]].map((c) => ({ layer: L.concrete, r: c[0], g: c[1], b: c[2], wear: 0.35 }));
 const TILES: Mat = { layer: L.brickpaint, r: 142, g: 82, b: 62, wear: 0.4 };
 
-/** Number of the name of a shop: chance decides, and `signs` where neighbours would have the same trade. */
+/** Number of the name of a shop: chance decides, and `signs` where neighbours would have the same trade. About one shop in thirteen stands empty (the last name, FOR LEASE). */
 export function shopName(seed: number, key: number, signs?: readonly number[]): number {
+  if (rnd(seed, 2601 + key * 13) < 0.075) return 95;
   for (let i = 0; signs && i < signs.length; i += 2) if (signs[i] === key) return signs[i + 1];
   return (Math.floor(rnd(seed, 2600) * 96) + key * 41) % 96;
 }

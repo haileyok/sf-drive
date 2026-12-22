@@ -5,7 +5,8 @@
 // eye as if it were that deep (8 steps along the ray into it), and dirt gathers in the joints.
 // col.rgb: tint. col.a: height above the pavement, col.a * 255 * 0.15 - 2 metres.
 // x, all of the triangle's first corner: layer | seed << 8 | byte 2 << 16 | wear 0..127 << 24 | under a sill << 31. Where bit 31 is set byte 2 is the height of the
-// sill's underside above the pavement (as col.a); in paint (p[5] set) how much of the paint is left; else the height in decimetres or a sign's mark.
+// sill's underside above the pavement (as col.a); in paint (p[5] set) how much of the paint is left; in spray (bit 7 of the layer's byte) its colour and how much is
+// left; else the height in decimetres or a sign's mark.
 // What a street does to a wall is drawn here: a dirty band at its foot with splashes, patches of other paint over cleaned tags, streaks under sills and from rain,
 // dirt on the ledges of trim and paint flaking from it, and large unevenness in every coat.
 
@@ -89,6 +90,27 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
     base = mix(base, pc * shade * m.base, pk);
     rough = mix(rough, 0.95, pk * 0.5);
   }
+  // spray paint (houses.ts sprays tags at the street, bit 7 of x's first byte): byte 2 holds the colour (its low four bits, from the list below), how much of it is
+  // left (the next three) and whether it is fresh, sprayed over the painted out patches further down (the top bit). Thin spray sits on the high points and misses the
+  // joints, old spray is bleached. Silver is aluminium flakes
+  let spray = (h.x & 128u) != 0u;
+  let sb = (h.x >> 16u) & 255u;
+  var metal = 0.0;
+  if (spray) {
+    var pal = array<vec3f, 12>(vec3f(0.025, 0.024, 0.023), vec3f(0.78, 0.78, 0.76), vec3f(0.5, 0.52, 0.53), vec3f(0.45, 0.03, 0.025), vec3f(0.03, 0.09, 0.35),
+      vec3f(0.55, 0.06, 0.22), vec3f(0.05, 0.3, 0.1), vec3f(0.75, 0.55, 0.05), vec3f(0.7, 0.2, 0.03), vec3f(0.18, 0.06, 0.3), vec3f(0.15, 0.45, 0.7), vec3f(0.32, 0.3, 0.27));
+    let ci = min(sb & 15u, 11u);
+    let left = f32(((sb >> 4u) & 7u) + 1u) / 8.0;
+    let sn = noise3(P * 31.0) * 0.45 + noise3(P * 7.0 + vec3f(41.0)) * 0.25 + hgt * 0.3;
+    let thr = 1.0 - left * 1.1;
+    let sk = smoothstep(thr - 0.08, thr + 0.08, sn) * wall;
+    var pc = pal[ci];
+    pc = mix(pc, vec3f(lum(pc)) * 0.9 + vec3f(0.05), (1.0 - left) * 0.5);
+    base = mix(base, pc * m.base, sk);
+    rough = mix(rough, select(0.75, 0.42, ci == 2u), sk);
+    metal = select(0.0, 0.55 * sk, ci == 2u);
+  }
+  let fresh = spray && (sb & 128u) != 0u;
 
   // the hollows of a scan: joints and pits get less light than the faces (the paths do not see this relief), and hold dirt
   let hollow = select(0.0, 1.0 - smoothstep(0.08, 0.55, hgt), relief);
@@ -97,6 +119,44 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   // no coat is even: large soft blotches, a little warmer or cooler
   let big = noise3(P * 0.31) - 0.5 + 0.5 * (noise3(P * 1.3 + vec3f(5.0)) - 0.5);
   base *= vec3f(1.0 + 0.16 * big, 1.0 + 0.14 * big, 1.0 + 0.11 * big);
+
+  // each house its own dice (from its seed) and its own years (wear: 0 new, 1 run down)
+  let dice = hash3(vec3f(seed, 7.0, 3.0));
+  let painted = layer <= 3u || layer == 7u || layer == 10u || layer == 12u;
+  let boards = layer <= 1u || layer == 13u;
+  // how much a wall faces the afternoon sun, south-south-west
+  let sw = max(dot(normalize(h.ng.xz + vec2f(1e-5, 0.0)), vec2f(-0.55, -0.83)), 0.0) * wall;
+
+  // stucco mended here and there: patches of a slightly other tone, more on worn houses
+  if (layer == 2u && wall > 0.5) {
+    let rn = noise3(P * 0.33 + vec3f(seed * 0.37)) + 0.04 * (noise3(P * 6.0) - 0.5);
+    let tq = 0.74 - 0.1 * wear;
+    let rp = smoothstep(tq, tq + 0.006, rn) * wall;
+    let tone = select(0.955, 1.045, noise3(P * 0.11 + vec3f(31.0)) > 0.5);
+    base *= mix(1.0, tone, rp);
+    rough = mix(rough, rough * 0.9 + 0.1, rp);
+  }
+
+  // paint the sun has worked on: bleached towards a chalky grey on the sides that face south and west, more the older the coat
+  if (painted && !roof) {
+    let fade = clamp(sw * sw * (0.12 + 0.6 * wear) * (0.75 + 0.5 * noise3(P * 0.23 + vec3f(3.0))), 0.0, 0.6);
+    base = mix(base, vec3f(lum(base)) * 1.06 + vec3f(0.045), fade);
+    rough = mix(rough, 1.0, fade);
+  }
+
+  // boards on some worn houses: the paint lifted and gone to the grey wood under it, most on the sunny sides; the lifted edge a dark line
+  if (boards && wall > 0.5 && wear > 0.3 && dice.x < 0.3 + 0.5 * wear) {
+    let pn = noise3(P * 2.7 + vec3f(seed)) * 0.55 + noise3(P * 9.0) * 0.3 + (noise3(P * 33.0) - 0.5) * 0.3 * fine + 0.08;
+    let tq = 0.8 - 0.35 * (wear - 0.3) * (0.35 + 0.65 * sw);
+    let peel = smoothstep(tq, tq + 0.012, pn) * wall;
+    let rim = (smoothstep(tq - 0.025, tq, pn) - peel) * mid;
+    let along = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
+    let grain = noise3(vec3f(dot(P.xz, along) * 1.5, P.y * 60.0, seed));
+    let wood = vec3f(0.33, 0.29, 0.24) * (0.75 + 0.5 * grain);
+    base = mix(base, wood, peel);
+    base *= 1.0 - 0.3 * max(rim, 0.0);
+    rough = mix(rough, 0.95, peel);
+  }
 
   if (layer == 3u) {
     // trim: brushed paint over wood, sheet metal or cast stone, never flat
@@ -114,7 +174,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   }
 
   // patches of other paint up to 2.6 m: tags painted over, repairs. In cells 2.3 m along the wall, more of them where the house is worn
-  if (wall > 0.5 && hag < 2.6 && hag > 0.04) {
+  if (wall > 0.5 && hag < 2.6 && hag > 0.04 && !fresh) {
     let al = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
     let sa = dot(P.xz, al);
     let cell = floor(sa / 2.3);
@@ -148,7 +208,15 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
     base *= 1.0 - 0.5 * sp;
   }
 
-  // under a sill: what rain washes off it runs down in streaks, and a shadow of dirt just under it
+  // the street's soot and the dust of tyres, up to a metre or two, fading upwards
+  if (wall > 0.0 && hag < 2.6) {
+    let reach = 1.2 + 0.8 * noise3(vec3f(P.x, 0.0, P.z) * 0.6);
+    let k = (1.0 - smoothstep(0.1, reach, hag)) * (0.05 + 0.15 * wear) * wall * (0.8 + 0.4 * noise3(P * 1.1));
+    base *= 1.0 - k * vec3f(0.62, 0.64, 0.68);
+  }
+
+  // under a sill, a cornice, a belt or a bay (houses.ts finds what hangs over each piece of wall): what rain washes off it runs down in streaks, and a shadow of dirt
+  // just under it
   if ((h.x & 0x80000000u) != 0u && wall > 0.0) {
     let below = max(f32((h.x >> 16u) & 255u) * 0.15 - 2.0 - hag, 0.0);
     let st = smoothstep(0.42, 0.78, wall_streak(P, 7.0)) * exp(-below * 1.3) * (0.35 + 0.65 * wear);
@@ -170,7 +238,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   s.base = clamp(base, vec3f(0.02), vec3f(0.85));
   s.n = normalize(normal_from(h, d.xy * 2.0 - 1.0, bump) + tilt);
   s.rough = clamp(rough, 0.04, 1.0);
-  s.metal = 0.0;
+  s.metal = metal;
   s.f0 = 0.04;
   return s;
 }
