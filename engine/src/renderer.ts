@@ -109,6 +109,7 @@ export class Renderer {
     if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
+  get hourOfLamps() { return this.lampHour; }
   private airAt = [NaN, 0, 0]; private airHour = NaN;
   /** The lamps round the eye whose glow in the air one sees; looked up again after a few steps. */
   private lampsInAir(v: View) {

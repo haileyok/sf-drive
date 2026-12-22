@@ -99,7 +99,7 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let d = q + 0.5 - at; let k = exp(-2.9 * dot(d, d)); let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; m1 += v; m2 += v * v; most = max(most, k); if (c.a < near) { near = c.a; np = q; } } }
   let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let now = sum / w;
   let r = ray(np + (uv * n - (np + 0.5)) * 0.0); let q0 = (uv * 2.0 - 1.0); let r1 = normalize(env.ahead.xyz + env.right.xyz * q0.x - env.up.xyz * q0.y); let far = near > 9e5; let p = select(moved_back(env.eye.xyz + r1 * near, seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w), r1, far); let b = before(p, far); let bu = b.xy / n; _ = r;
-  var c = now; var k = 1.0;
+  var c = now; var k = 1.0; var g15 = 0.0;                             // g15: for how many more frames this place counts as glowing
   if (env.live.y < 0.5 && all(bu > vec2f(0.0)) && all(bu < vec2f(1.0))) {
     // the old picture with a sharp filter (Catmull-Rom in five reads)
     let P = bu * vec2f(N); let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f); let w12 = w1 + w2; let a0 = (t1 - 1.0) / vec2f(N); let a3 = (t1 + 2.0) / vec2f(N); let a12 = (t1 + w2 / w12) / vec2f(N);
@@ -109,9 +109,9 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
     if (still) {
       var glows = false; var moves = false; let me = vec2i(at);
       for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w) != 0u; } }
-      if (glows && !moves) { hc = mix(hc, hy, 0.94); }
+      let held = floor(textureLoad(old, g.xy, 0).a / 64.0); g15 = select(max(0.0, held - 1.0), 24.0, glows); if (g15 > 0.0 && !moves) { hc = mix(hc, hy, 0.96); }
     }
-    let len = min(h.a + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len));
+    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len + 64.0 * g15));
   } else { textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), 1.0)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }
