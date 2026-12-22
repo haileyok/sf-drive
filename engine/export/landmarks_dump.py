@@ -29,7 +29,7 @@ from classic import CM
 
 import landmarks_engine as LE
 
-HEROES = {"sentinel_building": "hero_sentinel"}
+HEROES = {"sentinel_building": "hero_sentinel", "transamerica": "hero_transamerica"}
 
 
 def dump(S, build):

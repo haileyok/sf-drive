@@ -5,7 +5,7 @@ light sources (engine/CONTRACT.md). While one landmark is dumped, this module pa
   ENGINE   material name -> what part.json says of it beyond the script's colour: flags, base, rough, metal, emit (cd/m²), family, p
   LIGHTS   light sources in the model's frame (metres, Z up, front -Y), otherwise as part.json has them
   WINDOWS  every window drawn with B.window: (wall, u0, u1, z0, z1, plane of the pane, shop)
-  B.word   the word that every face drawn from then on carries for its family (lmlamp: the quarter hours its lamp goes on and off)
+  B.word   the word that every face drawn from then on carries (for materials with the flag timed: the hours its lamp burns)
 """
 import math
 import random
@@ -51,9 +51,9 @@ WARM = (1.0, .70, .42)       # about 2850 K, linear
 
 
 def lamp_mat(name, cd, rgb=WARM):
-    """glass of a lamp that has a light in LIGHTS standing for it: `cd` its brightness in cd/m², on in the hours of the face's word"""
+    """glass of a lamp that has a light in LIGHTS standing for it: `cd` its brightness in cd/m², on in the hours of the face's word (flag timed)"""
     k = cd / lum(rgb)
-    return emat(name, "#ffffff", .2, 0, flags=["lit", "nocast"], family="lmlamp", emit=[round(c * k, 1) for c in rgb])
+    return emat(name, "#ffffff", .2, 0, flags=["lit", "nocast", "timed"], emit=[round(c * k, 1) for c in rgb])
 
 
 # ------------------------------------------------------------------ hours
@@ -73,18 +73,21 @@ def hours(r, kind="office"):
 
 
 def word(h):
-    return 0 if h is None else int(round(h[0] * 4)) | int(round(h[1] * 4)) << 8
+    """the hours as the flag timed reads them: from | to << 16 in hundredths of an hour; never is a hundredth of an hour after midnight's end"""
+    h = (24, 24.01) if h is None else h
+    return int(round(h[0] * 100)) | int(round(h[1] * 100)) << 16
 
 
 def when(h):
-    return "always" if h == (0, 24) else [h[0], h[1]]
+    """the light's `when`: hours over midnight are the night"""
+    return "always" if h == (0, 24) else "night" if h[0] > h[1] else [h[0], h[1]]
 
 
-def light(kind, pos, lumens, h, why, kelvin=2850, **more):
+def light(kind, pos, lumens, h, why, kelvin=2850, inside=False, **more):
     """a light source in the model's frame; h as hours() gives it (None: none at all)"""
     if h is None:
         return
-    LIGHTS.append(dict(kind=kind, pos=[round(v, 4) for v in pos], lumens=round(lumens), kelvin=kelvin, when=when(h), why=why, **more))
+    LIGHTS.append(dict(kind=kind, pos=[round(v, 4) for v in pos], lumens=round(lumens), kelvin=kelvin, when=when(h), why=why, **({"inside": True} if inside else {}), **more))
 
 
 def night_lamps(lamps, why):
@@ -339,7 +342,7 @@ def pendant(B, at, zc, drop, r, mats, h):
     with B.paint((1, 1, 1), 0):
         B.sphere((x, y, zc0), g, mats["globe"], 12, 8)
     B.word = was
-    light("point", (x, y, zc0), 1800, h, "globe in a room", radius=g)
+    light("point", (x, y, zc0), 1800, h, "globe in a room", inside=True, radius=g)
 
 
 def room_mats():
