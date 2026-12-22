@@ -4,7 +4,7 @@
 //   send: rays for what is mirrored and for light from everywhere; the places these hit remember their light in cells in the world, so that one ray has seen many bounces
 // A pixel of `seen`: 0: distance, normal, normal of the triangle, colour + roughness | 1: mirror colour + coat, what panes let through + flags, -, - | 2: light that is ready (rgb), share of matt light
 @group(2) @binding(0) var<storage, read_write> seen: array<vec4u>;          // this frame's and the last one's, one behind the other
-@group(2) @binding(1) var<storage, read_write> cells: array<atomic<u32>>;      // key, last used, samples, light r, g, b, -, -
+@group(2) @binding(1) var<storage, read_write> cells: array<atomic<u32>>;      // key, last used, samples, light r, g, b, how much of the sun gets there, asked how often
 @group(2) @binding(2) var<storage, read_write> noisy: array<vec4f>;            // matt light, sun seen | mirrored light, whether something that moves had a part in it | -
 
 /** Where in `seen` a pixel lies: in this frame, and in the last. */
@@ -28,10 +28,10 @@ fn find(k: vec2u, make: bool) -> u32 {
     if (spare == NONE && (q == 0u || now - atomicLoad(&cells[c + 1u]) > 240u)) { spare = c; if (q == 0u) { break; } }
   }
   if (!make || spare == NONE) { return NONE; }
-  atomicStore(&cells[spare], k.y); atomicStore(&cells[spare + 1u], now); atomicStore(&cells[spare + 2u], 0u); return spare;
+  atomicStore(&cells[spare], k.y); atomicStore(&cells[spare + 1u], now); atomicStore(&cells[spare + 2u], 0u); atomicStore(&cells[spare + 7u], 0u); return spare;
 }
-fn remembered(p: vec3f, n: vec3f, u: vec2f) -> vec4f {
-  let c = find(cell_key(p, n, u), false); if (c == NONE) { return vec4f(0.0); } let m = atomicLoad(&cells[c + 2u]); if (m == 0u) { return vec4f(0.0); }
+fn remembered(c: u32) -> vec4f {
+  if (c == NONE) { return vec4f(0.0); } let m = atomicLoad(&cells[c + 2u]); if (m == 0u) { return vec4f(0.0); }
   atomicStore(&cells[c + 1u], u32(env.frame)); return vec4f(bitcast<f32>(atomicLoad(&cells[c + 3u])), bitcast<f32>(atomicLoad(&cells[c + 4u])), bitcast<f32>(atomicLoad(&cells[c + 5u])), f32(m));
 }
 fn learn(p: vec3f, n: vec3f, u: vec2f, e: vec3f, most: u32) {
@@ -55,8 +55,17 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     r.t = t; r.p = h.p; r.n = h.ng; r.some = true; let col = mix(s.base, s.base * 0.9, s.metal); r.base = col;
     if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; }
     var E = vec3f(0.0); let ns = select(h.ng, s.n, sharp); let c = dot(ns, env.sun.xyz);
-    if (env.sunLight.y > 1e-6 && c > 0.0 && dot(h.ng, env.sun.xyz) > 0.0) { passed = vec3f(1.0); spread = vec2f(0.02, 0.0093); if (shadow(away(h.p + h.ng * h.lift, h.ng), sun_way(rnd2()), 1e30).tri == NONE) { E = env.sunLight.rgb * passed * c; } }
-    let q = remembered(h.p, h.ng, rnd2()); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
+    let cell = find(cell_key(h.p, h.ng, rnd2()), false);
+    // for light that comes round a corner it is enough to know how much of the sun gets to that cell; it is asked again now and then
+    if (env.sunLight.y > 1e-6 && c > 0.0 && dot(h.ng, env.sun.xyz) > 0.0) {
+      var asked = 0u; if (!sharp && cell != NONE) { asked = atomicLoad(&cells[cell + 7u]); }
+      if (asked >= 8u && rnd1() > 0.12) { E = env.sunLight.rgb * bitcast<f32>(atomicLoad(&cells[cell + 6u])) * c; }
+      else {
+        passed = vec3f(1.0); spread = vec2f(0.02, 0.0093); if (shadow(away(h.p + h.ng * h.lift, h.ng), sun_way(rnd2()), 1e30).tri != NONE) { passed = vec3f(0.0); } E = env.sunLight.rgb * passed * c;
+        if (!sharp && cell != NONE) { let was = select(bitcast<f32>(atomicLoad(&cells[cell + 6u])), 0.0, asked == 0u); atomicStore(&cells[cell + 6u], bitcast<u32>(mix(was, passed.y, 1.0 / f32(min(asked + 1u, 32u))))); atomicStore(&cells[cell + 7u], asked + 1u); }
+      }
+    }
+    let q = remembered(cell); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
     r.L += T * col * E / PI; return r;
   }
   return r;
