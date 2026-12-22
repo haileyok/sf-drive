@@ -74,7 +74,8 @@ def leaf_top(sp):
     """the upper side's mean reflectance (linear): leaf_top as a photograph shows it, brought up to a green of at least 0.09 (a leaf's
     reflectance in the sun is about 0.05 / 0.12 / 0.03; the hex colours are what a leaf looks like in the crown's shade)"""
     c = lin(sp.leaf_top)
-    return c * (float(np.clip(.09 / max(c[1], 1e-4), 1, 2.6)) if c[1] >= c[0] else 1.3)        # red and purple leaves only a little
+    c = c * (float(np.clip(.09 / max(c[1], 1e-4), 1, 2.6)) if c[1] >= c[0] else 1.3)          # red and purple leaves only a little
+    return c * np.array([.95, .85, .8])                     # seen in the engine's sun: a little less green, a little more yellow
 
 
 # ------------------------------------------------------------------ species
@@ -133,14 +134,19 @@ class Species:
     tip_r: float = .004              # radius of a growing tip
     spray: int = 0                   # leaves on one little card with its twiglet (0: one leaf a card); leaf_len and leaf_wid are then the card's
     sleaf: tuple = (.035, .017)      # length and width of a leaf on such a card
+    spray_ang: tuple = ()            # angle of the spray's leaves from its twiglet at its foot and at its tip, degrees (default by arrangement)
+    spray_from: float = 0.0          # where along the twiglet the leaves start (0: default)
+    spray_twig: float = .8           # the twiglet's length, share of the card
+    compound: tuple = ()             # (branchlets a side, their angle, metres between needles): a card of branchlets, each with its needles or scales
+    palm: str = ""                   # queen | canary: a palm (trees_grow.Palm), not a branching tree
 
 
 SPECIES = {
-    "ficus": Species("ficus", 9, shape="oval", width=.9, clear=.3, lead=.15, limbs=(4, 6), limb_up=55, clumps=90, clump=.14, shell=.7, gaps=.12, dbh=.04,
+    "ficus": Species("ficus", 9, shape="oval", width=.9, clear=.3, lead=.15, limbs=(4, 6), limb_up=55, clumps=100, clump=.14, shell=.62, gaps=.06, dbh=.04,
                      bark="chinese_hackberry_bark", bark_tint="#8e8b84", relief="flutes", flare=.9, twig_tint="#7d7466", twig_len=(.1, .22), twigs=(2, 4),
                      leaf="ficus", leaf_len=.075, leaf_wid=.034, arrange="alt", spacing=.012, per_shoot=(7, 13), petiole=.008, droop=.12, fold=.18,
                      leaf_top="#1f3a17", leaf_new="#8fae4a", leaf_under="#5f7c3c", under_mix=.55, gloss=.22, coat=.6, through=.22,
-                     yellow=.015, brown=.006, eaten=.03, leaves=110000, fruit="figs"),
+                     yellow=.015, brown=.006, eaten=.03, leaves=125000, fruit="figs"),
     "pittosporum": Species("pittosporum", 7, shape="round", width=.95, clear=.3, lead=.25, limbs=(3, 5), limb_up=55, clumps=70, clump=.16, shell=.65, gaps=.15,
                            dbh=.035, bark="chinese_hackberry_bark", bark_tint="#7d7a72", relief="smooth", flare=.5, twig_tint="#6d6a5c", twig_len=(.08, .2),
                            leaf="pittosporum", leaf_len=.11, leaf_wid=.034, arrange="whorl", spacing=.01, per_shoot=(6, 11), petiole=.012, droop=.3, fold=.22,
@@ -191,6 +197,41 @@ SPECIES = {
                             twig_len=(.08, .18), leaf="metrosideros", leaf_len=.075, leaf_wid=.036, arrange="opp", spacing=.012, per_shoot=(8, 14), petiole=.006,
                             droop=.15, fold=.2, leaf_top="#2d4626", leaf_new="#8c9e72", leaf_under="#c7c9bf", under_mix=.9, gloss=.35, coat=.4, through=.15,
                             yellow=.02, brown=.01, eaten=.02, leaves=100000),
+    # conifers and gums: the redwoods beside the Pyramid, Washington Square and the hill's wood, the rows' pines, cypresses and gums
+    "redwood": Species("redwood", 26, shape="cone", width=.3, clear=.32, lead=1.0, limbs=(5, 8), limb_up=-5, up=-.04, clumps=90, clump=.12, shell=.75,
+                       gaps=.18, dbh=.042, pipe=2.6, bark="metasequoia_bark", bark_tile=1.0, bark_tint="#7c4f39", relief="fibre", flare=1.2,
+                       twig_tint="#6a4a34", twig_len=(.15, .35), twigs=(2, 4), twig_angle=55, leaf="redwood", leaf_len=.32, leaf_wid=.16, arrange="alt",
+                       per_shoot=(3, 6), petiole=.004, droop=.25, fold=.04, face_light=.55, leaf_top="#2b3d22", leaf_new="#6f8a3e", leaf_under="#5d7055",
+                       under_mix=.6, gloss=.5, coat=.15, through=.12, yellow=0, brown=.05, eaten=0, leaves=22000, spray=22, sleaf=(.017, .0028),
+                       spray_ang=(78, 62), spray_from=.06, compound=(6, 58, .0042)),
+    "cypress": Species("cypress", 14, shape="spread", width=1.15, clear=.15, lead=.3, limbs=(4, 7), limb_up=25, up=.15, stems=1, lean=8, clumps=70,
+                       clump=.2, shell=.75, gaps=.32, dbh=.05, pipe=2.7, bark="chinese_cedar_bark", bark_tint="#6f5b4b", relief="fibre", flare=1.0,
+                       twig_tint="#5a4636", twig_len=(.12, .3), leaf="cypress", leaf_len=.26, leaf_wid=.16, arrange="alt", per_shoot=(4, 8),
+                       petiole=.004, droop=.1, fold=.08, face_light=.45, leaf_top="#29391f", leaf_new="#5d7a34", leaf_under="#3d4c32", under_mix=.5,
+                       gloss=.55, coat=.1, through=.08, yellow=0, brown=.06, eaten=0, leaves=26000, spray=14, sleaf=(.03, .0042), spray_ang=(50, 35), compound=(5, 48, .007),
+                       fruit="balls"),
+    "pine": Species("pine", 18, shape="irregular", width=.8, clear=.38, lead=.4, limbs=(4, 6), limb_up=35, up=.25, clumps=55, clump=.2, shell=.8,
+                    gaps=.32, dbh=.05, bark="pine_bark", bark_tint="#5c4a3d", relief="furrows", flare=.8, twig_tint="#6b5640", twig_len=(.15, .35),
+                    leaf="pine", leaf_len=.26, leaf_wid=.21, arrange="alt", per_shoot=(2, 4), petiole=.004, droop=.05, fold=.05, face_light=.35,
+                    leaf_top="#2f4426", leaf_new="#6e8a3c", leaf_under="#3b5032", under_mix=.4, gloss=.45, coat=.25, through=.1, yellow=.02,
+                    brown=.05, eaten=0, leaves=22000, spray=64, sleaf=(.14, .0016), spray_ang=(38, 8), spray_from=.15, spray_twig=.35, fruit="pinecones"),
+    "eucalyptus": Species("eucalyptus", 20, shape="irregular", width=.6, clear=.42, lead=.5, limbs=(3, 5), limb_up=58, up=.1, clumps=45, clump=.18,
+                          shell=.6, gaps=.42, dbh=.045, bark="bark_bluegum", bark_tint="#a69e8e", relief="smooth", flare=.8, twig_tint="#8a6a4a",
+                          twig_len=(.2, .45), leaf="eucalyptus", leaf_tris=4, leaf_len=.2, leaf_wid=.03, arrange="alt", spacing=.04, per_shoot=(5, 10),
+                          petiole=.02, droop=.9, fold=.05, face_light=.15, leaf_top="#5b6b55", leaf_new="#8a9a6a", leaf_under="#6f7f68", under_mix=.7,
+                          gloss=.4, coat=.4, through=.2, yellow=.04, brown=.05, eaten=.05, autumn=(("#9a5a3a", .03),), leaves=56000, fruit="capsules"),
+    "poplar": Species("poplar", 16, shape="column", width=.32, clear=.08, lead=.9, limbs=(6, 9), limb_up=75, up=.6, clumps=60, clump=.14, shell=.6,
+                      gaps=.2, dbh=.038, bark="bark_brown_01", bark_tint="#7a7468", relief="furrows", flare=.7, twig_tint="#7a6a50", twig_len=(.1, .25),
+                      leaf="poplar", leaf_tris=4, leaf_len=.07, leaf_wid=.07, arrange="alt", spacing=.02, per_shoot=(6, 12), petiole=.035, droop=.3,
+                      fold=.1, face_light=.5, leaf_top="#3f5a26", leaf_new="#8aa848", leaf_under="#75905a", under_mix=.6, gloss=.35, coat=.2,
+                      through=.35, yellow=.12, brown=.04, eaten=.05, autumn=(("#c8a832", .12), ("#a8902a", .06)), leaves=45000),
+    # palms (trees_grow.Palm): leaf_len and leaf_wid are a leaflet's
+    "palm_queen": Species("palm_queen", 9, bark="palm_tree_bark", bark_tile=.9, bark_tint="#9a958a", relief="rings", leaf="palmlet", leaf_len=.5,
+                          leaf_wid=.028, petiole=.004, droop=.7, fold=.25, leaf_top="#3a5a26", leaf_new="#7a9a48", leaf_under="#5f7a48", under_mix=.6,
+                          gloss=.35, coat=.3, through=.25, yellow=.03, brown=.04, eaten=.02, twig_tint="#8a8058", palm="queen"),
+    "palm_canary": Species("palm_canary", 10, bark="palm_bark", bark_tile=1.1, bark_tint="#6f6048", relief="diamonds", leaf="palmlet", leaf_len=.4,
+                           leaf_wid=.022, petiole=.004, droop=.2, fold=.5, leaf_top="#3c5226", leaf_new="#768f42", leaf_under="#55693f", under_mix=.6,
+                           gloss=.3, coat=.4, through=.15, yellow=.04, brown=.05, eaten=.01, twig_tint="#a08a50", palm="canary"),
 }
 YOUNG = ["ginkgo", "brisbane", "cherry", "plane"]          # what the city plants now, one look each of tree_young
 
@@ -544,6 +585,10 @@ class Mesher:
             k += big * (-.045 * np.abs(np.sin(9 * A + 3 * vnoise(np.column_stack([u * 2, y * .8]), 1, sd, 2))) ** .5 + .02)
         elif sp.relief == "fibre":
             k += big * (.035 * (vnoise(np.column_stack([u * 6, y * .25]), 1, sd, 2) - .5) + .02 * np.sin(14 * A + 2 * vnoise(np.column_stack([u, y]), 1, sd + 1)))
+        elif sp.relief == "rings":                                  # a queen palm: the scars of old fronds as low rings
+            k += .02 * np.clip(np.sin(y * TAU / .11 + 2 * vnoise(np.column_stack([u, y * .3]), 1, sd, 1)), 0, 1) ** 4 - .008
+        elif sp.relief == "diamonds":                               # a date palm: the cut leaf bases in a lattice
+            k += .07 * (np.abs(np.sin(A * 8 + y * 7.5)) + np.abs(np.sin(A * 8 - y * 7.5)) - 1.1) + .02 * (vnoise(np.column_stack([u * 4, y]), 1, sd, 2) - .5)
         elif sp.relief == "mottled":
             k += big * .03 * (vnoise(np.column_stack([u * 1.5, y * .7]), 1, sd, 2) - .5)
         else:
@@ -620,14 +665,15 @@ class Mesher:
                 continue
             P = t.P[ch].copy()
             # finer steps along the thick ones, so that the relief has room
-            if R.max() > .04 and len(P) > 2:
-                k = max(1, int(t.D / .05))
+            q = max(1.0, t.H / 10)                                   # a big tree: fewer sides and rings on its limbs, or its bark eats the budget
+            if R.max() > .04 * q and len(P) > 2:
+                k = max(1, int(t.D / .05 / q))
                 s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
                 ss = np.linspace(0, s[-1], (len(P) - 1) * k + 1)
                 P = np.column_stack([np.interp(ss, s, P[:, i]) for i in range(3)])
                 R = np.interp(ss, s, R)
-            if R[1:].max() < .06 and len(P) > 3:                     # thin limbs need no ring at every step
-                st = 3 if R[1:].max() < .04 else 2
+            if R[1:].max() < .06 * q and len(P) > 3:                 # thin limbs need no ring at every step
+                st = (3 if R[1:].max() < .04 else 2) + int(q > 1.6) + int(q > 2.4)
                 keep = np.r_[0, np.arange(1, len(P) - 1)[st - 1::st], len(P) - 1]
                 P, R = P[keep], R[keep]
             first = ch[0] == 0
@@ -639,7 +685,7 @@ class Mesher:
                 P = np.column_stack([np.interp(ss, s, P[:, i]) for i in range(3)])
                 R = np.interp(ss, s, R)
             # cut the chain where it gets thin enough for fewer sides
-            sides = np.clip(np.round(TAU * R / np.where(R < .04, .045, .04)), 3, 36).astype(int)
+            sides = np.clip(np.round(TAU * R / (np.where(R < .04, .045, .04) * q)), 3, 36).astype(int)
             if first:
                 sides[:] = max(sides.max(), 28)
             start = 0
@@ -729,7 +775,7 @@ class Mesher:
     def leaves(self):
         t, sp, g = self.t, self.sp, self.g
         S = self.shoots()
-        want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 100000) * (.35 if t.young else 1) * self.leaf_k)
+        want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k)
         # leaves per shoot so that the tree has about as many as it should
         per = np.array([g.integers(sp.per_shoot[0], sp.per_shoot[1] + 1) for _ in S], float)
         k = want / max(per.sum(), 1)
@@ -808,7 +854,7 @@ class Mesher:
         self.leaf_mesh(A, Bd, Nl, Sd, Lsz, tipness)
         self.fruit(S)
 
-    def leaf_mesh(self, A, Bd, Nl, Sd, sz, tipn):
+    def leaf_mesh(self, A, Bd, Nl, Sd, sz, tipn, cell_is=None):
         sp, g, t = self.sp, self.g, self.t
         n = len(A)
         tpl = template(sp)
@@ -837,6 +883,8 @@ class Mesher:
         cell = np.where(r < sp.eaten, g.integers(12, 14, n), cell)
         cell = np.where((r >= sp.eaten) & (r < sp.eaten + sp.yellow), 14, cell)
         cell = np.where((r >= sp.eaten + sp.yellow) & (r < sp.eaten + sp.yellow + sp.brown), 15, cell)
+        if cell_is is not None:
+            cell = np.full(n, cell_is)
         cu, cv = cell % 4, cell // 4
         uv = np.stack([(cu[:, None] + U[:, 0][None]) / 4, (cv[:, None] + 1 - U[:, 1][None]) / 4], -1)
         # colour: tree, shoot (neighbours alike), leaf
@@ -860,7 +908,7 @@ class Mesher:
         sp, g = self.sp, self.g
         if not sp.fruit or self.t.young or not S:
             return
-        kind = {"figs": ("#3a2230", .006, 150, 0), "capsules": ("#c8742a", .007, 160, 0), "balls": ("#6b5a3a", .013, 110, .07), "cones": ("#7a3a26", .035, 24, 0)}[sp.fruit]
+        kind = {"figs": ("#3a2230", .006, 150, 0), "capsules": ("#c8742a", .007, 160, 0), "balls": ("#6b5a3a", .013, 110, .07), "cones": ("#7a3a26", .035, 24, 0), "pinecones": ("#6a4a30", .045, 40, 0)}[sp.fruit]
         tint, r, n, hang = kind
         n = int(n * self.t.leafiness)
         ico = _ico()
@@ -871,7 +919,7 @@ class Mesher:
                 q = p + np.array([0, -hang * g.uniform(.6, 1.3), 0])
                 self.tube(np.array([p, q]), np.array([.0012, .001]), f"{sp.name} twig", srgb8(lin(sp.twig_tint)[None])[0], sides=3, tile=.3)
                 p = q
-            s = np.array([1, 1.6, 1]) if sp.fruit == "cones" else np.ones(3)
+            s = np.array([1, 1.6, 1]) if sp.fruit in ("cones", "pinecones") else np.ones(3)
             V = p + ico * r * s * g.uniform(.8, 1.2)
             self.out.add(f"{sp.name} fruit", V, norm(ico * s), np.zeros((len(V), 2)), np.repeat(np.atleast_2d(np.append(srgb8(lin(tint)[None] * g.uniform(.7, 1.2))[0], 255)), len(V), 0), ICO_F)
 
@@ -904,6 +952,80 @@ class Mesher:
         return self.out.done()
 
 
+class Palm:
+    """a palm: a trunk and a crown of fronds, each a rachis with its leaflets (a little mesh each, material '<palm> leaves')"""
+
+    def __init__(self, sp: Species, height: float, seed: int):
+        self.sp, self.H, self.seed = sp, height, seed
+        self.g = np.random.default_rng(seed)
+
+    def build(self):
+        from types import SimpleNamespace
+        sp, g, H = self.sp, self.g, self.H
+        m = Mesher(SimpleNamespace(sp=sp, seed=self.seed, young=False, H=H, leafiness=1.0))
+        q = sp.palm == "queen"
+        crown = 3.4 if q else 3.0                                  # how far the fronds stand above the trunk's top
+        ht = max(1.5, H - crown)
+        # trunk: queen slender and grey with rings, canary thick with its lattice of cut leaf bases and a knob under the crown
+        n = max(12, int(ht / .12))
+        y = np.linspace(-.25, ht, n)
+        lean = g.normal(0, .04, 2) * (ht / 8)
+        t = np.clip(y / ht, 0, 1)
+        P = np.column_stack([lean[0] * t ** 1.5, y, lean[1] * t ** 1.5])
+        if q:
+            R = .16 + .04 * np.exp(-np.maximum(y, 0) / .5) + .025 * np.sin(math.pi * t) * g.uniform(.5, 1.2)
+        else:
+            R = .38 + .12 * np.exp(-np.maximum(y, 0) / .7) + .14 * np.clip((t - .82) / .18, 0, 1) ** 1.5
+        m.tube(P, R, f"{sp.name} bark", m.bark_tint(P), sides=26 if q else 34, relief=True, base=True)
+        top = P[-1] + np.array([0, .25 if q else .35, 0])
+        m.cap(P[-1] + np.array([0, .02, 0]), np.array([0, 1.0, 0]), R[-1] * .9, f"{sp.name} bark", srgb8(lin(sp.twig_tint)[None] * .6)[0], sides=16)
+        # fronds
+        nf = int(g.integers(14, 19)) if q else int(g.integers(60, 80))
+        fl = (3.2, 4.6) if q else (3.6, 5.0)
+        A, Bd, Nl, Sd, SZ, dead = [], [], [], [], [], []
+        for i in range(nf):
+            az = i * 2.39996 + g.normal(0, .08)
+            age = (i + .5) / nf                                    # 0 the youngest, upright in the middle; 1 the oldest, low
+            el = math.radians(8 + 95 * age ** (.8 if q else 1.1) + g.normal(0, 6))
+            is_dead = q and age > .92 and g.random() < .7
+            if is_dead:
+                el = math.radians(g.uniform(150, 170))
+            L = g.uniform(*fl) * (1 - .25 * (age < .12))
+            d0 = np.array([math.sin(el) * math.cos(az), math.cos(el), math.sin(el) * math.sin(az)])
+            sag = (.35 if q else .18) * math.sin(el) ** 1.5 * L
+            s = np.linspace(0, 1, 12)
+            base = top + d0 * .15 + np.array([0, -.1 * age, 0])
+            C = base[None] + d0[None] * (L * s)[:, None] - np.array([0, 1.0, 0])[None] * (sag * s ** 2)[:, None]
+            m.tube(C, np.linspace(.035 if q else .05, .006, len(C)), f"{sp.name} frond", srgb8(lin(sp.twig_tint)[None] * g.uniform(.8, 1.1))[0], sides=4, tile=.5)
+            # leaflets both sides from 0.12 on, shorter at both ends
+            k = int((150 if q else 95) * L / 4)
+            u = np.linspace(.12, .985, k)
+            j = np.minimum((u * (len(C) - 1)).astype(int), len(C) - 2)
+            f = u * (len(C) - 1) - j
+            pt = C[j] + (C[j + 1] - C[j]) * f[:, None]
+            tg = norm(C[j + 1] - C[j])
+            side0 = norm(np.cross(tg, np.array([0, 1.0, 0])) + 1e-4)
+            up0 = norm(np.cross(side0, tg))
+            for sgn in (-1, 1):
+                if q:                                              # plumose: leaflets in several planes
+                    v = np.radians(g.choice([-35, 10, 45], k) + g.normal(0, 10, k))
+                else:                                              # a stiff V
+                    v = np.radians(32 + g.normal(0, 6, k))
+                side = sgn * side0 * np.cos(v)[:, None] + up0 * np.sin(v)[:, None]
+                fw = np.radians(55 - 20 * u + g.normal(0, 5, k))
+                b = norm(tg * np.cos(fw)[:, None] + side * np.sin(fw)[:, None])
+                nn = norm(np.cross(b, tg) * sgn + up0 * .4)
+                nn[np.sum(nn * up0, 1) < 0] *= -1
+                ln = np.sin(math.pi * (u * .88 + .1)) ** .6 * g.uniform(.85, 1.1, k)
+                A.append(pt), Bd.append(b), Nl.append(nn), Sd.append(np.cross(b, nn)), SZ.append(ln), dead.append(np.full(k, is_dead))
+        A, Bd, Nl, Sd, SZ, dead = map(np.concatenate, (A, Bd, Nl, Sd, SZ, dead))
+        live = ~dead
+        m.leaf_mesh(A[live], Bd[live], Nl[live], Sd[live], SZ[live], np.zeros(live.sum()))
+        if dead.any():
+            m.leaf_mesh(A[dead], Bd[dead], Nl[dead], Sd[dead], SZ[dead], np.zeros(dead.sum()), cell_is=15)
+        return m.out.done()
+
+
 def _ico():
     t = (1 + 5 ** .5) / 2
     V = np.array([[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]], float)
@@ -917,18 +1039,22 @@ TEMPLATES = {
     2: dict(uv=[(.5, 0), (0, .56), (.5, 1), (1, .56)], tris=[(0, 2, 1), (0, 3, 2)], w=2.1, outline=[0, 1, 2, 3]),
     4: dict(uv=[(.5, 0), (0, .52), (.5, .52), (.5, 1), (1, .52)], tris=[(0, 2, 1), (2, 3, 1), (0, 4, 2), (2, 4, 3)], w=2.0, outline=[0, 1, 3, 4]),
     "fan": dict(uv=[(.5, 0), (0, .42), (.06, .95), (.5, 1), (.94, .95), (1, .42)], tris=[(0, 2, 1), (0, 3, 2), (0, 4, 3), (0, 5, 4)], w=1.12, outline=[0, 1, 2, 3, 4, 5]),
+    "palm": dict(uv=[(.5, 0), (0, .35), (1, .35), (0, .75), (1, .75), (.5, 1)], tris=[(0, 2, 1), (1, 2, 4), (1, 4, 3), (3, 4, 5)], w=1.35,
+                 outline=[0, 2, 4, 5, 3, 1]),
     "spray": dict(uv=[(.5, 0), (.12, .2), (0, .62), (.3, 1), (.7, 1), (1, .62), (.88, .2)], tris=[(0, 2, 1), (0, 3, 2), (0, 4, 3), (0, 5, 4), (0, 6, 5)],
                   w=1.0, outline=[0, 1, 2, 3, 4, 5, 6]),
 }
 
 
 def template(sp):
-    return TEMPLATES["spray" if sp.spray else "fan" if sp.leaf in ("plane", "ginkgo") else sp.leaf_tris]
+    return TEMPLATES["spray" if sp.spray else "palm" if sp.leaf == "palmlet" else "fan" if sp.leaf in ("plane", "ginkgo") else sp.leaf_tris]
 
 
-def grow(species: str, height: float, seed: int, young=False, leaf_k=1.0):
+def grow(species: str, height: float, seed: int, young=False, leaf_k=1.0, park=False):
     sp = SPECIES[species]
-    t = Tree(sp, height, seed, young=young).grow()
+    if sp.palm:
+        return None, Palm(sp, height, seed).build()
+    t = Tree(sp, height, seed, young=young, kerb=1e9 if park else .75, house=-1e9 if park else -2.9).grow()
     m = Mesher(t)
     m.leaf_k = leaf_k
     return t, m.build()
