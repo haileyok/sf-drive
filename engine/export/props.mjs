@@ -22,6 +22,8 @@ import { carShape, rackMesh, decalMesh, driverSeat } from './props_cars.mjs';
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
 const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
+/** --moving: part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens. */
+const MOVING = process.argv.includes('--moving');
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400];
 
 /** metres from the block */
@@ -110,8 +112,8 @@ const PAINTS = [0xeceae5, 0x1d2f4d, 0x9ea2a5, 0x17181b, 0x6e1416, 0x4c5054, 0x2f
 const cars = [];
 /** Colours that are about, but fewer: maroon, red, blues, greens, sage, gold, bronze, cream, plum, teal, orange, yellow, brown. */
 const COLOURFUL = [0x7a1f22, 0x9b2a1f, 0x23466b, 0x3c6e8f, 0x2e4a3a, 0x5f7a52, 0xb89b6a, 0x8c5a2b, 0xd8c7a0, 0x4b2e4f, 0x1f5c5a, 0xc46a2a, 0xe2c13a, 0x6c8f9e, 0x5a3a22, 0x30507a];
-/** The instance word of a car for car_paint.wgsl: paint 0xRRGGBB, dirt 0..1 in the top byte. */
-const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 255) << 24)) >>> 0;
+/** The instance word of a car for car_paint.wgsl and car_lamp.wgsl: paint 0xRRGGBB, dirt 0..15 in bits 24-27 (28-31: lamps, part traffic sets them). */
+const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 15) << 24)) >>> 0;
 const luma = (c) => (0.3 * (c >> 16) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255)) / 255;
 const alikePaint = (a, b) => { const d = Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255)); return d < 78 || (d < 130 && Math.abs(luma(a) - luma(b)) < 0.09); };
 const body = (key) => key.replace(/^(\w+\.v\d+)\..*$/, '$1');
@@ -364,23 +366,29 @@ function state(id) {
   }
   return { light: 'red', left: 0 };
 }
+/** With --moving, part traffic lights the lenses of the heads within its reach that follow a plan (engine/export/traffic.mjs: the same test). */
+const moved = (h) => MOVING && groups.has(String(h.group)) && Math.hypot(h.x - 830, h.z - 2135) < 250;
 const lightOf = (h) => {
   const s = state(h.group);
   if (h.kind === 'signal_head_ped') return s.light !== 'green' ? 'ped_hand' : s.left > 11 ? 'ped_walk' : 'ped_hand'; // the flashing hand, caught lit
   return `lens_${s.light}`;
 };
+const heads = [];
 for (const h of sig.heads) {
   const ring = ringOf(h.x, h.z);
   if (ring > Math.min(RINGS, 1)) continue; // a lit lens is seen far, but a head is 30 cm: B is enough
   const key = look(`${h.kind}.v${h.variant ?? 0}`, h.x, h.z) ?? resolve(h.kind, h.variant ?? 0);
   if (!key) { bump(fell, h.kind); continue; }
-  const [file, node] = await form(key, ring), on = lightOf(h);
+  const [file, node] = await form(key, ring), on = moved(h) ? '' : lightOf(h);
   const m = await mesh(file, node, on, (slot, mat) => {
     if (slot !== on) return mat;
     const [nits, c] = LIT[slot];
     return { ...mat, emit: c.map((v) => +(v * nits).toFixed(1)) };
   });
-  part.instance(m, matrix(h.x, h.y, h.z, h.heading, 1));
+  const HM = matrix(h.x, h.y, h.z, h.heading, 1);
+  part.instance(m, HM);
+  const [f0, n0] = await form(key, 0);
+  heads.push({ group: String(h.group), kind: h.kind, key, node: n0, file: f0, x: h.x, z: h.z, m: HM.map((v) => +v.toFixed(5)) }); // for part traffic's lit lenses
   bump(count, `${h.kind} ${'ABC'[ring]}`);
   tris += part.json.meshes[m].tris;
 }
@@ -537,7 +545,7 @@ const STAGED = [
   { what: 'car up Columbus', key: 'car.v9', edge: 5677, off: 2.27, x: 874, z: 2124, paint: 0x6e1416 },
   { what: 'delivery van double parked', key: 'car.v16', edge: 2892, off: 0.54, x: 840, z: 2140, hazard: true, paint: 0xd8c59b },
 ];
-if (!process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
+if (!MOVING && !process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
   for (const s of STAGED) {
     if (!(s.key in man.kinds)) { bump(fell, s.key); continue; }
     const got = s.stop ? (() => { const lane = lanes.filter((q) => q.e.id === s.edge).sort((p, q) => Math.abs(p.l.offset - s.off) - Math.abs(q.l.offset - s.off))[0]; return lane && { lane, at: lane.line - 1.2 - man.kinds[s.key].max[2] }; })() : laneAt(s.edge, s.off, s.x, s.z);
@@ -546,7 +554,7 @@ if (!process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
   }
 
 // the others, from the stop line backwards: a queue before a red light or a stop sign, cars on their way behind it
-for (const lane of lanes) {
+for (const lane of MOVING ? [] : lanes) {
   const { e, l, nth, L, line, light, ctl } = lane, busy = BUSY[e.cls] ?? 0.4, v = e.speed * 0.447;
   seed = (e.id * 7919 + nth * 104729 + l.dir * 13) >>> 0;
   let at = line - 1.0 - rnd() * 0.6, queue = light !== 'green' ? Math.floor(rnd() * (1.5 + 6 * busy)) : ctl === 'stop' ? (rnd() < 0.5 ? 1 : 0) : 0;
@@ -565,6 +573,7 @@ for (const lane of lanes) {
 }
 
 // the drivers' places, world minus ORIGIN like everything in the part: wheel = steering wheel centre, hip, eye; heading as the car's
+writeFileSync(join(part.dir, 'heads.json'), JSON.stringify({ why: 'signal heads as drawn here, for the lit lenses of part traffic', moving: MOVING, heads }));
 writeFileSync(join(part.dir, 'drivers.json'), JSON.stringify({ why: 'traffic of part props; a driver in each, from part people', frame: 'world minus ORIGIN, metres, y up', drivers }, null, 0));
 part.done();
 console.log([...count].sort().map(([k, v]) => `${k} ${v}`).join(', '));
