@@ -1,17 +1,26 @@
+import unpackCode from "../wgsl/unpack.wgsl?raw";
+import pictureCode from "../wgsl/pictures.wgsl?raw";
+
 /** Loads a packed scene (engine/tools/pack.ts) into the card's memory. */
-export interface LightJson { kind: "point" | "spot" | "rect"; pos: number[]; dir?: number[]; radius?: number; size?: number[]; right?: number[]; angle?: number[]; lumens: number; color?: number[]; kelvin?: number; when?: string | number[]; why?: string }
-export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; lights: LightJson[] }
+export interface LightJson { kind: "point" | "spot" | "rect"; pos: number[]; dir?: number[]; radius?: number; size?: number[]; right?: number[]; angle?: number[]; lumens: number; color?: number[]; kelvin?: number; when?: string | number[]; why?: string; /** in a room, behind glass */ inside?: boolean }
+export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; lights: LightJson[]; movers?: string[]; moving?: { name: string; node: number; tri: number; box: number[] }[] }
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
-  /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number };
-  textures: GPUTexture[]; bytes: number;
+  /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number; air: number };
+  textures: GPUTexture[]; bytes: number; /** nodes of the tree over what stands still */ tops: number;
 }
-const MOST_LIGHTS = 16384, GRID_WORDS = 1 << 20;
-export const GRID = 200;
+/** Room behind the instances and their tree for what moves. */
+const SPARE = 512;
+export const MOST_LIGHTS = 65536, MOVING_LIGHTS = 64;
+const TREE_WORDS = MOST_LIGHTS * 16;
+/** Lamps that shine into the air near the eye. */
+export const AIR = 32;
 
-async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void) {
-  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  const size = Number(r.headers.get("content-length")), read = r.body!.getReader(); let hold = new Uint8Array(1 << 22), n = 0, at = 0;
+const spare = (n: string) => (n === "inst" ? SPARE * 8 : n === "tlas" ? (SPARE + 1) * 4 : 0);
+
+async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void, bytes = 0) {
+  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); const flow = url.endsWith(".gz") ? r.body!.pipeThrough(new DecompressionStream("gzip")) : r.body!;
+  const size = bytes || Number(r.headers.get("content-length")), read = flow.getReader(); let hold = new Uint8Array(1 << 22), n = 0, at = 0;
   for (;;) {
     const { done, value } = await read.read(); if (done) break; let from = 0; step(value.length);
     while (from < value.length) { const k = Math.min(hold.length - n, value.length - from); hold.set(value.subarray(from, from + k), n); n += k; from += k; if (n === hold.length) { sink(hold, at); at += n; n = 0; } }
@@ -20,8 +29,63 @@ async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: numbe
   if (size && at + n !== size) throw new Error(`${url}: ${at + n} of ${size} bytes`);
 }
 
+/** Loads a scene that was made small for the line (engine/tools/ship.ts): the card gives it its full size. */
+async function loadSmall(device: GPUDevice, base: string, json: SceneJson & { small: Small; pics: Pic[] }, progress: (share: number, what: string) => void): Promise<Scene> {
+  const { small } = json, sent = Object.values(small.sent).reduce((a, b) => a + b, 0), pics = json.pics.reduce((a, p) => a + p.bytes, 0), all = sent + pics; let got = 0, saidAt = 0;
+  const step = (what: string, share = 1) => (n: number) => { got += n * share; const now = performance.now(); if (now - saidAt > 100) { saidAt = now; progress(got / all, what); } };
+  const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, buf = (size: number, label = "", more = 0) => device.createBuffer({ label, size: Math.max(16, Math.ceil(size / 16) * 16), usage: S | D | more });
+  const module = device.createShaderModule({ code: unpackCode }), layout = device.createBindGroupLayout({ entries: [0, 1, 2, 3, 4, 5].map((binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: binding === 0 ? "uniform" : binding === 2 ? "storage" : "read-only-storage" } as GPUBufferBindingLayout })) });
+  const pl = device.createPipelineLayout({ bindGroupLayouts: [layout] }), pipes: Record<string, GPUComputePipeline> = {}, none = [0, 1, 2, 3].map(() => buf(16));
+  const run = async (entry: string, count: number, from: GPUBuffer, to: GPUBuffer, first = 0, blocks = none[0], v = none[1], t = none[2]) => {
+    const pipe = (pipes[entry] ??= await device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: entry } })), u = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | D }); device.queue.writeBuffer(u, 0, new Uint32Array([count, first, 0, 0]));
+    const e = device.createCommandEncoder(), p = e.beginComputePass(), g = Math.ceil(count / 256); p.setPipeline(pipe); p.setBindGroup(0, device.createBindGroup({ layout, entries: [u, from, to, blocks, v, t].map((b, binding) => ({ binding, resource: { buffer: b } })) })); p.dispatchWorkgroups(Math.min(g, 32768), Math.ceil(g / 32768)); p.end(); device.queue.submit([e.finish()]); u.destroy();
+  };
+  /** One file, its bytes woven back into words; into `to` from word `first`, or into a buffer of its own. */
+  const words = async (f: string, to?: GPUBuffer, first = 0, more = 0) => {
+    const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.gz`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
+  };
+  const off: Record<string, number> = {}; let w = 0; for (const n of ["inst", "mats", "recs", "texrefs", "tlas"]) { off[n] = w; w += Math.ceil(small.files[n] / 16) + spare(n); } const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4; const air = w; w += AIR * 2;
+  const wordsBuf = buf(w * 16, "words"); await Promise.all(["inst", "mats", "recs", "texrefs", "tlas"].map((n) => words(n, wordsBuf, off[n] * 4)));
+  // the big ones come in pieces
+  const pieces = async (f: string, k: number) => { let n = 0; const at: number[] = []; for (let i = 0; i < k; i++) { at.push(n); n += small.files[`${f}${i}`]; } const out = buf(n, f); await Promise.all(at.map((a, i) => words(`${f}${i}`, out, a / 4))); return out; };
+  const [c, cb, t, tb, n0] = await Promise.all([pieces("corners", 6), words("cornerblocks"), pieces("triangles", 4), words("triangleblocks"), pieces("nodes", 4)]);
+  const verts = buf(small.corners * 32, "verts"), tris = buf(small.triangles * 16, "tris"), nodes = buf(small.nodes * 80, "nodes"), btris = buf(small.triangles * 48, "btris"), matsOnly = buf(small.files.mats, "mats");
+  await run("corners", small.corners, c, verts, 0, cb); await run("triangles", small.triangles, t, tris, 0, tb); await run("turn", small.nodes * 20, n0, nodes); await words("mats", matsOnly); await run("edges", small.triangles, matsOnly, btris, 0, none[0], verts, tris);
+  await device.queue.onSubmittedWorkDone(); for (const b of [c, cb, t, tb, n0, matsOnly]) b.destroy();
+  const textures = await loadPictures(device, base, json, step("pictures"));
+  return { json, verts, tris, nodes, btris, words: wordsBuf, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid, air }, textures, bytes: all, tops: small.files.tlas / 64 };
+}
+interface Small { corners: number; triangles: number; nodes: number; files: Record<string, number>; sent: Record<string, number> }
+interface Pic { class: number; layer: number; use: string; file: string; at: number; bytes: number }
+
+/** Fetches the pictures, lets the browser open them, and has the card make their smaller steps and pack them. */
+async function loadPictures(device: GPUDevice, base: string, json: SceneJson & { pics: Pic[] }, step: (n: number) => void): Promise<GPUTexture[]> {
+  const module = device.createShaderModule({ code: pictureCode }), T = GPUTextureUsage, B = GPUBufferUsage, C = GPUShaderStage.COMPUTE;
+  const lay = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, buffer: { type: "uniform", hasDynamicOffset: true } }, { binding: 1, visibility: C, texture: {} }, { binding: 2, visibility: C, storageTexture: { format: "rgba8unorm" } }, { binding: 3, visibility: C, buffer: { type: "storage" } }] }), pl = device.createPipelineLayout({ bindGroupLayouts: [lay] });
+  const [copy, half, pack] = await Promise.all(["copy", "half_", "pack"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
+  const out = json.classes.map((size, c) => device.createTexture({ label: `pictures ${size}`, size: json.layers[c] ? [size, size, json.layers[c]] : [4, 4, 1], mipLevelCount: json.layers[c] ? Math.log2(size) + 1 : 1, format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: T.TEXTURE_BINDING | T.COPY_DST }));
+  const spare = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING }), spareBuf = device.createBuffer({ size: 16, usage: B.STORAGE });
+  const uses = ["color", "cutout", "detail", "linear"], bags = new Map<string, Promise<Blob>>(), blob = (f: string) => { let b = bags.get(f); if (!b) { b = fetch(`${base}/${f}`).then((r) => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.blob(); }); if (f.includes("bag_")) bags.set(f, b); } return b; };
+  // a place to work for each size, reused
+  const bench = new Map<number, { raw: GPUTexture; work: GPUTexture; packed: GPUBuffer; how: GPUBuffer }>(), at = (size: number) => { let b = bench.get(size); if (!b) { b = { raw: device.createTexture({ size: [size, size], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT }), work: device.createTexture({ size: [size, size], mipLevelCount: Math.log2(size) + 1, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }), packed: device.createBuffer({ size: size * size * 2, usage: B.STORAGE | B.COPY_SRC }), how: device.createBuffer({ size: 256 * 16, usage: B.UNIFORM | B.COPY_DST }) }; bench.set(size, b); } return b; };
+  const one = (p: Pic, image: ImageBitmap) => {
+    const size = json.classes[p.class], { raw, work, packed, how } = at(size), steps = Math.log2(size) + 1, use = uses.indexOf(p.use), h = new Uint32Array(64 * 16), hf = new Float32Array(h.buffer), row = (b: number) => Math.max(256, b * 16), firsts: number[] = [];
+    device.queue.copyExternalImageToTexture({ source: image }, { texture: raw, premultipliedAlpha: false }, [size, size]); image.close(); let first = 0;
+    for (let m = 0; m < steps; m++) { const s = Math.max(1, size >> m), b = Math.max(1, s / 4); firsts.push(first); h.set([s, use, 0, first], m * 64); hf[m * 64 + 2] = use === 1 ? 1 + 0.12 * m : 1; first += (row(b) / 16) * b; first = Math.ceil(first / 16) * 16; }
+    device.queue.writeBuffer(how, 0, h); const e = device.createCommandEncoder(), pass = e.beginComputePass(), view = (m: number) => work.createView({ baseMipLevel: m, mipLevelCount: 1 });
+    const go = (pipe: GPUComputePipeline, m: number, src: GPUTextureView, dst: GPUTextureView, buf: GPUBuffer, n: number) => { pass.setPipeline(pipe); pass.setBindGroup(0, device.createBindGroup({ layout: lay, entries: [{ binding: 0, resource: { buffer: how, size: 16 } }, { binding: 1, resource: src }, { binding: 2, resource: dst }, { binding: 3, resource: { buffer: buf } }] }), [m * 256]); pass.dispatchWorkgroups(n, n); };
+    go(copy, 0, raw.createView(), view(0), spareBuf, Math.ceil(size / 8)); for (let m = 1; m < steps; m++) go(half, m, view(m - 1), view(m), spareBuf, Math.ceil(Math.max(1, size >> m) / 8));
+    for (let m = 0; m < steps; m++) go(pack, m, view(m), spare.createView(), packed, Math.ceil(Math.max(1, (size >> m) / 4) / 4)); pass.end();
+    for (let m = 0; m < steps; m++) { const b = Math.max(1, (size >> m) / 4); e.copyBufferToTexture({ buffer: packed, offset: firsts[m] * 16, bytesPerRow: row(b), rowsPerImage: b }, { texture: out[p.class], mipLevel: m, origin: [0, 0, p.layer] }, [b * 4, b * 4, 1]); }
+    device.queue.submit([e.finish()]);
+  };
+  const todo = json.pics.slice().sort((a, b) => b.bytes - a.bytes); let i = 0, n = 0;
+  await Promise.all(Array.from({ length: 10 }, async () => { while (i < todo.length) { const p = todo[i++], b = await blob(p.file), image = await createImageBitmap(b.slice(p.at, p.at + p.bytes, "image/avif"), { premultiplyAlpha: "none", colorSpaceConversion: "none" }); one(p, image); step(p.bytes); if (++n % 24 === 0) await device.queue.onSubmittedWorkDone(); } }));
+  await device.queue.onSubmittedWorkDone(); for (const b of bench.values()) { b.raw.destroy(); b.work.destroy(); b.packed.destroy(); b.how.destroy(); } spare.destroy(); return out;
+}
+
 export async function loadScene(device: GPUDevice, base: string, progress: (share: number, what: string) => void): Promise<Scene> {
-  const json = await (await fetch(`${base}/scene.json`)).json() as SceneJson, sizes: Record<string, number> = {};
+  const json = await (await fetch(`${base}/scene.json`)).json() as SceneJson, sizes: Record<string, number> = {}; if ("small" in json) return loadSmall(device, base, json as SceneJson & { small: Small; pics: Pic[] }, progress);
   const names = ["verts", "tris", "nodes", "btris", "inst", "mats", "recs", "texrefs", "tlas", ...json.classes.map((c) => `tex_${c}`)];
   await Promise.all(names.map(async (n) => { sizes[n] = Number((await fetch(`${base}/${n}.bin`, { method: "HEAD" })).headers.get("content-length")); }));
   const all = Object.values(sizes).reduce((a, b) => a + b, 0); let got = 0;
@@ -29,8 +93,8 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
   const big = async (n: string) => { const b = device.createBuffer({ label: n, size: sizes[n], usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(b, at, p), step("shapes")); return b; };
   const verts = await big("verts"), tris = await big("tris"), nodes = await big("nodes"), btris = await big("btris");
   const small = ["inst", "mats", "recs", "texrefs", "tlas"], off: Record<string, number> = {}; let w = 0;
-  for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16); }
-  const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += GRID_WORDS / 4;
+  for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16) + spare(n); }
+  const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4; const air = w; w += AIR * 2;
   const words = device.createBuffer({ label: "words", size: w * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   for (const n of small) await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(words, off[n] * 16 + at, p), step("shapes"));
   const textures: GPUTexture[] = [];
@@ -51,7 +115,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
     }, step("pictures"));
   }
   await device.queue.onSubmittedWorkDone();
-  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid }, textures, bytes: all };
+  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas: off.tlas, lights, grid, air }, textures, bytes: all, tops: sizes.tlas / 64 };
 }
 
 /** Colour of a glowing body, brightest channel 1 (fit by Tanner Helland, made linear). */
@@ -62,9 +126,9 @@ export function kelvin(k: number): number[] {
 }
 const on = (l: LightJson, hour: number, night: number) => l.when === undefined || l.when === "always" || (l.when === "night" ? night > 0.35 : Array.isArray(l.when) && (l.when[0] <= l.when[1] ? hour >= l.when[0] && hour < l.when[1] : hour >= l.when[0] || hour < l.when[1]));
 
-/** Puts the lights of this hour into `words`, with a list of the strongest for every square of the ground. Returns the grid and how many burn. */
-export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { grid: [number, number, number, number]; n: number } {
-  const burn = s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
+/** Puts the lights of this hour into `words`. Returns how many burn, and where the trees over those in the open and those in rooms begin, with their numbers. */
+export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { n: number; trees: [number, number, number, number]; open: Float32Array<ArrayBuffer> } {
+  const none = new URLSearchParams(location.search).has("nolamps"), burn = none ? [] : s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS - MOVING_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
   burn.forEach((l, i) => {
     const o = i * 16, col = l.color ?? kelvin(l.kelvin ?? 3000), sum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2], kind = l.kind === "rect" ? 2 : l.kind === "spot" ? 1 : 0, d = l.dir ?? [0, -1, 0], dl = Math.hypot(d[0], d[1], d[2]) || 1;
     const [a0, a1] = (l.angle ?? [30, 60]).map((a) => Math.cos((a * Math.PI) / 180)); let k: number;
@@ -74,21 +138,28 @@ export function placeLights(device: GPUDevice, s: Scene, hour: number, night: nu
     power[i] = kind === 2 ? k * l.size![0] * l.size![1] : k;
   });
   device.queue.writeBuffer(s.words, s.at.lights * 16, f);
-  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-  for (const l of burn) { x0 = Math.min(x0, l.pos[0]); x1 = Math.max(x1, l.pos[0]); z0 = Math.min(z0, l.pos[2]); z1 = Math.max(z1, l.pos[2]); }
-  if (!n) return { grid: [0, 0, 1, 0], n: 0 };
-  x0 = Math.max(x0 - 60, -800); z0 = Math.max(z0 - 60, -800); x1 = Math.min(x1 + 60, 800); z1 = Math.min(z1 + 60, 800);
-  const cell = Math.max(3, Math.max(x1 - x0, z1 - z0) / GRID), lists: { i: number; e: number }[][] = Array.from({ length: GRID * GRID }, () => []);
-  for (let i = 0; i < n; i++) {
-    const p = burn[i].pos, reach = Math.min(250, Math.sqrt(power[i] / 0.03)), cx = (p[0] - x0) / cell, cz = (p[2] - z0) / cell, r = reach / cell;
-    for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(GRID - 1, cz + r); z++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(GRID - 1, cx + r); x++) {
-      const dx = Math.max(0, Math.abs(x + 0.5 - cx) - 0.5) * cell, dz = Math.max(0, Math.abs(z + 0.5 - cz) - 0.5) * cell, d2 = dx * dx + dz * dz; if (d2 > reach * reach) continue;
-      lists[z * GRID + x].push({ i, e: power[i] / (d2 + 4) });
+  // two trees over them, those in the open and those in rooms: every branch knows where its lamps are and how strong they are together, so that one can be drawn by chance
+  // without looking at the others, and a wall in the street doesn't ask the lamps behind it
+  const u = new Uint32Array(Math.max(1, 2 * n) * 8), g = new Float32Array(u.buffer); let used = 0;
+  const grow = (ids: number[]) => {
+    const root = used++, stack: [number, number, number][] = [[root, 0, ids.length]];
+    while (stack.length) {
+      const [k, a, b] = stack.pop()!, o = k * 8, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let w = 0;
+      for (let i = a; i < b; i++) { const p = burn[ids[i]].pos; w += power[ids[i]]; for (let c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; } }
+      g.set([...lo, w, ...hi], o);
+      if (b - a === 1) { u[o + 7] = (0x80000000 | ids[a]) >>> 0; continue; }
+      const e = hi.map((v, c) => v - lo[c]), ax = e[0] > e[1] ? (e[0] > e[2] ? 0 : 2) : e[1] > e[2] ? 1 : 2, mid = (lo[ax] + hi[ax]) / 2; let i = a, j = b - 1;
+      while (i <= j) if (burn[ids[i]].pos[ax] < mid) i++; else { const t = ids[i]; ids[i] = ids[j]; ids[j--] = t; }
+      if (i === a || i === b) i = (a + b) >> 1;
+      u[o + 7] = used; stack.push([used + 1, i, b], [used, a, i]); used += 2;
     }
-  }
-  const head = GRID * GRID * 2, u = new Uint32Array(GRID_WORDS); let at = head; const room = Math.floor((GRID_WORDS - head) / (GRID * GRID));
-  const cap = Math.max(16, Math.min(96, room > 0 ? room * 4 : 16));
-  lists.forEach((l, c) => { l.sort((a, b) => b.e - a.e); const m = Math.min(l.length, cap, GRID_WORDS - at); u[c * 2] = s.at.grid * 4 + at; u[c * 2 + 1] = m; for (let k = 0; k < m; k++) u[at++] = l[k].i; });
+    return s.at.grid + root * 2;
+  };
+  const open: number[] = [], rooms: number[] = []; burn.forEach((l, i) => (l.inside ?? /^(flat|hotel room|office|shop|room|pendant|ceiling|table_lamp)/.test(l.why ?? "") ? rooms : open).push(i));
+  // the shader takes branch numbers from the start of `u`
+  const trees: [number, number, number, number] = [open.length ? grow(open) : 0, open.length, rooms.length ? grow(rooms) : 0, rooms.length];
   device.queue.writeBuffer(s.words, s.at.grid * 16, u);
-  return { grid: [x0, z0, 1 / cell, GRID], n };
+  // those in the open that are strong enough to light the air: place, strength, colour, whether they shine down
+  const strong = open.filter((i) => power[i] > 25), air = new Float32Array(strong.length * 8); strong.forEach((i, k) => { air.set(f.subarray(i * 16, i * 16 + 3), k * 8); air[k * 8 + 3] = power[i]; air.set(f.subarray(i * 16 + 8, i * 16 + 11), k * 8 + 4); air[k * 8 + 7] = burn[i].kind === "spot" && (burn[i].dir?.[1] ?? -1) < -0.5 ? 1 : 0; if (burn[i].kind === "rect") for (let c = 4; c < 7; c++) air[k * 8 + c] *= burn[i].size![0] * burn[i].size![1]; });
+  return { n, trees, open: air };
 }

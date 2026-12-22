@@ -1,6 +1,7 @@
 /** Part `landmarks`, step 2 of 2: what landmarks_prep.py put together, written with part.mjs.
  *    python engine/export/landmarks_prep.py [dump] [prep]  &&  node engine/export/landmarks.mjs [prep]
- * The landmarks of blender/landmarks at their finest (one mesh each, scene coordinates, identity instance), the far land with the bay, the bridge. */
+ * The landmarks of blender/landmarks at their finest (one mesh each, scene coordinates, identity instance), the far land with the bay, the bridge,
+ * the lights of the heroes. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,7 +24,9 @@ for (const m of j.meshes) {
   const a = { name: m.name, pos: view(Float32Array, m.pos, m.verts * 3), nrm: view(Float32Array, m.nrm, m.verts * 3), idx: view(Uint32Array, m.idx, m.tris * 3) };
   if (m.uv !== undefined) a.uv = view(Float32Array, m.uv, m.verts * 2);
   if (m.col !== undefined) a.col = view(Uint8Array, m.col, m.verts * 4);
+  if (m.x !== undefined) a.x = view(Uint32Array, m.x, m.verts);
   if (m.mats !== undefined) a.mats = view(Uint16Array, m.mats, m.tris); else a.mat = m.mat;
   part.instance(part.mesh(a));
 }
+for (const l of j.lights ?? []) part.light(l);
 part.done();

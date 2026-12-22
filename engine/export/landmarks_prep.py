@@ -4,9 +4,14 @@
 
 - the landmarks: <dump>/<name>.json/.bin from landmarks_dump.py (the scripts' builders, nothing baked), placed by their Site
 - the far land and the bay: round7/data/far_land.sfm (terrain with backdrop.jpg, sea), the bridge: round7/data/bridge.sfm
-- materials: round7's landmark sheets; normal + orm of a sheet become one `detail` picture (r, g normal with y along +v, b roughness, a metal),
-  the occlusion channel is left out. Glows give no light in this plain version (emit 0), rooms behind glass are not there yet: the panes are dark
-  polished glass on a wall.
+- materials: round7's landmark sheets (the one the script names, else the manifest's by the material's name); normal + orm of a sheet become one
+  `detail` picture (r, g normal with y along +v, b roughness, a metal), the occlusion channel is left out. What the dump says for the engine
+  (landmarks_engine.py: glass, rooms, lamps with lights) goes on top. Other glows give no light (emit 0); other panes with pictures of rooms
+  are dark polished glass on a wall.
+- normals: smooth across edges under 32 degrees, sharp elsewhere, as the game's builder makes them (lkit finish: corners closer than 0.2 mm are
+  one, Blender's sharp-by-angle); faces with a normal of their own (carved relief) keep it. The bridge the same way.
+- the bridge's ropes and lamps are drawn by the game as ribbons and discs that face the eye; here they become tubes and small glowing balls.
+- lights: the dump's, into scene coordinates.
 Writes <out>/prep.json and <out>/prep.bin (arrays one after another, each at a multiple of 16 bytes), <out>/tex/*.
 """
 import json
@@ -22,6 +27,7 @@ DUMP = Path(sys.argv[1]) if len(sys.argv) > 1 else H / "scratch-ref/sf-drive/wor
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else H / "scratch-ref/sf-drive/work/landmarks/eng/prep"
 R7 = H / "scratch-ref/sf-drive/round7"
 LMA = R7 / "assets/landmarks"
+LWT = H / "worktrees/sf-drive/landmarks/public/assets/landmarks/tex"     # sheets made since round7 (blender/landmarks writes them here)
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 sys.path.insert(0, str(H / "worktrees/sf-drive/landmarks/pipeline"))
 import sfm  # noqa: E402
@@ -65,24 +71,33 @@ def detail(sheet):
     """normal + orm of a landmark sheet -> one detail picture; the green of the normal turned round, since v runs downwards here"""
     n, o = sheet["normal"], sheet["orm"]
     name = Path(n).stem.removesuffix("_n") + "_d.webp"
-    if not (OUT / "tex" / name).exists():
+    f = OUT / "tex" / name
+    if not f.exists() or f.stat().st_mtime < max((LMA / n).stat().st_mtime, (LMA / o).stat().st_mtime):
         N = np.asarray(Image.open(LMA / n).convert("RGB"))
         O = Image.open(LMA / o).convert("RGB")
         if O.size != (N.shape[1], N.shape[0]):
             O = O.resize((N.shape[1], N.shape[0]), Image.BILINEAR)
         O = np.asarray(O)
         D = np.dstack([N[..., 0], 255 - N[..., 1], O[..., 1], O[..., 2]])
-        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90)
+        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90, exact=True)          # exact: keep x, y and roughness where metal (alpha) is 0
     return "tex/" + name
 
 
 def material(name, info=None):
-    """one material of the part by its name in the landmark scripts"""
-    if name in MIDX:
-        return MIDX[name]
-    s = SHEETS.get(name, {})
+    """one material of the part by its name in the landmark scripts (and the sheet it names: two scripts may use one name for two things)"""
     info = info or {}
-    m = dict(name=name, family="pbr", flags=[], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0])
+    sheet = info.get("sheet")
+    key = f"{name}:{sheet}" if sheet and sheet not in name else name
+    if key in MIDX:
+        return MIDX[key]
+    s = SHEETS.get(name, {})
+    ds = [d for d in (LMA / "tex", LWT) if (d / f"{sheet}_c.webp").exists()] if sheet else []
+    if ds:
+        d = max(ds, key=lambda d: (d / f"{sheet}_c.webp").stat().st_mtime)          # the newer of round7's and the one made since
+        s = dict(color=str(d / f"{sheet}_c.webp"))
+        if (d / f"{sheet}_n.webp").exists() and (d / f"{sheet}_m.webp").exists():
+            s.update(normal=str(d / f"{sheet}_n.webp"), orm=str(d / f"{sheet}_m.webp"))
+    m = dict(name=key, family="pbr", flags=[], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0])
     col = s.get("color", None)
     if isinstance(col, str) and not col.startswith("#"):
         m["color"] = "src:" + str(LMA / col)
@@ -101,16 +116,74 @@ def material(name, info=None):
         m["flags"] = ["thin"]
         m["p"] = [.25] + [0] * 11
     m["rough"] = 1.0 if "detail" in m else float(min(1, max(.02, m["rough"])))      # perceptual, as in the scripts (Blender, Babylon)
+    e = info.get("engine")
+    if e:
+        m.update({k: v for k, v in e.items() if k in ("flags", "rough", "metal", "emit", "family", "p")})
+        if "base" in e:
+            m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
+        if "files" in e:                                     # a sheet of the engine's own (colour, normal, orm), e.g. lm_mosaic.py's
+            m["color"], m["detail"], m["rough"] = "src:" + e["files"]["color"], detail(e["files"]), 1.0
     MATS.append(m)
-    MIDX[name] = len(MATS) - 1
-    return MIDX[name]
+    MIDX[key] = len(MATS) - 1
+    return MIDX[key]
 
 
 MESHES = []
 
 
-def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None):
+def smooth(P, fn, fixed=None, sharp=32.0, merge=2e-4):
+    """normals of the corners of a triangle soup P (3T x 3) with face normals fn (T x 3, unit): the faces round a corner that meet it over
+    edges bent less than `sharp` degrees (and shared by just two faces) give it their normal, weighted by their angle there; fixed (T) = keep fn"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    T = len(fn)
+    _, v = np.unique(np.round(P / merge).astype(np.int64), axis=0, return_inverse=True)
+    v = v.reshape(T, 3)
+    a, b = v, np.roll(v, -1, axis=1)                           # edge k of a face: corner k -> corner k + 1
+    lo, hi = np.minimum(a, b).ravel(), np.maximum(a, b).ravel()
+    key = lo.astype(np.int64) * (int(v.max()) + 1) + hi
+    o = np.argsort(key, kind="stable")
+    ks = key[o]
+    start = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    cnt = np.diff(np.r_[start, len(ks)])
+    two = start[cnt == 2]
+    e1, e2 = o[two], o[two + 1]                                # edge ids (face * 3 + k)
+    f1, f2 = e1 // 3, e2 // 3
+    ok = (fn[f1] * fn[f2]).sum(1) > np.cos(np.radians(sharp))
+    if fixed is not None:
+        ok &= ~fixed[f1] & ~fixed[f2]
+    e1, e2, f1, f2 = e1[ok], e2[ok], f1[ok], f2[ok]
+    # the two ends of a shared edge: corners of face 1 and face 2 at the same vertex
+    c1a, c1b = e1, f1 * 3 + (e1 % 3 + 1) % 3
+    va = v.ravel()[c1a]
+    k2 = e2 % 3
+    c2a, c2b = f2 * 3 + k2, f2 * 3 + (k2 + 1) % 3
+    same = v.ravel()[c2a] == va                                # face 2 runs the edge the same way (flipped neighbour)
+    i = np.r_[c1a, c1b]
+    j = np.r_[np.where(same, c2a, c2b), np.where(same, c2b, c2a)]
+    n = 3 * T
+    _, lab = connected_components(coo_matrix((np.ones(len(i), np.int8), (i, j)), shape=(n, n)), directed=False)
+    tri = P.reshape(T, 3, 3).astype(np.float64)
+    ang = np.empty((T, 3))
+    for k in range(3):
+        p, q = tri[:, (k + 1) % 3] - tri[:, k], tri[:, (k + 2) % 3] - tri[:, k]
+        ang[:, k] = np.arctan2(np.linalg.norm(np.cross(p, q), axis=1), (p * q).sum(1))
+    w = (ang.ravel()[:, None] * np.repeat(fn, 3, axis=0))
+    acc = np.stack([np.bincount(lab, w[:, d], lab.max() + 1) for d in range(3)], 1)
+    N = acc[lab]
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+    bad = (N * np.repeat(fn, 3, axis=0)).sum(1) < .2                # a corner whose fan cancels out: its face's own
+    N[bad] = np.repeat(fn, 3, axis=0)[bad]
+    if fixed is not None:
+        fx = np.repeat(fixed, 3)
+        N[fx] = np.repeat(fn, 3, axis=0)[fx]
+    return N
+
+
+def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None):
     m = dict(name=name, verts=len(pos), tris=len(idx), pos=put(pos.astype(np.float32)), nrm=put(nrm.astype(np.float32)), idx=put(idx.astype(np.uint32)))
+    if x is not None and x.any():
+        m["x"] = put(x.astype(np.uint32))
     if uv is not None:
         m["uv"] = put(uv.astype(np.float32))
     if col is not None:
@@ -123,7 +196,7 @@ def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None):
 
 
 # ------------------------------------------------------------------ the landmarks
-total = 0
+total, LIGHTS = 0, []
 for f in sorted(DUMP.glob("*.json")):
     j = json.loads(f.read_text())
     if j.get("mid"):
@@ -141,24 +214,35 @@ for f in sorted(DUMP.glob("*.json")):
     UV = take(np.float32, n * 2).reshape(-1, 2)
     C = take(np.float32, n * 3).reshape(-1, 3)
     M = take(np.uint16, t)
+    X = take(np.uint32, t) if j.get("words") else np.zeros(t, np.uint32)
+    F = take(np.float32, t * 3).reshape(-1, 3) if j.get("fixed") else np.zeros((t, 3), np.float32)
     sx, sz, h, by = j["site"]
     c, s = np.cos(h), np.sin(h)
     Lm = np.array([[-c, -s, 0], [0, 0, 1], [s, -c, 0]])          # model X, Y, Z -> world x, y, z
     W = P @ Lm.T + [sx, by, sz] - ORIGIN
+    for L in j.get("lights", ()):
+        L = dict(L, pos=[round(float(v), 4) for v in np.asarray(L["pos"]) @ Lm.T + [sx, by, sz] - ORIGIN])
+        for k in ("dir", "right"):
+            if k in L:
+                L[k] = [round(float(v), 5) for v in np.asarray(L[k]) @ Lm.T]
+        LIGHTS.append(L)
     tri = P.reshape(-1, 3, 3)
     fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     ln = np.linalg.norm(fn, axis=1)
     ok = ln > 1e-12
-    fn = (fn[ok] / ln[ok, None]) @ Lm.T
+    fn = fn[ok] / ln[ok, None]
     keep = np.repeat(ok, 3)
-    W, UV, C, M = W[keep], UV[keep], C[keep], M[ok]
-    N = np.repeat(fn, 3, axis=0)
+    W, UV, C, M, X, F, P = W[keep], UV[keep], C[keep], M[ok], X[ok], F[ok], P[keep]
+    fixed = np.abs(F).sum(1) > 0
+    fn[fixed] = F[fixed] / np.linalg.norm(F[fixed], axis=1)[:, None]
+    N = smooth(P, fn, fixed) @ Lm.T                                 # in the model's frame, where float32 is fine to 0.2 mm
     UV = np.column_stack([UV[:, 0], 1.0 - UV[:, 1]])
     col = np.column_stack([srgb8(C), np.full(len(C), 255, np.uint8)])
     gm = np.array([material(mi["name"], mi) for mi in j["mats"]], np.uint16)[M]
-    key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col], axis=1))
+    Xc = np.repeat(X, 3)
+    key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col, Xc.view(np.uint8).reshape(-1, 4)], axis=1))
     _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
-    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm)      # corners that agree in everything are one vertex
+    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm, x=Xc[first])      # corners that agree in everything are one vertex
     total += len(M)
     print(f"{j['name']}: {len(M)} triangles", flush=True)
 
@@ -199,21 +283,214 @@ land = joined(R7 / "data/far_land.sfm", ("terrain", "sea"))
 bk = MATS.append(dict(name="far land", family="pbr", flags=[], color="src:" + str(R7 / "data/backdrop.jpg"), base=[1, 1, 1], rough=.95, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 sea = MATS.append(dict(name="bay", family="pbr", flags=[], base=[.03, .04, .045], rough=.12, metal=0, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
 P, N, U, C, I = land["terrain"]
-mesh("far land", P, N, I, np.column_stack([U[:, 0], U[:, 1]]) if U is not None else None, None, None, bk)
+mesh("far land", P, N, I, np.column_stack([U[:, 0], 1.0 - U[:, 1]]) if U is not None else None, None, None, bk)      # the picture has north in its first row, the file north at v = 1
 P, N, U, C, I = land["sea"]
 mesh("bay", P, N, I, None, None, None, sea)
-br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete", "rope", "lamp"))
-look = dict(steel=([.30, .31, .32], .45, .9), fine=([.30, .31, .32], .45, .9), concrete=([.35, .34, .32], .85, 0), rope=([.25, .25, .26], .5, .8), lamp=([.6, .6, .6], .3, 0))
-for k, (P, N, U, C, I) in br.items():
-    base, rough, metal = look[k]
-    mi = MATS.append(dict(name=f"bridge {k}", family="pbr", flags=[], base=base, rough=rough, metal=metal, bump=1, emit=[0, 0, 0])) or len(MATS) - 1
+def weld(name, P, N, I, col, mat):
+    """a mesh from corners: those that agree in place, normal and tint are one vertex"""
+    Pc, Nc = P[I.ravel()], N
+    cc = col[I.ravel()] if col is not None else np.zeros((len(Pc), 4), np.uint8)
+    key = np.ascontiguousarray(np.concatenate([Pc.astype(np.float32).view(np.uint8).reshape(len(Pc), -1), Nc.astype(np.float32).view(np.uint8).reshape(len(Pc), -1), cc], axis=1))
+    _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
+    mesh(name, Pc[first], Nc[first], inv.astype(np.uint32).reshape(-1, 3), None, cc[first] if col is not None else None, None, mat)
+    return len(I)
+
+
+def bridge_mat(name, base, rough, metal=0.0, **more):
+    MATS.append(dict(dict(name=name, family="pbr", flags=[], base=base, rough=rough, metal=metal, bump=1, emit=[0, 0, 0]), **more))
+    return len(MATS) - 1
+
+
+# painted steel (the bridge is grey paint, not bare metal) and concrete; the ropes are painted too
+br = joined(R7 / "data/bridge.sfm", ("steel", "fine", "concrete"))
+look = dict(steel=([.30, .31, .32], .5), fine=([.30, .31, .32], .5), concrete=([.35, .34, .32], .85))
+for k, (P, N0, U, C, I) in br.items():
+    tri = P[I]
+    fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    ln = np.linalg.norm(fn, axis=1)
+    ok = ln > 1e-10
+    fn, I = fn[ok] / ln[ok, None], I[ok]
+    fn *= np.sign((fn * N0[I].sum(1)).sum(1) + 1e-12)[:, None]          # the file's normals say which side is out (its winding runs the other way)
+    N = smooth(P[I.ravel()] + ORIGIN, fn, merge=1e-3)
     col = None
     if C is not None:
         col = np.asarray(C)
         col = col if col.dtype == np.uint8 else np.rint(np.clip(col, 0, 1) * 255).astype(np.uint8)
         if col.shape[1] == 3:
             col = np.column_stack([col, np.full(len(col), 255, np.uint8)])
-    mesh(f"bridge {k}", P, N, I, None, col, None, mi)
+    weld(f"bridge {k}", P, N, I, col, bridge_mat(f"bridge {k}", *look[k]))
+
+raw = sfm.read(R7 / "data/bridge.sfm")
+
+
+def ring_frame(d):
+    """two unit vectors across each direction d (n x 3)"""
+    up = np.where(np.abs(d[:, 1:2]) > .9, [[1.0, 0, 0]], [[0, 1.0, 0]])
+    e1 = np.cross(d, up)
+    e1 /= np.linalg.norm(e1, axis=1)[:, None]
+    return e1, np.cross(d, e1)
+
+
+def ropes():
+    """the cables and hangers: the game's ribbons are two corners at each point of the rope's line (uv.y = radius, dir along it); here round tubes"""
+    P, N, I = [], [], []
+    base = 0
+    for m in (m for m in raw if m["name"].split()[0] == "rope"):
+        p, d, r = m["position"].astype(np.float64), m["dir"].astype(np.float64), m["uv"][:, 1].astype(np.float64)
+        c, d, r = p[0::2], d[0::2], r[0::2]                                   # one point per pair of corners
+        d /= np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+        pr = m["index"].astype(np.int64) // 2
+        links = np.unique(np.sort(np.concatenate([pr[:, [0, 1]], pr[:, [1, 2]], pr[:, [0, 2]]]), axis=1), axis=0)
+        links = links[links[:, 0] != links[:, 1]]
+        e1, e2 = ring_frame(d)
+        for seg, sel in ((12, r > .2), (6, (r > .04) & (r <= .2)), (4, r <= .04)):
+            idx = np.flatnonzero(sel)
+            if not len(idx):
+                continue
+            t = 2 * np.pi * np.arange(seg) / seg
+            rad = np.cos(t)[None, :, None] * e1[idx, None] + np.sin(t)[None, :, None] * e2[idx, None]          # n x seg x 3
+            P.append((c[idx, None] + r[idx, None, None] * rad).reshape(-1, 3))
+            N.append(rad.reshape(-1, 3))
+            where = np.full(len(c), -1)
+            where[idx] = np.arange(len(idx))
+            L = links[(where[links[:, 0]] >= 0) & (where[links[:, 1]] >= 0)]
+            a, b = base + where[L[:, 0]] * seg, base + where[L[:, 1]] * seg
+            for q in range(seg):
+                q1 = (q + 1) % seg
+                I.append(np.stack([a + q, b + q, b + q1], 1))
+                I.append(np.stack([a + q, b + q1, a + q1], 1))
+            base += len(idx) * seg
+    P, N, I = np.concatenate(P) - ORIGIN, np.concatenate(N), np.concatenate(I)
+    mesh("bridge ropes", P, N, I.astype(np.uint32), None, None, None, bridge_mat("bridge ropes", [.30, .31, .32], .45))
+    return len(I)
+
+
+def ico():
+    """a ball of 20 faces round 0 with radius 1, faces turned outwards"""
+    g = (1 + 5 ** .5) / 2
+    v = np.array([[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]], float)
+    f = np.array([[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+                  [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]])
+    v /= np.linalg.norm(v, axis=1)[:, None]
+    cen = v[f].mean(1)
+    f = np.where(((np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) * cen).sum(1) < 0)[:, None], f[:, ::-1], f)
+    return v, f
+
+
+def lamps():
+    """the lamps at night (bridge.ts: kind 0 the roadway's, 1 the towers', 2 red for aircraft; x = radius): small balls that glow. They light
+    the deck by themselves (no `lit`), which is slow to settle but right"""
+    v, f = ico()
+    kinds = {0: ("bridge lamp", [1.0, .78, .50], 20000), 1: ("bridge lamp white", [1.0, .86, .66], 20000), 2: ("bridge lamp red", [1.0, .06, .03], 3000)}
+    out = 0
+    ms = [m for m in raw if m["name"].split()[0] == "lamp"]
+    c = np.concatenate([m["position"][0::4] for m in ms]).astype(np.float64)
+    L = np.concatenate([m["lamp"][0::4] for m in ms]).astype(np.float64)
+    for kd, (name, rgb, cd) in kinds.items():
+        sel = np.abs(L[:, 1] - kd) < .5
+        if not sel.any():
+            continue
+        rgb = np.array(rgb)
+        mi = bridge_mat(name, [.8, .8, .8], .2, flags=["nocast"], when="night")
+        MATS[mi]["emit"] = (cd / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(1).tolist()
+        r = L[sel, 0]
+        P = (c[sel, None] + r[:, None, None] * v[None]).reshape(-1, 3) - ORIGIN
+        N = np.tile(v, (int(sel.sum()), 1))
+        I = (f[None] + 12 * np.arange(sel.sum())[:, None, None]).reshape(-1, 3)
+        mesh(name, P, N, I.astype(np.uint32), None, None, None, mi)
+        out += len(I)
+        print(f"  {name}: {int(sel.sum())} lamps")
+    return out
+
+
+print(f"bridge ropes {ropes()} triangles, lamps {lamps()} triangles")
+
+
+# ------------------------------------------------------------------ the lights across the bay (far_lights.py)
+FAR = H / "scratch-ref/sf-drive/work/landmarks/eng/far_lights.npz"
+
+
+def far_lights():
+    """small squares that glow at night, each turned to the block's upper views; one luminance per kind and band of distance, each square as
+    large as its lamp's intensity asks (about a pixel for a typical lamp of its kind at the band's middle), so that what reaches the eye is right. The
+    towers of downtown Oakland are plain blocks; their lit windows lie flat on the faces that look west."""
+    if not FAR.exists():
+        return 0
+    import mapbox_earcut as earcut
+    d = np.load(FAR)
+    eye = np.array([830.0, 40.0, 2135.0])
+    up = np.array([0.0, 1.0, 0.0])
+    looks = {"led": [1.0, .88, .76], "warm": [1.0, .78, .55], "sodium": [1.0, .62, .28], "home": [1.0, .72, .45], "mast": [1.0, .9, .8],
+             "red": [1.0, .06, .03]}
+    typical = {"led": 600, "warm": 600, "sodium": 600, "home": 100, "mast": 2500, "red": 500}         # cd towards the block
+    bands = ((0, 5000, 3500.0), (5000, 9500, 7500.0), (9500, 1e9, 12500.0))
+    quad = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float) / 2
+    tri = np.array([[0, 1, 2], [0, 2, 3]])
+    n = 0
+
+    def squares(name, c, nrm, right, upv, w, h, L, rgb):
+        nonlocal n
+        V = c[:, None] + right[:, None] * (quad[None, :, :1] * w[:, None, None]) + upv[:, None] * (quad[None, :, 1:] * h[:, None, None])
+        I = (tri[None] + 4 * np.arange(len(c))[:, None, None]).reshape(-1, 3)
+        mi = bridge_mat(name, [.8, .8, .8], .5, flags=["nocast"], when="night")
+        rgb = np.array(rgb)
+        MATS[mi]["emit"] = (L / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(2).tolist()
+        mesh(name, V.reshape(-1, 3) - ORIGIN, np.repeat(nrm, 4, 0), I.astype(np.uint32), None, None, None, mi)
+        n += len(I)
+
+    for k, rgb in looks.items():
+        p = d[k]
+        if not len(p):
+            continue
+        dist = np.linalg.norm(p[:, :3] - eye, axis=1)
+        for b, (d0, d1, dm) in enumerate(bands):
+            sel = (dist >= d0) & (dist < d1)
+            if not sel.any():
+                continue
+            L = typical[k] / (.0006 * dm) ** 2                # a typical lamp of the kind is about a pixel wide at the band's middle
+            c, cd = p[sel, :3], p[sel, 3]
+            nrm = eye - c
+            nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+            right = np.cross(up, nrm)
+            right /= np.linalg.norm(right, axis=1, keepdims=True)
+            upv = np.cross(nrm, right)
+            s = np.sqrt(cd / L)
+            squares(f"far {k} {b}", c, nrm, right, upv, s, s, L, rgb)
+    if len(d["window"]):
+        c = d["window"][:, :3]
+        nrm = np.column_stack([d["window_n"][:, 0], np.zeros(len(c)), d["window_n"][:, 1]])
+        right = np.cross(up, nrm)
+        squares("far windows", c, nrm, right, np.tile(up, (len(c), 1)), np.full(len(c), 1.6), np.full(len(c), 1.4), 120.0, [1.0, .9, .76])
+    # the towers: walls and a flat roof
+    P, N, I = [], [], []
+    rings = np.split(d["tower_ring"], np.cumsum(d["tower_len"])[:-1])
+    for ring, (z0, z1) in zip(rings, d["tower_h"]):
+        for a, c in zip(ring, np.roll(ring, -1, 0)):
+            e = c - a
+            L = np.linalg.norm(e)
+            if L < .01:
+                continue
+            nn = np.array([e[1], 0.0, -e[0]]) / L
+            base = sum(len(q) for q in P)
+            P.append(np.array([[a[0], z0, a[1]], [c[0], z0, c[1]], [c[0], z1, c[1]], [a[0], z1, a[1]]]))
+            N.append(np.tile(nn, (4, 1)))
+            I.append(np.array([[0, 2, 1], [0, 3, 2]]) + base)
+        t = np.asarray(earcut.triangulate_float64(ring.astype(np.float64), np.array([len(ring)], np.uint32))).reshape(-1, 3)
+        base = sum(len(q) for q in P)
+        P.append(np.column_stack([ring[:, 0], np.full(len(ring), z1), ring[:, 1]]))
+        N.append(np.tile(up, (len(ring), 1)))
+        r3 = np.column_stack([ring[:, 0], np.zeros(len(ring)), ring[:, 1]])
+        ny = np.cross(r3[t[:, 1]] - r3[t[:, 0]], r3[t[:, 2]] - r3[t[:, 0]])[:, 1]
+        I.append(np.where((ny < 0)[:, None], t[:, ::-1], t) + base)          # each triangle of the roof turned up
+    if P:
+        mi = bridge_mat("far towers", [.40, .40, .39], .55)
+        I = np.concatenate(I)
+        mesh("far towers", np.concatenate(P) - ORIGIN, np.concatenate(N), I.astype(np.uint32), None, None, None, mi)
+        n += len(I)
+    return n
+
+
+print(f"lights across the bay {far_lights()} triangles")
 fh.close()
-json.dump(dict(meshes=MESHES, materials=MATS), open(OUT / "prep.json", "w"))
-print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {at / 1e6:.0f} MB")
+json.dump(dict(meshes=MESHES, materials=MATS, lights=LIGHTS), open(OUT / "prep.json", "w"))
+print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {len(LIGHTS)} lights, {at / 1e6:.0f} MB")

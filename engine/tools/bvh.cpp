@@ -1,7 +1,7 @@
 // Search trees for the rays: one 8-wide compressed tree per mesh (tinybvh, MIT, Jacco Bikker) and a 2-wide one over the instances.
 // bvh <folder>, called by pack.ts. Reads verts.bin (32 bytes each, place first), tris.bin (u32 x4: corners, material), meshes.bin (u32 x2: first triangle, how many),
 // place.bin (16 words: rows of the matrix f32 x12, mesh, x, tint, name), mats.bin (32 words, the second is the flags).
-// Writes nodes.bin, btris.bin, tlas.bin, inst.bin as engine/wgsl/rays.wgsl wants them.
+// Writes nodes.bin, btris.bin, tlas.bin, inst.bin and meshat.bin (node, triangle, low and high corner of every mesh) as engine/wgsl/rays.wgsl wants them.
 #define ENABLE_THREADED_BUILDS
 #define TINYBVH_IMPLEMENTATION
 #include "tiny_bvh.h"
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
     if (m.count > 200000) { printf("  %.2f M triangles, ready after %.0f s\n", m.count / 1e6, sec()); fflush(stdout); }
   }
   fclose(fn); fclose(ft);
+  { vector<uint32_t> at; for (size_t k = 0; k < meshes.size(); k++) { uint32_t w[8] = {nodeAt[k], triAt[k]}; memcpy(w + 2, mb[k].lo, 12); memcpy(w + 5, mb[k].hi, 12); at.insert(at.end(), w, w + 8); } save(d + "meshat.bin", at.data(), at.size() * 4); }   // for what moves
   vector<G> g(place.size()); ib.resize(place.size()); vector<uint32_t> ids;
   for (size_t i = 0; i < place.size(); i++) {
     const P& s = place[i]; G& o = g[i]; const float* m = s.m; memset(&o, 0, sizeof o); memcpy(o.m, m, 48);
@@ -81,7 +82,12 @@ int main(int argc, char** argv) {
   }
   Box all;
   if (ids.size() == 1) { tl.assign(16, 0); const uint32_t l = 0x80000000u; memcpy(&tl[0], ib[0].lo, 12); memcpy(&tl[3], &l, 4); memcpy(&tl[4], ib[0].hi, 12); memcpy(&tl[7], &l, 4); memcpy(&tl[8], all.lo, 12); memcpy(&tl[12], all.hi, 12); }
-  else top(ids, 0, (int)ids.size(), all);
+  else {
+    // what stands still comes first, as the left child of the root: it holds the walls that end most rays, before anybody asks the thousands of single things
+    size_t big = 0; for (size_t i = 0; i < place.size(); i++) if (meshes[place[i].mesh].count > meshes[place[big].mesh].count) big = i;
+    std::swap(ids[0], ids[big]); tl.resize(16); Box a = ib[ids[0]], b; const uint32_t l = 0x80000000u | ids[0], r = top(ids, 1, (int)ids.size(), b);
+    memcpy(&tl[0], a.lo, 12); memcpy(&tl[3], &l, 4); memcpy(&tl[4], a.hi, 12); memcpy(&tl[7], &r, 4); memcpy(&tl[8], b.lo, 12); tl[11] = 0; memcpy(&tl[12], b.hi, 12); tl[15] = 0;
+  }
   save(d + "tlas.bin", tl.data(), tl.size() * 4); save(d + "inst.bin", g.data(), g.size() * sizeof(G));
   printf("  %zu trees, %zu instances, nodes %.0f MB, triangles %.0f MB, %.0f s\n", meshes.size(), place.size(), nn * 16 / 1e6, nt * 16 / 1e6, sec());
 }

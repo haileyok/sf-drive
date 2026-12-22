@@ -200,7 +200,7 @@ export function finest(man, key) {
 
 const perPart = new WeakMap();
 function store(part) {
-  if (!perPart.has(part)) perPart.set(part, { materials: new Map(), pictures: new Map(), glass: new Map(), panes: new Map() });
+  if (!perPart.has(part)) perPart.set(part, { materials: new Map(), pictures: new Map(), glass: new Map(), panes: new Map(), same: new Map() });
   return perPart.get(part);
 }
 
@@ -232,6 +232,10 @@ function picture(part, file, tag) {
  * opts.nodes: array of node names, a RegExp or a function; default: the finest form of each (.l0, or nodes without a level).
  * opts.materials: slot -> manifest material; opts.tex: folder the manifest's `tex/...` paths are in (default: the GLB's folder).
  * opts.sources: folders with full-size pictures (default SOURCES). opts.override(slot, m, gltfMaterial) -> m. opts.prefix: before every mesh name.
+ * opts.cut(node) -> [{ name, inside(x, y, z) }]: triangles with all corners inside go into a mesh of their own, `${node} ${name}` in the returned map.
+ * opts.col: false leaves the vertex colours out (our trees carry wind data in them, not a tint).
+ * opts.reshape(node, {pos, nrm, uv, col, idx, m16}, partMaterials) -> the same, changed (or as it was): before cutting and storing.
+ * opts.tag: materials are made anew for each tag (so that override can differ, e.g. a lit lens); materials that come out the same are shared anyway.
  * Returns { meshes: Map(node -> mesh number), materials: Map(slot -> material number), tris }.
  */
 export async function addGlb(part, file, opts = {}) {
@@ -245,25 +249,51 @@ export async function addGlb(part, file, opts = {}) {
   const meshes = new Map();
   let tris = 0;
   for (const n of nodes) {
-    const nv = n.prims.reduce((s, p) => s + p.pos.length / 3, 0), nt = n.prims.reduce((s, p) => s + p.idx.length / 3, 0);
+    let nv = n.prims.reduce((s, p) => s + p.pos.length / 3, 0), nt = n.prims.reduce((s, p) => s + p.idx.length / 3, 0);
     if (!nt) continue;
-    const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
-    const anyUv = n.prims.some((p) => p.uv), anyCol = n.prims.some((p) => p.col);
-    const uv = anyUv ? new Float32Array(nv * 2) : null, col = anyCol ? new Uint8Array(nv * 4).fill(255) : null;
+    let pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
+    const anyUv = n.prims.some((p) => p.uv), anyCol = opts.col !== false && n.prims.some((p) => p.col);
+    let uv = anyUv ? new Float32Array(nv * 2) : null, col = anyCol ? new Uint8Array(nv * 4).fill(255) : null;
     let v0 = 0, t0 = 0;
     for (const p of n.prims) {
       const c = p.pos.length / 3, t = p.idx.length / 3;
       pos.set(p.pos, v0 * 3); nrm.set(p.nrm, v0 * 3);
       if (p.uv) uv.set(p.uv, v0 * 2);
-      if (p.col) col.set(p.col, v0 * 4);
+      if (p.col && col) col.set(p.col, v0 * 4);
       for (let k = 0; k < t * 3; k++) idx[t0 * 3 + k] = p.idx[k] + v0;
       const mn = mats.get(p.material), glass = p.col && store(part).glass.get(mn);
-      if (glass) paneMaterials(part, mn, glass, p, m16, t0, col, v0);
+      if (glass && col) paneMaterials(part, mn, glass, p, m16, t0, col, v0);
       else m16.fill(mn, t0, t0 + t);
       v0 += c; t0 += t;
     }
-    const one = m16.every((x) => x === m16[0]);
-    meshes.set(n.name, part.mesh({ name: (opts.prefix ?? '') + n.name, pos, nrm, uv, col, idx, ...(one ? { mat: m16[0] } : { mats: m16 }) }));
+    if (opts.reshape) { // a hook that changes a node's geometry before it is cut and stored (props_leaves.mjs: finer leaves near the camera)
+      const g2 = opts.reshape(n.name, { pos, nrm, uv, col, idx, m16 }, part.json.materials);
+      if (g2 && g2.idx !== idx) { ({ pos, nrm, uv, col, idx, m16 } = g2); nv = pos.length / 3; nt = idx.length / 3; }
+    }
+    const put = (name, P, N, U, C, I, M) => { const one = M.every((x) => x === M[0]); meshes.set(name, part.mesh({ name: (opts.prefix ?? '') + name, pos: P, nrm: N, uv: U, col: C, idx: I, ...(one ? { mat: M[0] } : { mats: M }) })); };
+    const cuts = opts.cut?.(n.name) ?? [];
+    if (!cuts.length) put(n.name, pos, nrm, uv, col, idx, m16);
+    else {
+      // pieces cut out to be placed on their own (a car's front wheels, to be turned): every triangle with all three corners inside
+      const group = new Uint8Array(nt);
+      for (let t = 0; t < nt; t++)
+        for (let k = 0; k < cuts.length && !group[t]; k++) {
+          let all = true;
+          for (let c = 0; c < 3 && all; c++) { const v = idx[t * 3 + c] * 3; all = cuts[k].inside(pos[v], pos[v + 1], pos[v + 2]); }
+          if (all) group[t] = k + 1;
+        }
+      for (let g = 0; g <= cuts.length; g++) {
+        const ts = []; for (let t = 0; t < nt; t++) if (group[t] === g) ts.push(t);
+        if (!ts.length) continue;
+        const map = new Int32Array(nv).fill(-1), order = [];
+        for (const t of ts) for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; if (map[v] < 0) { map[v] = order.length; order.push(v); } }
+        const P = new Float32Array(order.length * 3), N = new Float32Array(order.length * 3), U = uv && new Float32Array(order.length * 2), C = col && new Uint8Array(order.length * 4);
+        order.forEach((v, i) => { P.set(pos.subarray(v * 3, v * 3 + 3), i * 3); N.set(nrm.subarray(v * 3, v * 3 + 3), i * 3); if (U) U.set(uv.subarray(v * 2, v * 2 + 2), i * 2); if (C) C.set(col.subarray(v * 4, v * 4 + 4), i * 4); });
+        const I = new Uint32Array(ts.length * 3), M = new Uint16Array(ts.length);
+        ts.forEach((t, i) => { for (let c = 0; c < 3; c++) I[i * 3 + c] = map[idx[t * 3 + c]]; M[i] = m16[t]; });
+        put(g ? `${n.name} ${cuts[g - 1].name}` : n.name, P, N, U, C, I, M);
+      }
+    }
     tris += nt;
   }
   const bySlot = new Map(used.map((i) => [slotOf(i), mats.get(i)]));
@@ -291,7 +321,7 @@ function materials(part, glb, list, opts) {
   mkdirSync(cache, { recursive: true });
   for (const { i, slot } of list) {
     const d = opts.materials?.[slot], gm = i >= 0 ? glb.json.materials[i] : {};
-    const key = d ? `manifest:${texDir}:${slot}` : `glb:${glb.file}:${i}`;
+    const key = `${d ? `manifest:${texDir}:${slot}` : `glb:${glb.file}:${i}`}:${opts.tag ?? ''}`;
     if (s.materials.has(key)) { out.set(i, s.materials.get(key)); continue; }
     const t = d ? fromManifest(d, texDir) : fromGltf(glb, gm, cache);
     jobs.push({ color: t.color, normal: t.normal, orm: t.orm, cache, sources: opts.sources ?? SOURCES });
@@ -303,7 +333,8 @@ function materials(part, glb, list, opts) {
     todo.forEach((w, k) => {
       const m = describe(part, w, got[k]);
       const done = opts.override ? opts.override(w.slot, m, w.gm) ?? m : m;
-      const n = part.material(done);
+      const same = JSON.stringify(done), n = s.same.get(same) ?? part.material(done);
+      s.same.set(same, n);
       if (done.flags?.includes('glass')) s.glass.set(n, { alpha: w.t.alpha ?? 1, flat: w.t.flat ?? [1, 1, 1] });
       s.materials.set(w.key, n);
       out.set(w.i, n);

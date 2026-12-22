@@ -214,6 +214,8 @@ export function outline(part: Part, wantBays: boolean): Wall[] {
     // direction of the front: the longest street edge near the start of the run
     let T = e;
     for (let j = i; j < Math.min(n, i + 7); j++) { if (R[j].k !== "street" && R[j].l > 2.6) break; if (R[j].k === "street" && level(R[j]) && R[j].l > T.l && R[j].dx * e.dx + R[j].dz * e.dz > 0.3) T = R[j]; }
+    // a cut corner stays one: drawn in line with the long front after it, the two fronts would meet in a point a metre or two out over the pavement
+    if (T !== e && e.l >= 0.8 && e.dx * T.dx + e.dz * T.dz < 0.86) { out.push(...front([e], wantBays)); i++; continue; }
     let end = i;
     for (let j = i; j < n; j++) {
       const q = R[j], dot = q.dx * T.dx + q.dz * T.dz;

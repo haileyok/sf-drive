@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres
@@ -13,11 +13,18 @@ struct Env {
   sunLight: vec4f,     // lux on a plane that faces it, at the ground; w: 1 / its solid angle
   size: vec4u,         // width, height, first line of this strip, lines
   at0: vec4u,          // where in `words`: instances, materials, records, texrefs
-  at1: vec4u,          // tree of instances, lights, light grid, number of lights
-  grid: vec4f,         // light grid: low x, low z, 1 / cell, cells per side
+  at1: vec4u,          // tree of instances, lights, trees of lights, number of lights
+  trees: vec4u,        // lights in the open: root, how many; lights in rooms: root, how many
   hour: f32, night: f32, wet: f32, time: f32,
   haze: vec4f,         // rgb: colour of far air, w: 1 / metres
-  clamp_: f32, bounces: f32, mode: f32, spare: f32,
+  clamp_: f32, bounces: f32, mode: f32, frame: f32,
+  // the live picture: where the eye was one frame ago, and by how much of a pixel this frame is shifted
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
+  shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
+  live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
+  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`
+  start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
+  mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -41,21 +48,25 @@ struct Env {
 
 struct Material {
   id: u32, family: u32, flags: u32, color: u32, detail: u32, height: u32, emissive: u32, tex0: u32, rec0: u32,
-  base: vec3f, rough: f32, metal: f32, bump: f32, emit: vec3f, p: array<f32, 12>,
+  base: vec3f, rough: f32, metal: f32, bump: f32, when: vec2f, emit: vec3f, p: array<f32, 12>,
 }
 struct Hit {
   p: vec3f, ng: vec3f, ns: vec3f, t: vec3f, b: vec3f, uv: vec2f, ddx: vec2f, ddy: vec2f, px: f32,
   col: vec4f, x: u32, ix: u32, v: vec3f, mat: u32, front: bool,
+  lift: f32,           // how far the rounded surface that the normals tell of stands above the flat triangle here, metres
 }
 struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
+  skin: f32,           // light goes in and comes out beside, redder: 0..1
+  hair: vec3f,         // the way a hair runs, unit length; 0: no hair
+  top: vec3f,          // normal of the lacquer or water on top where it is smoother than what lies under it; 0: the same
 }
 
 fn material(i: u32) -> Material {
   let a = env.at0.y + i * 8u; let w0 = words[a]; let w1 = words[a + 1u]; let w2 = bitcast<vec4f>(words[a + 2u]); let w3 = bitcast<vec4f>(words[a + 3u]); let w4 = bitcast<vec4f>(words[a + 4u]);
   var m: Material;
   m.id = i; m.family = w0.x; m.flags = w0.y; m.color = w0.z; m.detail = w0.w; m.height = w1.x; m.emissive = w1.y; m.tex0 = w1.z; m.rec0 = w1.w;
-  m.base = w2.xyz; m.rough = w2.w; m.metal = w3.x; m.bump = w3.y; m.emit = w4.xyz;
+  m.base = w2.xyz; m.rough = w2.w; m.metal = w3.x; m.bump = w3.y; m.when = w3.zw; m.emit = w4.xyz;
   let p0 = bitcast<vec4f>(words[a + 5u]); let p1 = bitcast<vec4f>(words[a + 6u]); let p2 = bitcast<vec4f>(words[a + 7u]);
   m.p = array<f32, 12>(p0.x, p0.y, p0.z, p0.w, p1.x, p1.y, p1.z, p1.w, p2.x, p2.y, p2.z, p2.w);
   return m;
@@ -121,6 +132,8 @@ fn noise2(p: vec2f) -> f32 {
 }
 fn fbm3(p0: vec3f) -> f32 { var p = p0; var a = 0.5; var s = 0.0; for (var i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + vec3f(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
+/** Is one of them no number, or endless? Asked of the bits, for a compiler may take `x != x` for never true. */
+fn bad(v: vec3f) -> bool { return any((bitcast<vec3u>(v) & vec3u(0x7f800000u)) == vec3u(0x7f800000u)); }
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn to_linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
@@ -130,6 +143,16 @@ fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -
 fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
 fn sky(d: vec3f) -> vec3f { return textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0).rgb; }
 
+/** What the air between here and there sends to the eye from the lamps around: every lamp has its glow, without a ray (nobody asks what stands between). */
+fn glow_of_air(o: vec3f, d: vec3f, t: f32) -> vec3f {
+  var L = vec3f(0.0); let n = u32(env.mist.y); let at = u32(env.mist.z);
+  for (var i = 0u; i < n; i++) {
+    let a = bitcast<vec4f>(words[at + i * 2u]); let c = bitcast<vec4f>(words[at + i * 2u + 1u]); let v = a.xyz - o; let b = dot(v, d); let h = sqrt(max(dot(v, v) - b * b, 0.0) + 0.02); var s = (atan((t - b) / h) + atan(b / h)) / h;
+    if (c.w > 0.0) { s *= mix(0.12, 1.0, smoothstep(-0.2, 1.2, (a.y - (o.y + d.y * clamp(b, 0.0, t))) / h + 0.4)); }            // a lamp that shines down lights the air under it
+    L += c.rgb * s;
+  }
+  return L * env.mist.x * 0.0796;
+}
 // --- chance: Sobol points, shuffled and scrambled per pixel (Burley 2020), two numbers at a time
 var<private> seed: u32; var<private> dim_: u32; var<private> sample_: u32;
 fn owen(x0: u32, s: u32) -> u32 { var x = reverseBits(x0); x += s; x ^= x * 0x6c50b47cu; x ^= x * 0xb82f1e52u; x ^= x * 0xc7afe638u; x ^= x * 0x8d22f6e6u; return reverseBits(x); }
@@ -141,7 +164,15 @@ fn rnd2() -> vec2f {
 }
 fn rnd1() -> f32 { return rnd2().x; }
 
-fn default_surface(h: Hit) -> Surface { return Surface(vec3f(0.5), h.ns, 0.8, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); }
+/** Does a thing that burns at certain hours burn now? */
+fn burns(m: Material, x: u32) -> bool {
+  var a = m.when; if ((m.flags & TIMED) != 0u) { a = vec2f(f32(x & 0xffffu), f32(x >> 16u)) * 0.01; }
+  if (a.x < 0.0) { return env.night > 0.35; } if (a.x == a.y) { return true; }
+  if (a.x < a.y) { return env.hour >= a.x && env.hour < a.y; } return env.hour >= a.x || env.hour < a.y;
+}
+fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0)); }
+fn top_of(s: Surface) -> vec3f { return select(s.n, s.top, dot(s.top, s.top) > 0.5); }
+fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
 fn surface_pbr(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);
   s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;
