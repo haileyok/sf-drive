@@ -1295,7 +1295,8 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     out.quad([P(a0, y0, w0), P(a1, y0, w0), P(a1, y0, w1), P(a0, y0, w1)], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], fc, 0, M.roomFloor());
     out.quad([P(a0, y1, w1), P(a1, y1, w1), P(a1, y1, w0), P(a0, y1, w0)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], cc, 0, M.roomCeiling());
   }
-  lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
+  // an empty shop stays dark
+  if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
   return [y0, y1, a0, a1, w1];
 }
 let roomsMade = 0, roomsLeft = 0, roomsLowered = 0, roomsCovered = 0, coveredNow = false;
@@ -1704,6 +1705,219 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
     signTrisBy[kind] += (out.idx.n - tk) / 3;
   }
   signTris += (out.idx.n - t0) / 3;
+}
+
+// ------------------------------------------------------------------------------------------------ empty shops
+
+/**
+ * Shops that stand empty (kind 10, FOR LEASE): their glass is papered from inside with sheets of brown or white paper that overlap, taped at the edges, creased, short
+ * of the frame here and there, a corner torn and hanging; or whitened with a rag in swirls (whitewash_c, cutout); or left clear. A broker's sign stands against the glass
+ * (invented firms, 555 numbers). The room behind is dark (no lamps), with a stepladder, buckets, a drop cloth, sheets of drywall against a wall and the mail on the floor.
+ * Pictures: houses_shop_tex.py.
+ */
+const EM = {
+  paper: () => mat("shop paper", { family: "pbr", flags: ["thin"], color: pic("paper_c.webp"), detail: pic("paper_d.png"), base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0, bump: 0.9, p: [0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  tape: () => mat("masking tape", { family: "pbr", flags: ["thin"], base: [0.8, 0.8, 0.8], rough: 0.55, metal: 0, p: [0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  wash: () => mat("whitewashed glass", { family: "pbr", flags: ["cutout", "thin"], color: pic("whitewash_c.webp"), base: [0.85, 0.85, 0.85], rough: 0.9, metal: 0, p: [0.35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  cloth: () => mat("drop cloth", { family: "pbr", color: pic("linen_c.webp"), detail: pic("linen_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 0.8 }),
+  plastic: () => mat("bucket plastic", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.45, metal: 0 }),
+  alu: () => mat("aluminium ladder", { family: "pbr", base: [0.74, 0.75, 0.76], rough: 0.4, metal: 1 }),
+  board: () => mat("sign board", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0 }),
+};
+const BROKERS = ["HARROW & FINCH", "BAYLINE COMMERCIAL", "CORWIN REALTY", "MARLOWE PROPERTIES", "TIDEMARK LEASING", "PELLUCID REAL ESTATE", "ALDER & STONE", "QUILLON GROUP"];
+/** Boards: the board, the big words, the small words. */
+const BROKER_LOOKS = [[[0.5, 0.04, 0.03], [0.82, 0.8, 0.76], [0.82, 0.8, 0.76]], [[0.8, 0.79, 0.75], [0.5, 0.04, 0.03], [0.04, 0.05, 0.12]], [[0.04, 0.12, 0.35], [0.82, 0.8, 0.76], [0.75, 0.62, 0.2]], [[0.8, 0.79, 0.75], [0.04, 0.12, 0.35], [0.04, 0.04, 0.04]], [[0.75, 0.6, 0.06], [0.03, 0.03, 0.03], [0.03, 0.03, 0.03]], [[0.06, 0.22, 0.12], [0.82, 0.8, 0.76], [0.82, 0.8, 0.76]]];
+const emptyStats = { shops: 0, paper: 0, wash: 0, clear: 0, sheets: 0, torn: 0, gaps: 0, signs: 0, ladders: 0, tris: 0 };
+const col8 = (c: number[]) => [...c.map((v) => srgb(Math.min(1, v / 0.85))), 255];
+function emptyShops(out: Mesh) {
+  for (const sr of shopRoomsNow) {
+    if (sr.inside?.kind !== 10 || sr.inside.second) continue;
+    const t0 = out.idx.n / 3, [y0, y1, a0, a1, w1] = sr.got, w0 = sr.w0 ?? -0.12, key = Math.abs(Math.round(sr.o[0] * 13 + sr.o[2] * 7)), r = (q: number) => fh(key * 0.377 + q * 3.91);
+    const o = sr.o, t = sr.t, n = sr.n, P = (a: number, y: number, w: number) => [o[0] + t[0] * a + n[0] * w, y, o[2] + t[2] * a + n[2] * w];
+    emptyStats.shops++;
+    const how = r(1) < 0.5 ? "paper" : r(1) < 0.75 ? "wash" : "clear";
+    emptyStats[how]++;
+    if (process.env.WALL_LOG) { const c = P((a0 + a1) / 2, y0, w0); console.log("empty", how, (c[0] + ORIGIN[0]).toFixed(1), y0.toFixed(1), (c[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "W", (a1 - a0).toFixed(1)); }
+    const W = a1 - a0, D = w0 - w1;
+    /** A flat polygon (rings in a 2d frame, earcut), mapped by f to the scene, facing nrm. */
+    const poly = (rings: number[][], f: (u: number, v: number) => number[], nrm: number[], uvk: number, c: number[], m: number) => {
+      const flat: number[] = [], holes: number[] = [];
+      let cnt = 0;
+      rings.forEach((g, i) => { if (i) holes.push(cnt); flat.push(...g); cnt += g.length / 2; });
+      const tri = earcut(flat, holes.length ? holes : undefined, 2), v0 = out.verts;
+      if (!tri.length) return;
+      for (let q = 0; q < flat.length; q += 2) out.vert(f(flat[q], flat[q + 1]), nrm, flat[q] * uvk, flat[q + 1] * uvk, c, 0);
+      for (let q = 0; q < tri.length; q += 3) {
+        const p0 = tri[q], p1 = tri[q + 1], p2 = tri[q + 2], cr = (flat[p1 * 2] - flat[p0 * 2]) * (flat[p2 * 2 + 1] - flat[p0 * 2 + 1]) - (flat[p2 * 2] - flat[p0 * 2]) * (flat[p1 * 2 + 1] - flat[p0 * 2 + 1]);
+        if (cr > 0) out.tri(v0 + p0, v0 + p1, v0 + p2, m); else out.tri(v0 + p0, v0 + p2, v0 + p1, m);
+      }
+    };
+    /** A box from its middle along three directions with half sizes. */
+    const obox = (c: number[], ax: number[], ay: number[], az: number[], hx: number, hy: number, hz: number, col: number[], m: number) => {
+      const p = (i: number, j: number, k: number) => [0, 1, 2].map((q) => c[q] + ax[q] * hx * i + ay[q] * hy * j + az[q] * hz * k);
+      for (const [d, e1, e2] of [[ax, ay, az], [ay, az, ax], [az, ax, ay]] as number[][][]) for (const sgn of [-1, 1]) {
+        const id = (v: number[]) => (v === ax ? 0 : v === ay ? 1 : 2), h = [hx, hy, hz], s = [0, 0, 0];
+        const corner = (a: number, b: number) => { s[id(d)] = sgn; s[id(e1)] = a; s[id(e2)] = b; return p(s[0], s[1], s[2]); };
+        out.quad([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], d.map((x) => x * sgn), [0, 0, h[id(e1)] * 2, 0, h[id(e1)] * 2, h[id(e2)] * 2, 0, h[id(e2)] * 2], col, 0, m);
+      }
+    };
+    // ---- the glass
+    let signPane = -1, bestW = 0;
+    sr.panes.forEach((pn, pi) => { const wd = Math.hypot(pn[3] - pn[0], pn[5] - pn[2]); if (wd > bestW && pn[6] - pn[1] > 1.2) { bestW = wd; signPane = pi; } });
+    sr.panes.forEach((pn, pi) => {
+      const p0 = [pn[0], pn[1], pn[2]], wp = Math.hypot(pn[3] - pn[0], pn[5] - pn[2]), yb = pn[1], yt = pn[6], hp = yt - yb;
+      if (wp < 0.3 || hp < 0.4) return;
+      const e = [(pn[3] - pn[0]) / wp, 0, (pn[5] - pn[2]) / wp];
+      let np = [e[2], 0, -e[0]];
+      if (np[0] * n[0] + np[2] * n[2] < 0) np = np.map((x) => -x);
+      /** On the pane: u along it from its left corner, v up from its foot, d inwards from the glass. */
+      const G = (u: number, v: number, d: number) => [p0[0] + e[0] * u - np[0] * d, yb + v, p0[2] + e[2] * u - np[2] * d];
+      const kp = (q: number) => r(q + pi * 17.3);
+      if (how === "paper") {
+        const white = kp(2) < 0.22, vert = hp > wp * 0.7 || kp(3) < 0.75, tones = white ? [[0.72, 0.71, 0.67], [0.7, 0.69, 0.66]] : [[0.45, 0.32, 0.2], [0.5, 0.37, 0.23], [0.4, 0.29, 0.18], [0.47, 0.35, 0.23]];
+        const sw = vert ? 0.61 + (kp(4) < 0.5 ? 0.3 : 0) : 0.76 + (kp(4) < 0.5 ? 0.15 : 0), along = vert ? wp : hp, across = vert ? hp : wp, ns = Math.ceil((along + 0.04) / (sw - 0.05));
+        const step = (along + 0.04 - sw) / Math.max(1, ns - 1);
+        const tape = kp(5) < 0.7 ? col8([0.72, 0.64, 0.46]) : col8([0.2, 0.42, 0.72]);
+        for (let s = 0; s < ns; s++) {
+          if (ns > 2 && kp(10 + s) < 0.06) { emptyStats.gaps++; continue; }
+          // one sheet: s0..s1 along the pane, l0..l1 across it (short of the frame now and then), in a grid that creases and bellies away from the glass between the tape
+          let s0 = -0.02 + step * s + (kp(20 + s) - 0.5) * 0.02, s1 = s0 + sw;
+          if (kp(30 + s) < 0.12) { s1 -= 0.05 + 0.12 * kp(31 + s); emptyStats.gaps++; }
+          s0 = Math.max(-0.01, s0); s1 = Math.min(along + 0.01, s1);
+          const l0 = kp(40 + s) < 0.15 ? 0.04 + 0.18 * kp(41 + s) : -0.01, l1 = across + 0.01 - (kp(42 + s) < 0.15 ? 0.03 + 0.2 * kp(43 + s) : 0);
+          if (s1 - s0 < 0.1 || l1 - l0 < 0.2) continue;
+          const nu = 3, nl = Math.max(2, Math.ceil((l1 - l0) / 0.4)), d0 = 0.008 + 0.004 * s, c = col8(tones[Math.floor(kp(50 + s) * tones.length)]), m = EM.paper(), v0 = out.verts;
+          const torn = kp(60 + s) < 0.22, tc = Math.floor(kp(61 + s) * 2), tw = 0.08 + 0.12 * kp(62 + s), th = 0.08 + 0.15 * kp(63 + s);
+          const at = (i: number, j: number) => {
+            let sa = s0 + ((s1 - s0) * i) / nu, la = l0 + ((l1 - l0) * j) / nl;
+            const su = i / nu, sl = j / nl;
+            // a torn corner at the top (across end): its corner pulled in along the tear
+            if (torn && j === nl && i === (tc ? nu : 0)) { sa += tc ? -tw : tw; la -= th; }
+            const d = d0 + 0.012 * Math.sin(Math.PI * su) * Math.sin(Math.PI * Math.min(1, sl * 1.4)) * (0.5 + kp(70 + s)) + 0.004 * fh(sa * 7.1 + la * 3.3 + s);
+            return vert ? G(sa, la, d) : G(la, sa, d);
+          };
+          for (let j = 0; j <= nl; j++) for (let i = 0; i <= nu; i++) out.vert(at(i, j), np, (vert ? s0 + ((s1 - s0) * i) / nu : l0 + ((l1 - l0) * j) / nl), (vert ? l0 + ((l1 - l0) * j) / nl : s0 + ((s1 - s0) * i) / nu), c, 0);
+          for (let j = 0; j < nl; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i, b = a + 1, cc = a + nu + 1, dd = cc + 1; out.tri(a, b, dd, m); out.tri(a, dd, cc, m); }
+          emptyStats.sheets++;
+          if (torn) {
+            // the corner folded down into the room: a triangle from the ends of the tear, its tip hanging
+            const ca = tc ? s1 : s0, sg = tc ? -1 : 1, A = [ca + sg * tw, l1], B = [ca, l1 - th], tip = [ca + sg * tw * 0.7, l1 - th - 0.12 - 0.1 * kp(64 + s)];
+            const map = (q: number[], d: number) => (vert ? G(q[0], q[1], d) : G(q[1], q[0], d));
+            out.quad([map(A, d0), map(B, d0), map(tip, d0 + 0.05), map(tip, d0 + 0.05)], np, [0, 0, 0.1, 0, 0.1, 0.1, 0, 0.1], c, 0, m);
+            emptyStats.torn++;
+          }
+          // tape at the corners and on the edges, on the glass side of the paper
+          const tapes: number[][] = [[s0, l0 + 0.06], [s1, l0 + 0.06], [s0, l1 - 0.06], [s1, l1 - 0.06]];
+          if (l1 - l0 > 1.3) tapes.push([s0, (l0 + l1) / 2], [s1, (l0 + l1) / 2]);
+          for (const [ts, tl] of tapes) {
+            if (kp(80 + ts * 9 + tl * 5) < 0.18) continue;
+            const ang = (kp(81 + ts * 7 + tl * 3) - 0.5) * 0.6, tlen = 0.09 + 0.06 * kp(82 + ts + tl), hw = 0.024, ca2 = Math.cos(ang), sa2 = Math.sin(ang);
+            const cs = [[-hw, -tlen / 2], [hw, -tlen / 2], [hw, tlen / 2], [-hw, tlen / 2]].map(([x, y]) => [ts + x * ca2 - y * sa2, tl + x * sa2 + y * ca2]);
+            out.quad(cs.map((q) => (vert ? G(q[0], q[1], 0.003) : G(q[1], q[0], 0.003))), np, [0, 0, 1, 0, 1, 1, 0, 1], tape, 0, EM.tape());
+          }
+        }
+      } else if (how === "wash") {
+        const m0 = 0.015 + 0.04 * kp(2), ou = kp(3) * 3, ov = kp(4) * 3;
+        out.quad([G(m0, m0, 0.004), G(wp - m0, m0, 0.004), G(wp - m0, hp - m0, 0.004), G(m0, hp - m0, 0.004)], np, [m0 / 1.2 + ou, m0 / 1.2 + ov, (wp - m0) / 1.2 + ou, m0 / 1.2 + ov, (wp - m0) / 1.2 + ou, (hp - m0) / 1.2 + ov, m0 / 1.2 + ou, (hp - m0) / 1.2 + ov], [255, 255, 255, 255], 0, EM.wash());
+      }
+      // the broker's board against the glass, facing out
+      if (pi === signPane && r(5) < 0.8) {
+        const big = wp > 1.6 && r(6) < 0.5, bw = big ? 0.91 : 0.61, bh = big ? 0.61 : 0.46, look = BROKER_LOOKS[Math.floor(r(7) * BROKER_LOOKS.length)];
+        const cu = Math.min(wp - bw / 2 - 0.08, Math.max(bw / 2 + 0.08, wp * (0.3 + 0.4 * r(8)))), cv = Math.min(hp - bh / 2 - 0.1, 0.95 + 0.5 * r(9)), tilt = (r(10) - 0.5) * 0.05;
+        if (cv - bh / 2 < 0.05) return;
+        const B2 = (x: number, y: number, d: number) => { const xx = x * Math.cos(tilt) - y * Math.sin(tilt), yy = x * Math.sin(tilt) + y * Math.cos(tilt); return G(cu + xx, cv + yy, d); };
+        const out1 = np;
+        poly([[-bw / 2, -bh / 2, bw / 2, -bh / 2, bw / 2, bh / 2, -bw / 2, bh / 2]], (x, y) => B2(x, y, 0.0025), out1, 1, col8(look[0]), EM.board());
+        // its back, seen from the room
+        poly([[-bw / 2, -bh / 2, bw / 2, -bh / 2, bw / 2, bh / 2, -bw / 2, bh / 2]], (x, y) => B2(x, y, 0.0035), out1.map((x) => -x), 1, col8([0.75, 0.74, 0.7]), EM.board());
+        const fl = glyphs()["Anton-Regular.ttf"], fs = glyphs()["Poppins-SemiBold.ttf"];
+        const sqft = Math.round((W * D * 10.764) / 50) * 50, lines: [Font, string, number, number, number][] = [
+          [fl, "FOR LEASE", bh * 0.27, bh * 0.22, 1],
+          [fs, `RETAIL  ${sqft.toLocaleString("en-US")} SF`, bh * 0.08, bh * -0.04, 2],
+          [fs, BROKERS[Math.floor(r(11) * BROKERS.length)], bh * 0.1, bh * -0.19, 1],
+          [fs, `415.555.01${String(Math.floor(r(12) * 100)).padStart(2, "0")}`, bh * 0.09, bh * -0.34, 2],
+        ];
+        for (const [F2, str, h, y, ci] of lines) {
+          const txt = setText(F2, str, bw * 0.86, h, 0.0015);
+          for (const sh of txt.shapes) poly(sh.map((ring) => ring.map((v, q) => (q % 2 ? v + y : v))), (x, yy) => B2(x, yy, 0.0018), out1, 1, col8(look[ci]), SM.paint());
+        }
+        emptyStats.signs++;
+      }
+    });
+    // ---- the room: what was left by whoever works on it
+    if (W < 1.6 || D < 2.2) { emptyStats.tris += out.idx.n / 3 - t0; continue; }
+    const up = [0, 1, 0], ta = [t[0], 0, t[2]], na = [n[0], 0, n[2]];
+    const fixed = sr.inside.fixed;
+    // a drop cloth on the floor, creased
+    {
+      const cw = Math.min(W - 0.4, 2.2 + 1.2 * r(20)), cd = Math.min(D - 1, 1.6 + 1.2 * r(21)), ca = a0 + 0.2 + r(22) * (W - 0.4 - cw), cwf = w0 - 0.6 - r(23) * Math.max(0, D - 1.2 - cd), rot = (r(24) - 0.5) * 0.5;
+      const nu = 6, nv = 5, v0 = out.verts, m = EM.cloth(), base = [0.66, 0.62, 0.55];
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+        const lu = (i / nu - 0.5) * cw, lv = (j / nv) * cd, cu2 = lu * Math.cos(rot) - lv * Math.sin(rot), cv2 = lu * Math.sin(rot) + lv * Math.cos(rot);
+        const hh = (i === 0 || i === nu || j === 0 || j === nv ? 0.003 : 0.006 + 0.05 * fh(i * 3.1 + j * 7.7 + key) ** 3), spot = fh(i * 9.1 + j * 2.3 + key * 0.1) < 0.12;
+        out.vert(P(ca + cw / 2 + cu2, y0 + hh, cwf - cv2), up, lu / 1.2, lv / 1.2, col8(spot ? [0.78, 0.76, 0.7] : base.map((x) => x * (0.92 + 0.12 * fh(i + j * 5 + key)))), 0);
+      }
+      for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; out.tri(a, d, b, m); out.tri(a, c, d, m); }
+      fixed.push({ what: "drop cloth", centre: P(ca + cw / 2, y0, cwf - cd / 2).filter((_, q) => q !== 1).map(r3), size: [r3(cw), r3(cd)] });
+    }
+    // a stepladder, open
+    {
+      const la = a0 + 0.5 + r(30) * (W - 1), lw = w0 - 1.0 - r(31) * Math.max(0, D - 2.2), lh = 1.5 + 0.35 * r(32), spread = 0.32 * lh, yaw = (r(33) - 0.5) * 1.2, alu = r(34) < 0.6;
+      const m = alu ? EM.alu() : EM.plastic(), c = alu ? [255, 255, 255, 255] : col8(r(35) < 0.5 ? [0.75, 0.5, 0.05] : [0.7, 0.22, 0.04]), cs = Math.cos(yaw), sn = Math.sin(yaw);
+      const dir = [ta[0] * cs + na[0] * sn, 0, ta[2] * cs + na[2] * sn], fwd = [-dir[2], 0, dir[0]], base = P(la, y0, lw), hw = 0.24;
+      const leg = (side: number, back: boolean) => {
+        const foot = [base[0] + dir[0] * hw * side + fwd[0] * (back ? -spread : spread) * 0.5, y0, base[2] + dir[2] * hw * side + fwd[2] * (back ? -spread : spread) * 0.5];
+        const top = [base[0] + dir[0] * (hw - 0.04) * side, y0 + lh, base[2] + dir[2] * (hw - 0.04) * side], mid = [0, 1, 2].map((q) => (foot[q] + top[q]) / 2), len = Math.hypot(top[0] - foot[0], top[1] - foot[1], top[2] - foot[2]);
+        // square axes: along the leg, across it level, and the third
+        const ax = [(top[0] - foot[0]) / len, (top[1] - foot[1]) / len, (top[2] - foot[2]) / len], cr = [ax[1] * fwd[2] - ax[2] * fwd[1], ax[2] * fwd[0] - ax[0] * fwd[2], ax[0] * fwd[1] - ax[1] * fwd[0]], cl = Math.hypot(cr[0], cr[1], cr[2]) || 1;
+        const ay = cr.map((x) => x / cl), az = [ay[1] * ax[2] - ay[2] * ax[1], ay[2] * ax[0] - ay[0] * ax[2], ay[0] * ax[1] - ay[1] * ax[0]];
+        obox(mid, ax, ay, az, len / 2, 0.012, 0.03, c, m);
+      };
+      for (const s of [-1, 1]) for (const b of [false, true]) leg(s, b);
+      for (let k = 1; k <= 4; k++) {
+        const f = (k / 5) * lh, off = spread * 0.5 * (1 - f / lh), wd = hw - 0.04 * (f / lh);
+        obox([base[0] + fwd[0] * off, y0 + f, base[2] + fwd[2] * off], dir, up, fwd, wd, 0.012, 0.045, c, m);
+      }
+      obox([base[0], y0 + lh + 0.02, base[2]], dir, up, fwd, hw, 0.025, 0.09, col8([0.12, 0.12, 0.12]), EM.plastic());
+      fixed.push({ what: "stepladder", centre: [r3(base[0]), r3(base[2])], height: r3(lh), keepClear: 0.6 });
+      emptyStats.ladders++;
+    }
+    // buckets, a few together, some with lids
+    {
+      const nb = 2 + Math.floor(r(40) * 3), ba = a0 + 0.4 + r(41) * (W - 0.8), bw2 = w1 + 0.4 + r(42) * Math.min(1.5, D - 1);
+      for (let k = 0; k < nb; k++) {
+        const c0 = P(ba + (k % 2) * 0.34 + (r(43 + k) - 0.5) * 0.05, y0, bw2 + Math.floor(k / 2) * 0.34), R2 = 0.15, H = 0.36, sides = 12, m = EM.plastic(), c = col8(r(50 + k) < 0.55 ? [0.8, 0.79, 0.76] : r(50 + k) < 0.8 ? [0.72, 0.3, 0.05] : [0.3, 0.32, 0.34]);
+        const v0 = out.verts;
+        for (let q = 0; q <= sides; q++) {
+          const an = (q / sides) * Math.PI * 2, cx = Math.cos(an), cz = Math.sin(an);
+          out.vert([c0[0] + cx * R2 * 0.88, y0, c0[2] + cz * R2 * 0.88], [cx, 0, cz], q / sides, 0, c, 0);
+          out.vert([c0[0] + cx * R2, y0 + H, c0[2] + cz * R2], [cx, 0, cz], q / sides, 1, c, 0);
+        }
+        for (let q = 0; q < sides; q++) { const a = v0 + q * 2; out.tri(a, a + 2, a + 3, m); out.tri(a, a + 3, a + 1, m); }
+        const lid = r(60 + k) < 0.6, ly = lid ? y0 + H + 0.012 : y0 + H - 0.05, cap = out.verts;
+        out.vert([c0[0], ly, c0[2]], up, 0.5, 0.5, lid ? c : col8([0.7, 0.68, 0.62]), 0);
+        for (let q = 0; q <= sides; q++) { const an = (q / sides) * Math.PI * 2; out.vert([c0[0] + Math.cos(an) * R2 * (lid ? 1.02 : 0.96), ly, c0[2] + Math.sin(an) * R2 * (lid ? 1.02 : 0.96)], up, 0, 0, lid ? c : col8([0.7, 0.68, 0.62]), 0); }
+        for (let q = 0; q < sides; q++) out.tri(cap, cap + 2 + q, cap + 1 + q, m);
+      }
+      fixed.push({ what: "buckets", centre: P(ba + 0.17, y0, bw2 + 0.17).filter((_, q) => q !== 1).map(r3), size: [0.7, 0.7] });
+    }
+    // sheets of drywall leaning on a side wall
+    if (r(70) < 0.6 && D > 3) {
+      const side = r(71) < 0.5 ? -1 : 1, wa = side < 0 ? a0 : a1, wm = w1 + 0.8 + r(72) * Math.max(0, D - 3), lean = 0.12, hy = 1.22, len = 1.22;
+      const foot = side < 0 ? wa + 0.35 : wa - 0.35, cx = (foot + wa - side * 0.02) / 2, top = y0 + Math.cos(lean) * 2.44;
+      const ax = na, ay = [ta[0] * side * Math.sin(lean), Math.cos(lean), ta[2] * side * Math.sin(lean)].map((x) => x), az = [ay[1] * ax[2] - ay[2] * ax[1], ay[2] * ax[0] - ay[0] * ax[2], ay[0] * ax[1] - ay[1] * ax[0]];
+      obox(P(cx, (y0 + top) / 2, wm), ax, ay, az, len / 2, hy, 0.03, col8([0.78, 0.77, 0.74]), EM.board());
+      fixed.push({ what: "drywall", centre: P(cx, y0, wm).filter((_, q) => q !== 1).map(r3), size: [0.4, 1.22] });
+    }
+    // the mail, pushed through the door and never picked up
+    for (let k = 0; k < 6 + Math.floor(r(80) * 10); k++) {
+      const ma = (a0 + a1) / 2 + (r(81 + k) - 0.5) * Math.min(1.6, W - 0.4), mw = w0 - 0.15 - 0.6 * r(90 + k) ** 2, an = r(100 + k) * Math.PI, ww = 0.1 + 0.08 * r(110 + k), hh = 0.22 + 0.06 * r(120 + k);
+      const c = P(ma, y0 + 0.003 + k * 0.0012, mw), e1 = [ta[0] * Math.cos(an) + na[0] * Math.sin(an), 0, ta[2] * Math.cos(an) + na[2] * Math.sin(an)], e2 = [-e1[2], 0, e1[0]];
+      const tone = r(130 + k), mc = col8(tone < 0.5 ? [0.8, 0.79, 0.75] : tone < 0.7 ? [0.72, 0.6, 0.38] : tone < 0.85 ? [0.6, 0.66, 0.72] : [0.7, 0.3, 0.25]);
+      out.quad([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => [c[0] + e1[0] * x * ww / 2 + e2[0] * z * hh / 2, c[1], c[2] + e1[2] * x * ww / 2 + e2[2] * z * hh / 2]), up, [0, 0, 1, 0, 1, 1, 0, 1], mc, 0, EM.board());
+    }
+    emptyStats.tris += out.idx.n / 3 - t0;
+  }
 }
 
 /** What is behind a shop's glass (SHOP_ROOMS in layers.ts). */
@@ -2905,7 +3119,7 @@ for (const { tile, json, i, ring, d, north } of want) {
   }
   if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
   if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
-  if (shopRoomsNow.length) shopsForItems();
+  if (shopRoomsNow.length) { emptyShops(out); shopsForItems(); }
   if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
   if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
@@ -2930,6 +3144,7 @@ console.log("blade signs:", blades.length, "triangles", bladeTris, "things of it
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
+console.log("empty shops:", JSON.stringify(emptyStats));
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
 console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
