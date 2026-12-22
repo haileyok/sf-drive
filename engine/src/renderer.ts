@@ -72,7 +72,7 @@ export class Renderer {
     this.g1 = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: fine }, ...s.textures.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...s.textures.map((t, i) => ({ binding: i + 6, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 11, resource: this.skyTex.createView() }, { binding: 12, resource: round }] });
     const tiny = (format: GPUTextureFormat) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
     this.blank = tiny("rgba16float"); this.blank2 = tiny("rgba16float"); this.spare = tiny("rgba8unorm");
-    this.meter = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.meter = d.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   }
   private l2!: GPUBindGroupLayout;
 

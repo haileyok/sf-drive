@@ -16,7 +16,7 @@ export class Movers {
 
   async start(base: string, clock: () => number) {
     const r = this.r, d = r.device, s = r.scene, json = s.json, S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST;
-    this.back = d.createBuffer({ label: "back", size: SLOTS * 48, usage: S }); if (!json.movers?.length) return;
+    this.back = d.createBuffer({ label: "back", size: SLOTS * 48, usage: S }); if (!json.movers?.length || new URLSearchParams(location.search).has("nomove")) return;
     const goes = json.moving ?? [], at = new Uint32Array(Math.max(1, goes.length) * 12), f = new Float32Array(at.buffer);
     goes.forEach((g, i) => { this.meshes.set(g.name, i); at[i * 12] = g.node; at[i * 12 + 1] = g.tri; f.set(g.box.slice(0, 3), i * 12 + 4); f.set(g.box.slice(3, 6), i * 12 + 8); });
     let first = 0;

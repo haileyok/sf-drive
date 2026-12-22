@@ -4,12 +4,12 @@ import { openSync, readSync, closeSync, existsSync, readFileSync, writeFileSync,
 import { createHash } from 'node:crypto';
 import { MeshoptSimplifier as Simplify } from 'meshoptimizer/simplifier';
 
-export interface Job { id: number; bin: string; cache: string; tol: number; verts: number; tris: number; pos: number; nrm: number; oct: boolean; uv?: number; x?: number; idx: number; mats?: number; border: boolean }
+export interface Job { id: number; bin: string; cache: string; tol: number; verts: number; tris: number; pos: number; nrm: number; oct: boolean; uv?: number; x?: number; idx: number; mats?: number; border: boolean; keep: number[] }
 await Simplify.ready;
 parentPort!.on('message', (j: Job) => {
   const fd = openSync(j.bin, 'r'), read = (at: number, n: number) => { const b = new Uint8Array(n); let d = 0; while (d < n) d += readSync(fd, b, d, Math.min(n - d, 1 << 28), at + d); return b; };
   const pos = read(j.pos, j.verts * 12), nrm = read(j.nrm, j.verts * (j.oct ? 4 : 12)), uv = j.uv === undefined ? null : read(j.uv, j.verts * 8), x = j.x === undefined ? null : read(j.x, j.verts * 4), idx = read(j.idx, j.tris * 12), mm = j.mats === undefined ? null : read(j.mats, j.tris * 2); closeSync(fd);
-  const h = createHash('sha1').update(`5 ${j.border} ${j.tol.toPrecision(3)}`); for (const a of [pos, nrm, uv, x, idx, mm]) if (a) h.update(a); const file = `${j.cache}/${h.digest('hex')}.slim`;
+  const h = createHash('sha1').update(`6 ${j.border} ${j.keep.join()} ${j.tol.toPrecision(3)}`); for (const a of [pos, nrm, uv, x, idx, mm]) if (a) h.update(a); const file = `${j.cache}/${h.digest('hex')}.slim`;
   let out: Uint32Array;
   if (existsSync(file)) { const b = readFileSync(file); out = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); }
   else {
@@ -26,7 +26,7 @@ parentPort!.on('message', (j: Job) => {
     const parts: number[] = [];
     for (const [k, g] of groups) {
       const a = Uint32Array.from(g), uw = metres(a) * 0.7, flags: ('ErrorAbsolute' | 'Prune' | 'Permissive' | 'Sparse' | 'LockBorder')[] = ['ErrorAbsolute', j.border ? 'LockBorder' : 'Prune']; if (!j.border) flags.push('Permissive'); if (a.length < j.verts) flags.push('Sparse');
-      const r = a.length < 24 ? a : Simplify.simplifyWithAttributes(a, P, 3, at, 5, [j.tol * 4, j.tol * 4, j.tol * 4, uw, uw], null, 0, j.tol, flags)[0], m = Math.floor(k / 65536);
+      const r = a.length < 24 || j.keep.includes(Math.floor(k / 65536)) ? a : Simplify.simplifyWithAttributes(a, P, 3, at, 5, [j.tol * 4, j.tol * 4, j.tol * 4, uw, uw], null, 0, j.tol, flags)[0], m = Math.floor(k / 65536);
       for (let i = 0; i < r.length; i += 3) parts.push(r[i], r[i + 1], r[i + 2], m);
     }
     out = Uint32Array.from(parts); const tmp = `${file}.${process.pid}.${j.id}`; writeFileSync(tmp, out); renameSync(tmp, file);
