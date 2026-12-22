@@ -21,9 +21,9 @@ def carriedby(w, v, H, soft=8):
     d, i = cKDTree(w.pr).query(v, 12, workers=8); k = np.exp(-(d / .02) ** 2) + 1e-6; W = (w.W[i] * k[..., None]).sum(1); arm = [BI[a + S] for a in ("uarm", "farm", "hand") for S in "LR"]; W[:, BI["chest"]] += W[:, arm].sum(1) * .7; W[:, arm] *= .3; return W / W.sum(1)[:, None]
 
 
-def cowl(w, P, colour=(.10, .12, .16), part=6, loose=.007, crown=.004, face=(.064, .088, -.022), low=.20, apart=.170, folds=.0068, pin=0., bun=.036, cloth="jersey", kind="headscarf", seed=1, back=0., look=None, **k):
+def cowl(w, P, colour=(.10, .12, .16), part=6, loose=.007, crown=.004, face=(.064, .088, -.022), low=.20, apart=.170, folds=.0068, pin=0., bun=.036, cloth="jersey", kind="headscarf", seed=1, back=0., look=None, hood=False, **k):
     """over head, neck and shoulders, with an opening for the face. face: half its width, half its height, how far its middle lies below the eyes; low: how far it reaches down in front, from the root of the neck; apart: how far out on the shoulders;
-    back: how far a hood stands away behind the head"""
+    back: how far a hood stands away behind the head; hood: a hood that is up, with its seam and folds"""
     from paint import fbm
     over = [p for p in P if p["part"] in (2, 3) and p["kind"] not in ("plain", "lining", "sill")]; H = Head(w, over); T = w.P.J["neck"][1]; ey, zc = H.ey, H.zc; nz = w.P.J["neck"][2]; G = Grid([-.21, T - low - .05, nz - .24], [.21, H.top + .07 + back, zc + .17], .0042); g = G.points(); F = H.far(g); F = (smin(F, np.linalg.norm(g - [0, ey + .012, zc - .098], axis=1) - bun, .045) if bun else F).reshape(G.n); up = smooth(ey - .13, ey - .05, G.ax[1])[None, :, None]
     try: F = closing(G, F, .034) * (1 - up) + closing(G, F, .040) * up          # it goes straight from the chin to the breast and does not follow the neck
@@ -32,9 +32,19 @@ def cowl(w, P, colour=(.10, .12, .16), part=6, loose=.007, crown=.004, face=(.06
     # folds run round the neck, slanting to where it is pinned, and fan out over the breast
     s = y + .30 * g[:, 0] * np.sign(pin or 1) * (1 - hy) + .10 * z; w1 = fbm(np.stack([g[:, 0] * 5, s * 34, z * 5], 1) + seed * 7, 1, 3, seed) - .5; w2 = fbm(np.stack([g[:, 0] * 9, s * 78, z * 9], 1) + seed * 3, 1, 2, seed + 5) - .5; r_ = y * .45 - z + .5 * np.abs(g[:, 0]); w3 = fbm(np.stack([r_ * 30, g[:, 0] * 7, y * 6], 1) + seed * 11, 1, 3, seed + 9) - .5; w4 = np.abs(fbm(np.stack([r_ * 62, g[:, 0] * 9 + 3, y * 8], 1), 1, 2, seed + 4) - .5); h = folds * ((2.6 * w1 + 1.1 * w2) * (1 - hy) + (1.7 * w3 - 1.0 * w4) * hy * (1 - .55 * smooth(ey + .05, H.top, y)))
     e = loose * (1 if not back else .22 + .78 * smooth(T + .005, T + .075, y)) + crown * smooth(ey + .02, H.top, y) + back * smooth(zc + .05, zc - .08, z) * smooth(ey - .13, ey - .02, y) + .006 * smooth(ey - .07, ey - .12, y) * smooth(T - .01, T + .03, y) + h
+    if hood:          # two panels sewn together down the middle: the seam stands up in a ridge, to a soft point over the back of the crown; the cloth gathers in sagging folds at the nape and slants in folds to the shoulders
+        x = g[:, 0]; th = np.arctan2(y - ey - .02, zc - z); ax_ = np.abs(x); seam = smooth(-1.1, -.7, th) * smooth(2.5, 2.2, th)
+        e = e + seam * (.0018 * np.exp(-(x / .010) ** 2) + .011 * np.maximum(0, 1 - ax_ / .080) ** 1.7 * np.exp(-((th - .80) / .55) ** 2))
+        nape = smooth(nz + .03, nz - .05, z) * smooth(T - .04, T + .01, y) * smooth(ey - .03, ey - .09, y) * smooth(.12, .05, ax_); u_ = y + 2.4 * x ** 2 + .006 * (fbm(np.stack([x * 14, y * 4, z * 4], 1) + seed, 1, 2, seed + 21) - .5)
+        side = smooth(.045, .075, ax_) * smooth(T - .045, T, y) * smooth(ey - .02, ey - .07, y) * smooth(nz - .11, nz - .06, z); s2 = y + .75 * ax_ - .35 * (z - nz) + .010 * (fbm(np.stack([x * 9, y * 9, z * 9], 1) + seed * 5, 1, 2, seed + 23) - .5)
+        e = e + .0060 * nape * (np.abs(np.sin(np.pi * u_ / .030)) ** .7 - .45) + .0050 * side * (np.abs(np.sin(np.pi * s2 / .034 + 1.3 * np.sign(x))) ** .8 - .45)
+        e = e + .009 * smooth(ey - .08, T, y) * smooth(nz + .05, nz + .01, z)          # behind and at the sides it does not hug the neck: it widens down to the neckline, which is wider than the neck
     v, f = G.surface((F.ravel() - e).reshape(G.n)); v, f, _ = biggest(v, f); v, f = even(v, f, .0052); f = facing_out(v, f, [0, ey - .05, zc]); A = np.zeros((len(v), 7)); A[:, 4:] = v
     a, b, c = face; yc = ey + c; o = np.where(v[:, 2] > zc + .012, np.hypot(v[:, 0] / (a * (1 - .16 * smooth(0, -b, v[:, 1] - yc))), (v[:, 1] - yc) / b) - 1, 1.) * .06; v, f, A = clip(v, f, A, o); v, f, A = biggest(v, f, A)
     r = np.hypot(v[:, 0], (v[:, 2] - nz) * .92); az = np.arctan2(v[:, 0], v[:, 2] - nz); edge = apart + (low - apart) * smooth(-.2, .8, np.cos(az)) + .008 * np.sin(az * 3 + seed) + .005 * np.sin(az * 7 + 2 * seed); v, f, A = clip(v, f, A, edge - np.sqrt(v[:, 0] ** 2 + (v[:, 2] - nz) ** 2 + (1.1 * np.maximum(T + .04 - v[:, 1], 0)) ** 2) + 9 * (v[:, 1] > T + .06)); v, f, A = biggest(v, f, A); A[:, 0] = np.arctan2(v[:, 0], v[:, 2] - nz) * .1; A[:, 1] = v[:, 1] - ey
+    if hood:          # the seam for the painter (column 3, as between sleeve and trunk), from the brow over the crown to the nape, and the way along it in column 1, so that its stitches run along it
+        th = np.arctan2(v[:, 1] - ey - .02, zc - v[:, 2]); A[:, 3] = np.where((th > -1.1) & (th < 2.45) & ((v[:, 2] < zc) | (v[:, 1] > ey + .04)), v[:, 0], 9.); A[:, 1] = th * .11
+    else: A[:, 3] = 9.
     b = P[0]; x, F0 = b["x"], b["f"]; ear = (np.abs(x[:, 0]) > .060) & (x[:, 1] > ey - .080) & (x[:, 1] < ey + .050) & (x[:, 2] > zc - .070) & (x[:, 2] < zc + .034); b["f"] = F0[~ear[F0].all(1)]          # ears are pressed flat below it
     q = piece(v, f, A, carriedby(w, v, H), kind, part, (cloth, look or {}) if part in (2, 3) else ("wrap", dict(colour=colour, seed=seed, **k)), over=H, plane=lambda p: p[:, 1] - ey - .5); note(q); [lip(q, r_, .0035, .016) for r_ in q["rims"]]; return [still(q)]
 
@@ -113,4 +123,4 @@ def belt(w, P, y=1.02, wide=.042, colour=(.24, .17, .10), over=3, buckle=(.05, .
     n_ = 12; t_ = np.linspace(0, 1, n_); e = np.stack([.040 + .022 * t_, y - .006 - .17 * t_, np.full(n_, z[2])], 1); j = cKDTree(o["x"][:, :2] + 9 * (o["x"][:, 2:] < c[2])).query(e[:, :2], 10)[1]; e[:, 2] = gaussian_filter1d(o["x"][j][:, :, 2].max(1), 1.5, mode="nearest") + .005; l = solid([band(e, np.tile([0, 0, 1.], (n_, 1)), wide * .95, .0034, o["W"][j].mean(1))], "straps", 6); l["paint"] = q["paint"]; out.append(l); return out          # its end hangs down
 
 
-KIND = dict(headscarf=cowl, hoodup=cowl, turban=turban, scarf=scarf, tie=tie, belt=belt)
+KIND = dict(headscarf=cowl, hoodup=lambda w, P, **k: cowl(w, P, hood=True, **k), turban=turban, scarf=scarf, tie=tie, belt=belt)

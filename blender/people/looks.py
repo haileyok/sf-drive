@@ -237,7 +237,8 @@ LOOKS += [
          tint=dict(skin=(LIGHT, OLIVE, ROSY), hair=(SABLE, INK, ASH), top=((.045, .045, .050), (.45, .42, .37)), jacket=((.050, .052, .060), (.020, .021, .024), (.26, .19, .12)), legs=((.040, .042, .050), (.10, .10, .11)))),
     like("m20", "m04", body="man", age=44, **as_(.05, .1, .85), mood="stern", face=F(nose__nose_scale_vert_incr=.3, head__head_rectangular=.3), hair=("short", dict(seed=57)), shoes=("runner", {}), things=(), clips=dict(walk="jog", stand=["stand_a"]), pace=2.8, kind=("sport", "home"),
          tint=dict(skin=(ROSY, LIGHT, OLIVE), hair=(ASH, CHESTNUT, SILVER), top=((.45, .10, .05), (.60, .60, .60), (.035, .036, .040), (.08, .20, .12)))),
-    like("m21", "m12", wear=[("m07", 0), ("m08", 1), ("m12", 2)], body="man_slim", age=28, **as_(.2, .15, .65), mood="calm", face=F(cheek__l_cheek_bones_incr=.4, cheek__r_cheek_bones_incr=.4), hair=("wavy", dict(seed=59, part=.0, cut=-.03)), shoes=("boot", {}), things=(dict(what="cup"),), clips=dict(walk="walk_cup", stand=["stand_cup"]), kind=("street", "night", "tourist"), pace=1.35,
+    like("m21", "m12", wear=[("m07", 0, {}, dict(long=1.03, ankle=.012, taper=.10)), ("m08", 1), ("m12", 2)],          # the skinny jeans a little shorter and looser at the ankle: over the boots they flared
+         body="man_slim", age=28, **as_(.2, .15, .65), mood="calm", face=F(cheek__l_cheek_bones_incr=.4, cheek__r_cheek_bones_incr=.4), hair=("wavy", dict(seed=59, part=.0, cut=-.03)), shoes=("boot", {}), things=(dict(what="cup"),), clips=dict(walk="walk_cup", stand=["stand_cup"]), kind=("street", "night", "tourist"), pace=1.35,
          tint=dict(skin=(OLIVE, LIGHT), hair=(INK, SABLE), top=((.56, .55, .53), (.035, .035, .038)), jacket=((.018, .017, .017), (.055, .030, .018)))),
 ]
 
@@ -324,7 +325,7 @@ LOOKS += [
          tint=dict(skin=(LIGHT, OLIVE, ROSY), hair=(INK, SABLE, CHESTNUT), top=((.60, .58, .54), (.36, .10, .09), (.030, .031, .035)), jacket=((.034, .036, .044), (.13, .115, .095), (.070, .072, .080), (.055, .070, .062)), legs=((.018, .018, .020),))),
     like("w36", "w11", wear=[("w02", 0), SKIRT("denim", dict(worn=.5), hem=.24, flare=.05, full=.04, waist=1.02, weight=.38, bend=2.4e-5), ("w11", 1, {}, dict(hem=.93))], body="woman", age=24, **as_(.65, .1, .25), mood="smile", face=anyone(136), hair=("afro", dict(seed=136)), shoes=("canvas", {}), things=(dict(what="backpack", colour=(.055, .075, .060)),), kind=ANY, pace=1.35, tall=(1.58, 1.74),
          tint=dict(skin=(BROWN, OLIVE, DARK), hair=(INK, SABLE, CHESTNUT), top=((.48, .46, .42), (.27, .30, .22), (.40, .16, .12), (.050, .055, .070)), jacket=((.085, .115, .18), (.17, .22, .30), (.032, .035, .045)), legs=((.018, .018, .020),))),
-    like("m36", "m13", wear=[("m03", 0), ("m07", 1, dict(hood=None, cords=None))], body="man", age=26, **as_(.45, .1, .45), mood="calm", face=anyone(146), hair=None, beard=dict(long=.006, seed=146), shoes=("runner", {}), things=(dict(what="hoodup", loose=.020, crown=.010, face=(.080, .120, -.010), bun=0, back=.034, low=.165, apart=.150, folds=.0045, part=2, cloth="fleece", look=dict(pocket=False), seed=3), dict(what="backpack", colour=(.030, .031, .036))), clips=dict(walk="walk_pocket", stand=["stand_pocket"]), kind=("night", "street", "home"), pace=1.4, tall=(1.68, 1.88),
+    like("m36", "m13", wear=[("m03", 0), ("m07", 1, dict(hood=None, cords=None))], body="man", age=26, **as_(.45, .1, .45), mood="calm", face=anyone(146), hair=None, beard=dict(long=.006, seed=146), shoes=("runner", {}), things=(dict(what="hoodup", loose=.020, crown=.010, face=(.080, .120, -.010), bun=0, back=.034, low=.165, apart=.150, folds=.0060, part=2, cloth="fleece", look=dict(pocket=False), seed=3), dict(what="backpack", colour=(.030, .031, .036))), clips=dict(walk="walk_pocket", stand=["stand_pocket"]), kind=("night", "street", "home"), pace=1.4, tall=(1.68, 1.88),
          tint=dict(skin=(OLIVE, BROWN, LIGHT), hair=(INK, SABLE), top=((.060, .062, .068), (.33, .32, .30), (.050, .065, .11), (.075, .090, .065)), legs=((.075, .10, .16), (.030, .032, .040), (.21, .18, .13)))),
     like("m37", "m19", wear=[("m09", 0, {}, dict(thigh=.028, knee=.040, calf=.044, ankle=.046, taper=.0, hem=.032, long=1.07)), ("m03", 1), ("m19", 2, {}, dict(hem=.42, flare=.03, waist=.042, chest=.026, hip=.034, upper=.020, elbow=.022, cuff=.022))], body="man_slim", age=28, **as_(.0, .7, .3), mood="calm", face=anyone(147), hair=("mid", dict(seed=147, part=.0)), glasses=dict(colour=(.02, .02, .022), wide=.0020), shoes=("loafer", {}), clips=dict(walk="walk_pocket", stand=["stand_pocket"]), kind=("night", "office", "street"), pace=1.35, tall=(1.68, 1.86),
          tint=dict(skin=(LIGHT, OLIVE), hair=(INK, SABLE), top=((.40, .39, .37), (.060, .063, .070), (.14, .16, .12)), jacket=((.024, .025, .029), (.17, .155, .13), (.060, .068, .085)), legs=((.030, .031, .035), (.24, .22, .18), (.09, .09, .095)))),
@@ -355,18 +356,61 @@ def mouth(L):
 ADULT = (("head/head-age-incr", .85), ("chin/chin-height-incr", .40), ("chin/chin-bones-incr", .35), ("cheek/l-cheek-bones-incr", .45), ("cheek/r-cheek-bones-incr", .45), ("eyes/l-eye-scale-decr", .32), ("eyes/r-eye-scale-decr", .32),
          ("neck/measure-neck-circ-incr", .50), ("nose/nose-scale-vert-incr", .20), ("mouth/mouth-upperlip-volume-decr", .15), ("forehead/forehead-scale-vert-decr", .15))
 YOUNG = ("cheek-volume-incr", "eye-scale-incr", "head-round", "chin-width-decr", "chin-height-decr", "head-age-decr", "nose-scale-vert-decr", "neck/")
-GROWN = dict(w02=dict(age=34, tall=(1.62, 1.76), mac=dict(age=40, weight=.42)),
+def garb(wear):
+    """garments of other lines as like() takes them, at this point of the list: (line, number, changes of the garment, changes of its fit)"""
+    import copy; by = {l["name"]: l for l in LOOKS}; out = []
+    for w in wear:
+        n, i, a, b = (*w, {}, {})[:4]; g = copy.deepcopy(by[n]["wear"][i]); g.update(a); g["fit"].update(b); out.append(g)
+    return out
+
+
+# w02 was still the youngest of all in hoodie, ponytail and pink trainers: jeans, a shirt, a lob, chelsea boots and a leather bag. w23 stood hunched in a loose sweater: a shell under a
+# field jacket that keeps the back straight. w36 no longer carries w11's green backpack
+GROWN = dict(w02=dict(age=34, tall=(1.62, 1.76), mac=dict(age=40, weight=.42), wear=garb([("w01", 0), ("w25", 1)]), shoes=("chelsea", {}), hair=("lob", dict(seed=82)), skin=dict(blush=.45),
+                      things=(dict(what="phone"), dict(what="crossbody", colour=(.030, .026, .024), leather=True, at=60, y=.96, wide=.24, high=.17, deep=.07)),
+                      tint=dict(top=((.58, .56, .52), (.30, .38, .50), (.040, .040, .045), (.38, .30, .22), (.14, .18, .12)), legs=((.045, .055, .085), (.022, .022, .026), (.20, .22, .26)))),
              w11=dict(age=36, tall=(1.62, 1.77), mac=dict(age=40, weight=.45), things=(dict(what="backpack", colour=(.055, .085, .065)), dict(what="phone", colour=(.20, .10, .13))), top=(.36, .26, .17)),
              w13=dict(age=44, tall=(1.62, 1.75), mac=dict(age=46)),
              w23=dict(age=33, tall=(1.63, 1.78), mac=dict(age=38, weight=.45), hair=("low", dict(seed=63, part=.02)), things=(dict(what="crossbody", colour=(.40, .37, .31), at=50, wide=.30, high=.26, deep=.06, strap=.024, out=.118),)),
-             w36=dict(age=34, tall=(1.63, 1.78), mac=dict(age=40, weight=.55)))
+             w36=dict(age=34, tall=(1.63, 1.78), mac=dict(age=40, weight=.55), things=(dict(what="backpack", colour=(.30, .20, .10), trim=(.07, .04, .022), wide=.26, high=.36, deep=.11, seed=36),)))
+GROWN["w23"].update(wear=garb([("w23", 0), ("w18", 1), ("w18", 2)]), tint=dict(jacket=((.30, .27, .19), (.060, .070, .090), (.17, .10, .06))))
 for L_ in LOOKS:
     g = GROWN.get(L_["name"])
     if g:
         f = dict((a, v) for a, v in L_.get("face", ()) if not any(y in a for y in YOUNG)); L_["face"] = tuple(f.items()) + tuple((a, v) for a, v in ADULT if a not in f); L_["as"] = dict(L_.get("as", {}), **g["mac"]); L_["lean"], L_["jaw"] = .62, .05
-        L_.update({k: v for k, v in g.items() if k not in ("mac", "top")})
+        L_.update({k: v for k, v in g.items() if k not in ("mac", "top", "tint")}); L_["tint"] = dict(L_["tint"], **{a: [list(c) for c in v] for a, v in g.get("tint", {}).items()})
         if "top" in g: L_["tint"] = dict(L_["tint"], top=[list(g["top"]) if c[0] > .35 and c[2] > .2 and c[0] - c[1] > .12 else c for c in L_["tint"]["top"]])          # pink went with the beanie
     if L_["body"].startswith("woman") and L_["tall"][0] < 1.58: L_["tall"] = (1.58, max(L_["tall"][1], 1.70))
+
+
+# six East Asian men had nearly one face: the modeller's features at a third of their strength are lost under the race's own. Now one long and narrow, one broad and full,
+# one square-jawed, one heavy and older, one with high cheekbones over a narrow chin, one with a strong chin and full lips
+OWN = dict(m02=(("head/head-rectangular", .75), ("head/head-scale-horiz-decr", .35), ("nose/nose-scale-vert-incr", .40), ("chin/chin-height-incr", .35), ("chin/chin-width-decr", .25), ("eyes/l-eye-eyefold-angle-up", .35), ("eyes/r-eye-eyefold-angle-up", .35), ("eyebrows/eyebrows-trans-up", .30)),
+           m16=(("head/head-round", .70), ("head/head-fat-incr", .55), ("head/head-scale-horiz-incr", .30), ("nose/nose-scale-horiz-incr", .45), ("nose/nose-flaring-incr", .35), ("cheek/l-cheek-volume-incr", .35), ("cheek/r-cheek-volume-incr", .35), ("eyes/l-eye-scale-decr", .30), ("eyes/r-eye-scale-decr", .30), ("mouth/mouth-scale-horiz-incr", .30)),
+           m19=(("head/head-square", .80), ("chin/chin-width-incr", .55), ("chin/chin-bones-incr", .55), ("nose/nose-hump-incr", .40), ("nose/nose-scale-vert-incr", .25), ("cheek/l-cheek-bones-incr", .45), ("cheek/r-cheek-bones-incr", .45), ("forehead/forehead-scale-vert-incr", .35), ("eyebrows/eyebrows-trans-down", .35)),
+           m26=(("head/head-age-incr", .70), ("head/head-fat-incr", .45), ("neck/neck-double-incr", .40), ("nose/nose-scale-horiz-incr", .35), ("nose/nose-volume-incr", .35), ("eyes/l-eye-bag-incr", .55), ("eyes/r-eye-bag-incr", .55), ("mouth/mouth-laugh-lines-out", .55), ("head/head-square", .40)),
+           m28=(("head/head-invertedtriangular", .70), ("cheek/l-cheek-bones-incr", .65), ("cheek/r-cheek-bones-incr", .65), ("chin/chin-width-decr", .45), ("chin/chin-prominent-incr", .25), ("nose/nose-scale-vert-incr", .35), ("nose/nose-point-width-decr", .30), ("eyes/l-eye-scale-decr", .25), ("eyes/r-eye-scale-decr", .25), ("forehead/forehead-scale-vert-incr", .25)),
+           m37=(("head/head-oval", .60), ("chin/chin-prominent-incr", .50), ("chin/chin-height-incr", .40), ("nose/nose-point-up", .35), ("nose/nose-greek-incr", .30), ("mouth/mouth-upperlip-volume-incr", .40), ("mouth/mouth-lowerlip-volume-incr", .35), ("eyes/l-eye-epicanthus-out", .40), ("eyes/r-eye-epicanthus-out", .40), ("cheek/l-cheek-volume-decr", .45), ("cheek/r-cheek-volume-decr", .45)))
+OWN_AS = dict(m16=dict(weight=.75), m26=dict(weight=.80, age=52))
+for L_ in LOOKS:
+    if L_["name"] in OWN: L_["face"] = OWN[L_["name"]]; L_["as"] = dict(L_.get("as", {}), **OWN_AS.get(L_["name"], {})); L_["lean"] = .05 if L_["name"] in ("m16", "m26") else L_.get("lean")
+    if L_.get("lean") is None: L_.pop("lean", None)
+
+# two of the youngest men were taken for boys, round and smooth in the face: the grown face the women above got, a squarer jaw, less cheek, lines at the mouth, a shadow of stubble, a few more years
+for L_ in LOOKS:
+    if L_["name"] in ("m07", "m35"):
+        f = dict((a, v) for a, v in L_.get("face", ()) if not any(y in a for y in YOUNG + ("head-oval",))); L_["face"] = tuple(f.items()) + tuple((a, v) for a, v in ADULT if a not in f) + (("head/head-square", .45), ("chin/chin-width-incr", .35), ("mouth/mouth-laugh-lines-out", .40))
+        L_["as"] = dict(L_.get("as", {}), age=34); L_["age"] = 28; L_["lean"], L_["jaw"] = .62, .04; L_["skin"] = dict(L_.get("skin", {}), beard=.65)
+
+
+# hair that read as fur hats or as a wig: the short curly ones flatter and closer, a natural cut instead of the wig, braids that all go behind instead of two hanging in front like ropes,
+# and grey fringes round a bald crown grey rather than white patches at the temples
+HAIR = dict(m37=("short", dict(seed=147, len=(.078, .030, .026))), m07=("curly", dict(seed=15, part=None, n=700, len=(.070, .045, .040), vol=.012, wave=(.0065, .028, 1.), cut=-.02, rec=0.)), m35=("curly", dict(seed=145, part=None, n=720, len=(.055, .045, .035), vol=.010, wave=(.006, .026, 1.), cut=-.01, rec=0.)),
+            w18=("curly", dict(seed=38, part=0., len=(.14, .13, .12), vol=.026)), m21=("mid", dict(seed=59)), w29=("braids", dict(seed=69, part=None, back=1., side=.3, behind=True)))
+for L_ in LOOKS:
+    if L_["name"] in HAIR: L_["hair"] = HAIR[L_["name"]]
+    if L_.get("beard") and max(max(t) for t in L_["tint"]["hair"]) < .2: L_["skin"] = dict(L_.get("skin", {}), beard=max(L_.get("skin", {}).get("beard", 0), .6))          # round a beard the shaved skin is dark with stubble, so that its edge goes over into the skin (not round a grey one)
+    if L_.get("hair") and L_["hair"][0] == "fringe": L_["tint"] = dict(L_["tint"], hair=[[.26 + (c - .26) * .45 if min(t) > .26 and max(t) - min(t) < .06 else c for c in t] for t in L_["tint"]["hair"]])
 
 
 HIDE = dict(boot=((.115, .058, .028), (.026, .025, .025), (.20, .125, .062), (.060, .034, .022)), chelsea=((.024, .023, .023), (.085, .045, .024), (.17, .10, .050)), dress=((.018, .018, .019), (.075, .036, .018), (.105, .030, .022)), loafer=((.028, .026, .026), (.095, .045, .023), (.090, .022, .020), (.16, .10, .055)))
