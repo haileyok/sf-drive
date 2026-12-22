@@ -339,6 +339,14 @@ def arches(B, w, us, lit=.8, z0=G + .5, low=False):
                 w.slab(u - h, u + h, z - .045, z + .045, -.60, -.51, TIN(), "FTB" if f else "F")
 
 
+def openings(k, L):
+    """where the tall openings of a piece of the ground floor are, along it"""
+    if k == "pav":
+        return [L * t for t in (.17, .5, .83)]
+    n = (7 if L > 20 else 3) if k == "rec" else max(1, round(L / 5.0))
+    return [L * (j + .5) / n for j in range(n)]
+
+
 def groundfloor(B):
     for i, k in enumerate(KIND):
         a, b = P[i], P[(i + 1) % len(P)]
@@ -354,34 +362,42 @@ def groundfloor(B):
             cushions(B, w, 0, L, G + .5, 26.05, 7 if B.fine else 3, 0, .17, (False, False))
             continue
         back = 14 <= i <= 22
-        if k == "pav":
-            us = [L * t for t in (.17, .5, .83)]
-        elif k == "rec":
-            n = 7 if L > 20 else 3
-            us = [L * (j + .5) / n for j in range(n)]
-        else:
-            n = max(1, round(L / 5.0))
-            us = [L * (j + .5) / n for j in range(n)]
-        arches(B, w, us, low=back)
+        arches(B, w, openings(k, L), low=back)
     f = B.fine
     band_(B, [(.02, G - .45), (.24, G - .40), (.28, G - .30), (.28, G + .30), (.20, G + .42), (0, G + .5)] if f else [(.0, G - .45), (.26, G - .35), (.26, G + .3), (0, G + .5)], TC2)
     band_(B, [(0, 28.15), (.06, 28.2), (.06, 28.62), (.12, 28.68), (.12, 28.95), (.20, 29.0), (.32, 29.12), (.52, 29.2), (.54, 29.42), (.62, 29.55), (.62, 29.62), (.10, 29.82), (0, 29.9)] if f else [(0, 28.2), (.12, 28.6), (.12, 29.0), (.56, 29.2), (.62, 29.6), (0, 29.88)], TC2)
 
 
+def courses(B, w, lo, H, h=.62, gap=.045):
+    """the wall under the ground floor in courses of stone, open joints between them; H: openings (u0, u1, z0, z1)"""
+    top = G - .46
+    n = math.ceil((top - lo) / h)
+    for j in range(n):
+        z1 = top - j * h
+        z0 = max(lo, z1 - h + gap)
+        cut = sorted((max(0, a - .06), min(w.L, b + .06)) for a, b, c, d in H if c - .13 < z1 and d + .02 > z0)
+        u = 0
+        for a, b in [*cut, (w.L, w.L)]:
+            if a - u > .12:
+                with B.paint(TC, .05):
+                    w.slab(u, a, z0, z1, 0, .06, A(), ("F" if j else "FT") + "TB" * (j > 0) + ("L" if u > 0 else "") + ("R" if a < w.L else ""))
+            u = max(u, b)
+
+
 def base(B):
-    """under it, where the streets fall away: plain walls, small windows, doors to the pavement"""
+    """under it, where the streets fall away: courses of stone, small windows, doors to the pavement"""
     f = B.fine
     Q = grown(P, .10)
     for i, k in enumerate(KIND):
-        if 14 <= i <= 22 or i < 9:
+        if 14 <= i <= 22 or 0 < i < 8:
             continue
         a, b = Q[i], Q[(i + 1) % len(P)]
         w = Wall(B, a, b)
-        g0, g1 = street(*a), street(*b)
+        g0, g1 = (street(*a), street(*b)) if i > 8 else (17.4, 17.4)      # the forecourt falls to the street at both corners of the front
         lo = min(g0, g1)
         H = []
         g = lambda u: g0 + (g1 - g0) * u / w.L
-        if k != "x":
+        if k != "x" and i > 8:
             n = max(1, round(w.L / 5.2))
             for j in range(n):
                 u = w.L * (j + .5) / n
@@ -393,7 +409,9 @@ def base(B):
                     if z > s + (3.1 if door else 1.25):
                         H.append((u - .72, u + .72, z, z + 1.7 if z < 18 else z + 1.55, "win"))
         with B.paint(col("#d0ccc2"), .02):
-            B.opening(w, (0, w.L), (lo - 1, G - .4), [q[:4] for q in H], M.stucco, 0, .3)
+            B.opening(w, (0, w.L), (lo - 1 - (i > 8), G - .4), [q[:4] for q in H], M.stucco if f else A(), 0, .3)
+        if f:
+            courses(B, w, lo - 1, [q[:4] for q in H])
         for q in H:
             if q[4] == "win":
                 B.window(w, *q[:4], -.28, RM(None), TIN(), FRAME, (.5,), (.55,), .06, .06, None, .05)
@@ -742,12 +760,15 @@ def marquee(B):
     ribbon(y1, lo, hi, BL)
     ribbon(y1 - .012, lambda t: lo(t) + .05, lambda t: lo(t) + .13, CR)
     ribbon(y1 - .012, lambda t: hi(t) - .13, lambda t: hi(t) - .05, CR)
-    with B.paint(BL, 0):                               # top and lining
-        for z, fl in ((lambda t: hi(t), 1), (lambda t: lo(t) + .28, 0)):
-            V = [(X(t), y, z(t)) for y in (y1, y0) for t in ts]
-            F = [[i, i + 1, i + n + 2, i + n + 1] for i in range(n)]
-            with B.paint(BL if fl else raw("#9b958a"), 0):
-                B.raw(V, F if fl else [q[::-1] for q in F], [[(0, 0), (1, 0), (1, 1), (0, 1)]] * n, m)
+    with B.paint(BL, 0):
+        V = [(X(t), y, hi(t)) for y in (y1, y0) for t in ts]
+        B.raw(V, [[i, i + 1, i + n + 2, i + n + 1] for i in range(n)], [[(0, 0), (1, 0), (1, 1), (0, 1)]] * n, m)
+        # the lining hangs a little between eight bows; pieces so small that they have their light in the corners, long strips had each its own and showed as stripes
+        k = 16 if f else 1
+        V = [(X(t), y1 + (y0 - y1) * j / k, lo(t) + .28 - .03 * (j % 2)) for j in range(k + 1) for t in ts]
+        F = [[a + i, a + i + n + 1, a + i + n + 2, a + i + 1] for a in range(0, k * (n + 1), n + 1) for i in range(n)]
+        with B.paint(raw("#9b958a"), 0):
+            B.raw(V, F, [[(0, 0), (0, 1), (1, 1), (1, 0)]] * len(F), m)
         for s in LR:
             q = Wall(B, (X(s), y1), (X(s), y0)) if s > 0 else Wall(B, (X(s), y0), (X(s), y1))
             q.rect(0, q.L, lo(1), hi(1), m)
@@ -788,7 +809,7 @@ def marquee(B):
 
 # ------------------------------------------------------------------ the tower of 1961 and the terrace
 
-def slab_side(B, a, b, z0, floors, z1):
+def slab_side(B, a, b, z0, floors, z1, foot):
     """fins from the ground to the roof, glass and grey panels between them"""
     f = B.fine
     w = Wall(B, a, b)
@@ -796,12 +817,12 @@ def slab_side(B, a, b, z0, floors, z1):
     p = w.L / n
     m = PRE()
     with B.paint(CON2, .02):
-        w.rect(0, w.L, z0 - 6, z0, m)
+        w.rect(0, w.L, foot, z0, m)
         w.rect(0, w.L, z0 + 3.0 * floors, z1, m)
     with B.paint(CON, .03):
         for i in range(n + 1):
             u = min(max(p * i, .24), w.L - .24)
-            w.slab(u - .20, u + .20, z0 - 6, z1 - .8, -.2, .42, m, "FLR" if f else "F" + ("L" if i > n / 2 else "R"))
+            w.slab(u - .20, u + .20, foot, z1 - .8, -.2, .42, m, "FLR" if f else "F" + ("L" if i > n / 2 else "R"))
         w.slab(0, w.L, z1 - .8, z1, -.2, .50, m, "FB")
     for k in range(floors):
         z = z0 + 3.0 * k
@@ -822,8 +843,8 @@ def slab_side(B, a, b, z0, floors, z1):
 def tower(B):
     f = B.fine
     x0, y0, x1, y1 = TW
-    slab_side(B, (x0, y1), (x0, y0), 8.0, 29, 95.9)
-    slab_side(B, (x1, y0), (x1, y1), 23.0, 24, 95.9)
+    slab_side(B, (x0, y1), (x0, y0), 8.0, 29, 95.9, -1.3)
+    slab_side(B, (x1, y0), (x1, y1), 23.0, 24, 95.9, 17.0)
     m = PRE()
     ZP = 102.0
     # blind ends: joints of the slabs, a row of small windows, a balcony at the top
@@ -873,6 +894,8 @@ def tower(B):
                     B.tube([(x, y, ZP), (x, y, ZP + 1.1)], .025, TIN(), 3)
     with B.paint(CON2, .03):                           # link to the old house
         B.band([(-25.5, 10.4), (-25.5, 17.0), (-41.6, 17.0), (-41.6, 10.4)], [(0, 2), (0, 30.1), (-.3, 30.1), (-.3, 29.6)], M.stucco, closed=False)
+        w = Wall(B, (x0, y0), (-41.3, y0))
+        w.rect(0, w.L, 2, 28.4, m)
         B.flat([rect_ring(-41.6, 10.4, -25.5, 17.0)], 29.7, M.roof)
 
 
@@ -932,6 +955,9 @@ def terrace(B):
                     with B.paint((1, 1, 1), 0):
                         for e in (-1.6, -4.0):
                             B.raw([w.P((q[0] + q[1]) / 2 + s, q[3] - .02, e + t) for s, t in ((-1.1, .12), (-1.1, -.12), (1.1, -.12), (1.1, .12))], [[0, 1, 2, 3]], [[(0, 0), (1, 0), (1, 1), (0, 1)]], GLOBE())
+    with B.paint(BRK, .03):                           # short returns to the old house and to the tower
+        for a, b, lo, hi in (((40.2, 10.4), (PX, 10.4), 10.4, 22.9), ((x0, PY), (x0, PY - 1.0), .5, 23.2)):
+            Wall(B, a, b).rect(0, math.dist(a, b), lo, hi, bm)
     # its top
     with B.paint(col("#a39a8c"), .03):
         B.flat([rect_ring(x0, 8.0, 22.3, PY)], 22.2, M.stone)
@@ -952,15 +978,7 @@ def terrace(B):
                 B.box((x, y, 23.0), (sx, sy, 1.2), green(), faces="xXyYZ")
 
 
-def ground(B):
-    old = Poly([(42.3, 56.2), (-41.8, 56.3), (-41.7, -55.4), (-24.7, -55.4), (-24.7, -53.4), (-11.8, -53.5), (-11.8, -55.7), (-8.3, -55.7), (-8.3, -61.6), (8.5, -61.6), (8.5, -56.2), (10.2, -56.2), (10.3, -53.3), (24.4, -53.4), (24.4, -56.0), (41.6, -56.0), (42.0, 11.8)])
-    porch_ = sbox(XC - 10.6, -63.2, XC + 10.6, -54)
-    keep = Poly(P).buffer(-1.2, join_style=2).union(sbox(-42, 9, 40.5, 55))
-    open_ground(B, "fairmont", old.union(porch_).buffer(1.0, join_style=2).difference(keep), 23.0, col("#8d8678"))
-
-
 def build(B):
-    ground(B)
     groundfloor(B)
     base(B)
     for i, k in enumerate(KIND):
@@ -1028,6 +1046,9 @@ def night():
             continue
         a, b = P[i], P[(i + 1) % len(P)]
         w = Wall(None, a, b)
+        if i != 4:                                     # what comes out of the lit halls: on the reveals, on the ground, and from there back at the stone between the openings
+            for u in openings(k, w.L):
+                L.append(dict(at=w.P(u, 24.2, -.46), to=w.P(u, 23.6, 5), lm=2600, area=(1.8, 4.2), color="#ffe2b8"))
         if k == "pav":
             for c in (.8, .8 + (w.L - 1.6) / 3, .8 + (w.L - 1.6) * 2 / 3, w.L - .8):
                 L.append(dict(at=w.P(c, 30.05, .95), to=w.P(c, 42, .1), cd=3600, cone=60, blend=1.0, size=.08, color="#ffdcae"))
@@ -1043,11 +1064,11 @@ def night():
         L.append(dict(at=(XC + x, YP + .4, 24.8), to=(XC + x, YP - 2, G), lm=1800, size=.3, color="#ffd49a"))
     for t in (-.62, 0, .62):
         for y in (-62.6, -65.0, -67.4):
-            L.append(dict(at=(XC + 4.15 * t, y, 24.95), to=(XC + 4.15 * t, y, 20), lm=1500, size=.3, color="#ffd9a4"))
+            L.append(dict(at=(XC + 4.15 * t, y, 24.95), to=(XC + 4.15 * t, y, 20), cd=780, cone=112, blend=1.0, size=.12, color="#ffd9a4"))   # 150 to 200 lux on the drive
     for s in LR:
         L.append(dict(at=(XC + s * 9.0, YF - .75, G + 2.86), to=(XC + s * 9.0, YF, G + 3), lm=900, size=.27, color="#ffdcae", cone=170))
         L.append(dict(at=(XC + s * 5.7, YF - 2.6, G + .5), to=(XC + s * 5.7, YP, 28), cd=1300, cone=90, blend=1.0, size=.1, color="#ffdcae"))
-    return dict(lamps=L)
+    return dict(lamps=L, floor=[(XC - 7.5, -70.4, XC + 7.5, -63.5, G - .01), (-42.1, -63.4, XC - 10.3, -51.7, G - .06), (XC + 10.3, -63.4, 40.3, -51.7, G - .06)])
 
 
 def heed(p):
@@ -1060,7 +1081,7 @@ WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.7, repairs=.35, q=62))
 V = [(-28, 12, 210, (0, 0, 45), 46), (40, 8, 150, (10, -10, 32), 50), (150, 32, 230, (0, 5, 40), 46)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((62, -82, 1.7), (14, -40, 32), 66, 0), ((-2, -90, 1.7), (-1, -55, 33), 66, 0), ((9.5, -72, 1.7), (-3, -60, 26), 78, 0), ((44.8, -26, 1.7), (40, -40, 25), 82, 0), ((-70, -84, 1.7), (-24, -10, 48), 74, 0), ((66, 74, 1.7), (10, 30, 30), 74, 0),
-        ((62, -82, 1.7), (14, -40, 32), 66, 1), ((9.5, -72, 1.7), (-3, -60, 26), 78, 1), ((-110, 110, 100), (0, 0, 40), 46, 0), ((14, -74, 40), (0, -54, 41), 60, 0)]
+        ((62, -82, 1.7), (14, -40, 32), 66, 1), ((9.5, -72, 1.7), (-3, -60, 26), 78, 1), ((-110, 110, 100), (0, 0, 40), 46, 0), ((14, -74, 40), (0, -54, 41), 60, 0), ((-16, -76, 1.7), (-29, -52, 27), 66, 1), ((-56, -66, 1.7), (-41, -46, 21), 70, 0), ((52, -62, 1.7), (40, -46, 21), 70, 0)]
 if __name__ == "__main__":
     reset()
     lkit.LM = CM

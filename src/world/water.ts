@@ -57,7 +57,7 @@ class WaterPlugin extends MaterialPluginBase {
           for (float d = 2.5; d < 45.0; d *= 1.9) {
             vec4 s = texture2D(citySkyMap, cityUv(P.xz + to * d));
             float up = (s.b > 1.2 ? s.b + 0.7 * s.g : 0.0) - P.y - rise * d, k = (1.0 - hid) * clamp(up / (0.6 + 0.08 * d), 0.0, 1.0);
-            if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.07 * cityLamp.x * q * q); hid += k; }
+            if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.07 * cityLamp.x * min(lampLux(q), vec3(1.0))); hid += k; }
           }
           // A lamp hangs nine metres over the water. The waves tilt far more along the line of sight than one sees across it, so it is drawn out into one column
           // towards the eye: the sum over all places on that line, each as bright as the share of waves that are tilted just right for it. The ripples only
@@ -71,7 +71,7 @@ class WaterPlugin extends MaterialPluginBase {
             for (float d = 4.0 * (1.0 + 0.12 * fr.x); d < 90.0; d *= 1.17) {
               float t = (8.0 / d - vr) * 0.5 / 0.17;                                   // the tilt it takes, in units of the waves' usual one
               jit = fract(jit + 0.618034); vec2 u = cityUv(P.xz + (vt + va * side) * d + (jit - 0.5) * 0.12 * (va + vt));
-              if (min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; float w = dot(q, vec3(0.3333)); w *= w; sum += q * w * w * exp(-t * t) / d; }   // the map holds the pool on the ground, eight metres wide: only its middle is the lamp
+              if (min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = min(lampLux(texture2D(cityLampMap, u).rgb), vec3(1.0)); float w = dot(q, vec3(0.3333)); w *= w; sum += q * w * w * exp(-t * t) / d; }   // the map holds the pool on the ground, eight metres wide: only its middle is the lamp
             }
             c += (1.0 - 0.5 * hid) * sum * (1.0 + 0.7 * fr.x) * 150.0 * cityLamp.x;
           }

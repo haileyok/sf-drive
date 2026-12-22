@@ -9,6 +9,7 @@ import math
 from classic import *
 from mathutils.bvhtree import BVHTree
 import lkit
+from lighthue import one_hue
 from lkit import _nt
 
 CLEAN = 204
@@ -406,6 +407,23 @@ def lamps(spec, site_z=None):
     return out
 
 
+def paved(rects):
+    """the pavement under a canopy, x0, y0, x1, y1, z, which throws the light of its lamps back at the lining; only there while the lamps are"""
+    out = []
+    for x0, y0, x1, y1, z in rects:
+        me = bpy.data.meshes.new("_floor")
+        me.from_pydata([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [], [(0, 1, 2, 3)])
+        m = bpy.data.materials.new("_floor")
+        m.use_nodes = True
+        b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs
+        b["Base Color"].default_value, b["Roughness"].default_value = (.36, .34, .31, 1), 1
+        me.materials.append(m)
+        o = bpy.data.objects.new("_floor", me)
+        bpy.context.scene.collection.objects.link(o)
+        out.append(o)
+    return out
+
+
 def street(p, lo=13.0, up=.5):
     """weight of a patch for who stands in the street: walls that begin below lo count full, those higher up less, roofs and soffits little"""
     z = (p["lo"][1] * p["v"] + p["d"] * p["n"])[2]
@@ -508,9 +526,14 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
                 S[y] = run
             S *= .7 + .6 * fine_noise((H, W), (.8 * sy, max(1.2, .06 * sx)), 2)
             b *= 1 - f * k * np.clip(S, 0, 1.15)
+        # height above the ground, for the foot below and for the birds: they don't sit on steps and plinths
+        q = 6
+        U, V = np.meshgrid((np.arange(0, W + q, q) + .5) / sx + p["lo"][0], (np.arange(0, H + q, q) + .5) / sy + p["lo"][1])
+        pts = U[..., None] * p["u"] + V[..., None] * p["v"] + p["d"] * p["n"]
+        h = up2(below(pts.reshape(-1, 3), p["n"]).reshape(U.shape), ((U.shape[0] - 1) * q, (U.shape[1] - 1) * q))[:H, :W]
         # birds sit on ledges
         n = int(edge.sum() / max(sx * a, 1) / 7)
-        ys, xs = np.nonzero(edge > .6)
+        ys, xs = np.nonzero((edge > .6) & (h > 1.2))
         for _ in range(min(n, 40) if len(ys) else 0):
             q = R.integers(len(ys))
             l, r = int(R.uniform(.12, .7) * sy) + 1, max(.5, R.uniform(.015, .05) * sx)
@@ -518,12 +541,15 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
             g = np.exp(-((np.arange(W) - xs[q]) / r) ** 2)
             b[yy] += .16 * g[None] * np.linspace(.3, 1, len(yy))[:, None]
         # the foot: damp, splashed, scuffed
-        q = 6
-        U, V = np.meshgrid((np.arange(0, W + q, q) + .5) / sx + p["lo"][0], (np.arange(0, H + q, q) + .5) / sy + p["lo"][1])
-        pts = U[..., None] * p["u"] + V[..., None] * p["v"] + p["d"] * p["n"]
-        h = up2(below(pts.reshape(-1, 3), p["n"]).reshape(U.shape), ((U.shape[0] - 1) * q, (U.shape[1] - 1) * q))[:H, :W]
         nz = fine_noise((H, W), (.35 * sy, .5 * sx), 3)
         b *= 1 - k * (.30 * np.exp(-h / .16) + .22 * np.exp(-h / (.35 + 1.1 * nz)) * (.5 + nz))
+        if "splash" in w:  # rain thrown up from the pavement: a darker band with a ragged top, single drops above it
+            hs, s = w["splash"]
+            top = hs * (.8 + .4 * fine_noise((1, W), (1, max(2.0, .5 * sx)), 2)[0])[None]
+            drop = smooth(fine_noise((H, W), max(1.5, .025 * sx), 1), .62, .78) * np.exp(-np.clip(h - top, 0, None) / .12)
+            b *= 1 - s * np.maximum(smooth(top - h, -.02, .04) * (.75 + .25 * nz), .8 * drop)
+            chip = smooth(fine_noise((H, W), max(1.5, .04 * sx), 1), .80, .86) * np.exp(-h / .30)     # knocked off near the pavement, the plaster dark below
+            b *= 1 - .9 * s * chip
     else:
         b *= 1 - .16 * k * fine_noise((H, W), 1.1 * sx, 3)
     if "blocks" in w and wall:
@@ -608,7 +634,7 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     names = [m.name for m in me.materials]
     pane = np.array([any(q in n for q in SKIP) for n in names])[L["mi"]][L["of"]]
     has = (of >= 0)[L["of"]]
-    lights = lamps(floods["lamps"]) if floods else []
+    lights = [*lamps(floods["lamps"]), *paved(floods.get("floor", ()))] if floods else []
     C = Corners(ob, ~has)
     flat = sunk(ob, L)                  # letters cut into a wall lie on it and must not shade it
     if flat is not None:                # nor may they be painted into its place on the sheet while they are inside it
@@ -723,6 +749,8 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
             zones(P, l)
             light = dict(top=top, lux=top * math.pi, color=floods.get("color", "#ffffff"))
             lt = np.sqrt(np.clip(l / top, 0, 1))
+            h = one_hue(lt.astype(float) ** 2)       # what the game multiplies the picture with; everything here goes on in full colour
+            light["game"] = dict(lux=round(light["lux"] * h["scale"], 1), color=h["color"], one=True) if h["one"] else dict(lux=round(light["lux"], 1), color=light["color"])
             pal = hues(g[stone])
             light["pal"] = pal
             for i, q in enumerate(pal):

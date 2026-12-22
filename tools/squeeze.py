@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
-WAY = b"2"                                                            # another number when a file is made in another way: what is kept is made again
+WAY = b"3"                                                            # another number when a file is made in another way: what is kept is made again
 KEEP = Path(os.environ.get("SF_WORK", Path.home() / "scratch-ref/sf-drive/work")) / "squeeze"
 
 
@@ -72,7 +72,8 @@ def small(src, dst):
 
 
 def lamp(src, dst):
-    Image.open(src).save(dst, "WEBP", quality=90, method=4, exact=True)
+    # 97: at 90 (2.4 MB less) red and green blotches lie under bright lamps, see the canopy of the Fairmont
+    Image.open(src).save(dst, "WEBP", quality=97, method=4, exact=True)
 
 
 JOBS = [("height.bin", "height.z", height), ("skyvis.bin", "skyvis.webp", sky), ("roadmap.png", "roadplanes.webp", planes), ("skyline.png", "skyline.webp", exact), ("surface.png", "surface.webp", exact), ("solid.png", "solid.webp", exact),

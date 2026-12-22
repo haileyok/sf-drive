@@ -994,6 +994,11 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
     build(B)
     l0 = B.finish()
     log(f"{l0.name}: {tris(l0)} tris")
+    if flag("ground"):              # only the light of its lamps on the street
+        if (wear or {}).get("floods"):
+            import groundlight
+            groundlight.ground_light(l0, wear["floods"]["lamps"], site, SCRATCH, log)
+        return
     P = light = None
     if wear:
         import weather as WE
@@ -1011,7 +1016,7 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             return
         light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
         WE.dress(l0, name, light)
-        extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", lux=round(light["lux"], 1), color=light["color"]) if light else {}))}
+        extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", **light["game"]) if light else {}))}
     elif ao:
         vertex_ao(l0, ao, ao_k)
     if touch and not wear:

@@ -21,7 +21,7 @@ RED = col("#6d2f24")
 HP = 1.70                                   # platform before the doors
 FY0, FY1, FY2 = -25.8, -27.1, -25.3         # towers, lower and upper storey of the front
 TX, TY, TH = 9.05, -22.65, 3.12             # towers
-A, ST, R_ = lambda: M.stucco, lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
+A, ST, R_ = lambda: sheet_mat("plaster", 3.0), lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
 CLAY = lambda: sheet_mat("lm_clay", 1.0, base="clay")
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
@@ -798,7 +798,7 @@ def portal(B, w, c):
     with B.paint(W1, .03):
         w.arch(c - h, c + h, z0, zs, A(), .8, None, c - 2.35, c + 2.35, 7.2, d=.35, n=12 if f else 6, sill=False)
         for s in LR:
-            w.slab(c + s * 2.35 - .01, c + s * 2.35 + .01, z0 - 1, 7.2, 0, .35, A(), "R" if s > 0 else "L")
+            w.slab(c + s * 2.345 - .005, c + s * 2.345 + .005, z0 - 1, 7.2, -.02, .35, A(), "R" if s > 0 else "L")
         T = [(2.35, 7.2), (2.35, 8.35), (1.75, 8.6), (1.62, 9.3), (1.15, 9.55), (.95, 10.1), (.5, 10.5), (0, 10.62)]
         g = Poly([(c + x, z) for x, z in T] + [(c - x, z) for x, z in T[::-1]])
         cut = [sbox(c + q - .36, 8.0, c + q + .36, zt) for q, zt in ((-1.05, 9.0), (0, 9.9), (1.05, 9.0))]
@@ -820,6 +820,9 @@ def portal(B, w, c):
         orn(B, w, "md_drop", c + s * 1.75, 6.7, .6, 1.1, .5, 1.2)
     orn(B, w, "md_cart", c, 6.2, 1.9, 1.75, .38, 1.2)
     leaves(B, w, c, h, z0, zs, -.40, 1)
+    with B.paint(raw("#8f8b82"), .03):                   # threshold and a step: the pavement lies half a metre lower
+        w.slab(c - 1.36, c + 1.36, z0 - 1.4, z0, -.75, .36, M.granite, "FT")
+        w.slab(c - 1.36, c + 1.36, z0 - 1.4, z0 - .22, .36, .72, M.granite, "FT")
 
 
 def nave(B):
@@ -1324,20 +1327,24 @@ def wing(B):
             B.tube([(x, y0 - 1.5, 0), (x, y0 - 1.5, .95), (x, y0 - .2, zf + .92), (x, y0 - .08, zf + .92)], .020, IRON(), 5)
 
 
-# ------------------------------------------------------------------ ground, all together
+# ------------------------------------------------------------------ all together
 
 FOOT = [(-13.4, 29.9), (-13.4, 19.3), (-6.4, 19.3), (-6.4, -6.0), (-7.0, -31.0), (18.7, -31.0), (18.7, -26.0), (21.4, -6.0), (21.4, 30.0), (12.4, 30.2), (8.0, 32.4), (3.6, 32.4), (0.1, 30.0)]
 
 
 def ground(B):
-    """the old ground under both houses is open: a floor that has the height of the street at its edge"""
+    """the city's ground reaches the outer walls; between the houses, in the passage south of the old church, it is open: paving there"""
     c, s = math.cos(math.radians(OA)), math.sin(math.radians(OA))
     o = Poly([(OX + x * c - y * s, OY + x * s + y * c) for x, y in ((-16.2, -.2), (-5.4, -1.8), (5.4, -1.8), (5.4, 44.4), (-9.8, 44.4), (-9.8, 10.2), (-16.2, 1.0))])
-    open_ground(B, "mission_dolores", Poly(FOOT).union(o).buffer(1.1, join_style=2))
+    g = ground_gaps("mission_dolores", Poly(FOOT).union(o).buffer(.3, join_style=2))
+    if not g.is_empty and g.area > .05:
+        log(f"paving between the houses: {g.area:.1f} m2")
+        open_ground(B, "mission_dolores", g, step=6.0)
 
 
 def build(B):
-    ground(B)
+    if B.fine:
+        ground(B)
     with B.put(AX):
         lower(B)
         upper(B)
@@ -1466,7 +1473,7 @@ def heed(p):
     return WE.street(p, 9, .45) * (1.0 if p["n"][1] < -.7 else .7)
 
 
-WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), q=62))
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .30), q=62))
 V = [(-60, 14, 110, (0, -5, 16), 45), (-20, 5, 70, (0, -28, 12), 55), (110, 40, 120, (0, 0, 14), 45)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((10, -66, 1.7), (3, -28, 15), 66, 0), ((9.5, -36.5, 1.7), (7.4, -27, 8.6), 84, 0), ((-16.5, -39, 1.7), (-12.2, -29, 5.4), 82, 0), ((22, -34, 1.7), (15, -26, 9), 80, 0), ((62, 10, 1.7), (16, 6, 11), 62, 0), ((26, -40, 34), (12, -23, 27), 56, 0),
