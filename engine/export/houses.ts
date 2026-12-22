@@ -22,7 +22,7 @@ import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } fr
 import type { Building, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
-import { bare, type BareWall } from "../../src/buildings/building";
+import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
 
@@ -376,6 +376,343 @@ function grounded(out: Mesh, f0: number) {
   if (low < Infinity) hagLow.push(low);
 }
 
+/**
+ * The years: each house is new (15 %), middling or run down (18 %), and the wear of all its walls moves towards that, so that the dirt, the bleaching, the peeling
+ * and the streaks of wall.wgsl differ from house to house. And what hangs over each piece of wall: where a sill, a cornice, a belt course, a bay or an eave stands
+ * out right over it, the piece is marked as under a sill (bit 31 of x, byte 2 the height of that underside over the pavement) for the streaks that run down from it.
+ */
+const yearStats = { houses: [0, 0, 0], drips: 0, pieces: 0 };
+/** How a house has aged: kind 0 new, 1 middling, 2 run down, and the wear of its walls (0..1) that goes with it. */
+function condOf(hk: number) {
+  const q = fh(hk * 0.731 + 0.19), d = fh(hk * 1.913 + 0.07), kind = q < 0.15 ? 0 : q < 0.82 ? 1 : 2;
+  return { kind, cond: [0.04 + 0.1 * d, 0.22 + 0.28 * d, 0.62 + 0.33 * d][kind] };
+}
+/** The house being made. */
+let condNow = { kind: 1, cond: 0.35 };
+function years(out: Mesh, f0: number, hk: number) {
+  const P = out.pos.a, I = out.idx.a, Mt = out.mats.a, X = out.x.a, f1 = out.idx.n / 3;
+  const { kind, cond } = condOf(hk);
+  yearStats.houses[kind]++;
+  const done = new Set<number>();
+  for (let f = f0; f < f1; f++) {
+    if (!wallMats.has(Mt[f])) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = I[f * 3 + k];
+      if (done.has(v)) continue;
+      done.add(v);
+      const w = (X[v] >>> 24) & 127, w2 = Math.round(127 * Math.min(1, Math.max(0, 0.35 * (w / 127) + 0.65 * cond)));
+      X[v] = ((X[v] & 0x80ffffff) | (w2 << 24)) >>> 0;
+    }
+  }
+  // undersides: triangles facing down, by cells of half a metre over x, z
+  const cell = 0.5, grid = new Map<number, number[]>(), ck = (i: number, j: number) => i * 100003 + j;
+  const nrmOf = (f: number) => {
+    const a = I[f * 3] * 3, b = I[f * 3 + 1] * 3, c = I[f * 3 + 2] * 3, e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(n[0], n[1], n[2]) || 1;
+    return [n[0] / l, n[1] / l, n[2] / l];
+  };
+  const N = out.nrm.a;
+  for (let f = f0; f < f1; f++) {
+    const ny = N[I[f * 3] * 3 + 1];
+    if (ny > -0.4) continue;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = 0; k < 3; k++) { const v = I[f * 3 + k] * 3; x0 = Math.min(x0, P[v]); x1 = Math.max(x1, P[v]); z0 = Math.min(z0, P[v + 2]); z1 = Math.max(z1, P[v + 2]); }
+    if ((x1 - x0) * (z1 - z0) > 400) continue;
+    for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(z0 / cell); j <= Math.floor(z1 / cell); j++) { const key = ck(i, j); const l = grid.get(key); if (l) l.push(f); else grid.set(key, [f]); }
+  }
+  const over = (x: number, z: number, y: number) => {
+    let best = Infinity;
+    for (const f of grid.get(ck(Math.floor(x / cell), Math.floor(z / cell))) ?? []) {
+      const a = I[f * 3] * 3, b = I[f * 3 + 1] * 3, c = I[f * 3 + 2] * 3;
+      const d1x = P[b] - P[a], d1z = P[b + 2] - P[a + 2], d2x = P[c] - P[a], d2z = P[c + 2] - P[a + 2], det = d1x * d2z - d2x * d1z;
+      if (Math.abs(det) < 1e-9) continue;
+      const px = x - P[a], pz = z - P[a + 2], s1 = (px * d2z - d2x * pz) / det, s2 = (d1x * pz - px * d1z) / det;
+      if (s1 < 0 || s2 < 0 || s1 + s2 > 1) continue;
+      const yy = P[a + 1] + s1 * (P[b + 1] - P[a + 1]) + s2 * (P[c + 1] - P[a + 1]);
+      if (yy > y - 0.02 && yy < best) best = yy;
+    }
+    return best;
+  };
+  for (let f = f0; f < f1; f++) {
+    if (!wallMats.has(Mt[f]) || paintMats.has(Mt[f])) continue;
+    const v0 = I[f * 3];
+    // already under something, or spray (its byte 2 is its colour)
+    if (X[v0] & 0x80000080) continue;
+    const n = nrmOf(f);
+    if (Math.abs(n[1]) > 0.2) continue;
+    // the top edge's middle, a little out from the wall
+    const vs = [0, 1, 2].map((k) => I[f * 3 + k] * 3).sort((p, q2) => P[q2 + 1] - P[p + 1]);
+    const ytop = P[vs[0] + 1], second = Math.abs(P[vs[1] + 1] - ytop) < 0.02 ? vs[1] : vs[0];
+    const n0 = [N[v0 * 3], N[v0 * 3 + 2]], x = (P[vs[0]] + P[second]) / 2 + n0[0] * 0.03, z = (P[vs[0] + 2] + P[second + 2]) / 2 + n0[1] * 0.03;
+    yearStats.pieces++;
+    const yd = over(x, z, ytop);
+    if (yd - ytop > 0.35 || yd === Infinity) continue;
+    X[v0] = ((X[v0] & 0x7f00ffff) | (hagByte(yd - pavement(x, z)) << 16) | 0x80000000) >>> 0;
+    yearStats.drips++;
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ years at the street
+
+/** The house's triangles near a stretch of its outline, in that stretch's frame (u along it from a, y up, w out along n), to see what one sees of it straight on. */
+class Probe {
+  list: { v: number[][]; f: number }[] = [];
+  private last: { v: number[][]; f: number } | undefined;
+  constructor(readonly out: Mesh, f0: number, f1: number, readonly a: number[], readonly t: number[], readonly n: number[], L: number, y0: number, y1: number) {
+    const P = out.pos.a, I = out.idx.a;
+    for (let f = f0; f < f1; f++) {
+      const v = [0, 1, 2].map((k) => { const q = I[f * 3 + k] * 3, x = P[q] - a[0], z = P[q + 2] - a[1]; return [x * t[0] + z * t[1], P[q + 1], x * n[0] + z * n[1]]; });
+      if (Math.max(v[0][2], v[1][2], v[2][2]) < -0.3 || Math.min(v[0][2], v[1][2], v[2][2]) > 1.2) continue;
+      if (Math.max(v[0][0], v[1][0], v[2][0]) < -0.2 || Math.min(v[0][0], v[1][0], v[2][0]) > L + 0.2) continue;
+      if (Math.max(v[0][1], v[1][1], v[2][1]) < y0 || Math.min(v[0][1], v[1][1], v[2][1]) > y1) continue;
+      this.list.push({ v, f });
+    }
+  }
+  /** What is frontmost at (u, y) seen from 1.2 m out: its w, its triangle and the weights of the triangle's corners there. */
+  hit(u: number, y: number) {
+    let best: { w: number; f: number; b: number[] } | null = null;
+    for (const { v, f } of this.list) {
+      const d1u = v[1][0] - v[0][0], d1y = v[1][1] - v[0][1], d2u = v[2][0] - v[0][0], d2y = v[2][1] - v[0][1], det = d1u * d2y - d2u * d1y;
+      if (Math.abs(det) < 1e-12) continue;
+      const pu = u - v[0][0], py = y - v[0][1], s1 = (pu * d2y - d2u * py) / det, s2 = (d1u * py - pu * d1y) / det;
+      if (s1 < -1e-6 || s2 < -1e-6 || s1 + s2 > 1 + 1e-6) continue;
+      const w = v[0][2] + s1 * (v[1][2] - v[0][2]) + s2 * (v[2][2] - v[0][2]);
+      if (w < 1.2 && (!best || w > best.w)) best = { w, f, b: [1 - s1 - s2, s1, s2] };
+    }
+    return best;
+  }
+  /** The frontmost depth at (u, y) between lo and hi of a triangle that ok likes, whatever stands in front of it; null where there is none. */
+  face(u: number, y: number, lo: number, hi: number, ok: (f: number) => boolean) {
+    let best: number | null = null;
+    for (const { v, f } of this.list) {
+      const d1u = v[1][0] - v[0][0], d1y = v[1][1] - v[0][1], d2u = v[2][0] - v[0][0], d2y = v[2][1] - v[0][1], det = d1u * d2y - d2u * d1y;
+      if (Math.abs(det) < 1e-12) continue;
+      const pu = u - v[0][0], py = y - v[0][1], s1 = (pu * d2y - d2u * py) / det, s2 = (d1u * py - pu * d1y) / det;
+      if (s1 < -1e-6 || s2 < -1e-6 || s1 + s2 > 1 + 1e-6) continue;
+      const w = v[0][2] + s1 * (v[1][2] - v[0][2]) + s2 * (v[2][2] - v[0][2]);
+      if (w >= lo && w <= hi && (best === null || w > best) && ok(f)) best = w;
+    }
+    return best;
+  }
+  /** The weights of triangle f's corners at (u, y), also outside it: its uv and colour carry on over the plane. */
+  weights(f: number, u: number, y: number) {
+    if (this.last?.f !== f) this.last = this.list.find((q) => q.f === f)!;
+    const v = this.last.v;
+    const d1u = v[1][0] - v[0][0], d1y = v[1][1] - v[0][1], d2u = v[2][0] - v[0][0], d2y = v[2][1] - v[0][1], det = d1u * d2y - d2u * d1y;
+    const pu = u - v[0][0], py = y - v[0][1], s1 = (pu * d2y - d2u * py) / det, s2 = (d1u * py - pu * d1y) / det;
+    return [1 - s1 - s2, s1, s2];
+  }
+}
+
+/** Tie-rod plates of the house being made (building.ts `plates`). */
+let platesNow: Anchor[] = [];
+const rustStats = { plates: 0, streaks: 0, tris: 0 };
+/** Rust runs down the wall from under the plates of tie rods, on worn houses more and further. */
+function rusts(out: Mesh, ox: number, oz: number, hk: number) {
+  const t0 = out.idx.n / 3;
+  platesNow.forEach((o, k) => {
+    rustStats.plates++;
+    const r = (q: number) => fh(hk * 0.37 + k * 1.91 + q * 5.3);
+    if (r(1) > 0.3 + 0.65 * condNow.cond) return;
+    const F = o.F, l = o.m.layer, size = sizeOf(l) || 1, wear = Math.round(o.m.wear * 255) >> 1, mt = layerMat(l);
+    const tint = [o.m.r, o.m.g, o.m.b].map(Math.round), x = (l | (o.seed << 8) | (wear << 24)) >>> 0, N = [F.nx, 0, F.nz];
+    const P = (u: number, v: number, w: number) => [F.x(u, w) + ox - ORIGIN[0], v - ORIGIN[1], F.z(u, w) + oz - ORIGIN[2]];
+    // from under the plate down 0.3 to 1.8 m, a little wider below, rust brown and strongest at the plate
+    const h = (0.3 + 1.1 * r(2)) * (0.6 + condNow.cond), top = o.v - o.half * 0.5, w0 = o.half * 1.1, w1 = o.half * (1.3 + 0.8 * r(3)), k0 = 0.3 + 0.4 * r(4), dk = [0.6, 0.34, 0.18];
+    const nu = 4, nv = 6, v0 = out.verts, lean = (r(5) - 0.5) * 0.06;
+    for (let j = 0; j <= nv; j++) {
+      const sv = j / nv, half = (w0 + (w1 - w0) * sv) / 2, vv = top - h * sv;
+      for (let i = 0; i <= nu; i++) {
+        const su = (i / nu) * 2 - 1, uu = o.u + su * half + lean * sv, f = k0 * (1 - Math.abs(su) ** 1.4) * (1 - sv) ** 1.3 * (j === nv ? 0 : 1) * (i === 0 || i === nu ? 0 : 1);
+        out.vert(P(uu, vv, 0.0025), N, (uu + o.shift) / size, vv / size, [0, 1, 2].map((q) => Math.round(tint[q] * (1 - f * (1 - dk[q])))).concat(255), x);
+      }
+    }
+    // v runs down: clockwise in (u, v) as built, so each quad is turned
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; out.tri(a, d, b, mt); out.tri(a, c, d, mt); }
+    rustStats.streaks++;
+    if (process.env.WALL_LOG) { const q = P(o.u, o.v, 0); console.log("rust", (q[0] + ORIGIN[0]).toFixed(1), q[1].toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", F.nx.toFixed(2), F.nz.toFixed(2), "h", h.toFixed(2)); }
+  });
+  rustStats.tris += out.idx.n / 3 - t0;
+}
+
+/**
+ * Tags at the street: on walls that face a street or an open lot, at the height of a hand, names sprayed in a hurry (invented), now and then a throw-up of fat letters
+ * filled in silver or white and outlined. Fresh ones over the painted out patches of wall.wgsl, older ones under them, some scrubbed to a ghost. They are the wall's own
+ * triangles marked as spray (bit 7 of x's first byte, byte 2 the colour, how much is left and whether fresh), so the wall's picture, dirt and soot go on in them.
+ * Run down houses get many, new ones hardly any.
+ */
+const TAG_WORDS = ["kemo", "zeph", "drue", "okus", "smeb", "vyne", "hoax", "tolk", "jayr", "quem", "friz", "lote", "nube", "goby", "pelk", "skoe", "weft", "yolk", "dazr", "tako", "kril", "snub", "blot", "fume", "ruze", "ekos", "mirv", "zola", "pnut", "cobe"];
+const TAG_FONTS = ["Pacifico-Regular.ttf", "Lobster-Regular.ttf"], THROW_FONTS = ["Righteous-Regular.ttf", "AlfaSlabOne-Regular.ttf", "BebasNeue-Regular.ttf"];
+/**
+ * A name written fast: each letter a little bigger or smaller, turned and off the line, the first one big, crowded together, and now and then a swoosh under it all.
+ * Shapes in metres round (0, 0), w wide.
+ */
+function tagText(F: Font, word: string, w: number, tol: number, r: (q: number) => number, wild: number, swoosh: boolean) {
+  const glyphsOf: number[][][] = [];
+  let x = 0, k = 0;
+  for (const ch of word) {
+    const g = F.g[ch] ?? F.g["?"];
+    if (!g) continue;
+    const sc = (k === 0 ? 1.0 + 0.35 * wild : 1 - 0.15 * wild) + 0.3 * wild * r(40 + k), rot = (r(50 + k) - 0.5) * 0.35 * wild, dy = (r(60 + k) - 0.5) * 0.14 * wild, cx = g.adv / 2;
+    const cs = Math.cos(rot), sn = Math.sin(rot), x0 = x;
+    glyphsOf.push(g.c.map((c) => c.map((_, i) => { const lx = (c[i - (i % 2)] - cx) * sc, ly = c[i - (i % 2) + 1] * sc; return i % 2 ? dy + lx * sn + ly * cs : x0 + cx * sc + lx * cs - ly * sn; })));
+    x += g.adv * sc * (0.95 - 0.12 * wild * r(70 + k));
+    k++;
+  }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const gl of glyphsOf) for (const c of gl) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); }
+  const shapes: number[][][] = [], contours: Contour[] = [];
+  if (!glyphsOf.length || x1 <= x0) return shapes;
+  const kk = w / (x1 - x0), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  glyphsOf.forEach((gl, gi) => classify(gl.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * kk : (v - mx) * kk)), tol)), shapes, contours, gi));
+  if (swoosh) {
+    // from under the first letter out past the last, sagging, thick at its start and thin at its end
+    const n = 14, top: number[] = [], bot: number[] = [], ys = -((y1 - y0) / 2) * kk - 0.03 * w, sag = 0.05 * w * (r(80) - 0.3), th = 0.035 * w;
+    for (let i = 0; i <= n; i++) {
+      const s2 = i / n, xx = -w * 0.5 + w * 1.2 * s2, yy = ys - sag * Math.sin(Math.PI * s2) + 0.04 * w * s2 * s2, hw = th * (1 - 0.85 * s2) * Math.min(1, s2 * 6 + 0.3);
+      top.push(xx, yy + hw); bot.unshift(xx, yy - hw);
+    }
+    shapes.push([[...top, ...bot]]);
+  }
+  return shapes;
+}
+const tagStats = { fronts: 0, tries: 0, tags: 0, throws: 0, fresh: 0, ghosts: 0, drips: 0, tris: 0 };
+function streetTags(out: Mesh, f0: number, foot: Foot, hk: number, fine: boolean) {
+  const b = foot.b;
+  if (!b) return;
+  const f1 = out.idx.n / 3, t0 = f1, M = out.mats.a, X = out.x.a, I = out.idx.a, U = out.uv.a, C = out.col.a, N = out.nrm.a;
+  const shopish = b.style === "storefront" || b.style === "commercial_old" || b.style === "warehouse" || b.parts.some((p) => p.edges?.some((e) => e.shop));
+  const rate = [0.06, 0.45, 1.5][condNow.kind] * (shopish ? 1.5 : 0.7);
+  let left = condNow.kind === 2 ? 6 : 3, k = 0;
+  const r = (q: number) => fh(hk * 0.613 + k * 2.17 + q * 5.3);
+  b.parts.forEach((p, pi) => {
+    const rg = foot.rings[pi], n2 = rg.length / 2;
+    for (let e = 0; e < n2 && left > 0; e++) {
+      const ed = p.edges?.[e];
+      if (!ed || ed.k === "rear") continue;
+      const ax = rg[e * 2], az = rg[e * 2 + 1], bx = rg[((e + 1) % n2) * 2], bz = rg[((e + 1) % n2) * 2 + 1], L = Math.hypot(bx - ax, bz - az);
+      if (L < 1.5) continue;
+      const tx = (bx - ax) / L, tz = (bz - az) / L, mx = (ax + bx) / 2, mz = (az + bz) / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
+      if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
+      const g = pavement(mx + n[0] * 0.3, mz + n[1] * 0.3);
+      // hidden at the foot by a neighbour
+      if (ed.lo !== undefined && ed.lo > g + 0.5) continue;
+      k++;
+      const want = Math.floor((rate * L) / 10 + r(1));
+      if (want <= 0) continue;
+      tagStats.fronts++;
+      // t so that u runs to the right as seen from outside
+      const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [bx, bz];
+      const pr = new Probe(out, f0, f1, a, t, n, L, g - 0.2, g + 2.8), placed: number[][] = [];
+      for (let c = 0; c < want && left > 0; c++) for (let tr = 0; tr < 10; tr++) {
+        k++;
+        tagStats.tries++;
+        const thrown = r(2) < 0.22 && L > 2.5, font = glyphs()[thrown ? THROW_FONTS[Math.floor(r(3) * THROW_FONTS.length)] : TAG_FONTS[Math.floor(r(3) * TAG_FONTS.length)]];
+        const wd = TAG_WORDS[Math.floor(r(4) * TAG_WORDS.length)], word = thrown ? wd.toUpperCase().slice(0, 2 + Math.floor(r(5) * 3)) : r(5) < 0.25 ? title(wd) : wd;
+        const tw = thrown ? 0.7 + 0.7 * r(6) : 0.35 + 0.7 * r(6) ** 1.5;
+        const txt = { shapes: tagText(font, word, tw, fine ? (thrown ? 0.006 : 0.004) : 0.01, r, thrown ? 0.4 : 0.7 + 0.3 * r(19), !thrown && r(20) < 0.4) };
+        if (!txt.shapes.length) break;
+        // slant, a little turned, script stretched up
+        const sl = thrown ? 0.05 + 0.15 * r(7) : 0.15 + 0.3 * r(7), rot = (r(8) - 0.4) * (thrown ? 0.12 : 0.3), sy = thrown ? 1 : 1.1 + 0.4 * r(9), cr = Math.cos(rot), sr = Math.sin(rot);
+        const form = (x: number, y: number) => { const x1 = x + y * sy * sl, y1 = y * sy; return [x1 * cr - y1 * sr, x1 * sr + y1 * cr]; };
+        let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+        for (const sh of txt.shapes) for (let i = 0; i < sh[0].length; i += 2) { const q = form(sh[0][i], sh[0][i + 1]); bx0 = Math.min(bx0, q[0]); bx1 = Math.max(bx1, q[0]); by0 = Math.min(by0, q[1]); by1 = Math.max(by1, q[1]); }
+        const pad = thrown ? 0.05 : 0.02, wu = bx1 - bx0 + 2 * pad, hy = by1 - by0 + 2 * pad;
+        if (wu > L - 0.3) continue;
+        const uc = wu / 2 + 0.15 + r(10) * (L - 0.3 - wu) - (bx0 + bx1) / 2, yc = g + 0.45 + hy / 2 + r(11) * Math.max(0, 1.75 - hy) - (by0 + by1) / 2;
+        const u0 = uc + bx0 - pad, u1 = uc + bx1 + pad, y0 = yc + by0 - pad, y1 = yc + by1 + pad;
+        if (placed.some((q) => u0 < q[1] && u1 > q[0] && y0 < q[3] && y1 > q[2])) continue;
+        // all of it on one flat piece of plain wall, nothing in front
+        const mid = pr.hit((u0 + u1) / 2, (y0 + y1) / 2);
+        if (!mid || !wallMats.has(M[mid.f]) || paintMats.has(M[mid.f])) continue;
+        const v0 = I[mid.f * 3], x0 = X[v0], nn = [N[v0 * 3], N[v0 * 3 + 1], N[v0 * 3 + 2]];
+        if (x0 & 128 || Math.abs(nn[1]) > 0.1 || nn[0] * n[0] + nn[2] * n[1] < 0.97) continue;
+        let ok = true;
+        for (let i = 0; i <= 4 && ok; i++) for (let j = 0; j <= 2 && ok; j++) {
+          const h = pr.hit(u0 + ((u1 - u0) * i) / 4, y0 + ((y1 - y0) * j) / 2);
+          ok = !!h && Math.abs(h.w - mid.w) < 0.012 && (h.f === mid.f || (M[h.f] === M[mid.f] && (X[I[h.f * 3]] & 127) === (x0 & 127)));
+        }
+        if (!ok) continue;
+        placed.push([u0, u1, y0, y1]);
+        left--;
+        // the wall's uv and tint carried over from the triangle in the middle
+        const vs = [I[mid.f * 3], I[mid.f * 3 + 1], I[mid.f * 3 + 2]], mt = M[mid.f];
+        const age = r(12), fresh = age < 0.35, lv = fresh ? 6 + Math.floor(r(13) * 2) : age < 0.82 ? 3 + Math.floor(r(13) * 3) : Math.floor(r(13) * 2);
+        const sx = (ci: number) => ((x0 & 0x7f00ff7f) | 128 | ((ci | (lv << 4) | (fresh ? 128 : 0)) << 16)) >>> 0;
+        let lift = mid.w + 0.004;
+        const put = (rings: number[][], du: number, dy: number, x: number, raw = false) => {
+          const flat: number[] = [], holes: number[] = [];
+          let cnt = 0;
+          rings.forEach((rgg, i) => { if (i) holes.push(cnt); for (let q = 0; q < rgg.length; q += 2) { const f2 = raw ? [rgg[q], rgg[q + 1]] : form(rgg[q], rgg[q + 1]); flat.push(uc + f2[0] + du, yc + f2[1] + dy); } cnt += rgg.length / 2; });
+          const tri = earcut(flat, holes.length ? holes : undefined, 2);
+          if (!tri.length) return;
+          const base = out.verts;
+          for (let q = 0; q < flat.length; q += 2) {
+            const u = flat[q], y = flat[q + 1], wt = pr.weights(mid.f, u, y);
+            const uv = [0, 1].map((c2) => wt[0] * U[vs[0] * 2 + c2] + wt[1] * U[vs[1] * 2 + c2] + wt[2] * U[vs[2] * 2 + c2]);
+            const col = [0, 1, 2, 3].map((c2) => Math.max(0, Math.min(255, Math.round(wt[0] * C[vs[0] * 4 + c2] + wt[1] * C[vs[1] * 4 + c2] + wt[2] * C[vs[2] * 4 + c2]))));
+            out.vert([a[0] + t[0] * u + n[0] * lift, y, a[1] + t[1] * u + n[1] * lift], nn, uv[0], uv[1], col, x);
+          }
+          for (let q = 0; q < tri.length; q += 3) {
+            const p0 = tri[q], p1 = tri[q + 1], p2 = tri[q + 2], cr2 = (flat[p1 * 2] - flat[p0 * 2]) * (flat[p2 * 2 + 1] - flat[p0 * 2 + 1]) - (flat[p2 * 2] - flat[p0 * 2]) * (flat[p1 * 2 + 1] - flat[p0 * 2 + 1]);
+            if (cr2 > 0) out.tri(base + p0, base + p1, base + p2, mt); else out.tri(base + p0, base + p2, base + p1, mt);
+          }
+        };
+        if (thrown) {
+          // outline: the letters in black (or red or blue) pushed four ways and down to one side, then the fill
+          const fill = [2, 2, 2, 1, 1, 7, 10, 5][Math.floor(r(14) * 8)], line = r(15) < 0.75 ? 0 : r(15) < 0.88 ? 3 : 4, d = 0.012 + 0.012 * r(16), sh = 0.02 + 0.02 * r(17);
+          for (const [du, dy] of [[-d, 0], [d, 0], [0, d], [0, -d], [sh, -sh]]) for (const s2 of txt.shapes) put(s2, du, dy, sx(line));
+          lift += 0.0012;
+          for (const s2 of txt.shapes) put(s2, 0, 0, sx(fill));
+          tagStats.throws++;
+        } else {
+          const ci = [0, 0, 0, 0, 0, 2, 2, 3, 4, 1, 5, 6, 9, 8][Math.floor(r(14) * 14)];
+          for (const s2 of txt.shapes) put(s2, 0, 0, sx(ci));
+          // drips from the lowest points of some strokes
+          if (r(15) < 0.45) for (const s2 of txt.shapes) {
+            if (r(16 + tagStats.drips % 7) > 0.35) continue;
+            let lo = 0;
+            for (let q = 0; q < s2[0].length; q += 2) if (form(s2[0][q], s2[0][q + 1])[1] < form(s2[0][lo], s2[0][lo + 1])[1]) lo = q;
+            const f2 = form(s2[0][lo], s2[0][lo + 1]), du = f2[0], dl = 0.03 + 0.14 * r(17 + tagStats.drips % 5) ** 2, dw = 0.003 + 0.002 * r(18);
+            put([[du - dw, f2[1] + 0.006, du + dw, f2[1] + 0.006, du + dw * 0.4, f2[1] - dl, du - dw * 0.4, f2[1] - dl]], 0, 0, sx(ci), true);
+            tagStats.drips++;
+          }
+        }
+        tagStats.tags++;
+        if (process.env.WALL_LOG) { const um = (u0 + u1) / 2; console.log("tag", word, thrown ? "thrown" : "", lv, (a[0] + t[0] * um + ORIGIN[0]).toFixed(1), ((y0 + y1) / 2).toFixed(1), (a[1] + t[1] * um + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[1].toFixed(2), "w", (u1 - u0).toFixed(2)); }
+        if (fresh) tagStats.fresh++; else if (lv < 2) tagStats.ghosts++;
+        break;
+      }
+    }
+  });
+  tagStats.tris += out.idx.n / 3 - t0;
+}
+
+/** Hairline cracks drawn from window corners (windows), laid once the house is whole: each piece only where the wall is there under it, flat and plain. */
+type Crack = { start: number[]; t: number[]; n: number[]; segs: { p: number[][]; uv: number[]; end: number[] }[]; c: number[]; x: number; m: number };
+let cracksNow: Crack[] = [];
+const crackStats = { cracks: 0, segments: 0, cut: 0, cutStart: 0, tris: 0 };
+function cracks(out: Mesh, f0: number) {
+  const f1 = out.idx.n / 3, t0 = f1, M = out.mats.a, N = out.nrm.a, I = out.idx.a, X = out.x.a;
+  for (const k of cracksNow) {
+    const t2 = [k.t[0], k.t[2]], n2 = [k.n[0], k.n[2]], a = [k.start[0] - t2[0] * 0.8, k.start[2] - t2[1] * 0.8], layer = k.x & 127;
+    const pr = new Probe(out, f0, f1, a, t2, n2, 1.6, k.start[1] - 0.8, k.start[1] + 0.8);
+    // the wall of the same skin: where the window stands back in it, its face is in front of the window's plane
+    const ok = (f: number) => wallMats.has(M[f]) && !paintMats.has(M[f]) && (X[I[f * 3]] & 255) === layer && N[I[f * 3] * 3] * n2[0] + N[I[f * 3] * 3 + 2] * n2[1] > 0.97;
+    const uOf = (p: number[]) => (p[0] - a[0]) * t2[0] + (p[2] - a[1]) * t2[1];
+    const w0 = pr.face(uOf(k.start), k.start[1], -0.01, 0.35, ok);
+    if (w0 === null) { crackStats.cutStart++; continue; }
+    let n = 0;
+    for (const sg of k.segs) {
+      if (pr.face(uOf(sg.end), sg.end[1], w0 - 0.006, w0 + 0.006, ok) === null) { crackStats.cut++; break; }
+      out.quad(sg.p.map((p) => [p[0] + n2[0] * w0, p[1], p[2] + n2[1] * w0]), k.n, sg.uv, k.c, k.x, k.m);
+      n++;
+    }
+    if (n) { crackStats.cracks++; crackStats.segments += n; if (process.env.WALL_LOG) console.log("crack", (k.start[0] + ORIGIN[0]).toFixed(1), k.start[1].toFixed(1), (k.start[2] + ORIGIN[2]).toFixed(1), "n", n2[0].toFixed(2), n2[1].toFixed(2), "pieces", n); }
+  }
+  cracksNow = [];
+  crackStats.tris += out.idx.n / 3 - t0;
+}
 const flips = [0, 0];
 let probe: number[][] | null = null;
 const inRing = (r: number[], x: number, z: number) => { let o = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > z !== r[j + 1] > z && x < ((r[j] - r[i]) * (z - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) o = !o; return o; };
@@ -480,6 +817,28 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         const m = layerMat(3);
         box(x0 - cas, x0, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m); box(x1, x1 + cas, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m);
         box(x0, x1, y0 - cas * 0.8, y0, 0, 0.025, trimC, m); box(x0, x1, y1, y1 + cas * 1.5, 0, 0.025, trimC, m);
+      }
+      // hairline cracks from the corners of the opening, out and up from the head or down from the sill, in stucco and concrete; more on worn houses. Laid once the house
+      // is whole (cracks), where the wall is there to hold them
+      if (fine && !shop && !curtain && (layer === STUCCO || layer === CONCRETE) && fh(hh * 7.31 + seed * 0.13) < 0.04 + 0.42 * condNow.cond) {
+        const ck = hh * 13.7 + seed * 0.71, cc = [Math.round(tint[0] * 0.42), Math.round(tint[1] * 0.42), Math.round(tint[2] * 0.42), tint[3]];
+        const corners = [[x0 - cas, y1 + cas * 1.5, -1, 1], [x1 + cas, y1 + cas * 1.5, 1, 1], [x0 - cas, y0 - cas * 0.8, -1, -1], [x1 + cas, y0 - cas * 0.8, 1, -1]];
+        corners.forEach(([cu, cv, du, dv], ci) => {
+          if (fh(ck + ci * 3.1) > (dv > 0 ? 0.55 : 0.22)) return;
+          let ang = 0.6 + 0.55 * fh(ck + ci * 5.7), pu = cu + (du * 0.006) / su, pv = cv + (dv * 0.006) / sv;
+          const len = 0.1 + 0.5 * fh(ck + ci * 7.9) ** 1.5, ns = 3 + Math.floor(4 * fh(ck + ci * 2.3)), st = len / ns, segs: Crack["segs"] = [];
+          for (let s2 = 0; s2 < ns; s2++) {
+            ang += (fh(ck + ci * 11.1 + s2 * 1.7) - 0.5) * 0.7;
+            // in metres: a step along, and half the width across
+            const mu = du * Math.cos(ang) * st, mv = dv * Math.sin(ang) * st, qu = pu + mu / su, qv = pv + mv / sv;
+            if (ops.some((o) => qu > o[0] - cas - 0.01 && qu < o[1] + cas + 0.01 && qv > o[2] - cas && qv < o[3] + cas * 1.6)) break;
+            const hw = 0.0009 * (1 - (0.55 * s2) / ns), ou = ((-mv / st) * hw) / su, ov = ((mu / st) * hw) / sv, hw2 = hw * 0.85, ou2 = (ou * hw2) / hw, ov2 = (ov * hw2) / hw;
+            const qs = [[pu - ou, pv - ov], [pu + ou, pv + ov], [qu + ou2, qv + ov2], [qu - ou2, qv - ov2]];
+            segs.push({ p: qs.map((q) => pt(q[0], q[1], 0.0015)), uv: qs.flatMap((q) => [(q[0] * su) / size, (q[1] * sv) / size]), end: pt(qu, qv, 0) });
+            pu = qu; pv = qv;
+          }
+          if (segs.length) cracksNow.push({ start: pt(cu + (du * 0.006) / su, cv + (dv * 0.006) / sv, 0), t, n, segs, c: cc, x: wallX, m: wallMat });
+        });
       }
       if (!fine) {
         flat(x0, x1, y0, y1, -0.06, [255, 255, 255, 255], M.glass(), 0, 1);
@@ -1731,10 +2090,13 @@ const PAINT_RGB = [[0.8, 0.75, 0.62], [0.84, 0.83, 0.78], [0.09, 0.085, 0.08], [
 const PT = { cream: 0, white: 1, black: 2, ochre: 3, oxblood: 4, green: 5, blue: 6, pink: 7, mint: 8, pale: 9, soot: 10, yellow: 11 };
 /** One over the mean brightness of the colour pictures that keep their own colour (the others are grey with a mean of 0.5). */
 const PIC_SHADE: Record<string, number> = { brickred: 8, brickdark: 12, brickbuff: 3.6 };
+const paintMats = new Set<number>();
 function paintMat(l: number, i: number): number {
   const Ly = LAYERS[l], S = SCANS[Ly.name], c = PAINT_RGB[i];
   const files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
-  return asWall(mat(`${Ly.name} paint ${i}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 1, c[0], c[1], c[2], PIC_SHADE[Ly.name] ?? 2, 0, 0] }));
+  const m = asWall(mat(`${Ly.name} paint ${i}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 1, c[0], c[1], c[2], PIC_SHADE[Ly.name] ?? 2, 0, 0] }));
+  paintMats.add(m);
+  return m;
 }
 const BW = {
   pipe: () => mat("galvanized pipe", { family: "pbr", base: [0.5, 0.51, 0.5], rough: 0.5, metal: 1 }),
@@ -1896,6 +2258,7 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
         if (!muralTex.has(file)) muralTex.set(file, part ? part.texture(pic(file)) : 0);
         const Ly = LAYERS[l], S = SCANS[Ly.name], files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
         const mt = asWall(mat(`mural ${name} ${b.id} ${key}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 2, u0 + o.shift, vb, Wm, Hm, muralTex.get(file)!, PIC_SHADE[Ly.name] ?? 2] }));
+        paintMats.add(mt);
         shape([rect(u0, u0 + Wm, vb, vb + Hm)], W(), mt, l, tint, X(l, (0.82 + 0.15 * r(404)) * 255));
         busy.push([u0 - 0.3, u0 + Wm + 0.3, vb - 0.3, vb + Hm + 0.3]);
         log(`mural ${name}`, u0 + Wm / 2, vb);
@@ -2497,11 +2860,15 @@ for (const { tile, json, i, ring, d, north } of want) {
   escapeLook.plain = ring === "C";
   baresNow = [];
   bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
+  platesNow = [];
+  plates.on = near ? (o) => platesNow.push(o) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
   const v0 = out.verts, f0 = out.idx.n / 3, seen: Shops = [], foot = new Foot(json.buildings![i], ox, oz);
+  const hk = Number(String(json.buildings![i].id).replace(/\D/g, "")) || i;
+  condNow = condOf(hk);
   ringNow = ring;
   const boards: Board[] = [];
   if (args.includes("--probe")) probe = [];
@@ -2515,8 +2882,11 @@ for (const { tile, json, i, ring, d, north } of want) {
   }
   bayRooms(out, foot, probe);
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
-  if (!process.env.NO_BARE) { const hk = Number(String(json.buildings![i].id).replace(/\D/g, "")) || i; dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); }
+  if (!process.env.NO_BARE) { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); }
+  if (near && !process.env.NO_YEARS) { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); }
+  cracksNow = [];
   grounded(out, f0);
+  if (near && !process.env.NO_YEARS) years(out, f0, hk);
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
     const P = out.pos.a, N = out.nrm.a, I = out.idx.a, C = out.col.a, X = out.x.a, groups = new Map<string, { n: number; box: number[]; col: number[]; nrm: number[]; out: number; x: number }>();
@@ -2559,6 +2929,8 @@ if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
 console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length, "places given up for a fire escape:", bladeEscapes);
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
+console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
+console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
 console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));
