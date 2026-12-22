@@ -139,9 +139,11 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
       // boughs, sprays and leaves, smooth where a pixel is as wide as they are; between them the sky. Every step of the march has its own, and none where the crown gets thin at its
       // rim: with the crown's height in the noise they ran down in streaks, and ended in a straight cut at the edge of a cell of the map
       vec2 lv = vec2(dot(p, T), y) + float(i) * vec2(1.7, 3.1); float lod = 10.0 + log2(px * t); vec2 n1 = textureLod(fNoise, lv * 0.19, lod - 2.4).rg, n2 = textureLod(fNoise, lv * 0.83 + 3.7, lod - 0.3).rg; float n3 = textureLod(fNoise, lv * 2.9 + 1.7, lod + 1.5).g - 0.46;
-      float e = min(half_ - abs(y - s.b), 1.8) / 1.8, lf = (n1.x - 0.5) * 2.3 + (n2.y - 0.46) * 1.1 + n3 * 0.8, soft_ = 0.06 + min(px * t, 0.2);
+      // glass that is a little wavy mirrors them soft. The side we see looks back at the glass: the sun is on it only from behind us, else it is the crown's shade
+      float e = min(half_ - abs(y - s.b), 1.8) / 1.8, lf = (n1.x - 0.5) * 2.3 + (n2.y - 0.46) * 1.1 + n3 * 0.8, soft_ = 0.13 + min(px * t, 0.25);
       float k = smoothstep(0.4 - soft_, 0.4 + soft_, e * 0.55 + lf * 1.5 + 0.13 - (1.0 - smoothstep(0.2, 0.9, half_)) * 1.4) * 0.96, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0), sunny = smoothstep(0.35, 0.75, 0.5 + (n1.y - 0.46) * 1.5 + (n2.x - 0.5) * 1.5 + (hf - 0.5) * 0.5);
-      col += left * k * mix(vec3(0.034, 0.052, 0.018), vec3(0.075, 0.105, 0.034), clamp(n2.x * 2.0 - 0.5, 0.0, 1.0)) * (0.25 + 1.2 * n2.y + 1.1 * n3) * (amb * (0.3 + 0.7 * hf) + fSunCol.rgb * (0.05 + 0.95 * sunny)); left *= 1.0 - k;
+      float back = clamp(0.15 - dot(vec3(d.x, m, d.y) / sqrt(1.0 + m * m), fSunDir.xyz) * 0.85, 0.0, 1.0);
+      col += left * k * mix(vec3(0.034, 0.052, 0.018), vec3(0.07, 0.095, 0.032), clamp(n2.x * 2.0 - 0.5, 0.0, 1.0)) * (0.5 + 0.5 * n2.y + 0.45 * n3) * (amb * (0.3 + 0.7 * hf) + fSunCol.rgb * back * (0.1 + 0.6 * sunny)); left *= 1.0 - k;
     }
     // the map's own house reaches up to 3.5 m into the street: nothing counts before the ray has left it, or has gone where it must have
     if (s.r <= s.a + 2.0) away = true;
