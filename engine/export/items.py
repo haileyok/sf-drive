@@ -36,6 +36,7 @@ FAR_SMALL = 0.5          # ring C: what is smaller than this (and does not shine
 
 # Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
 THIN = {"paper": .25, "canvas": .2, "film": .55, "fleece": .06, "quilt": .06, "leaf": .35, "blade": .3}
+CLEAR = {"water_jugs"}        # kinds whose smooth plastic is clear: glass like smooth film
 THIN_SHEET = {"plastic": .3, "plastic_grain": .25, "cardboard": .05}
 LEAF_LABEL = .3          # a label with holes drawn on an open sheet: leaves and twigs
 
@@ -358,7 +359,7 @@ class Export:
                 for l, q in groups:
                     on = (tl == l) & (tri_label == q)
                     mats[on] = self.label_material(q, part == "item_cut") if l >= 251 else self.layer_material(l, part == "item_cut")
-                    if l < 251 and self.layers[l]["name"] == "film":
+                    if l < 251 and (self.layers[l]["name"] == "film" or self.layers[l]["name"] == "plastic" and kind in CLEAR):
                         smooth = on & (surf[T[:, 0], 2] < 26)
                         if smooth.any():
                             mats[smooth] = self.glass_material()
