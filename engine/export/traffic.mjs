@@ -196,7 +196,7 @@ for (const p of plans) p.phases.forEach((ph, i) => { for (const a of ph.approach
 const headsFile = join(PARTS, 'props', 'heads.json');
 const heads = existsSync(headsFile) ? JSON.parse(readFileSync(headsFile, 'utf8')).heads : [];
 if (!heads.length) console.log(`no heads in ${headsFile}: run props.mjs first; no lit lenses`);
-// the heads whose lenses this part lights: props.mjs `moved()` leaves them dark with --moving (the same test)
+// the heads whose lenses this part lights: props.mjs `moved()` leaves them dark (the same test)
 const near = heads.filter((h) => groupPlan.has(h.group) && Math.hypot(h.x - CENTRE[0], h.z - CENTRE[1]) < REACH);
 const used = new Set(net.lanes.flatMap((p) => [p.lane.group, p.lane.left]).filter(Boolean).map(String));
 for (const h of near) used.add(h.group);
