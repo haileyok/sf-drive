@@ -297,7 +297,8 @@ class Page {
       // the nearest first
       for (const s of m.subMeshes) Object.defineProperty(s, "_distanceToCamera", { get: () => (glass ? 1e4 : rank), set: () => {} });
       const now = () => (view.pass === "picture" ? k : view.map < 0 ? MIRROR : MAP + view.map);
-      byChoice(m, { pick: () => { lists(); return this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
+      // the maps and the mirror have one list for all: only what stays draws it
+      byChoice(m, { pick: () => { lists(); return (!k || view.pass === "picture") && this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
       this.meshes.push(m);
     }
   }
@@ -1020,6 +1021,8 @@ export class Houses {
   }
 
   private setFade(): void {
+    // panes that stay may follow others that go, in the next buffer
+    this.changing(STEADY, (m) => { if (nearFade.has(m)) rebind(m); });
     // the shader compares the same noise with both: what the one leaves out, the other draws
     for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); rebind(m); });
   }
@@ -1044,7 +1047,8 @@ export class Houses {
   private fade(dt: number): void {
     if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) {
       // lists are made while drawing, which may stop or leave them for later: then the change comes at once, or it would never come
-      if (++this.idle > 60) this.finish();
+      // until then each mesh is given its own share in every picture (rebind): with that of the mesh before it what is going was drawn like what is still to come, and the house was gone
+      if (++this.idle > 60) this.finish(); else this.setFade();
       return;
     }
     this.t += dt / 0.35;
