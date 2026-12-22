@@ -112,7 +112,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
   `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds,
-  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide);
+  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide, 2 sawn stone 60 x 40 cm in courses, 3 one course of darker stones);
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
   concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`),
   5 granite in slabs (colour 0 grey, 1 tan, 2 dark), 6 a station's tiles (u = metres from the daylight; the shader makes it dark there and lit further in); decks u along, v = height on parapets,

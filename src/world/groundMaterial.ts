@@ -482,10 +482,13 @@ void plazaSurf(vec2 p, vec2 uv) {
       dj = band ? vec2(abs(min(e.x, e.y) - 0.152), (0.5 - abs(fract((e.x < e.y ? f.y : f.x) / 0.66) - 0.5)) * 0.66) : (0.5 - abs(fract(g) - 0.5)) * 0.914;
       c = mix(0.145, 0.345, v / 7.0) * vec3(1.0, 0.985, 0.945) * (band ? vec3(0.60, 0.585, 0.59) : vec3(1.0));
     } else {
-      float T = v > 0.5 ? 8.2 : 4.1, x = q.x / (T / 8.0), row = floor(x); vec2 g = vec2(x, q.y / 0.77 + 0.5 * mod(row, 2.0));
-      id = floor(g); dj = (0.5 - abs(fract(g) - 0.5)) * vec2(T / 8.0, 0.77);
-      band = mod(row, 8.0) < (v > 0.5 ? 3.0 : 4.0);
-      c = band ? vec3(0.112, 0.114, 0.118) : vec3(0.315, 0.305, 0.280);
+      // stripes of setts, or sawn stone in courses, or a single course of darker ones along its edge
+      bool sawn = v > 1.5; vec2 s = sawn ? vec2(0.40, 0.60) : vec2(v > 0.5 ? 1.025 : 0.5125, 0.77);
+      float x = q.x / s.x, row = floor(x); vec2 g = vec2(x, q.y / s.y + 0.5 * mod(row, 2.0));
+      if (v > 2.5) g = vec2(0.5, q.y / s.y);
+      id = floor(g); dj = (0.5 - abs(fract(g) - 0.5)) * s;
+      band = sawn ? v > 2.5 : mod(row, 8.0) < (v > 0.5 ? 3.0 : 4.0);
+      c = sawn ? (band ? vec3(0.150, 0.145, 0.137) : vec3(0.345, 0.325, 0.287)) : band ? vec3(0.112, 0.114, 0.118) : vec3(0.315, 0.305, 0.280);
     }
     Surf a = Surf(vec3(0.97), vec2(0.0), 0.7, 0.5); if (g_near > 0.0) a = mixS(a, layer(14.0, q / 1.7, 0.0), g_near);
     float h1 = hash2(id); h = hash2(id + 41.9);

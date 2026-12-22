@@ -609,6 +609,12 @@ def streets(g, age):
 RING = np.array([-1.18, -1.15, -1.0, -.97, -.5, 0, .5, .97, 1.0, 1.15, 1.18])
 
 
+def under_model(row):
+    """Half the width that the game's own bed of soil and broken slabs has over this tree's (0: it lays none). Those trees have a row of ten and more numbers in props/
+    (feet/lay.py, Props.foot in src/world/props.ts): the ninth is the room to the next wall, the twelfth the room where a wide one wouldn't lie flat."""
+    return 0 if len(row) < 10 else min(.6, row[8] - .1, row[11] - .1 if len(row) > 11 else .6)
+
+
 def beds():
     """A hole in the pavement with soil for every tree that stands on a sidewalk."""
     m, rows = masks(), []
@@ -618,28 +624,31 @@ def beds():
             continue
         for kind, q in json.loads(f.read_text()).items():
             if kind.startswith(("tree_", "palm_")):
-                rows += [(r[0] + i * TILE, r[2] + j * TILE) for r in q]
-    c = np.array(rows)
+                rows += [(r[0] + i * TILE, r[2] + j * TILE, under_model(r)) for r in q]
+    c, under = np.array(rows)[:, :2], np.array(rows)[:, 2]
     on = ~np.isnan(surface(c, True)[0])
-    c = c[on]
+    c, under = c[on], under[on]
     gx, gz = m.grad(c[:, 0], c[:, 1], 1.0)
+    gx = np.where(np.hypot(gx, gz) < .5, 1.0, gx)                    # as far from one kerb as from the other
     u = np.c_[gx, gz]                                                # across the sidewalk, towards the road
     t = np.c_[gz, -gx]
     room = -m.curb(c[:, 0], c[:, 1])                                 # to the kerb line
     P = ground_plazas.load()                                         # on a square: with its paving, and mostly under a grate
     a, b = shapely.STRtree([p for p, *_ in P]).query(shapely.points(c), predicate="intersects")
     square = np.zeros(len(c), bool)
-    square[a] = True
+    square[a] = under[a] == 0                                        # a bed of the game's own lies on some squares too
     turn = np.array([v % 4 for *_, v in P])[b]
     u[a], t[a] = np.c_[-np.sin(turn), np.cos(turn)], np.c_[np.cos(turn), np.sin(turn)]
     r = np.array([rnd("bed", *np.round(p, 1)) for p in c])
     r2 = np.array([rnd("bed2", *np.round(p, 1)) for p in c])
     half = np.minimum(np.array([.48, .55, .61, .61, .68, .76])[(r * 5.99).astype(int)] / 1.18 * 1.12, (room - .17) / 1.18)
     half[square] = .62
+    half = np.where(under > 0, np.minimum(half, under - .1), half)     # nothing of it looks out beside the model's
     good = half > .3
-    c, u, t, half, r, r2, square = (v[good] for v in (c, u, t, half, r, r2, square))
-    along = half * (1 + .5 * (r2 > .8) * ~square)                    # some are longer than wide
+    c, u, t, half, r, r2, square, under = (v[good] for v in (c, u, t, half, r, r2, square, under))
+    along = half * (1 + .5 * (r2 > .8) * ~square * (under == 0))     # some are longer than wide
     edge = np.searchsorted([.46, .62, .76, .86], r2 * .999)          # none, concrete, brick, timber, steel
+    edge[under > 0] = 0                                              # nor comes an edging or a mound through the model's soil and slabs, 1 to 5 cm over the pavement
     fill = np.searchsorted([.55, .88], np.array([rnd("fill", *np.round(p, 1)) for p in c]))
     edge[square], fill[square] = 4, 3
     K = len(RING)
@@ -657,12 +666,14 @@ def beds():
         p[at[ok]], y[at[ok]] = q[ok], yy[ok]
         keep[at[ok]] = True
     log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
-    p, y, edge, fill, r, c = (v[keep] for v in (p, y, edge, fill, r, c))
+    log("under a model's bed", int((under[keep] > 0).sum()), "of", sum(q[2] > 0 for q in rows))
+    p, y, edge, fill, r, c, under = (v[keep] for v in (p, y, edge, fill, r, c, under))
     r = np.where(fill == 3, 0, r)
     q = np.maximum(np.abs(A), np.abs(B))
     rng = np.random.default_rng(5)
     rim = np.where(fill == 3, .003, np.array([.0, .045, .03, .06, .035])[edge])[:, None]
     mound = ((.02 + .07 * r) * (fill < 3))[:, None] * (1 - np.minimum(q, 1) ** 2)[None] + rng.normal(0, .008, y.shape) * (q < .95) * (fill < 3)[:, None]
+    mound[under > 0] = 0
     h = np.where((q > 1.16) & (edge[:, None] > 0), .0, np.where(q > .98, rim, mound))
     y = y + h + LIFT["bed"]
     k = np.arange((K - 1) * K).reshape(K - 1, K)[:, :-1].ravel()
