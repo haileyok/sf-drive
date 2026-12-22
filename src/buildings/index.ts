@@ -1,6 +1,6 @@
 /** Building geometry from descriptions. Pure TypeScript: runs in the tile worker and in Node. */
 import type { MeshData } from "../core/sfm";
-import { buildBuilding } from "./building";
+import { buildBuilding, type Eye } from "./building";
 import { packHouses } from "./pack";
 import { paintStreet } from "./palette";
 import { FULL, Sink } from "./sink";
@@ -9,7 +9,7 @@ import { BLOCK, type Building, HOUSES, type Lod, ROW, type TileJson } from "./ty
 export { furnish } from "./furniture";
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
 
-const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1, eye?: readonly [number, number, number]) => {
+const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1, eye?: Eye) => {
   if (b.landmark) return;
   try {
     buildBuilding(s, b, lod, fine, less, eye);
@@ -48,11 +48,14 @@ export interface Ask {
 export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
-  if (ask.ids)
-    // the slabs of one house one after the other, so that it is made once (`slab`)
-    for (const [k, id] of [...ask.ids.entries()].sort((p, q) => Math.floor(p[1]) - Math.floor(q[1]))) {
-      const i = Math.floor(id), p = Math.round((id - i) * SLABS) - 1, b = list[i];
-      if (b && p >= 0) { for (const m of slab(b, p, lod, !!ask.fine, ask.at ? MOST : Infinity, ask.at) ?? []) out.push({ ...m, name: `${m.name} ${id}` }); continue; }
+  if (ask.ids) {
+    // the slabs asked for of one house all at once, so that it is made once (`slabs`)
+    const some = new Map<number, number[]>();
+    for (const id of ask.ids) { const i = Math.floor(id), p = Math.round((id - i) * SLABS) - 1; if (p >= 0 && list[i]) some.set(i, [...(some.get(i) ?? []), p]); }
+    for (const [i, P] of some) for (const [p, made] of slabs(list[i], P, lod, !!ask.fine, ask.at ? MOST : Infinity, ask.at)) for (const m of made) out.push({ ...m, name: `${m.name} ${i + (p + 1) / SLABS}` });
+    for (const [k, id] of ask.ids.entries()) {
+      const i = Math.floor(id), b = list[i];
+      if (id !== i) continue;
       // a whole block of flats gets less where nobody comes near, or stays at the level before this one
       const eye = ask.fine && ask.eye, tries = eye ? AROUND : ALL;
       for (let n = (eye && ask.from?.[k]) || (eye && b && large.has(b) ? 1 : 0); b && n < tries.length; n++) {
@@ -68,7 +71,7 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
         break;
       }
     }
-  else {
+  } else {
     const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
     const rows: number[] = [], [ax, az] = ask.at ?? [0, 0];
     // the city's coordinates, or the tile's
@@ -119,27 +122,35 @@ export function pieces(b: Building): Slabs | null {
   return out;
 }
 
-/** The large house made last, whole and laid out in slabs: those of one house are mostly asked for together, or one after the other. Forgotten after a while. */
-let last: { b: Building; lod: Lod; fine: boolean; less: number; s: Sink; ends: ReturnType<Sink["layOut"]> } | null = null, forget: ReturnType<typeof setTimeout> | undefined;
+/**
+ * The large house made last, whole and laid out in slabs: those of one house are mostly asked for together, or one after the other. With joinery it has that only between lo and hi along the
+ * slabs' direction, where the slabs were that it was made for. Forgotten after a while.
+ */
+let last: { b: Building; lod: Lod; fine: boolean; less: number; lo: number; hi: number; s: Sink; ends: ReturnType<Sink["layOut"]> } | null = null, forget: ReturnType<typeof setTimeout> | undefined;
 
-/** Slab p of a large house, with its joinery all over it (`fine`), or null if it has none. */
-function slab(b: Building, p: number, lod: Lod, fine: boolean, most: number, at?: [number, number]): MeshData[] | null {
-  const sl = pieces(b);
-  if (!sl || p > sl.at.length) return null;
-  for (const [less] of ALL) {
-    if (!last || last.b !== b || last.lod !== lod || last.fine !== fine || last.less !== less) {
-      last = null;
-      const s = new Sink(fine ? 40000 : 9000, fine ? 0 : 1);
-      put(s, b, lod, fine, less);
-      last = { b, lod, fine, less, s, ends: s.layOut(sl.d, sl.at) };
+/** Slabs P of a large house, each with its joinery all over it (`fine`): those that came out, by slab. */
+function slabs(b: Building, P: number[], lod: Lod, fine: boolean, most: number, at?: [number, number]): Map<number, MeshData[]> {
+  const sl = pieces(b), out = new Map<number, MeshData[]>();
+  if (!sl) return out;
+  // upwards every slab gets all of its joinery
+  const level = !sl.d[1], lo = fine && level ? Math.min(...P.map((p) => sl.at[p - 1] ?? -Infinity)) : -Infinity, hi = fine && level ? Math.max(...P.map((p) => sl.at[p] ?? Infinity)) : Infinity;
+  for (const p of P) {
+    if (p > sl.at.length) continue;
+    for (const [less] of ALL) {
+      if (!last || last.b !== b || last.lod !== lod || last.fine !== fine || last.less !== less || last.lo > lo || last.hi < hi) {
+        last = null;
+        const s = new Sink(fine ? 40000 : 9000, fine ? 0 : 1);
+        put(s, b, lod, fine, less, lo > -Infinity || hi < Infinity ? [sl.d[0], 0, sl.d[2], lo, hi] : undefined);
+        last = { b, lod, fine, less, lo, hi, s, ends: s.layOut(sl.d, sl.at) };
+      }
+      const made = last.s.piece(last.ends, p).finish(undefined, at);
+      if (made.reduce((a, m) => a + m.vertexCount, 0) <= most) { out.set(p, made); break; }
     }
-    clearTimeout(forget);
-    forget = setTimeout(() => { last = null; }, 20000);
-    (forget as { unref?: () => void }).unref?.();
-    const made = last.s.piece(last.ends, p).finish(undefined, at);
-    if (made.reduce((a, m) => a + m.vertexCount, 0) <= most) return made;
   }
-  return null;
+  clearTimeout(forget);
+  forget = setTimeout(() => { last = null; }, 20000);
+  (forget as { unref?: () => void }).unref?.();
+  return out;
 }
 
 const numbers = (name: string, size: number, a: number[]): MeshData => ({ name, material: "", vertexCount: a.length / size, index: new Uint32Array(0), attributes: { [name]: { data: new Float32Array(a), size, normalized: false } } });
