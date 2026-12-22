@@ -9,6 +9,8 @@ import { opening } from "./opening";
 import { sight } from "./sight";
 import { spent, timed } from "./gauge";
 import { coupe } from "./moves/coupe";
+import { road } from "./road";
+import { Sound } from "./sound";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
@@ -88,6 +90,8 @@ async function main() {
     const next = Math.max(0.25, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; } thrifty();
   };
   // F: into the coupe and out of it
+  // M: sound, off until somebody wants it
+  const sound = new Sound(); addEventListener("keydown", (e) => { if (e.code === "KeyM" && !e.repeat) { sound.on = !sound.on; note = sound.on ? "sound on" : "sound off"; setTimeout(() => { note = ""; }, 1500); } });
   let note = ""; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
   const frame = () => {
@@ -98,8 +102,9 @@ async function main() {
     }
     if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) { const c = coupe.car!.camera(coupe.hands!.view, dt); v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; } }
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
+    if (sound.on) timed("sound", () => sound.step(dt, [v.x, v.y, v.z], v.yaw, coupe.driving ? coupe.car : null, road, { hour: v.hour, mist: v.mist, rain: v.wet, wind: 3 }));
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;
-    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, R for the reference`;
+    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out, M sound  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, M sound, R for the reference`;
   };
   r.play(); if (scene.pictures) scene.pictures.hurry = false; frame();
   // tells the server how it runs here: numbers only. Frames that came late are listed with what was done in them, and a very late one is told at once
