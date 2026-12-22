@@ -71,15 +71,32 @@ export function treeOfTwo(box: Float32Array, order: Uint32Array, from: number, t
   return { box: nb, left, count, used };
 }
 
-/** A tree of twos over the instances, 16 words per node: low and high of the left child with its number, then of the right one. A number with the top bit set is an instance. */
-export function treeOfInstances(box: Float32Array): Float32Array {
-  const n = box.length / 6, order = Uint32Array.from({ length: n }, (_, i) => i);
-  const t = treeOfTwo(box, order, 0, n);
-  const inner: number[] = [], number = new Int32Array(t.used).fill(-1);
-  for (let i = 0; i < t.used; i++) if (!t.count[i]) { number[i] = inner.length; inner.push(i); }
-  const f = new Float32Array(Math.max(1, inner.length) * 16), u = new Uint32Array(f.buffer);
-  const child = (at: number, k: number) => { const o = k * 6; for (let a = 0; a < 3; a++) { f[at + a] = t.box[o + a]; f[at + 4 + a] = t.box[o + 3 + a]; } return t.count[k] ? (0x80000000 | order[t.left[k]]) >>> 0 : number[k]; };
-  if (!inner.length) { const w = child(0, 0); u[3] = w; u[7] = w; f[8] = f[9] = f[10] = 1e30; f[12] = f[13] = f[14] = -1e30; return f; }
-  inner.forEach((k, i) => { const at = i * 16; u[at + 3] = child(at, t.left[k]); u[at + 7] = child(at + 8, t.left[k] + 1); });
-  return f;
+/** Where nodes lie in the tree over cells and things, counted from its top: 0 above all, 1 what stands still, 2 what moves, then the 8 + 64 nodes of what moves (wgsl/place.wgsl), then
+ * the rest of what stands still. */
+export const TOP_FREE = 75;
+/**
+ * The search tree over the instances with eight branches at each fork, compressed like those in the meshes (Ylitie, Karras and Laine 2017): 20 words a node. A leaf names one instance by way
+ * of `table`, whose places go by eights, one for each node, so that a node's branch number is the place. `free`: first node after the fixed ones.
+ */
+export function wideTree(box: Float32Array): { nodes: Uint32Array<ArrayBuffer>; table: Uint32Array<ArrayBuffer> } {
+  const n = box.length / 6, order = Uint32Array.from({ length: n }, (_, i) => i), t = treeOfTwo(box, order, 0, n), B = t.box, area = (k: number) => { const o = k * 6, x = B[o + 3] - B[o], y = B[o + 4] - B[o + 1], z = B[o + 5] - B[o + 2]; return x * y + y * z + z * x; };
+  let cap = Math.max(16, n), u = new Uint32Array((TOP_FREE + cap) * 20), f = new Float32Array(u.buffer), table = new Uint32Array(cap * 8), used = TOP_FREE, tables = 0;
+  const todo: [number, number][] = [[0, 1]];      // node of the tree of twos, its place here
+  while (todo.length) {
+    const [k, at] = todo.pop()!, kids: number[] = t.count[k] ? [k] : [t.left[k], t.left[k] + 1];
+    for (;;) { if (kids.length === 8) break; let best = -1, most = -1; kids.forEach((c, i) => { if (!t.count[c] && area(c) > most) { most = area(c); best = i; } }); if (best < 0) break; const c = kids[best]; kids[best] = t.left[c]; kids.push(t.left[c] + 1); }
+    // which branch each child gets: the one from whose corner it is nearest, so that rays of any direction meet near ones first
+    const mid = [0, 1, 2].map((c) => (B[k * 6 + c] + B[k * 6 + 3 + c]) / 2), slot = new Int32Array(8).fill(-1), given = new Set<number>(), costs: [number, number, number][] = [];
+    kids.forEach((c, i) => { const d = [0, 1, 2].map((a) => (B[c * 6 + a] + B[c * 6 + 3 + a]) / 2 - mid[a]); for (let s = 0; s < 8; s++) costs.push([(s & 4 ? -d[0] : d[0]) + (s & 2 ? -d[1] : d[1]) + (s & 1 ? -d[2] : d[2]), s, i]); }); costs.sort((a, b) => a[0] - b[0]); for (const [, s, i] of costs) if (slot[s] < 0 && !given.has(i)) { slot[s] = i; given.add(i); }
+    const inner = kids.filter((c) => !t.count[c]).length, leaves = kids.length - inner; if (used + inner > TOP_FREE + cap) { cap *= 2; const v = new Uint32Array((TOP_FREE + cap) * 20), w = new Uint32Array(cap * 8); v.set(u); w.set(table); u = v; f = new Float32Array(u.buffer); table = w; }
+    const o = at * 20, lo = [B[k * 6], B[k * 6 + 1], B[k * 6 + 2]], step = [0, 1, 2].map((c) => Math.max(-100, Math.ceil(Math.log2(Math.max(1e-6, B[k * 6 + 3 + c] - lo[c]) / 254)))); let imask = 0, next = used; f.set(lo, o); u[o + 4] = used; u[o + 5] = tables; used += inner; const b8 = new Uint8Array(u.buffer, (o + 6) * 4, 56);
+    for (let s = 0; s < 8; s++) {
+      const i = slot[s]; if (i < 0) continue; const c = kids[i]; for (let a = 0; a < 3; a++) { const g = 2 ** step[a]; b8[8 + a * 8 + s] = Math.max(0, Math.floor((B[c * 6 + a] - lo[a]) / g)); b8[32 + a * 8 + s] = Math.min(255, Math.ceil((B[c * 6 + 3 + a] - lo[a]) / g)); }
+      if (t.count[c]) { b8[s] = (1 << 5) | s; table[tables + s] = order[t.left[c]]; } else { b8[s] = (1 << 5) | (24 + s); imask |= 1 << s; todo.push([c, next++]); }
+    }
+    if (leaves) tables += 8; u[o + 3] = ((step[0] + 127) | ((step[1] + 127) << 8) | ((step[2] + 127) << 16) | (imask << 24)) >>> 0;
+  }
+  // above all: what stands still and what moves (put there by wgsl/place.wgsl if anything does); both boxes hold everything
+  u.set([0, 0, 0, 0, 1, 0], 0); f.set([-65536, -65536, -65536], 0); u[3] = ((9 + 127) | ((9 + 127) << 8) | ((9 + 127) << 16) | (1 << 24)) >>> 0; const top = new Uint8Array(u.buffer, 24, 56); top[0] = (1 << 5) | 24; for (let a = 0; a < 3; a++) top[32 + a * 8] = 255;
+  return { nodes: u.slice(0, used * 20), table: table.slice(0, Math.max(8, tables)) };
 }

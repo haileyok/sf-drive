@@ -11,7 +11,7 @@ export async function opening(r: Renderer, stream: Stream, v: View, rounds: numb
   d.queue.writeBuffer(how, 0, new Float32Array([(v.yaw * Math.PI) / 180, stray, light, round])); const g = d.createBindGroup({ layout: l2, entries: [marks, things, how].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   const fetch_ = async (b: GPUBuffer) => { const to = d.createBuffer({ size: b.size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), e = d.createCommandEncoder(); e.copyBufferToBuffer(b, 0, to, 0, b.size); d.queue.submit([e.finish()]); await to.mapAsync(GPUMapMode.READ); return new Uint32Array(to.getMappedRange()); };
   for (let k = 0; k < rounds; k++) {
-    if (k % Math.ceil(rounds / 3) === 0) r.look({ ...v, hour: [v.hour, 12, 9.5][Math.floor(k / Math.ceil(rounds / 3))] }); r.envU.set([0, 0xffffffff, 0, 0], 80); r.env[51] = k + 1; d.queue.writeBuffer(r.envBuf, 0, r.env);
+    if (k % Math.ceil(rounds / 3) === 0) r.look({ ...v, hour: [v.hour, 12, 9.5][Math.floor(k / Math.ceil(rounds / 3))] }); r.envU.set([r.scene.top, 0xffffffff, 0, 0], 80); r.env[51] = k + 1; d.queue.writeBuffer(r.envBuf, 0, r.env);
     const e = d.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, r.g0); p.setBindGroup(1, r.g1); p.setBindGroup(2, g); p.dispatchWorkgroups(256, 256); p.end(); d.queue.submit([e.finish()]); await d.queue.onSubmittedWorkDone();
   }
   const bits = await fetch_(marks), met = await fetch_(things), list = stream.list.filter((_, i) => met[i]), units: Found["units"] = [];

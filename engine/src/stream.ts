@@ -4,6 +4,7 @@
  */
 import unitCode from "../wgsl/unit.wgsl?raw";
 import type { Ask, Got } from "./load.worker";
+import { TOP_FREE } from "./tree";
 import { AIR, MOST_LIGHTS, TREE_WORDS, SPARE, type Scene, type SceneJson } from "./scene";
 
 /** level | x, z, x, z | unit (-1: nothing there, -2: never drawn itself) | first thing, how many | children */
@@ -13,6 +14,7 @@ type Unit = [number, number, number, number, number, number, number, number, num
 interface CellsJson { levels: { size: number; from: number }[]; /** the level that does for a first picture of what is near */ first: number; cells: Cell[]; units: Unit[]; packs: number[]; kinds: number[][]; moving: { name: string; kind: number }[]; most: [number, number, number] }
 /** What one sees from where one starts, in one small file (engine/tools/opening.mjs): place and compass | its units: place in the file, bytes, corners, triangles, nodes, box | thing or -1 and unit | pictures: number, size, place, bytes */
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
+interface Wide { nodes: Uint32Array<ArrayBuffer>; table: Uint32Array<ArrayBuffer> }
 const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
@@ -40,13 +42,13 @@ export class Stream {
     // room: the most that any place in the block needs, and half as much again for what comes before the old goes
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize), room = (k: number, per: number) => Math.min(Math.ceil(cells.most[k] * 1.5) + 4096, Math.floor(limit / per)); s.rooms = [new Room(room(0, 32)), new Room(room(1, 48)), new Room(room(2, 80))];
     const buf = (label: string, size: number, more = 0) => device.createBuffer({ label, size: Math.ceil(size / 16) * 16, usage: S | D | more }), [R0, R1, R2] = s.rooms.map((r) => r.size);
-    const off: Record<string, number> = {}; let w = 0; const part = (name: string, vec4s: number) => { off[name] = w; w += vec4s; }; part("inst", (s.most + SPARE) * 8); part("mats", Math.ceil(mats.byteLength / 16)); part("recs", Math.ceil(recs.byteLength / 16)); part("refs", Math.ceil(refs.byteLength / 16)); part("tlas", (s.most + SPARE + 1) * 4); part("lights", MOST_LIGHTS * 4); part("grid", TREE_WORDS / 4); part("air", AIR * 2);
+    const off: Record<string, number> = {}; let w = 0; const part = (name: string, vec4s: number) => { off[name] = w; w += vec4s; }; part("inst", (s.most + SPARE) * 8); part("mats", Math.ceil(mats.byteLength / 16)); part("recs", Math.ceil(recs.byteLength / 16)); part("refs", Math.ceil(refs.byteLength / 16)); part("tlas", s.most + SPARE / 4); part("lights", MOST_LIGHTS * 4); part("grid", TREE_WORDS / 4); part("air", AIR * 2);
     const words = buf("words", w * 16); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
-    s.scene = { json: { ...json, instances: s.most, tris: 0 }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", R2 * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air }, textures: [], bytes: 0, tops: s.most, stream: s };
+    s.scene = { json: { ...json, instances: s.most, tris: 0 }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", (R2 + TOP_FREE + s.most) * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air }, textures: [], bytes: 0, top: R2, moves: s.most * 4, stream: s };
     const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
     s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) s.got.push(m); else if ("bytes" in m) s.bytes += m.bytes; else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
-    s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Float32Array<ArrayBuffer>>) => s.show(e.data);
+    s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Wide>) => s.show(e.data);
     for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l]); });
     return s;
   }
@@ -155,5 +157,5 @@ export class Stream {
     }
     if (!n) return; this.building = { inst: iu.slice(0, n * 32) as Uint32Array<ArrayBuffer>, n, units, triangles, list }; this.drawn.things = count; const b = box.slice(0, n * 6); this.trees.postMessage(b, [b.buffer]);
   }
-  private show(tree: Float32Array<ArrayBuffer>) { const b = this.building!, S = this.scene, q = this.device.queue; q.writeBuffer(S.words, S.at.inst * 16, b.inst); q.writeBuffer(S.words, S.at.tlas * 16, tree); this.shown = b.units; this.list = b.list; this.drawn.units = b.units.size; this.drawn.triangles = b.triangles; this.building = null; this.shows++; }
+  private show(tree: Wide) { const b = this.building!, S = this.scene, q = this.device.queue; if (tree.nodes.length / 20 > TOP_FREE + this.most || tree.table.length > S.moves) { console.warn("the tree over the city is too large:", tree.nodes.length / 20, tree.table.length); this.building = null; return; } q.writeBuffer(S.words, S.at.inst * 16, b.inst); q.writeBuffer(S.words, S.at.tlas * 16, tree.table); q.writeBuffer(S.nodes, S.top * 80, tree.nodes); this.shown = b.units; this.list = b.list; this.drawn.units = b.units.size; this.drawn.triangles = b.triangles; this.building = null; this.shows++; }
 }

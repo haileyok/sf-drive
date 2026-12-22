@@ -51,7 +51,7 @@ export class Renderer {
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
   private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number], open: new Float32Array(0) as Float32Array<ArrayBuffer> }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
   private postN = 0; private postBufs: GPUBuffer[] = [];
-  constructor(readonly device: GPUDevice, readonly scene: Scene) {}
+  constructor(readonly device: GPUDevice, readonly scene: Scene) { this.begin[0] = scene.top; }
 
   async start(say: (s: string) => void) {
     const d = this.device; say("sky");

@@ -31,11 +31,11 @@ export class Movers {
     if (!this.list.length) return; this.any = true;
     const buf = (label: string, size: number, usage: number) => d.createBuffer({ label, size, usage }), how = buf("how", 32, GPUBufferUsage.UNIFORM | D), meshes = buf("moving meshes", at.byteLength, S | D); this.now = buf("places", SLOTS * 64, S | D);
     d.queue.writeBuffer(meshes, 0, at); if (s.stream) s.stream.watch((name, l, node, tri, box) => { const i = this.meshes.get(name); if (i === undefined || l >= LEVELS) return; set(i, l, node, tri, box); d.queue.writeBuffer(meshes, (i * LEVELS + l) * 48, at, (i * LEVELS + l) * 12, 12); });
-    d.queue.writeBuffer(how, 0, new Uint32Array([first, s.at.inst + json.instances * 8, s.at.tlas + s.tops * 4, json.instances, s.tops, 0, 0, 0])); r.begin = [s.tops, json.instances, 0, MOST_LIGHTS - MOVING_LIGHTS];
+    d.queue.writeBuffer(how, 0, new Uint32Array([first, s.at.inst + json.instances * 8, s.moves, json.instances, s.top, s.at.tlas, 0, 0])); r.begin = [s.top, json.instances, 0, MOST_LIGHTS - MOVING_LIGHTS];
     const code = placeCode, C = GPUShaderStage.COMPUTE, type = (t: GPUBufferBindingType, binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type: t } });
-    const layout = d.createBindGroupLayout({ entries: [type("uniform", 0), type("read-only-storage", 1), type("storage", 2), type("read-only-storage", 3), type("storage", 4), type("storage", 5), type("storage", 6)] }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
+    const layout = d.createBindGroupLayout({ entries: [type("uniform", 0), type("read-only-storage", 1), type("storage", 2), type("read-only-storage", 3), type("storage", 4), type("storage", 5), type("storage", 6), type("storage", 7)] }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
     [this.put, this.tree] = await Promise.all(["put", "tree"].map((e) => pipeline(d, e, code, e, pl)));
-    this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S)].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S), s.nodes].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   }
   private ready!: Uint8Array;
   private lamps = new Float32Array(MOVING_LIGHTS * 16);
