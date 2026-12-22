@@ -403,10 +403,16 @@ def swing(c, J, tip, back):
     behind the shoulders (in the chest's axes at rest, z)"""
     n = len(c["local"]); G, P = W.chain(c["local"], c["hips"], J); h, ch, t1, t2 = W.HEAD, W.BI["chest"], W.BI["tail1"], W.BI["tail2"]
     d1, d2 = J[t2] - J[t1], tip - J[t2]; L1, L2 = np.linalg.norm(d1), np.linalg.norm(d2)
+    loop, root = c.get("loop", True), c.get("root")
     v_air = np.array([0, 0, -c["metres"] / c["seconds"]])                      # the clip walks on the spot: the air comes from the front
+    Gl = G
+    if root is not None:                                                      # a clip that goes somewhere: worked out where it goes, still air
+        Y = np.stack([np.zeros(n), np.sin(root[:, 2] / 2), np.zeros(n), np.cos(root[:, 2] / 2)], 1)
+        G = W.qmul(np.repeat(Y[:, None], G.shape[1], 1), G); P = W.qrot(np.repeat(Y[:, None], P.shape[1], 1), P) + np.stack([root[:, 0], np.zeros(n), root[:, 1]], 1)[:, None]
+        v_air = np.zeros(3)
     sub = max(1, int(round(c["seconds"] / n / STEP))); dt = c["seconds"] / n / sub
     def at(k, u):                                                             # head and chest between frames k and k + 1
-        k1 = (k + 1) % n
+        k1 = (k + 1) % n if loop else min(k + 1, n - 1)
         q = W.slerp(G[k, [h, ch]], G[k1, [h, ch]], np.full((2, 1), u)); p = P[k, [h, ch]] * (1 - u) + P[k1, [h, ch]] * u
         return q, p
     def targets(q, p):
@@ -416,7 +422,7 @@ def swing(c, J, tip, back):
         return A, (a1, b1), (W.qrot(q[0], d1 + d2) + A, W.qrot(yaw, d1 + d2) + A)
     q, p = at(0, 0.); A, (a1, b1), (a2, b2) = targets(q, p)
     x = np.array([(a1 + b1) / 2, (a2 + b2) / 2]); v = np.zeros((2, 3)); last = np.array([(a1 + b1) / 2, (a2 + b2) / 2])
-    rounds, keep = 6, np.zeros((n, 2, 3))
+    rounds, keep = (6 if loop else 1), np.zeros((n, 2, 3))
     for r in range(rounds):
         for k in range(n):
             if r == rounds - 1:
@@ -435,7 +441,14 @@ def swing(c, J, tip, back):
                         loc[2] = back - .01; xn[i] = W.qrot(q[1], loc - J[ch]) + p[1]
                 v = (xn - x) / dt; x = xn
     # closed: what the round after would begin with against what this one began with, spread over the round
-    miss = (x - targets(*at(0, 0.))[0]) - keep[0]; keep -= miss[None] * (np.arange(n) / n)[:, None, None]
+    miss = (x - targets(*at(0, 0.))[0]) - keep[0]
+    if loop:
+        keep -= miss[None] * (np.arange(n) / n)[:, None, None]
+    else:
+        miss = np.zeros((2, 3))
+    if root is not None:                                                      # back into the clip's own axes
+        keep = W.qrot(np.repeat(W.qconj(Y)[:, None], 2, 1), keep)
+    G = Gl; G_, P = W.chain(c["local"], c["hips"], J)
     loc = c["local"]
     from mh import between
     for k in range(n):
@@ -504,7 +517,128 @@ RECIPES = {
     "her_sprint": dict(src="cmu/104_37", cyc=dict(least=.3, many=3, straight=25), step="L", faster=1.08, landed=True, ahead=.07, bob=1.25,
                        lay=dict(run=True, apart=.03, wide=3, lean=7), close=.7, steady=.5),
     "her_stand": dict(src="Neutral_ID", stand=12, lay=dict(feet=dict(L=(-.115, .02, 12), R=(.11, -.02, 14))), sway=(1, .036), close=.0),
+    # turning on the spot, a quarter to the left (CMU 69_16, the second of its four) and to the right (the same in the mirror); half round (its second
+    # and third, the still moment between them shortened)
+    "her_turn_l90": dict(src="cmu_69/69_16", free=[(1.45, 3.45)], begins=True, ends=True, close=.0),
+    "her_turn_r90": dict(src="cmu_69/69_16", free=[(1.45, 3.45)], mirror=True, begins=True, ends=True, close=.0),
+    "her_turn_l180": dict(src="cmu_69/69_16", free=[(1.45, 3.35), (3.7, 5.45)], begins=True, ends=True, close=.0),
+    "her_turn_r180": dict(src="cmu_69/69_16", free=[(1.45, 3.35), (3.7, 5.45)], mirror=True, begins=True, ends=True, close=.0),
+    # setting off from standing (CMU 69_01, left foot first) and stopping from a walk (CMU 16_33: it begins with the left foot down ahead and the
+    # right one passing it, about 0.28 into the walk's cycle; her_stop_r the same in the mirror, 0.78 into it)
+    "her_start": dict(src="cmu/69_01", free=[(.8, 2.8)], begins=True, walks_on=True, close=.05),
+    "her_stop": dict(src="cmu/16_33", free=[(.9, 2.4)], ends=True, close=.05),
+    "her_stop_r": dict(src="cmu/16_33", free=[(.9, 2.4)], mirror=True, ends=True, close=.05),
 }
+
+
+class Mirrored:
+    """a recording (moves.Clip) in the mirror: left and right change places, x turns over"""
+    def __init__(self, c):
+        sw = {k: (k[:-1] + {"L": "R", "R": "L"}[k[-1]] if k[-1] in "LR" else k) for k in c.i}; j = [c.i[sw[k]] for k in c.i]
+        self.i, self.dt, self.leg = c.i, c.dt, c.leg
+        self.p = c.p[:, j] * [-1, 1, 1]; self.g = c.g[:, j] * [1, -1, -1, 1]; self.T = c.T[j] * [-1, 1, 1]
+    def __getitem__(self, k): return self.p[:, self.i[k]]
+    def turns(self, k): return self.g[:, self.i[k]]
+
+
+def free_lay(B, c, spans, still=.12, chin=4., stance=None, begins=False, ends=False, walks_on=False):
+    """a stretch of a recording that is no cycle (turning on the spot, setting off, stopping) on her joints, at 30 a second: spans = [(from, to)
+    seconds, ...] joined one after the other. The trunk, arms and head turn as the recording's; the hips go as its hips (in her size); each foot goes
+    where the recording's goes, kept still where it stands (slower than `still` m/s, near the ground) and flat there; the legs reach for the feet.
+    stance = {L: (x, z, heading), R: ...}: where her standing clip has her ankles (metres, radians, in its own frame); if it `begins` standing, each
+    foot stands there until its first step (which then goes from there to where the recording's lands), and if it `ends` standing, each stands
+    there (in the frame where the figure has gone) from its last step on, so that the standing clip comes in and goes without a foot sliding.
+    walks_on: it ends walking, and its feet at the end are set about the middle line as her walk's are (where the figure goes moved across
+    over its second half, the moments the other way: the feet stay where they are on the ground).
+    Returns (moments, 24, 3, 4) as moves.lay and where the whole figure goes: (moments, 3) = across, ahead (metres) and the turn about the up
+    (radians, to her right positive), from where and how it stood at the first moment; the moments carry the rest (rotated back by the turn)."""
+    import moves as mv
+    from mh import BONES as CB_, BI as CBI, PARENT as CP
+    J = B.J; T, I = c.T, c.i
+    s = (np.linalg.norm(J["shinL"] - J["thighL"]) + np.linalg.norm(J["footL"] - J["shinL"])) / c.leg
+    step = max(1, int(round(1 / 30 / c.dt))); idx = np.concatenate([np.arange(int(a / c.dt), int(b / c.dt), step) for a, b in spans]); n = len(idx)
+    g = lambda k: c.g[idx, I[k]]; P = lambda k: c.p[idx, I[k]] * s
+    # where it stands at the first moment: between its feet, facing as its hips
+    f0 = mv.rot(g("hips")[:1], np.array([[0, 0, 1.]]))[0]; yaw0 = math.atan2(f0[0], f0[2]); o = (P("footL")[0] + P("footR")[0]) / 2 * [1, 0, 1]
+    Y0 = mv.turn([0, 1, 0], -math.degrees(yaw0)); place = lambda q: (q - o) @ Y0.T; R = {}
+    for k in ("hips", "spine", "chest", "neck", "head", "clavL", "clavR", "uarmL", "uarmR", "farmL", "farmR", "handL", "handR", "thighL", "thighR", "footL", "footR"):
+        R[k] = Y0 @ mv.mats(g(k))
+    for S in "LR":
+        for a, b in (("uarm", "farm"), ("farm", "hand")):
+            R[a + S] = R[a + S] @ mv.between(J[b + S] - J[a + S], T[I[b + S]] - T[I[a + S]])
+        R["hand" + S] = R["farm" + S].copy(); R["clav" + S] = Y0 @ mv.mats(mv.slerp1(g("hips"), g("clav" + S), .75))
+    f = R["head"][:, :, 2]; pitch = np.degrees(np.arcsin(-f[:, 1]))
+    R["head"] = np.stack([mv.turn(np.cross([0, 1, 0], q), -pitch.mean() + chin) @ r for q, r in zip(f, R["head"])]); R["neck"] = mv.mats(mv.slerp1(mv.quat(R["chest"]), mv.quat(R["head"]), .45))
+    # the feet: the recording's ankles in her size, still where they stand
+    ah = {S: J["foot" + S][1] for S in "LR"}; feet = {}
+    for S in "LR":
+        a = place(P("foot" + S)); v = np.linalg.norm(np.gradient(a, axis=0), axis=1) * 30; low = np.percentile(a[:, 1], 10)
+        on = (v < still) & (a[:, 1] < low + .02); on = np.convolve(on, np.ones(3), "same") >= 2
+        fv = R["foot" + S][:, :, 2]; yw = np.unwrap(np.arctan2(fv[:, 0], fv[:, 2])); pit = -np.arcsin(np.clip(fv[:, 1], -1, 1))
+        flat = np.median(pit[on]) if on.any() else np.median(pit); pit = pit - flat
+        y = a[:, 1] - low + ah[S]
+        lab = np.cumsum(np.r_[on[0], on[1:] & ~on[:-1]]) * on
+        for q in np.unique(lab[lab > 0]):                                     # each time it stands: where it stands on the whole, flat
+            k = lab == q; a[k, 0] = a[k, 0].mean(); a[k, 2] = a[k, 2].mean(); y[k] = ah[S]; pit[k] = 0; yw[k] = yw[k].mean()
+        w = np.convolve(on.astype(float), np.ones(5) / 5, "same")             # and softly into it and out of it
+        a = mv.smooth(a, 2) * (1 - w[:, None]) + a * w[:, None]; a[:, 1] = y; pit = pit * (1 - w); feet[S] = (a, yw, pit, on)
+    # the hips: as the recording's, over the feet as there
+    hipc = place((P("thighL") + P("thighR")) / 2); low = np.mean([np.percentile(place(P("foot" + S))[:, 1], 10) for S in "LR"])
+    th0 = (J["thighL"] + J["thighR"]) / 2 - J["hips"]; Ph = hipc.copy(); Ph[:, 1] = hipc[:, 1] - low + np.mean(list(ah.values())); Ph -= np.einsum("nij,j->ni", R["hips"], th0)
+    # where the whole figure goes: the hips' place along the ground and their heading, smoothed (the moments are given without it, below)
+    fw = R["hips"][:, :, 2]; turn = mv.smooth(np.unwrap(np.arctan2(fw[:, 0], fw[:, 2]))[:, None], 6)[:, 0]; turn -= turn[0]
+    # (across smoothed over a second and a half, so that the hips' sway from foot to foot stays in the moments, as it does in her walk)
+    mid = np.stack([mv.smooth(Ph[:, :1], 45)[:, 0], np.zeros(n), mv.smooth(Ph[:, 2:], 9)[:, 0]], 1); mid -= mid[0]   # (kept from where it stands at the first)
+    if stance:                                                                # standing as her standing clip stands, before the first step, after the last
+        for S in "LR":
+            a, yw, pit, on = feet[S]; a = a.copy(); yw = yw.copy(); lab = np.cumsum(np.r_[on[0], on[1:] & ~on[:-1]]) * on; spans_ = [np.where(lab == q)[0] for q in np.unique(lab[lab > 0])]
+            for first in (True, False):
+                if not spans_ or (first and not (begins and on[0])) or (not first and not (ends and on[-1])) or (not first and len(spans_) == 1 and begins and on[0]):
+                    continue
+                k = spans_[0] if first else spans_[-1]; t = 0 if first else n - 1; x, z, hd = stance[S]; cs, sn = math.cos(turn[t]), math.sin(turn[t])
+                gx, gz = mid[t, 0] + cs * x + sn * z, mid[t, 2] - sn * x + cs * z; dx, dz, dy = gx - a[k[0], 0], gz - a[k[0], 2], turn[t] + hd - yw[k[0]]
+                w = np.zeros(n); w[k] = 1
+                if first:                                                     # the step after it goes from there to where the recording's lands
+                    e = spans_[1][0] if len(spans_) > 1 else n; r = np.arange(k[-1] + 1, e); g = (r - k[-1]) / max(e - k[-1], 1); w[r] = 1 - g * g * (3 - 2 * g)
+                else:
+                    b = spans_[-2][-1] if len(spans_) > 1 else -1; r = np.arange(b + 1, k[0]); g = (r - b) / max(k[0] - b, 1); w[r] = g * g * (3 - 2 * g)
+                a[:, 0] += dx * w; a[:, 2] += dz * w; yw += dy * w
+            feet[S] = (a, yw, pit, on)
+    drop = np.zeros(n)
+    for S in "LR":
+        la, lb = np.linalg.norm(J["shin" + S] - J["thigh" + S]), np.linalg.norm(J["foot" + S] - J["shin" + S]); t0 = Ph + np.einsum("nij,j->ni", R["hips"], J["thigh" + S] - J["hips"])
+        d = feet[S][0] - t0; m = (la + lb) * .9965; drop = np.maximum(drop, -d[:, 1] - np.sqrt(np.maximum(m * m - d[:, 0] ** 2 - d[:, 2] ** 2, .01)))
+    Ph[:, 1] -= mv.smooth(np.maximum(drop, 0)[:, None], 5)[:, 0]
+    for S in "LR":
+        a, yw, pit, on = feet[S]; ank = J["foot" + S]; toe = J["toe" + S] - ank; yaw_r = math.atan2(toe[0], toe[2])
+        un = mv.turn([0, 1, 0], -math.degrees(yaw_r))
+        R["foot" + S] = np.stack([mv.turn([0, 1, 0], math.degrees(y_)) @ mv.turn([1, 0, 0], math.degrees(p_)) for y_, p_ in zip(yw, pit)]) @ un; R["toe" + S] = R["foot" + S].copy()
+        # neither heel nor ball nor the tip of the toes goes into the ground
+        u = toe * [1, 0, 1]; u /= np.linalg.norm(u); long = float(np.hypot(toe[0], toe[2]))
+        pts = [np.einsum("nij,j->ni", R["foot" + S], np.array([0, -ank[1], 0]) + u * z) for z in (-.055, long)] + [np.einsum("nij,j->ni", R["foot" + S], toe + np.array([0, .006 - J["toe" + S][1], 0]) + u * .085)]
+        up = np.maximum(-(a[:, 1:2] + np.min([q[:, 1:2] for q in pts], 0)), 0)[:, 0]
+        a = a.copy(); a[:, 1] += np.maximum(up, mv.smooth(up[:, None], 3)[:, 0])
+        la, lb = np.linalg.norm(J["shin" + S] - J["thigh" + S]), np.linalg.norm(J["foot" + S] - J["shin" + S]); t0 = Ph + np.einsum("nij,j->ni", R["hips"], J["thigh" + S] - J["hips"])
+        th = R["thigh" + S][:, :, 2]; kn = np.arctan2(th[:, 0], th[:, 2]); pole = np.stack([np.sin(kn), np.zeros(n), np.cos(kn)], 1)
+        knee, _ = mv.two(t0, a, la, lb, pole)
+        R["thigh" + S] = mv.frame(knee - t0, pole) @ mv.frame((J["shin" + S] - J["thigh" + S])[None], np.array([[0, 0, 1.]]))[0].T
+        R["shin" + S] = mv.frame(a - knee, pole) @ mv.frame((J["foot" + S] - J["shin" + S])[None], np.array([[0, 0, 1.]]))[0].T
+    R["bag"], R["tail"], R["spare"] = R["chest"], R["head"], R["hips"]
+    if walks_on:                                                              # its feet at the end about the middle line, as in her walk
+        t = n - 1; cs, sn = math.cos(turn[t]), math.sin(turn[t]); right = np.array([cs, 0, -sn])
+        across = float(np.mean([(feet[S][0][t] - mid[t]) @ right for S in "LR"])); g = np.clip((np.arange(n) - n / 2) / (n / 2), 0, 1)
+        mid = mid + (g * g * (3 - 2 * g) * across)[:, None] * right
+    # the moments without where the whole figure goes
+    root = np.stack([mid[:, 0], mid[:, 2], turn], 1)
+    O = {"hips": Ph}; out = np.zeros((n, len(CB_), 3, 4))
+    for k in CB_:
+        if k != "hips":
+            pa = CP[k]; O[k] = O[pa] + np.einsum("nij,j->ni", R[pa], J[k] - J[pa])
+    for t in range(n):
+        Yt = mv.turn([0, 1, 0], -math.degrees(turn[t]))
+        for k in CB_:
+            Rk = Yt @ R[k][t]; Ok = Yt @ (O[k][t] - mid[t]); out[t, CBI[k], :, :3] = Rk; out[t, CBI[k], :, 3] = Ok - Rk @ J[k]
+    return out, root, dict(seconds=n / 30, planted={S: float(feet[S][3].mean()) for S in "LR"})
 
 
 def one_step(M, keep):
@@ -547,16 +681,29 @@ def one_step(M, keep):
 def clips(J, tip, back, only=None):
     """her clips, as walkers.Source.clip gives the crowd's: name -> dict(local, hips, seconds, metres, loop)"""
     import moves as mv
-    B = Shape(J); out = {}
+    B = Shape(J); out = {}; stance = None
     for name, r in RECIPES.items():
         if only and name not in only:
             continue
         c = mv.Clip(r["src"])
+        if "free" in r:
+            A, root, meta = free_lay(B, Mirrored(c) if r.get("mirror") else c, r["free"], stance=stance, begins=r.get("begins", False), ends=r.get("ends", False),
+                                     walks_on=r.get("walks_on", False))
+            c = out[name] = W.from_matrices(A, J, 0., meta["seconds"], loop=False, close=r["close"]); c["root"] = root
+            sw = swing(c, J, tip, back)
+            print(f"  {name}: from {r['src']}{' in the mirror' if r.get('mirror') else ''}, {len(A)} moments, {meta['seconds']:.3f} s, goes {np.hypot(*root[-1, :2]):.2f} m and turns "
+                  f"{np.degrees(root[-1, 2]):.0f} degrees; feet still {meta['planted']}; ponytail {sw}; {gait(c, J)}", flush=True)
+            continue
         if "stand" in r:
             M = mv.standing(c, r["stand"]); n = len(M["@hips"])
             sh = mv.sway(M, n, *r.get("sway", (1, .036)))
             A, meta = mv.lay(B, M, False, B.wide, shift=sh, **r["lay"])
             A = A[::2]                                                                   # four moments a second are enough for standing
+            stance = {}                                                                  # where it has the ankles (the one-shots begin and end so)
+            for S in "LR":
+                k = W.crowd.BONES.index("foot" + S); ank = np.einsum("tij,j->ti", A[:, k, :, :3], B.J["foot" + S]) + A[:, k, :, 3]
+                toe = np.einsum("tij,j->ti", A[:, k, :, :3], B.J["toe" + S] - B.J["foot" + S]); stance[S] = (float(ank[:, 0].mean()), float(ank[:, 2].mean()), float(np.arctan2(toe[:, 0], toe[:, 2]).mean()))
+            print(f"  {name}: ankles at", {S: (round(x, 3), round(z, 3), round(math.degrees(h), 1)) for S, (x, z, h) in stance.items()}, flush=True)
         else:
             M = mv.cycles(c, **r["cyc"])
             if r.get("step"):
