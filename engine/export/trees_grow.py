@@ -777,7 +777,7 @@ class Mesher:
         t, sp, g = self.t, self.sp, self.g
         S = self.shoots()
         own = outlined(sp)
-        self.fewer = 1.0 if own is None else 2 / (own.shape[1] - 2)
+        self.fewer = 1.0 if own is None else len(template(sp)["tris"]) / (own.shape[1] - 2)
         want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k * self.fewer)
         # leaves per shoot so that the tree has about as many as it should
         per = np.array([g.integers(sp.per_shoot[0], sp.per_shoot[1] + 1) for _ in S], float)
@@ -1067,9 +1067,9 @@ CELLS = {}      # species -> the outlines of the blades of its 16 cells, k corne
 
 def outlined(sp):
     """(16, k, 2) corners of the species' blades, or None: then the template's card. A blade of k corners has k - 2 triangles, where the
-    template's has 2: so the tree has 2 / (k - 2) as many leaves, each as much larger, and the same leaf area (Mesher.fewer)"""
+    template's has t: so the tree has t / (k - 2) as many leaves, each as much larger, and the same leaf area (Mesher.fewer)"""
     c = CELLS.get(sp.name)
-    if c is None or sp.spray or len(template(sp)["uv"]) != 4 or any(q is None for q in c) or len({len(q) for q in c}) != 1:
+    if c is None or sp.spray or sp.compound or template(sp) is TEMPLATES["palm"] or any(q is None for q in c) or len({len(q) for q in c}) != 1:
         return None
     return np.array(c, float)
 

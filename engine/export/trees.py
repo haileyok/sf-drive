@@ -136,9 +136,9 @@ TILE, ORIGIN_X, ORIGIN_Z = 256.0, 830.0, 2135.0
 AREA = (446.0, 1751.0, 1214.0, 2519.0)                      # the first 3 x 3 tiles: world x0, z0, x1, z1
 TILE_TRIS = 3_000_000                                      # triangles of trees a tile, before slimming (CONTRACT, Tiles of the city)
 VERSION = "t2"                                             # of the looks in the cache: change it when the trees change
-# species made for speed (rays through a crown): the card of each leaf drawn tight round it, pictures of 512 px, twigs solid without a cut-out
-# test (flag thin); their looks are cached under VERSION + FAST[s]
-FAST = {"ficus": "f1"}
+# species made for speed (rays through a crown): the card of each leaf drawn tight round it with k corners, pictures of 512 px, twigs solid
+# without a cut-out test (flag thin); their looks are cached under VERSION + the tag. (tag, k): k - 2 triangles a leaf, against the template's
+FAST = {"ficus": ("f1", 5)}
 WORK = SF / "work/items/trees"
 SPEC_OF = {**{f"tree_{k}": k for k in TG.SPECIES if not TG.SPECIES[k].palm}, "tree_young": "young", "palm_queen": "palm_queen",
            "palm_canary": "palm_canary"}
@@ -411,9 +411,9 @@ def look_plan(rows, looks=4):
 
 def grown(key, v, s, h, young):
     """one look, from the cache if it is there (the same look must be the same in every tile)"""
-    f = WORK / "cache" / f"{VERSION}{FAST.get(s, '')}_{key}_{v}.npz"
+    f = WORK / "cache" / f"{VERSION}{FAST[s][0] if s in FAST else ''}_{key}_{v}.npz"
     if s in FAST and s not in TG.CELLS:
-        TG.CELLS[s] = TT.leaf_outlines(s, WORK / "tex")
+        TG.CELLS[s] = TT.leaf_outlines(s, WORK / "tex", FAST[s][1])
     if f.exists():
         z = np.load(f)
         P = {}
