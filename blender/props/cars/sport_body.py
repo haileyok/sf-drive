@@ -69,7 +69,7 @@ SPORT = dict(
              "outlet": dict(depth=.055, back="mesh", size=.13, dir=(-.52, -.85, 0), slats=[(.345, .004), (.375, .004), (.405, .004)], slat="gloss", slat_in=.008)},
     grid=.0065, err=.0005, disc=.175, round=72, wall="wall2", caliper=("white", (.74, .42, .02)),
     keep={1: dict(strip=.003, marker=0, doorcard=.02, vent=.01, pipe=.004, side=.01, mid=.01, caliper=.006), 2: {}},
-    tub=(1.44, 3.30), floor=.165,
+    tub=(1.44, 3.30), floor=.165, engine="rear", grooves=[(.074, .011, .0075), (.026, .010, .0075)],
     cabin=dict(front=(.355, 2.23, .12), rows=[(2.90, .25, .50, .36, ())], dash=(.70, 1.83, .800), wheel=(.355, 2.03, .780), shelf=(3.22, 3.62, .86, .58, .48), mirror=(0, 1.945, 1.088), tilt=22, hips=.21),
     lay=dict(
         doors=2, frame=.0025, sill=.285, split=[(2.66, .22), (2.745, .50), (2.785, .78), (2.78, 1.0), (2.72, 1.6)], frame_end=3.40, quarter=(2.80, 3.42), vent=None, rear_vent=None,

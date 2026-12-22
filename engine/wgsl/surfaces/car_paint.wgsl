@@ -17,8 +17,8 @@ fn surface_car_paint(h: Hit, m: Material) -> Surface {
   let film = clamp((1.0 - smoothstep(0.1, 0.78, high)) * dirt * (0.45 + 1.1 * streak), 0.0, 1.0);
   s.base = mix(s.base, vec3f(0.15, 0.135, 0.115), film * 0.8);
   dust = max(dust, film);
-  // metallic or solid, the same for the whole car: from its colour word
-  let metallic = f32(((h.ix * 2654435761u) >> 24u)) / 256.0 < m.p[2];
+  // metallic or solid, the same for the whole car: from its colour and dirt, not the lamp bits (else it would change as the car brakes or blinks)
+  let metallic = f32((((h.ix & 0x0fffffffu) * 2654435761u) >> 24u)) / 256.0 < m.p[2];
   if (metallic) {
     // flakes are a tenth of a millimetre: what shows is the glitter of the few that face the light, so each cell of 0.25 mm tilts the normal a little,
     // fading out where a pixel covers many cells

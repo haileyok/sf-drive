@@ -250,6 +250,8 @@ class Car(Model):
             self.sw("chassis", sw, v, f, n, mirror=mirror, col=col)
             return c
         xi = W - .41  # inside the wheel wells
+        if s.get("engine") == "rear":
+            return self.rear_engine(tube, box, fl, LOW)
         # rear axle: a twist beam just under the floor, its trailing arms, springs and dampers
         zb = max(fl(ar) - .05, LOW + .04)
         tube("grey", [(-xi, ar + .03, zb), (xi, ar + .03, zb)], .034, METAL)
@@ -287,13 +289,72 @@ class Car(Model):
             y0, y1 = af + .45, ar - .30
             box("grey", (0, (y0 + y1) / 2, fl((y0 + y1) / 2) - .04), (W - .50, (y1 - y0) / 2, .04), .03, TANK, step_=.02)
 
+    def rear_engine(self, tube, box, fl, LOW):
+        """the coupe's underside: a flat six behind the rear axle with the gearbox ahead of it, shafts out to the hubs, arms and coil-overs at every wheel,
+        the tank between the front wheels, water pipes along the tunnel, the silencer across the tail feeding its four pipes"""
+        s = self.s
+        L, R, af, ar = s["l"], s["wheel_r"], s["axle_f"], s["axle_r"]
+        hx = lambda y: float(self.b.wp(np.array(float(y)))) + s["flare"] - .012 - s["wheel_w"] / 2 - .004 - s.get("wheel_in", 0)  # the hubs' x, as wheels() has it
+        xf, xr = hx(af), hx(ar)
+        CAST, ALLOY = (.46, .45, .43), (.56, .55, .52)
+        # the engine: a sump between two banks of cylinders, lying flat; the gearbox ahead of it and the axle between
+        y0, y1 = ar + .04, min(ar + .66, L - .40)
+        ym = (y0 + y1) / 2
+        box("grey", (0, ym, .215), (.24, (y1 - y0) / 2, .065), .04, CAST)  # sump
+        for sg in (1, -1):
+            box("grey", (sg * .30, ym + .02, .33), (.10, (y1 - y0) / 2 - .03, .085), .035, ALLOY)  # a bank of three, its head outward
+            box("grey", (sg * .405, ym + .02, .33), (.022, (y1 - y0) / 2 - .06, .07), .012, CAST)  # the cover over the cams
+            for k in range(3):  # the three pipes of a bank down to the silencer
+                yk = y0 + .10 + k * (y1 - y0 - .2) / 2
+                tube("iron", [(sg * .40, yk, .30), (sg * .44, yk + .04, .24), (sg * .40, y1 + .04, .22), (sg * .30, L - .30, .26)], .019, METAL, m=8)
+        box("grey", (0, ar - .32, .27), (.15, .30, .085), .045, ALLOY)  # the gearbox
+        box("grey", (0, ar - .02, .30), (.20, .10, .09), .04, CAST)  # the differential
+        for sg in (1, -1):
+            x0, x1 = sg * .18, sg * (xr - .07)
+            tube("grey", [(x0, ar, .31), (x1, ar, R - .004)], .016, METAL)  # the drive shaft
+            for xc, rc in ((x0 + sg * .05, .036), (x1 - sg * .05, .040)):  # its rubber boots
+                v, f = parts.lathe([(rc * .55, -.045), (rc, -.03), (rc * .75, -.015), (rc, 0), (rc * .75, .015), (rc, .03), (rc * .55, .045)], 14)
+                v = np.column_stack([v[:, 0] + xc, v[:, 1] + ar, v[:, 2] + (.31 + (R - .004 - .31) * (xc - x0) / (x1 - x0))])
+                self.sw("chassis", "rubber", v, f, deg=60)
+            # arms from the subframe to the upright, a toe link, a coil-over standing on the lower arm
+            for dy, z in ((-.17, .20), (.15, .21)):
+                tube("grey", [(sg * .34, ar + dy, z), (sg * (xr - .12), ar + dy * .25, .215)], .018, METAL)
+            tube("grey", [(sg * .34, ar + .28, .27), (sg * (xr - .12), ar + .12, .30)], .012, METAL)
+            top, bot = (sg * (xr - .26), ar + .06, .66), (sg * (xr - .14), ar + .06, .24)
+            tube("grey", [bot, top], .022, SPRING, up=(0, 1, 0))
+            t = np.linspace(0, 1, 110)
+            hel = np.stack([bot[0] + (top[0] - bot[0]) * (.18 + .6 * t) + .050 * np.cos(t * 2 * np.pi * 5.5), ar + .06 + .050 * np.sin(t * 2 * np.pi * 5.5), bot[2] + (top[2] - bot[2]) * (.18 + .6 * t)], 1)
+            tube("grey", hel, .0075, SPRING, m=6)
+        tube("grey", [(-.50, ar + .20, .19), (.50, ar + .20, .19)], .028, METAL)  # the subframe's back
+        tube("grey", [(-.42, ar - .22, .18), (.42, ar - .22, .18)], .026, METAL)
+        # the silencer across the tail, behind the engine, and from it to the pipes
+        ys = L - .27
+        c = box("steel", (0, ys, .27), (.46, .055, .075), .05, EXHAUST)
+        box("steel", (0, ys - .07, .335), (.48, .012, .055), .008, DUST)  # its heat shield
+        for x in (.415, .520):  # straight back into the tail pipes, ending inside them (hero.outside: a pipe reaches 9 cm in from 1.6 cm behind the skin)
+            P, _ = self.on(np.array([x]), np.array([L]), np.array([.313]), (1, 0, 1))
+            end = float(P[0, 1]) + .016 - .080
+            for sg in (1, -1):
+                tube("iron", [(sg * x, ys + .02, .30), (sg * x, ys + .08, .313), (sg * x, end, .313)], .021, EXHAUST, up=(1, 0, 0))
+        # front: the tank between the wheels, the subframe, lower arms, struts and the bar against roll
+        box("grey", (0, af + .32, .24), (.34, .24, .085), .05, TANK)
+        tube("grey", [(-.40, af + .14, .18), (.40, af + .14, .18)], .028, METAL)
+        tube("grey", [(-.44, af - .20, .20), (.44, af - .20, .20)], .012, METAL)  # the bar
+        for sg in (1, -1):
+            tube("grey", [(sg * .30, af + .14, .185), (sg * (xf - .10), af, .20), (sg * .30, af - .14, .19)], .018, METAL)
+            tube("grey", [(sg * .44, af - .20, .20), (sg * (xf - .12), af - .10, .22)], .009, METAL)
+            tube("grey", [(sg * (xf - .11), af + .05, .30), (sg * (xf - .19), af + .02, .64)], .022, SPRING, up=(0, 1, 0))
+        # water to the radiators in the nose and back, along the tunnel
+        for sg in (1, -1):
+            tube("iron", [(sg * .07, af - .30, .20), (sg * .07, af + .60, fl(af + .6) - .03), (sg * .07, ar - .70, fl(ar - .7) - .03), (sg * .12, ar - .45, .26)], .014, METAL, m=8)
+
     # ---- wheels ---------------------------------------------------------------------------------------------------
     def wheels(self):
         s, k = self.s, self.look
         R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
         zc = R - .012
         seg = s.get("round", 48)
-        tv, tf, tn, ang, prof, m = parts.tyre(R, r0, w, seg)
+        tv, tf, tn, ang, prof, m = parts.tyre(R, r0, w, seg, s.get("grooves", ()))
         # uv: the outline between bead and shoulder is wall, the rest tread
         rad, x = prof[:, 0], prof[:, 1]
         cut = R - .010
@@ -398,12 +459,20 @@ class Car(Model):
                     self.sw("lug", "chrome", put(V) + C, F, nor(N))
         if self.drive:
             self.wheel, self.out = self.out, body
-            for x, y, z in self.hubs:  # the calipers stand still
-                m = np.array([1 if x > 0 else -1, 1, 1])
-                sw, col = s.get("caliper", ("iron", None))
-                self.sw("caliper", sw, cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m, col=col)
-                if hasattr(self, "hang"):
-                    self.hang(m, np.array([x, y, z]))
+            sw, col = s.get("caliper", ("iron", None))
+            if hasattr(self, "hang"):  # the car one drives: caliper and shield are things of their own about the hub (they steer and ride with the wheel), left and right
+                self.brake = {}
+                for side, mx in (("l", 1), ("r", -1)):  # x > 0 is the car's left
+                    keep, self.out, m = self.out, [], np.array([mx, 1, 1])
+                    self.sw("caliper", sw, cv * m, cf if mx > 0 else cf[:, ::-1], cn * m, col=col)
+                    self.hang(m, np.zeros(3), arms=False)
+                    self.brake[side], self.out = self.out, keep
+                for x, y, z in self.hubs:
+                    self.hang(np.array([1 if x > 0 else -1, 1, 1]), np.array([x, y, z]), shield=False)
+            else:
+                for x, y, z in self.hubs:  # the calipers stand still
+                    m = np.array([1 if x > 0 else -1, 1, 1])
+                    self.sw("caliper", sw, cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m, col=col)
 
     def rim(self, r0, w):
         return parts.rim(self.look.get("rim", "split5"), r0, w - .01, tris=self.look.get("rim_tris", 2400))
@@ -1545,6 +1614,15 @@ if __name__ == "__main__":
         i2 = lods[lv] = c.save(f"{stem}{'.m' if lv == 'mid' else f'.l{lv}' if lv else ''}.npz")
         print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
         c.out = near
+    if a.drive and not a.mid and hasattr(c, "brake"):  # the coupe: brakes about their hubs, needles for the two big dials
+        for side, out in c.brake.items():
+            c.out = out
+            print(f"brake_{side}", sum(n for n, _ in c.save(f"{stem}.brake_{side}.npz").values()))
+        for i in (1, 2):
+            c.out = []
+            c.needle(c.dials[i][3])
+            print(f"needle{i}", sum(n for n, _ in c.save(f"{stem}.needle{i}.npz").values()))
+        info.update(dials=c.dials)
     if a.drive:
         for w, end in ((c.wheel_far, "wheel.l1"),) if a.mid else ((c.wheel, "wheel"), (c.wheel_far, "wheel.l1")):
             c.out = w

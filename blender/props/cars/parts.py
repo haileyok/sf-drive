@@ -210,16 +210,18 @@ def rim(kind, R, width, err=.0012, tris=2400):
     return v, f, nn
 
 
-def tyre_profile(R, r0, w):
-    """closed section [(r, x)] from the inner bead over the tread to the outer bead"""
+def tyre_profile(R, r0, w, grooves=()):
+    """closed section [(r, x)] from the inner bead over the tread to the outer bead; grooves: (x of the middle, width, depth) of channels round the tread"""
     h = w / 2
-    half = [(r0 - .003, h - .012), (r0 + .008, h - .008), (r0 + .020, h - .0035), (r0 + (R - r0) * .52, h + .0015), (R - .026, h - .004), (R - .013, h - .011), (R - .005, h - .019), (R - .0016, h - .034), (R, 0)]
-    return half
+    half = [(r0 - .003, h - .012), (r0 + .008, h - .008), (r0 + .020, h - .0035), (r0 + (R - r0) * .52, h + .0015), (R - .026, h - .004), (R - .013, h - .011), (R - .005, h - .019), (R - .0016, h - .034)]
+    for x, gw, d in sorted(grooves, reverse=True):  # square channels with a slight draft
+        half += [(R, x + gw / 2), (R - d, x + gw / 2 - .0012), (R - d, x - gw / 2 + .0012), (R, x - gw / 2)]
+    return half + [(R, 0)]
 
 
-def tyre(R, r0, w, seg=64):
+def tyre(R, r0, w, seg=64, grooves=()):
     """v, f, n, uv, kind: sidewall strips use the wall texture, the tread its own; both repeat around"""
-    half = tyre_profile(R, r0, w)
+    half = tyre_profile(R, r0, w, grooves)
     p = np.array([(r, -x) for r, x in half[:1] + half[3:4] + half[5:]] + [(r, x) for r, x in half[-2::-1]])  # inner wall coarser: hidden
     v, f = lathe(p, seg, 180)
     m = len(p)
