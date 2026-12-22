@@ -583,15 +583,16 @@ def ground_cover(k):
             card(k, "floret_2", (math.cos(a) * q, math.sin(a) * q, k.u(.09, .13)), (k.u(-.4, .4), k.u(-.4, .4), 1), k.u(.012, .02) * (1 if k.lod == 0 else 2.2), tint=f, n_=1)
 
 
-@kind("succulent_bed", 4, YARD | {"tree_bed": 4}, "greens", scale=(.85, 1.2), budget=2600)
+@kind("succulent_bed", 4, YARD | {"tree_bed": 4}, "greens", scale=(.85, 1.2), budget=2600, coarse=900, grown=True)
 def succulent_bed(k):
     """echeverias, aeoniums and blue chalk sticks set close together"""
     n, r = k.each([(16, .3), (11, .24), (22, .4), (13, .3)])
     cols = [("#8fa88f", "#b8737a"), ("#8aa0a0", "#c08a98"), ("#7f9f5a", None), ("#4a3038", "#7d3f4c"), ("#a8b58a", "#c96a4a"), ("#6f8f5a", "#a8433c")]
     for i, (a, x, y, q) in enumerate(spread(k, n, r)):
         c = cols[(i * 5 + k.n) % 6]
+        k.r = np.random.default_rng((k.seed, i))                                          # each for itself: the coarse form draws fewer numbers
         if (i + k.n) % 5 == 3:  # chalk sticks
-            for j in range(16 if k.lod == 0 else 5):
+            for j in range(16 if k.lod == 0 else 10):
                 b = j * 2.4
                 p = np.array([x + math.cos(b) * .012 * math.sqrt(j), y + math.sin(b) * .012 * math.sqrt(j), 0])
                 e = np.array([math.cos(b) * .35, math.sin(b) * .35, 1]) * k.u(.07, .13)

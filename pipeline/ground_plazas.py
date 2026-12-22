@@ -5,7 +5,8 @@ of the covered reservoirs.
   load()       # [(polygon, sign, number)], none over another
 
 What a path's two numbers mean (groundMaterial.ts, plazaSurf): sign 6 slabs in panels, 7 brick, 8 stripes of light and dark setts, 9 a reservoir's lid;
-number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs and lids are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1).
+number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs and lids are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1),
+sawn stone 60 x 40 cm instead of the stripes (2), a course of darker stones (3).
 """
 from __future__ import annotations
 
@@ -188,9 +189,11 @@ def split(tiles, houses=None):
     by, parts, look = {"path": P}, [], []
     if houses:
         by["lot"] = by["dirt"] = beside(P, houses)
+    import ground_sites
+    here = ground_sites.courts()
     # what lies under play equipment comes before everything else, whatever the map says is there
     for c in ("path", "lot", "dirt", "grass", "meadow", "pitch", "parking"):
-        by[c] = play() + list(by.get(c, []))
+        by[c] = play() + here + list(by.get(c, []))
     trees = {c: shapely.STRtree([p for p, *_ in q]) for c, q in by.items()}
     for ij, F in tiles.items():
         new = []
@@ -201,7 +204,7 @@ def split(tiles, houses=None):
                 rest = []
                 for q in todo:
                     a = q.intersection(p).area
-                    if a < max(0.03 * q.area, 0.3) if f[1] == "path" and s in (SLABS, BRICK, STRIPES, LID) else a < 0.3:
+                    if a < max(0.03 * q.area, 0.3) if f[1] == "path" and (s in (SLABS, BRICK, LID) or s == STRIPES and v < 8) else a < 0.3:
                         rest.append(q)
                         continue
                     whole = a > 0.97 * q.area or q.area - a < 0.3

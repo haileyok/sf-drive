@@ -675,7 +675,7 @@ def hammock(k):
     rope = Mat("canvas", "#d9d2bf", .9, wear=0, dirt=.3)
     c = [lin(x) for x in k.each(["#e2d6b8 #c0503a #e2d6b8 #3a6a7a", "#d9d4c6 #8a8f7a #d9d4c6"]).split()]
     z = lambda x: .52 + .42 * (x / 1.0) ** 2
-    k.grid(lambda u, v: np.column_stack([(u - .5) * 1.9, (v - .5) * .95 * (1 - .12 * (2 * u - 1) ** 2), z((u - .5) * 1.9) - .10 * (1 - (2 * v - 1) ** 2) * (1 - .4 * (2 * u - 1) ** 2)]), 18, 16, Mat("canvas", "#ffffff", .9, wear=0, dirt=.3), thick=.004,
+    k.grid(lambda u, v: np.column_stack([(u - .5) * 1.9, (v - .5) * .95 * (1 - .12 * (2 * u - 1) ** 2), z((u - .5) * 1.9) - .10 * (1 - (2 * v - 1) ** 2) * (1 - .4 * (2 * u - 1) ** 2)]), 18 if not k.lod else 10, 16 if not k.lod else 32, Mat("canvas", "#ffffff", .9, wear=0, dirt=.3), thick=.004,
            tint=lambda u, v: np.array([c[int(q * 15.99) % len(c)] for q in v]))
     for s in (-1, 1):
         k.tube([(s * .96, -.44, z(.95)), (s * .96, .44, z(.95))], .014, Mat("wood", "#b08a58", .7), 8)

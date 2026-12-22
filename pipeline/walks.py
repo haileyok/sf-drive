@@ -16,14 +16,16 @@ import os
 import pickle
 import sys
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import shapely
 from rasterio.features import rasterize
 from rasterio.transform import Affine
-from scipy.ndimage import binary_erosion, gaussian_filter
+from scipy.ndimage import binary_erosion, distance_transform_edt, find_objects, gaussian_filter, label
 from scipy.spatial import cKDTree
 
+import ground_plazas
 from common import CORE, OUT, TILE, WORK
 
 CELL = 0.25
@@ -90,27 +92,15 @@ def houses(land):
 
 
 def catalogue():
-    """Sizes of the items."""
-    f = OUT.parent / "assets/items/catalogue.json"
-    if not f.exists():
-        from common import REPO
-        f = REPO / "public/assets/items/catalogue.json"
-    return json.loads(f.read_text())
+    """Sizes of the items: the library of ITEMS_OUT, or the one beside the data, or the live one."""
+    from common import REPO
+    at = [Path(os.environ["ITEMS_OUT"])] if "ITEMS_OUT" in os.environ else [OUT.parent / "assets/items", REPO / "public/assets/items"]
+    return json.loads(next(q for q in at if q.exists()).joinpath("catalogue.json").read_text())
 
 
-def obstacles(land):
-    G, n = [], Counter()
-    cat = catalogue()
-    for f in sorted((OUT / "props").glob("*.json")):
-        i, j = map(int, f.stem.split("_"))
-        for k, rows in json.loads(f.read_text()).items():
-            r = TREE if k.startswith("tree_") else PALM if k.startswith("palm_") else SIZE.get(k)
-            if r is None or not rows:
-                continue
-            a = np.array([q[:4] for q in rows], float)
-            x, z = a[:, 0] + i * TILE, a[:, 2] + j * TILE
-            G.append(boxes(x, z, a[:, 3], r[0] + BODY, r[1] + BODY) if isinstance(r, tuple) else shapely.buffer(shapely.points(x, z), r + BODY, quad_segs=3))
-            n[k] += len(a)
+def things(land, air=BODY * .8):
+    """What ITEMS placed and what one would run into: (kind, outlines with some air) per tile."""
+    cat, lost = catalogue(), set()
     for f in sorted((OUT / "items").glob("*.json")):
         try:
             i, j = map(int, f.stem.split("_"))
@@ -123,6 +113,8 @@ def obstacles(land):
             name = d["kinds"][k]
             c = cat.get(name)
             a = np.array([q[2:7] for q in d["rows"] if q[0] == k], float)
+            if c is None:
+                lost.add(name)
             if c is None or not len(a) or name in THROUGH:
                 continue
             x, z, y, s = a[:, 0] + i * TILE, a[:, 2] + j * TILE, a[:, 1], a[:, 4]
@@ -132,8 +124,26 @@ def obstacles(land):
                 continue
             x, z, t, s = x[ok], z[ok], a[ok, 3], s[ok]
             mx, mz = (c["min"][0] + c["max"][0]) / 2 * s, (c["min"][2] + c["max"][2]) / 2 * s
-            G.append(boxes(x + mx * np.cos(t) + mz * np.sin(t), z - mx * np.sin(t) + mz * np.cos(t), t, c["size"][0] / 2 * s + BODY * .8, c["size"][2] / 2 * s + BODY * .8))
-            n["items"] += len(x)
+            yield name, boxes(x + mx * np.cos(t) + mz * np.sin(t), z - mx * np.sin(t) + mz * np.cos(t), t, c["size"][0] / 2 * s + air, c["size"][2] / 2 * s + air)
+    if lost:
+        print("NOT IN THE LIBRARY, so nobody walks round them:", sorted(lost))
+
+
+def obstacles(land):
+    G, n = [], Counter()
+    for f in sorted((OUT / "props").glob("*.json")):
+        i, j = map(int, f.stem.split("_"))
+        for k, rows in json.loads(f.read_text()).items():
+            r = TREE if k.startswith("tree_") else PALM if k.startswith("palm_") else SIZE.get(k)
+            if r is None or not rows:
+                continue
+            a = np.array([q[:4] for q in rows], float)
+            x, z = a[:, 0] + i * TILE, a[:, 2] + j * TILE
+            G.append(boxes(x, z, a[:, 3], r[0] + BODY, r[1] + BODY) if isinstance(r, tuple) else shapely.buffer(shapely.points(x, z), r + BODY, quad_segs=3))
+            n[k] += len(a)
+    g = [b for _, b in things(land)]
+    n["items"] = sum(map(len, g))
+    G += g
     print("things in the way:", sum(n.values()), "of them items", n["items"])
     return np.concatenate(G)
 
@@ -154,12 +164,45 @@ def ground():
     b = np.zeros_like(m)
     land = heights()
     rasterize([(g, 1) for g in obstacles(land)], out=b, transform=AT)
+    banks = WORK / "ground_lot_banks.pkl"                         # planted slopes of the lots; the stairs beside them aren't among them
+    if banks.exists():
+        rasterize([(q[0], 1) for q in pickle.loads(banks.read_bytes())], out=b, transform=AT)
+    if play():                                                    # no step over the border of a playground
+        rasterize([(q.buffer(.2), 1) for q in play()], out=b, transform=AT)
     b[houses(land)] = 1
     walk &= b == 0
     trail = (t == 1) & (b == 0)
     if keep:
         np.save(keep, np.where(walk, 1 + 3 * trail, np.where(m == 2, 2, 3 * trail)).astype(np.uint8))
     return walk, m == 2, s, trail
+
+
+def play():
+    """The patches of rubber, sand and chips under play equipment; each has a border 12 cm high (WORK/play_ground.json)."""
+    f = WORK / "play_ground.json"
+    return [shapely.Polygon(q["ring"]).buffer(0) for q in json.loads(f.read_text())] if f.exists() else []
+
+
+def around(g, patches, tree, air=.9):
+    """A path that the map leads across a patch goes along its edge instead, the shorter way."""
+    for k in tree.query(g, "intersects"):
+        ring = shapely.Polygon(patches[k].buffer(air).exterior)
+        parts = [q for q in shapely.get_parts(g.difference(ring)) if q.length > .5]
+        if not parts:
+            return None
+        if len(parts) > 1:
+            parts.sort(key=lambda q: g.project(q.interpolate(.5, True)))
+            e, C = ring.exterior, [shapely.get_coordinates(parts[0])]
+            for q in parts[1:]:
+                D = shapely.get_coordinates(q)
+                u, v = (e.project(shapely.Point(o)) for o in (C[-1][-1], D[0]))
+                way = (v - u) % e.length
+                n = max(2, int(min(way, e.length - way)) + 1)
+                turn = np.linspace(0, way if way < e.length / 2 else way - e.length, n)
+                C += [shapely.get_coordinates(shapely.line_interpolate_point(e, (u + turn) % e.length)), D]
+            parts = [shapely.LineString(np.vstack(C))]
+        g = parts[0]
+    return g
 
 
 def look(m, x, z):
@@ -323,6 +366,50 @@ def straight_on(lines, X, free, road):
     return out
 
 
+def squares(trail):
+    """Ways across the squares: where paving is open for more than 4 m to all sides, lines along it every 8 m and across every 20 m."""
+    n = int(1 / CELL)
+    m = trail[:NZ // n * n, :NX // n * n].reshape(NZ // n, n, NX // n, n).all((1, 3))        # 1 m
+    paved = [(g, 1) for g, sign, _ in ground_plazas.load() if sign != ground_plazas.LID]     # rail yards, slopes and the lids of the reservoirs are open too, but nobody walks there
+    m &= rasterize(paved, out_shape=m.shape, transform=Affine(1, 0, CORE[0], 0, 1, CORE[1])) == 1
+    land = heights()
+    lab, _ = label(distance_transform_edt(m) > 4.2)
+    out, area = [], []
+    for k, (r, c) in enumerate(find_objects(lab), 1):
+        if min(r.stop - r.start, c.stop - c.start) < 3:
+            continue
+        r, c = slice(max(0, r.start - 7), r.stop + 7), slice(max(0, c.start - 7), c.stop + 7)
+        core = lab[r, c] == k
+        if core.sum() < 60:
+            continue
+        near = (distance_transform_edt(~core) < 6.5) & m[r, c]
+        z, x = np.nonzero(core)
+        o = np.array([CORE[0] + c.start + .5, CORE[1] + r.start + .5])
+        q = np.column_stack([x, z]) + o
+        box = shapely.get_coordinates(shapely.minimum_rotated_rectangle(shapely.MultiPoint(q).buffer(.5)))[:4]
+        u, v = box[1] - box[0], box[3] - box[0]
+        u, v = (u, v) if np.hypot(*u) >= np.hypot(*v) else (v, u)
+        L, B = np.hypot(*u), np.hypot(*v)
+        u, v, mid = u / L, v / B, box.mean(0)
+        for d, e, long, wide, gap in ((u, v, L, B, 8), (v, u, B, L, 20)):
+            t = np.arange(-long / 2 - 9, long / 2 + 9, .5)
+            w = max(1, int(round(wide / gap)))
+            for i in range(w):
+                P = mid + e * ((i + .5) / w - .5) * wide + d * t[:, None]
+                g = np.floor(P - o + .5).astype(int)
+                ok = (g >= 0).all(1) & (g[:, 0] < near.shape[1]) & (g[:, 1] < near.shape[0])
+                ok[ok] = near[g[ok, 1], g[ok, 0]]
+                drop = np.abs(np.diff(land(P[:, 0], P[:, 1]))) > .2                # a wall between two levels, or stairs
+                ok &= ~(np.r_[drop, False] | np.r_[False, drop])
+                j = np.flatnonzero(ok)
+                for run in np.split(j, np.flatnonzero(np.diff(j) > 4) + 1):
+                    if len(run) > 20:
+                        out.append(shapely.LineString(P[[run[0], run[-1]]]))
+        area.append((int(core.sum()), *mid.round().astype(int).tolist()))
+    print(f"squares: {len(area)}, {sum(g.length for g in out) / 1000:.1f} km across them, the largest {sorted(area)[::-1][:8]}")
+    return out
+
+
 def park_paths(trail, pts):
     """The paths through the parks, cut where they meet: [points at 1 m, room to the right, room to the left, whether each end is a meeting of paths]"""
     from ground_classes import load_osm
@@ -333,6 +420,11 @@ def park_paths(trail, pts):
                 or t.get("tunnel", "no") != "no" or t.get("covered", "no") != "no" or t.get("indoor") or t.get("layer", "0") != "0" or t.get("access") in ("private", "no"):
             continue
         W.append(g)
+    patches = play()
+    if patches:
+        tree = shapely.STRtree(patches)
+        W = [q for q in (around(g, patches, tree) for g in W) if q is not None]
+    W += squares(trail)
     T, out = cKDTree(pts), []
     for g in shapely.get_parts(shapely.line_merge(shapely.unary_union(W))):
         n = max(2, int(round(g.length)) + 1)

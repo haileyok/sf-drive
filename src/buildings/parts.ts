@@ -501,11 +501,14 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.use(fm);
     s.front(F, a, dc - dw / 2, floor, head, -rev - dd, 0.7, 0.6); s.front(F, dc + dw / 2, b, floor, head, -rev - dd, 0.7, 0.6);
     s.front(F, dc - dw / 2, dc + dw / 2, sill + 2.25, head, -rev - dd, 0.7, 0.5);
-    s.cross(F, a, floor, head, -rev - dd, -rev, 1, 0.5, 0.8);
-    s.cross(F, b, floor, head, -rev - dd, -rev, -1, 0.5, 0.8);
+    // the jambs reach the face of the risers, or daylight shows in the slit beside them
+    s.cross(F, a, floor, head, -rev - dd, -rev + 0.02, 1, 0.5, 0.8);
+    s.cross(F, b, floor, head, -rev - dd, -rev + 0.02, -1, 0.5, 0.8);
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
     s.use(entry);
     ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
+    // in front of the risers: without it one looks down past their foot into nothing, a row of white specks
+    s.use(bulk); s.flat(F, o.u0, a, -rev, 0, floor + 0.02, true, 0.75); s.flat(F, b, o.u1, -rev, 0, floor + 0.02, true, 0.75);
   } else {
     glass(o.u0, o.u1);
     s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.75);

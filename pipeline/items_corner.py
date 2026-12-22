@@ -26,7 +26,7 @@ def trees(P, inside):
         for r in json.loads(f.read_text()).get("tree_young", ()):
             p = np.array([r[0] + i * 256, r[2] + j * 256])
             q = rnd("yt", round(p[0], 1), round(p[1], 1))
-            if q > .27 or not inside(p) or m.curb(*p) > -.3 or items_ground.name(p) in ("lawn", "park", "house"):
+            if q > .27 or not inside(p) or P.bed(p) or m.curb(*p) > -.3 or items_ground.name(p) in ("lawn", "park", "house"):
                 continue
             what = "tree_bag" if q < .125 else "tree_guard"
             street = rnd("ys", int(p[0] // 90), int(p[1] // 90))                       # one gardener per block

@@ -174,7 +174,7 @@ def trousers(w, waist=1.02, hem=.055, seat=.006, thigh=.008, knee=.012, calf=.01
 
 if __name__ == "__main__":
     import sys, quick
-    out = "/home/penguin/scratch-ref/sf-drive/work/people/look/"; from looks import TYPES
+    from mh import WORK; from looks import TYPES; out = WORK + "look/"
     ps = []; T = TYPES[int(sys.argv[1]) if len(sys.argv) > 1 else 0]; w = Wearer(Person(**T["body"])); print(T["name"]); j = trousers(w); sh = lambda n, c: (n["x"], n["f"], c)
     for i, k in enumerate((dict(waist=.03, chest=.018, hip=.022, drape=.15, bend=7e-6, long=1.05, sleeve=.62, upper=.022, elbow=.03, hem=.84), dict(waist=.04, chest=.024, hip=.026, drape=.1, bend=3e-5, long=1.10, sleeve=2.03, upper=.02, elbow=.022, cuff=.012, cuffed=.25, band=.12, hem=.84, thick=.004, weight=.35, give=8), dict(waist=.05, chest=.035, hip=.045, drape=.05, bend=1.2e-4, long=1.03, sleeve=2.02, upper=.026, elbow=.026, cuff=.024, hem=.55, thick=.006, weight=.6, give=18, front=.05, neck=(.02, -.09), wide=.088))):
         t = top(w, inner=[j], **k); parts = [(w.P.v, w.f, (.55, .38, .30)), sh(j, (.10, .14, .22)), sh(t, ((.55, .55, .53), (.30, .10, .09), (.16, .14, .12))[i])]

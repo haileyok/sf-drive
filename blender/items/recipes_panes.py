@@ -68,7 +68,7 @@ def show_globes(k):
             k.lathe(fillet([(0, .58), (.036, .58), (.036, .68), (.026, .69), (.026, .70), (0, .70)], .004), glaze("#4a2a16", .12), 14, c=(.10 + .085 * i, .12, 0)), k.lathe([(0, .70), (.03, .70), (.03, .725), (0, .73)], BLACK, 12, c=(.10 + .085 * i, .12, 0))
 
 
-@kind("herb_rail", 3, WIN, "window", scale=(1, 1), budget=8000, coarse=900)
+@kind("herb_rail", 3, WIN, "window", scale=(1, 1), budget=8000, coarse=1900, own=True, grown=True)
 def herb_rail(k):
     """bundles that dry head down on a rail: herbs, lavender, seed heads; jars or crates below"""
     n = k.n
@@ -82,13 +82,13 @@ def herb_rail(k):
         st, lf, w, head = sorts[(i * 2 + n * 3 + i // 3) % 6]
         z, L = H - .06, k.u(.40, .60)
         k.tube([(x, 0, z + .05), (x, 0, z - .06)], .003, ROPE, 4), ring(k, .017, z - .07, .004, ROPE, 9, (x, 0))
-        for j in range(15 if k.lod == 0 else 7):
-            a, r = j * 2.4, .010 + .085 * math.sqrt((j + .5) / 15)
+        for j in range((15, 7, 3)[k.lod]):
+            a, r = j * 2.4, .010 + .085 * math.sqrt((j + .5) / (15, 7, 3)[k.lod])
             tip = np.array([x + r * math.cos(a) * 1.1, r * math.sin(a), z - .07 - L * k.u(.82, 1)])
             mid = np.array([x + .30 * (tip[0] - x), .30 * tip[1], z - .07 - .35 * L])
             k.tube([(x + .3 * r * math.cos(a), .3 * r * math.sin(a), z), mid, tip], .0016, Mat("blade", st, .8, wear=0), 3, caps=False)
-            for q in range(9 if k.lod == 0 else 4):
-                t = (q + .5) / 9 if k.lod == 0 else (q + .5) / 4
+            for q in range((9, 4, 2)[k.lod]):
+                t = (q + .5) / (9, 4, 2)[k.lod]
                 p, b = mid + (tip - mid) * t, q * 2.1 + j
                 l = w * (3.2 if not head else 1.6) * (1.1 - .5 * t)
                 d = np.array([math.cos(b), math.sin(b), -.7])

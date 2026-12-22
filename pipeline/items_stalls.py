@@ -8,7 +8,7 @@ The pavement keeps 1.8 m between these things and what stands at the kerb; nothi
 import numpy as np
 
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 
 CHINATOWN, MISSION = (560, 1300, 990, 2180), (-900, -3200, 120, -1150)               # x0, z0, x1, z1
 # numbers of the names of shops, as in OUTSIDE of items_place.py

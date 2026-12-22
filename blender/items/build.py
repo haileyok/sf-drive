@@ -2,7 +2,7 @@
 
   venv/bin/python blender/items/build.py [--jobs 10] [--pack home] [kind ...]     nothing named = everything
 Every recipes_<pack>.py is one pack. Each kind is kept in WORK/items/built/<kind>.npz, so naming a few kinds rebuilds only those
-(and those whose labels have moved).
+(and those whose labels have moved). ITEMS_COARSE=1 keeps the fine forms that are there and makes only the coarse and the far ones again (when only the thinning in itemkit.py has changed).
 Writes lib/<pack>.sfm, the small files the game reads (itemlib.py) and catalogue.json into the staging folder (ITEMS_OUT); publish.sh checks them and copies them to public/assets/items.
 """
 import json
@@ -39,13 +39,22 @@ def worker(argv):
         return
     for name in argv:
         d, t0, arrays, info = itemkit.KINDS[name], time.time(), {}, []
-        itemkit.USED.clear()
+        itemkit.USED.clear(), itemkit.LOST.clear()
         try:
+            old = {}
+            if os.environ.get("ITEMS_COARSE") and (BUILT / f"{name}.npz").exists():
+                z = np.load(BUILT / f"{name}.npz")
+                for a in z.files:
+                    if a != "meta" and a.split(".")[1] == "0":
+                        n, _, m, k = a.split(".")
+                        old.setdefault(int(n), {}).setdefault(m, {})[k] = z[a]
+                old = {n: list(v.items()) for n, v in old.items()} if len(old) == d["looks"] else {}
+                itemkit.USED.update(json.loads(str(z["meta"]))["labels"] if old else {})
             for n in range(d["looks"]):
                 cache = {}
                 for lod in (0, 1, 2):
                     itemkit.COVER.clear()
-                    meshes = itemkit.build(name, n, lod, cache)
+                    meshes = itemkit.build(name, n, lod, cache, old.get(n))
                     if itemkit.COVER and itemkit.COVER[0] < (.7, .55)[lod - 1]:
                         print(f"THIN {name}.v{n}.l{lod} keeps {itemkit.COVER[0]:.0%} of its leaves", flush=True)
                     for m, a in meshes:
@@ -58,7 +67,8 @@ def worker(argv):
             continue
         meta = {k: v for k, v in d.items() if k != "fn"} | {"info": info, "seconds": round(time.time() - t0, 1), "labels": dict(itemkit.USED), "run": os.environ.get("ITEMS_RUN")}
         np.savez(BUILT / f"{name}.npz", meta=json.dumps(meta), **arrays)
-        print(f"BUILT {name} {meta['seconds']} s, tris {[i['tris'] for i in info]}", flush=True)
+        lost = [max((l for f, l, _ in itemkit.LOST if f == form), default=0) for form in (1, 2)]
+        print(f"BUILT {name} {meta['seconds']} s, tris {[i['tris'] for i in info]} coarse lose {lost[0]:.0%} {lost[1]:.0%}, times {max((q for *_, q in itemkit.LOST), default=1)}", flush=True)
 
 
 def blender(argv):

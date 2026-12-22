@@ -727,11 +727,11 @@ def lunch_table(k):
             k.tube(spline([d * .04 + [0, 0, .22], d * .5 + [0, 0, .20], d * .80 + [0, 0, .24], d * .82 + [0, 0, .42]], 5), .021, leg, 8)
             with k.at(*(d * .82), .425):
                 k.lathe([(0, 0), (.16, 0), (.17, .012), (.16, .026), (0, .03)], c, 18)
-        for i in range(8):
+        for i in range(8 if not k.lod else 0):
             for j in range(8):
                 if (i + j) % 2 == 0:
                     k.box((-.175 + i * .05, -.175 + j * .05, .7565 if n == 4 else .7560), (.05, .05, .0016), Mat("paint", "#e9e6dc", .5, wear=.3, dirt=.3), 0, detail=i > 0)
-        k.box((0, 0, .7552 if n == 3 else .7556), (.42, .42, .0014), Mat("paint", "#1b1c1e", .5, wear=.3, dirt=.3), 0)
+        k.box((0, 0, .7552 if n == 3 else .7556), (.42, .42, .0014), Mat("paint", "#1b1c1e" if not k.lod else "#94928c", .5, wear=.3, dirt=.3), 0)
 
 
 @kind("yard_games", 9, {}, "school", scale=(1, 1), back=True, budget=6500, coarse=900, own=True)
@@ -936,7 +936,10 @@ def scoreboard(k):
         for s, (a, b, lie) in box_.items():
             on = s in seg[d]
             if on or not k.lod:
+                m = len(k.parts)
                 k.box((x + a * h * .22, -.077, zc + b * h * .44), (h * .34, .006, h * .09) if lie else (h * .09, .006, h * .34), lamp if on else off, 0)
+                for p in k.parts[m:] if k.lod else ():      # the score is read from across the field
+                    p["text"] = float(h)
     r = np.random.default_rng(n)
     for t, x in (("HOME", -W * .33), ("GUEST", W * .33)):
         words(k, t, "BebasNeue", .20, "#f0ece0", x, -.0705, z + H - .18, W * .24)

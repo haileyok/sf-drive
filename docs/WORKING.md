@@ -36,7 +36,7 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.
-- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Only the lead pushes.
+- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Code <noreply@anthropic.com>`. Only the lead pushes.
 - **Downloads**: free licences only (CC0, CC BY, public domain, MIT with its notice in CREDITS.md), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
   no name, address or project detail (User-Agent `asset-fetch/1.0`).
 - Everything printed (signs, posters, packaging, plates) uses invented companies.
@@ -83,6 +83,8 @@ A browser on a Mac draws through ANGLE on Metal (its source: `src/libANGLE/rende
 
 `tools/metal.mjs` flies a kilometre at 25 m/s and counts what a Mac would have to copy and how often it would wait. A Mac also takes four or five frames ahead of its card:
 `room()` in lag.ts begins a frame only when the card will be ready for it. `&bench` in the address measures on the player's own computer what each part of the picture costs.
+`node tools/landmark-writes.mjs <url> name,name` needs no graphics card: it lists what of a landmark is written to the card after its first draw, and the longest index list. Nothing should
+be on its list but the packer's scratch picture (writes into pictures don't wait) and the hands of the clocks (4 kB).
 
 ## Light at night
 

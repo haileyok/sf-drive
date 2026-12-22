@@ -11,7 +11,8 @@ from common import CORE, WORK
 from ground_wild import grids
 from heightfield import X0, Z0
 from items_rnd import rnd
-from streets_base import ground, log
+from items_ground import on_ground as ground
+from streets_base import log
 
 # kind: share, for each sort of ground
 TUFTS = {

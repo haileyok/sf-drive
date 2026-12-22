@@ -3,6 +3,7 @@
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- sheet  out.png [kind ...]          all looks at true scale on concrete
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- wallsheet out.png [kind ...]      what is fixed to walls, on a wall
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- close  out.png kind[:look[:az]] ...  each one from about 1 m away
+  tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- pairs  out_%d.png kind[:look] ...  fine form and, right of it, the coarse one (--lod 2: the far one), 48 a page
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- looks  out.png kind ...            every look of a few kinds, large
 Options: --cpu   --lod 1   --spp 96   --size 2400x1350   --hdri <name>   --wall (a stucco wall behind)   --low (evening sun from the front left)
 """
@@ -28,7 +29,7 @@ SURF = json.loads((A / "surf/layers.json").read_text())
 CAT = json.loads((A / "catalogue.json").read_text())
 ARG = sys.argv[sys.argv.index("--") + 1:]
 OPT = {}
-for o in ("lod", "spp", "size", "hdri", "exposure", "fov", "sun"):
+for o in ("lod", "spp", "size", "hdri", "exposure", "fov", "sun", "dist", "eye"):
     if f"--{o}" in ARG:
         i = ARG.index(f"--{o}")
         OPT[o] = ARG.pop(i + 1)
@@ -177,7 +178,8 @@ def item(kind, look, lod=0):
             LIB[p].setdefault(m["name"], []).append(m)
     P, I, U, T, S, NN, o = [], [], [], [], [], [], 0
     for m in LIB[p][key]:
-        P.append(m["position"]), U.append(m["uv"]), T.append(m["itint"]), S.append(m["isurf"]), NN.append(m["normal"][:, :3]), I.append(m["index"] + o)
+        # a sheet that is drawn from both sides: two faces in the same place shade each other black here (the game leaves out the one that looks away)
+        P.append(m["position"] + (m["normal"][:, :3] / 127 * .0005 if m["material"] == "item_cut" else 0)), U.append(m["uv"]), T.append(m["itint"]), S.append(m["isurf"]), NN.append(m["normal"][:, :3]), I.append(m["index"] + o)
         o += len(m["position"])
     P, I, U, T, S, NN = map(np.concatenate, (P, I, U, T, S, NN))
     me = bpy.data.meshes.new(key)
@@ -469,10 +471,59 @@ def wallsheet(kinds, lod, size, out):
     caption(out, [(project(p), t) for p, t in words])
 
 
+def pairs(names, form, out, spp, across=8, down=6, px=2560):
+    """all kinds in little time: they stand on the steps of a wide stair, each as large as its step (small things smaller, or one would judge them by what nobody can see)"""
+    e, W, H, D = math.radians(15), 2.36, 1.3, 1.5
+    row = H * math.cos(e) + D * math.sin(e)
+    for page in range(0, len(names), across * down):
+        part = names[page:page + across * down]
+        size = (px, int(px * (down * row + .1) / (across * W)))
+        s = scene(spp, size)
+        m = bpy.data.materials.new("step")
+        m.use_nodes = True
+        b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        b.inputs["Base Color"].default_value, b.inputs["Roughness"].default_value = (.30, .29, .27, 1), .9
+        V, F, words, x1 = [], [], [], across * W
+        for r in range(down + 1):
+            y, z, k = r * D, r * H, len(V)
+            V += [(-9, y - D / 2, z), (x1 + 9, y - D / 2, z), (x1 + 9, y + D / 2, z), (-9, y + D / 2, z), (-9, y + D / 2, z + H), (x1 + 9, y + D / 2, z + H)]
+            F += [(k, k + 1, k + 2, k + 3), (k + 3, k + 2, k + 5, k + 4)]
+        me = bpy.data.meshes.new("steps")
+        me.from_pydata(V, [], F)
+        me.materials.append(m)
+        s.collection.objects.link(bpy.data.objects.new("steps", me))
+        for i, a in enumerate(part):
+            k, *l = a.split(":")
+            n, r, c = int(l[0]) if l else 0, down - 1 - i // across, i % across
+            q = None
+            for j, f in enumerate((0, form)):
+                o = put(k, n, 0, 0, 0 if "mount" in CAT[k] else -25, f)
+                bpy.context.view_layer.update()
+                lo, hi = bounds(o)
+                if q is None:
+                    d = max(hi[0] - lo[0], (hi[2] - lo[2]) * math.cos(e) + (hi[1] - lo[1]) * math.sin(e), .02)
+                    q = min(1.08, max(.45, d * 1.4)) / d, [(u + v) / 2 for u, v in zip(lo, hi)], lo[2]
+                g, mid, low = q
+                o.scale = (g, g, g)
+                o.location = ((c + .27 + .5 * j) * W - mid[0] * g, r * D - mid[1] * g, r * H - low * g + .002)
+            words.append((f"{k}.{n}  {len(item(k, n, 0).polygons)}/{len(item(k, n, form).polygons)}", ((c + .52) * W, r * D - D / 2, r * H)))
+        cam = camera((x1 / 2, -40 * math.cos(e), 40 * math.sin(e)), (x1 / 2, 0, 0), 40)
+        cam.data.type, cam.data.ortho_scale = "ORTHO", x1
+        cam.location.z += (down * row / 2 - D / 2 * math.sin(e)) / math.cos(e)
+        bpy.context.view_layer.update()
+        p = Path(str(out).replace("%d", str(page // (across * down))))
+        render(p)
+        caption(p, [((project(v)[0], project(v)[1] - 13), t) for t, v in words])
+        LIB.clear()
+        print("WROTE", p, flush=True)
+
+
 def main():
     mode, out, names = ARG[0], Path(ARG[1]), ARG[2:]
     lod, spp = int(OPT.get("lod", 0)), int(OPT.get("spp", 96))
     size = tuple(int(v) for v in OPT.get("size", "2560x1440" if mode == "sheet" else "900x900").split("x"))
+    if mode == "pairs":
+        return pairs(names, lod or 1, out, spp)
     scene(spp, size)
     ground()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -517,7 +568,11 @@ def main():
             if hung:
                 lo, hi = bounds(o)
                 t, e = Vector((lo + hi) / 2), math.radians(14 if over else 4 if CAT[k].get("mount", [3])[0] < 2.5 else -16)
-            camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
+            if "dist" in OPT and not hung:                                                    # --dist 2 --eye 1.6: as one stands before it
+                dist, f = float(OPT["dist"]), fov
+                camera(Vector((math.sin(a) * dist, -math.cos(a) * dist, float(OPT.get("eye", 1.6)))), t, f)
+            else:
+                camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)
             tris = len(o.data.polygons)

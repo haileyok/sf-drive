@@ -118,7 +118,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
 varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
 ${CROWD_GLSL}
-vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0; float cwSunny = 0.0; float cwGrain = 0.0; vec3 cwOpen = vec3(1.0);`,
+vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0; float cwSunny = 0.0; float cwGrain = 0.0; vec3 cwOpen = vec3(1.0); vec3 cwSoft; float cwLock = 0.0;`,
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
@@ -126,9 +126,11 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
     cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cwKind > 0.5 && cwKind < 1.5 ? 1.0 : cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     if (!gl_FrontFacing) { if (abs(cwKind - 1.0) > 0.5 && abs(cwKind - 7.0) > 0.5) discard; cwAo *= 0.45; }          // the inside of hair is dark, and cloth that folds over itself shows no back
-    cwNor = normalize(vNormalW);
+    cwNor = normalize(vNormalW); cwSoft = cwNor;
     if (vCwOf.y < 1.5) {
-      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
+      if (cwKind > 0.5 && cwKind < 1.5) {                                         // a lock lighter than those round it shines a little higher up
+        cwLock = clamp(dot(cw_c.rgb, vec3(1.0)) / max(dot(texture(cwColour, vec3(vCwUv, vCwOf.x), 2.5).rgb, vec3(1.0)), 0.02) - 1.0, -0.5, 0.5);
+        // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
         float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW)));
         if (cwGrain >= smoothstep(0.22, 0.72, cw_c.a) * (0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r))) discard;
       }
@@ -137,6 +139,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
       vec3 cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d), cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
       vec2 cw_n = cw_b.xy * 2.0 - 1.0;
       cwNor = normalize(cwNor + cw_t / max(length(cw_t), 1e-9) * cw_n.x - cw_s / max(length(cw_s), 1e-9) * cw_n.y);
+      if (cwKind > 0.5 && cwKind < 1.5) cwNor = normalize(mix(cwNor, cwSoft, 0.7));       // the bumps of its strands are finer than the picture: at full strength the light ran over a head of hair in worms
       if (vCwOf.z > 0.5) {                                                        // threads, laid on the body as it was made, from the side it looks to
         vec3 cw_f = dFdx(vCwAt) * ${THREADS}, cw_g = dFdy(vCwAt) * ${THREADS}, cw_a = abs(cross(cw_f, cw_g)), cw_p = vCwAt * ${THREADS};
         vec2 cw_q = cw_p.xy; cw_u = cw_f.xy; cw_v = cw_g.xy;
@@ -166,12 +169,13 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
       diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * (cwKind < 0.5 ? 0.42 : cwKind < 1.5 ? 0.6 : 1.0) * diffuse0.rgb * 0.3183;
     } else diffuseBase += info.diffuse * shadow * cwAo * cwAo;
     cwLight++;`,
-  // hair shines in a narrow band across its strands, which hang down: white from its surface, in its own colour a little lower from within. Anything broader makes black hair grey
+  // hair shines in a narrow band across its strands, which hang down: white from its surface, in its own colour a little lower from within. Anything broader makes black hair grey. The band
+  // follows the head more than the picture's bumps, and each lock shifts it a little: so it breaks along the strands and not into rings
   "!specularBase\\+=info\\.specular\\*shadow;": /* glsl */ `
     if (cwKind > 0.5 && cwKind < 1.5 && cwLight == 1) {
-      vec3 cw_k = normalize(vec3(0.0, -1.0, 0.0) + normalW * (normalW.y + 0.0001) + vec3(0.0, 0.0, 0.0002)), cw_h1 = normalize(cw_k + normalW * 0.13), cw_h2 = normalize(cw_k - normalW * 0.12);
+      vec3 cw_m = normalize(mix(normalW, cwSoft, 0.8)), cw_k = normalize(vec3(0.0, -1.0, 0.0) + cw_m * (cw_m.y + 0.0001) + vec3(0.0, 0.0, 0.0002)), cw_h1 = normalize(cw_k + cw_m * (0.13 + 0.9 * cwLock)), cw_h2 = normalize(cw_k - cw_m * (0.12 - 0.9 * cwLock));
       float cw_1 = dot(cw_h1, preInfo.H), cw_2 = dot(cw_h2, preInfo.H);
-      specularBase += diffuse0.rgb * 0.3183 * shadow * mix(0.2, 1.0, cwAo) * clamp(dot(normalW, preInfo.L) * 1.3 + 0.2, 0.0, 1.0) * (0.018 * pow(max(1.0 - cw_1 * cw_1, 0.0), 130.0) + 0.3 * surfaceAlbedo * pow(max(1.0 - cw_2 * cw_2, 0.0), 14.0));
+      specularBase += diffuse0.rgb * 0.3183 * shadow * mix(0.2, 1.0, cwAo) * clamp(dot(cw_m, preInfo.L) * 1.3 + 0.2, 0.0, 1.0) * (0.014 * pow(max(1.0 - cw_1 * cw_1, 0.0), 60.0) + 0.3 * surfaceAlbedo * pow(max(1.0 - cw_2 * cw_2, 0.0), 14.0));
     } else specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo) * (cwKind < 0.5 ? 0.45 : cwKind < 1.5 ? 0.2 : 1.0));`,
   // what a spot sees of the sky and the street: folds take more away than they hide, the light has to come in past their edges; skin passes some red on; the ground at one's own feet lies in one's own shade
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `

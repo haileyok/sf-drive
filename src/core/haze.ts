@@ -64,7 +64,7 @@ export class HazePlugin extends MaterialPluginBase {
   override bindForSubMesh(u: UniformBuffer, scene: Scene): void {
     const L = this.sky.lightDir, n = Math.hypot(L.x, L.z) || 1, a = hazeAir(this.env);
     const own = (this._material as unknown as { reflectionTexture?: unknown }).reflectionTexture;
-    u.updateFloat4("hazeLight", L.x / n, L.z / n, own && own !== scene.environmentTexture ? 0 : 1, 0);
+    u.updateFloat4("hazeLight", L.x / n, L.z / n, own && own !== scene.environmentTexture ? 0 : 1, (this._material.metadata as { ownLight?: boolean } | null)?.ownLight ? 1 : 0);
     u.updateFloat4("hazeAir", a[0], a[1], a[2], 0);
     u.updateFloat3("hazeGlow", this.sky.glow.r, this.sky.glow.g, this.sky.glow.b);
     u.setTexture("hazeLut", this.sky.lut);
@@ -99,7 +99,10 @@ export class HazePlugin extends MaterialPluginBase {
             #ifdef SFCROWD
             finalDiffuse += surfaceAlbedo * lampShape(vPositionW, normalW, 0.45) * cwOpen;
             #else
-            finalDiffuse += surfaceAlbedo * (hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW, 0.27)); // what has a mirror of its own is a car
+            vec3 hz_lamp = hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW, 0.27); // what has a mirror of its own is a car
+            // a landmark has the light of its own lamps in its walls already: from the map it takes only that of the street
+            if (hazeLight.w > 0.5 && cityLamp.x > 0.001) hz_lamp *= 1.0 - lampHouses(texture2D(cityLampMap, cityUv(vPositionW.xz + normalW.xz * 2.2)).a).x;
+            finalDiffuse += surfaceAlbedo * hz_lamp;
             #endif`,
         }
       : {};

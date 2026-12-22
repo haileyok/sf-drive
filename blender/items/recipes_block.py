@@ -328,7 +328,7 @@ def keg_stack(k):
             keg((i - .5) * .43, .21, .595, band="#d09a2c")
 
 
-@kind("bread_trays", 4, {"alley": 3, "grocery": 3, "cafe": 2, "loading_dock": 3}, "deliveries", scale=(1, 1), budget=6500)
+@kind("bread_trays", 4, {"alley": 3, "grocery": 3, "cafe": 2, "loading_dock": 3}, "deliveries", scale=(1, 1), budget=6500, coarse=1800, own=True)
 def bread_trays(k):
     """stacked trays from the bakery, empty by noon"""
     N = k.each([9, 5, 12, 7])

@@ -181,7 +181,7 @@ def box_ball(k):
     fallen(k, 2, r, ("litter_1", "litter_3"), .04)
 
 
-@kind("jade_pot", 3, HOME | {"window_sill": 2, "sidewalk_shop": 2, "restaurant": 1}, "plants", budget=8000)
+@kind("jade_pot", 3, HOME | {"window_sill": 2, "sidewalk_shop": 2, "restaurant": 1}, "plants", budget=8000, coarse=430, own=True)
 def jade_pot(k):
     r, h, st = k.each([(.13, .16, "glazed"), (.11, .17, "terracotta"), (.15, .2, "cylinder")])
     zs, rs = pot(k, r, h, st, k.each(["#2a4a7a", None, "#d9d3c4"]))
@@ -193,17 +193,25 @@ def jade_pot(k):
         p0 = np.array([math.cos(a) * rs * .25, math.sin(a) * rs * .25, zs - .01])
         sp, up = k.u(.06, .13) * r / .13, k.u(.13, .24) * r / .13
         p1 = p0 + [math.cos(a) * sp * .5, math.sin(a) * sp * .5, up * .6]
+        if k.lod:
+            k.tube([p0, p1], [.013, .009], bark, 3)
         for f in (-.5, .5) if b % 2 else (0, -.7, .7):
             tip = p1 + [math.cos(a + f) * sp * .8, math.sin(a + f) * sp * .8, up * .5]
-            k.tube([p0, p1, tip], [.011, .008, .004], bark, 6)
-            for i in range((9, 9, 7)[k.n] if k.lod == 0 else 3):  # fat leaves in pairs, crowded at the ends
+            k.tube([p0, p1, tip] if k.lod == 0 else [p1, tip], [.011, .008, .004] if k.lod == 0 else [.008, .004], bark, 6 if k.lod == 0 else 3)
+            for i in range((9, 9, 7)[k.n]):  # fat leaves in pairs, crowded at the ends
                 t = 1 - .055 * (i // 2) ** 1.25
                 g = a + f + (i // 2) * 1.57 + (i % 2) * math.pi
                 e = .35 + .10 * (i // 2)
                 q = p1 + (tip - p1) * t
-                s = k.u(.018, .026) * (1 if k.lod == 0 else 1.7)
+                s = k.u(.018, .026) * (1 if k.lod == 0 else 1.25)
                 with k.at(*q, rz=math.degrees(g)):
                     with k.at(ry=90 - math.degrees(1.25 - e)):
+                        if k.lod:       # a rhomb a little folded along its middle
+                            c = lf.tint * k.u(.85, 1.15)
+                            if i > 5 and k.n < 2 or i > 4:
+                                continue
+                            k.add([(-.1 * s, 0, 0), (.12 * s, -.68 * s, 1.15 * s), (0, 0, 2 * s), (.12 * s, .68 * s, 1.15 * s)], np.array([[0, 1, 2], [0, 2, 3]]), lf.but(cut=True), sharp=180, tint=np.array([c * .8, c, c * .45 + np.array([.2, .045, .02]), c]))
+                            continue
                         red = lambda P, s=s: lf.tint * (1 - np.clip((P[:, 2] / s - .55) * 2.4, 0, .75))[:, None] * k.u(.85, 1.15) + np.array([.30, .06, .03]) * np.clip((P[:, 2] / s - .55) * 2.4, 0, .75)[:, None]
                         with k.at(0, 0, s, s_=(.3, .72, 1.0)):
                             k.lathe([(0, -s), (s * .55, -s * .6), (s * .95, .1 * s), (s * .8, s * .62), (0, s)], lf, 6, sharp=120, least=4, tint=red)

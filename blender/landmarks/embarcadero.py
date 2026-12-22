@@ -192,42 +192,43 @@ def vines(B, w, u0, u1, z, d, seed, drop=1.5):
 G = [.30]           # the floor of the shops, set by block()
 
 
-def apron(B, ring, name, out=1.6, step=4.0, whole=None):
-    """paving from the glass out to the sidewalk: the ground under a replaced building is open. It has the height of the game's ground at its edge and lies a little below it further out"""
-    from classic import ground_tree
+def apron(B, ring, name, out=8.0, step=4.0, whole=None):
+    """paving from the glass out to the sidewalk: the ground under a replaced building is open, also in front of the new walls. It has the height of the game's ground at its edge and lies a little below"""
+    from classic import ground_gaps, ground_tree
     t = ground_tree(name)
     P = orient(ring)
+    W = whole.union(P) if whole else P
+    A = ground_gaps(name, W.buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2)))
     S = []
-    e = (whole.union(P) if whole else P).buffer(1.2, join_style=2).exterior
-    for i in range(int(e.length / 1.5)):
-        q = e.interpolate(i * 1.5)
-        h = t.ray_cast(Vector((q.x, q.y, 3.0)), Vector((0, 0, -1)))[0]
-        if h and h.z < 1.6:
-            S.append((q.x, q.y, h.z))
+    for e in [r for g in getattr(A, "geoms", [A]) for r in (g.exterior, *g.interiors)]:
+        for i in range(int(e.length / .7)):
+            q = e.interpolate(i * .7)
+            h = t.ray_cast(Vector((q.x, q.y, 3.0)), Vector((0, 0, -1)))[0]
+            if h and h.z < 1.6:
+                S.append((q.x, q.y, h.z))
     S = np.array(S)
 
     def z(x, y):
         w = 1 / ((S[:, 0] - x) ** 2 + (S[:, 1] - y) ** 2 + .05) ** 1.5
-        return float((w * S[:, 2]).sum() / w.sum()) - .03
-    A = (whole.union(P) if whole else P).buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2))
-    road = np.load(SCRATCH / f"work/landmarks/ctx/{name}.npz")["road"].reshape(-1, 3, 3)[:, :, :2]
-    b = A.bounds
-    near = [q for q in road if q[:, 0].max() > b[0] and q[:, 0].min() < b[2] and q[:, 1].max() > b[1] and q[:, 1].min() < b[3]]
-    A = A.difference(unary_union([Polygon(q).buffer(.01) for q in near]))          # no paving on a roadway
-    x0, y0, x1, y1 = A.bounds
-    with B.paint(col("#7f766b"), .02):
-        for i in range(int((x1 - x0) / step) + 1):
-            for j in range(int((y1 - y0) / step) + 1):
-                q = A.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
-                for g in getattr(q, "geoms", [q]):
-                    if g.geom_type != "Polygon" or g.area < .01:
-                        continue
-                    r = list(orient(g).exterior.coords)[:-1]
-                    for a in tessellate_polygon([[Vector((x, y, 0)) for x, y in r]]):
-                        v = [r[k] for k in a]
-                        if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
-                            v = v[::-1]
-                        B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], M.stone)
+        return float((w * S[:, 2]).sum() / w.sum()) - .02
+    # paving of the city's sidewalk colour inside a border of dark granite, so the seam with the city's ground reads as meant: 30 cm of it
+    # lie under the edge of the ground (ground_gaps reaches that far under it), 30 cm are seen
+    edge = A.difference(A.buffer(-.60, join_style=2))
+    for part, tint, mat in ((A.buffer(-.60, join_style=2), col("#959189"), M.stone), (edge, col("#57544f"), M.granite)):
+        x0, y0, x1, y1 = part.bounds
+        with B.paint(tint, .02):
+            for i in range(int((x1 - x0) / step) + 1):
+                for j in range(int((y1 - y0) / step) + 1):
+                    q = part.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
+                    for g in getattr(q, "geoms", [q]):
+                        if g.geom_type != "Polygon" or g.area < .005:
+                            continue
+                        for t in tessellate_polygon([[Vector((x, y, 0)) for x, y in r] for r in [list(orient(g).exterior.coords)[:-1]] + [list(h.coords)[:-1] for h in orient(g).interiors]]):
+                            rr = [c for r in [list(orient(g).exterior.coords)[:-1]] + [list(h.coords)[:-1] for h in orient(g).interiors] for c in r]
+                            v = [rr[k] for k in t]
+                            if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
+                                v = v[::-1]
+                            B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], mat)
 
 
 def bays_(L, step=6.3):
@@ -658,7 +659,7 @@ def block(B, D):
         w = Wall(B, a, b)
         m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         if any(x0 <= m[0] <= x1 and y0 <= m[1] <= y1 for x0, y0, x1, y1 in lob):
-            tall(B, w, i)
+            tall(B, w, i, D.get("gates", ()))
         else:
             street(B, w, i, names)
     # the promenade, less all that is open or stands on it
@@ -702,7 +703,7 @@ def block(B, D):
         D["extra"](B, D)
 
 
-def tall(B, w, key):
+def tall(B, w, key, gates=()):
     """the way into the tower: glass two storeys high between piers"""
     c = CON()
     n, p = bays_(w.L, 5.6)
@@ -719,7 +720,18 @@ def tall(B, w, key):
         for i in range(n + 1):
             u = p * i
             w.slab(max(0, u - .4), min(w.L, u + .4), -1, 6.72, -.62, .1, c, "FLR")
-        w.slab(0, w.L, 6.72, Z0 + 1.0, -.62, .02, c, "FTB")
+        x = lambda p: (Vector(p) - Vector(w.P(0, 0, 0)[:2])).dot(Vector(w.P(1, 0, 0)[:2]) - Vector(w.P(0, 0, 0)[:2]))
+        g = sorted(sorted((x(p), x(q))) for p, q in gates)
+        g = [(a, b) for a, b in g if 0 < a and b < w.L and abs(w.P(a, 0, 0)[1] - gates[0][0][1]) < .1]
+        u = 0
+        for a, b in g:                      # a way out onto a footbridge: the parapet ends left and right of it
+            w.slab(u, a, 6.72, Z0 + 1.0, -.62, .02, c, "FTBLR")
+            w.slab(a, b, 6.72, Z0 + .008, -.62, .02, c, "FTB")
+            u = b
+        w.slab(u, w.L, 6.72, Z0 + 1.0, -.62, .02, c, "FTBLR" if g else "FTB")
+    for a, b in g:                          # the joint between the house and the bridge under a plate of steel, worn bright
+        with B.paint(col("#6d6b67"), .03):
+            w.slab(a, b, Z0 + .008, Z0 + .02, -.16, .10, TIN(), "FTB")
 
 
 def hull(B, D):

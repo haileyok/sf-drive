@@ -90,6 +90,9 @@ const DOWN = -0.95;
 
 export const F_FRONT = 1, F_TOP = 2, F_BOTTOM = 4, F_LEFT = 8, F_RIGHT = 16, F_BACK = 32;
 
+/** Thrown by a sink with as many vertices as it may have. */
+export const FULL = new Error("too many vertices");
+
 class Buf {
   /** vertices and indices so far */
   n = 0;
@@ -110,7 +113,8 @@ class Buf {
   /** where each house ends: place in the index list, and number of vertices */
   readonly cuts: number[] = [];
   readonly full: number[] = [];
-  constructor(cap: number, glass: boolean) {
+  /** `most`: with more vertices than that whoever adds some is stopped (FULL). */
+  constructor(cap: number, glass: boolean, private readonly most = Infinity) {
     this.cap = cap;
     this.icap = (cap * 3) >> 1;
     this.pos = new Float32Array(cap * 3);
@@ -182,7 +186,8 @@ class Buf {
   }
   room(v: number, i: number) {
     if (this.n + v > this.cap) {
-      const c = (this.cap = Math.max(this.cap * 2, this.n + v));
+      if (this.n + v > this.most) throw FULL;
+      const c = (this.cap = Math.min(this.most, Math.max(this.cap * 2, this.n + v)));
       const f = <T extends Float32Array | Int8Array | Uint8Array>(a: T, s: number): T => {
         const b = new (a.constructor as new (n: number) => T)(c * s);
         b.set(a);
@@ -234,11 +239,11 @@ export class Sink {
   private readonly planes = new Map<number, Plane>();
   private readonly sun: (typeof GRAIN)[number];
 
-  /** `grain`: place in GRAIN. Without one there is nothing extra for the sun: far away, and for whoever only wants to know where the walls are. */
-  constructor(cap = 60000, private readonly grain = 9) {
+  /** `grain`: place in GRAIN. Without one there is nothing extra for the sun: far away, and for whoever only wants to know where the walls are. `most`: vertices, then it throws FULL. */
+  constructor(cap = 60000, private readonly grain = 9, most = Infinity) {
     this.sun = GRAIN[grain] ?? GRAIN[2];
-    this.solid = new Buf(cap, false);
-    this.glass = new Buf(cap >> 2, true);
+    this.solid = new Buf(cap, false, most);
+    this.glass = new Buf(cap >> 2, true, most);
   }
 
   /** Everything that f makes is of this sort (SEEN, NEAR, CAST, SHADE). */

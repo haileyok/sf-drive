@@ -143,6 +143,18 @@ where that is nearer than the edge of the outer lane and 0.75 m; bicycles keep 0
 Trees on uneven ground get three more numbers, `[x, y, z, h, s, variant, slope east, slope north, metres to the next wall]`, 0 metres = nothing fits at its foot. `Props.foot` goes by them: a paved bed only on
 ground of less than 15 degrees with room round it, plain earth otherwise, nothing where it is steeper than 32. Afterwards `wires.py`, `nightlight.py`, `buildings_skyline.py` (crowns) and `tools/woods.mjs` (trees far away).
 
+**By hand** (`pipeline/streets_hand.py`, near the end of `streets.py`; alone it puts them into finished tiles): what no list has and everybody knows, so far the four floodlights of Kezar Stadium, `stadium_mast`: 30.6 m, three arms
+with six lamps each that look down to the front (+z), a ladder in a cage behind. 16,800 / 4,200 / 960 triangles, seen up to 1,400 m. The lamps don't burn.
+Trees named there move to a place typed by hand; it is looked up first, and the script stops if that place is on the roadway or in a wall. `pipeline/feet/road.py` looks at all trees of the finished tiles
+and ends with 1 if one stands on the asphalt: run it last, after every change by hand.
+
+**What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists> <trees.<hash>.json>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
+of a wall step back onto it; no car on a bed of a front yard, a planted bank or a yard's path; no tree in a playground's patch, a court or beside a tub, a bench or a basin on a square; and nothing grows straight out of
+the pavement: where neither `roadwear.py`'s bed nor the game's own fits, the tree takes a step of up to 1.2 m along or across the sidewalk to where one does, or up to 3 m onto soil, and goes where there is neither (234 of 98,600). No crown
+reaches into the marquee or the cornice of a landmark (`canopies.py` asks `landmark_mask.over` for the whole crown of the look that the game picks, from `woods.bin`).
+**Trees on squares** have the three numbers of uneven ground with 0 metres: the game lays nothing at their foot, and `roadwear.py --beds` a steel grate in the paving. Where no grate fits (`no_grate.py`: uneven, or a sunken floor)
+the last number is 3 and the game's bed lies there. Afterwards `walks.py`, `tools/woods.mjs`, `roadwear.py --beds`.
+
 ## Street lamps
 
 `heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
@@ -160,6 +172,8 @@ ground of less than 15 degrees with room round it, plain earth otherwise, nothin
 | `lamp_acorn` | Pedestrian-scale acorn or teardrop light, 4.0 m, fluted dark green pole, frosted globe with a cap: Hayes Valley, Valencia, Octavia, Castro, Civic Center, parks. `v0` acorn, `v1` plain sphere, `v2` modern flat disc on a slim grey pole. | 0, 3.8, 0 |
 | `lamp_wall` | Wall lantern, *mounted*. Rare. | 0, 0, 0.3 |
 
+Peace Plaza in Japantown has six `lamp_acorn` `v1` (warm globes, 4 m) along its edges, typed in `streets_hand.py`: at least 1.85 m from walls and other things, none in the middle or before the pagoda's steps.
+
 `utility_pole`: PG&E wooden pole, 0.30 m at the ground to 0.20, 12 m tall, dark brown weathered fir with a 2.4 m crossarm along
 local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m. `v0` plain, `v1` with a grey transformer can at 9 m.
 `muni_pole`: trolley-wire pole without a lamp, 0.27 m steel, 8.2 m, ball cap, brown or grey, clamp at 6.6 m. Front = the street.
@@ -171,7 +185,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 | `hydrant` | SF low-pressure hydrant: white cast iron, 0.80 m tall, 0.26 m barrel, two 2.5-inch and one 4.5-inch outlets, pentagon nut on a domed bonnet. Front (big outlet) = the street. |
 | `hydrant_awss` | High-pressure (AWSS) hydrant: heavier, 0.95 m tall, 0.36 m barrel, three large outlets, white body. Bonnet colour by pressure zone: `v0` blue (Jones Street tank, low areas), `v1` red (Ashbury tank), `v2` black (Twin Peaks). |
 | `meter` | Single-space IPS or MacKay meter: 1.5 m, 60 mm grey post, domed head 0.18 wide x 0.30 high with a small screen and card slot; the screen faces the **sidewalk** (-z), the back faces the street. Variant = cap colour: 0 grey (general), 1 yellow (commercial loading), 2 red (six-wheel trucks), 3 green (short term), 4 blue (disabled), 5 black (motorcycle), 6 brown (tour bus). |
-| `paystation` | Multi-space pay station (LUKE or Strada): grey-blue box, 0.35 x 0.30 x 1.70 m, solar panel tilted on top, white-on-blue "P". Screen faces the sidewalk (-z). |
+| `paystation` | Multi-space pay station (LUKE or Strada): grey-blue cabinet 0.36 x 0.28 x 1.55 m, top falling towards the face. Front: screen deep in a frame under a peak, 12 keys and 3 buttons, card reader, coin slot, receipt chute, all raised from the panel. Back: service door with gap, lock, hinges, vents, P badge, number plate. Solar panel 0.34 x 0.24 m (no wider than the cabinet) on two posts, tilted 25° to the face. Screen faces the sidewalk (-z). 3,472 / 676 / 106 triangles. |
 | `bus_shelter` | Muni shelter by Lundberg Design: 4.3 long (x) x 1.5 deep x 2.6 high, **rippled translucent red polycarbonate roof** with a photovoltaic film, slim grey steel frame, etched glass back with a map panel, bench. Open side = front = the street. `v0` with an illuminated ad box at the end on the +x side, `v1` without, `v2` short (2.9 m). |
 | `bus_stop_pole` | Muni flag pole, 3.0 m, slim, with the round-cornered flag sign and solar lantern on top. |
 | `bench` | Street bench, 1.8 m, dark green steel slats, with a back. Sitting person looks to +z. |
@@ -268,7 +282,12 @@ one along the limb that LOD0 has there. Before, a third of the looks had clumps 
 **`treebed`** (10 looks, `trees_bed.py`): the open bed of a tree in paving, soil with leaves or bark, broken concrete round it and slabs that the roots have lifted. In its entry `bed` = half length along the kerb,
 half width across, reach along, reach towards the kerb (+z), reach towards the house; `bark` 1 = bark litter. Trees have `foot` (radius of the root flare) and `wide` (thickness at 1.3 m) at scale 1.
 `Props.foot()` takes the bed that fits `foot`, turns it to the kerb and ends it 20 cm before the kerb. On a sidewalk only trees with a flare over 42 cm get one, the ground has small pits of its own; in plazas,
-paths, car parks and the strip before the houses every tree does.
+paths, car parks and the strip before the houses every tree does. The game's own heights (one for 2 m) don't say how the pavement lies at the slabs' edge, so each such tree carries its bed's plane in its row:
+`pipeline/feet/lay.py <trees.<hash>.json> --write` fits it to the drawn ground along the outline (`[.., rise east, rise north, metres free, raised by, metres to the kerb line or 0, room for the bed]`). The outer edge
+lies 1 cm over the paving and has a skirt that goes 10 cm down. Run it after everything that moves trees, last in `feet/run.sh`.
+**Palms** (`trees_palms.py`): what is left of cut leaves clasps the trunk (`boots`), each base broad and flat over the feet of those above it, one turn of the golden angle after the other. Low down they are bark, close to the
+trunk; the last ones under the head are longer, stand off and are brown (`fresh`: from where on). A date palm's trunk is one lattice of diamonds in the bark's own picture (`scars` round and up, the bases take single
+diamonds of it), a fan palm's is smooth and ringed with a short jacket at the head (`split_base`). LOD1 has only the brown ones, two triangles each.
 **Street trees are pruned** (`street` in the looks and in the entries). `clear()` in `trees_grow.py` is the surface below which nothing hangs: about 2.6 m over the walk, up to 5 m over the roadway, which lies at the
 model's +z; no leaf is set below it, `prune` takes out low twigs and limbs and leaves up to three sawn wounds, `trim` drops or lifts what still hangs through. Trunks at 1.3 m are 30 to 45 cm thick in a tree of 9 m (`STREET`
 in `trees_looks_species.py`), 2 to 4 limbs carry the crown. Bushy, many-stemmed and veteran looks, and the low conifers, stay as they are and belong in parks. Staked young trees have a small crown of their own from about 1.9 m.
@@ -293,6 +312,8 @@ It does the four things below and adds `TreePlugin` to the material (once per ma
 | B | phase: random per main limb (per frond on palms).  |
 | A | crown occlusion: 1 = open sky, near 0 = deep inside the crown |
 
+Where the bark of two limbs meets, corners are double. Both must have the same R and B, or the wind opens a gap there (up to 37 mm high in a redwood). `trees_publish.py` sees to it (`trees_seams.py`).
+
 1. `mesh.useVertexColors = false` and `mesh.hasVertexAlpha = false`. Babylon otherwise multiplies them into albedo and alpha: G is 0 on wood, so **trunks turn blue and
    purple**, and the occlusion in A eats holes into the leaves' alpha test.
 2. `material.twoSidedLighting = false`. The normals of the leaf cards point out of the crown on both sides of a card; flipping them gives confetti.
@@ -313,8 +334,29 @@ leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigT
 **Far form** (`src/props-dev/farTrees.ts`): one upright quad per tree, all trees of a kind in one draw. The atlas has one row per look and a column per 45 degrees. Colour picture: albedo, alpha.
 Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views and moves it by its depth, so the
 tree turns without a jump: each clump of the crown (`clumps`) shows one of them, and on the way from one to the next they change over one after the other. By chance for each pixel, half of the crown was half transparent. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
-The sun's way through the crown is worked out from the crown's ellipsoid; `farLight` and `farLeaves` hold the measured strengths. Compare both forms at one place and sun before changing them: means of a crown's upper and lower half within 20 %.
+Of two views a place takes the one that sees its side of the crown (each knows its own limb; the other one's is guessed), in the middle by clumps. How much sun reaches a leaf: five steps through the picture's depth towards the sun, each asks whether there is
+crown in front of it (`thick`); for the trees of the whole city the way through the crown's ellipsoid. `farLight` and `farLeaves` hold the measured strengths, `farTones.ts` what each look's pictures lack of the light of its LOD1, and each kind of its hue.
+**Before changing them, or after new trees, measure** with `tools/crowns.mjs` (runs under `tools/gpu.sh`) and `tools/crowns.py`: two rings of 32 trees high above the city, in every form and in the same light.
+From near to far, because each form is matched to the one before it:
+1. LOD1 against LOD0 at 16 m: `R=16 N=8 KINDS=... FORMS="none|l0|l1" node tools/crowns.mjs <folder> <url>`, `python tools/crowns.py <folder> low l0 l1`. Set `LEAVES.mid` and `LEAVES.cut` (trees.ts).
+2. The far form against LOD1, all kinds: `node tools/crowns.mjs <folder> <url>`, `python tools/crowns.py <folder> low l1 far`. Set `farLight` and `farLeaves` for the mean, back to front light, contrast.
+3. Every look: `LOOKS=0,1,2,3 TIMES="low=16.78;noon=12.5;morning=8.4" node tools/crowns.mjs <folder> <url>` (`LOOKS=0,1` and `2,3` in two jobs), then `python tools/crowns.py <folder> -w far src/props-dev/farTones.ts src/props-dev/farTones.ts low noon morning`.
+
+Three things made far crowns look wrong while their mean was right: every leaf lit alike (now few in the sun among many in the shade, `leafGrain` with a skewed spread), gaps closed (now whole leaves are missing
+where the crown is thin, and the sky shows as small sharp holes; a half-transparent veil turns the whole crown blue), and one light for all looks.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
+A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
+
+**Far crowns as bright as near ones:** `farTones.ts` is measured, not set. `tools/crowns.mjs` hangs every look of every kind in a ring above the city, once as LOD1 and once as the far form, in evening, noon and morning light;
+`tools/crowns.py -w` writes what each look lacks, `-d` first how far a kind's leaves face all ways (`loose`). The far picture has one normal for a whole twig, so the half of a crown that looks away from the sun went black at a stroke; near by, some leaf of every twig
+faces the sun. With `loose` above 0 the angle between sun and leaf is bent towards that (`farTurned` in `farTrees.ts`), not the normal itself: turned away from the eye, that would shine like water at a flat angle.
+Only what is all leaf counts: in a thin crown half the pixels are part sky, and their mean says the crown is brighter than any of its leaves.
+
+**Trees of the whole city** (`src/props-dev/woods.ts`): from 590 m on (dissolving until 690 m) every tree in `data/props/*.json` is a quad, up to the horizon; the props' own lists of trees end there. `data/woods.bin` holds twelve bytes
+per tree (place to 12 cm, height to 1 cm, heading, scale, look) and goes to the card as it is. The vertex shader folds up those within 590 m, so there is no list to fill. The trees lie in blocks of 512 neighbours, and blocks beside the view are left out: a few draws of the same buffer, one of everything when more than 70 % is in view. The pictures are those of the far form at a third of the size and
+with four views, all kinds in one atlas (`blender/props/woods.py`); light and colour are the same lines of shader (`TREE_WOODS` in `farTrees.ts`), and what a look has for itself lies in a small table of numbers. No depth, no single leaves, no wind: a tree is under 20 pixels high there.
+All of it is fetched after the first picture, when nothing nearer than 200 m waits any more: 1.7 MB. **New trees or new places:** first `python blender/props/woods.py <folder with trees.<hash>.json> <out folder>` (only when the trees' own files changed; the name it prints goes into
+`WOODS`), then `node tools/woods.mjs <data folder> <trees.<hash>.json>` (three seconds; whenever `data/props` changed), which picks looks and sizes with the game's own `Props.tree()`.
 
 **Shadows of near trees** come from `treeShadow(lod1)`: one mesh per look of 1,400 leaf cards and 420 triangles of wood, picked from LOD1, for all shadow maps. Where a texel of the map
 is larger than a leaf the light fades with the depth behind the first leaf instead of ending there, or crowns with the sun in one's back turn black.
@@ -425,6 +467,9 @@ file and gets its colour in the game. They are not in the manifest: all are in o
   them is and how the cranks stand (0.13 ms for 18 without the just-in-time compiler). The programs are made while the loading screen is there.
 - **Better people** (`riderBodies.ts`, track PLAYER's make: 24 bones, clips, pictures, `docs/PEOPLE.md`): with `?riders=<folder>` that folder's `riders.json` says who sits on which bicycle; the plain figure then only
   shows beyond 42 m. `python rider.py <folder> --fit` writes for whoever poses them where seat, hands and feet go (`contacts.json`, the game's frame) and each bicycle alone as an `.obj`.
+- **One look at a time**: a look is fetched when somebody with it comes nearer than 80 m, first its coarse form with pictures of 512 and its clips (0.27 MB), nearer than 32 m the fine form with pictures of 1,024
+  (0.7 MB) and the cloths it wears. Until then the simple rider stands in. Two minutes at the busiest bicycle street fetch 93 files, 6.2 MB on the wire, 3.7 of them in the first seconds; it was all of them at once,
+  110 files and 10.7 MB. `python blender/props/kerb/riders_split.py <people folder> <out folder>` makes the files for that from a `riders.json` whose looks share files; both kinds work.
 - **Triangles**: 27 to 37 k up to 13 m, 7 to 10 k up to 42 m, 1.5 to 2 k up to 260 m.
 - **Lamps**: white in front, red behind, lit at night.
 - `python rider.py <npz folder> [number of a look …]`, then `python rider.py <npz folder> --pack <staging folder>` and the new name into `riders.ts`. A leg must reach its pedal: `up` in a look raises the saddle, metres.
@@ -503,6 +548,20 @@ new ones are only made when a kind outgrows its own.
 
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
 rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
+
+## Against the houses
+
+The houses are drawn from their own data, the props from theirs, and the two don't always agree. `pipeline/feet/houses.py <data> [--write]` holds every row of `data/props` against the walls as drawn
+(`data/buildings`: the parts of a house between knee and head height, not the outline of its plot and not a bay window above). A tree whose trunk is in a wall or within 0.12 m of one (its bark touches it; a tree that stands free in a garden stays), or anything else inside one:
+- steps aside up to 3 m (a street lamp up to 10 m), onto ground of its own sort (trees on sidewalk, lot, grass or soil; posts also on paths; never road, water or a house), clear of the kerb, of walls,
+  of other things and of small items, and no more than 0.8 m higher or lower;
+- or goes, with its sign or blade, its bed and its row in `woods.bin`. Parked cars in a wall go.
+- If the wall itself stands where the pavement should be (less than 1.3 m of it within 4 m), the thing stays and the house is listed in `houses_out.json`: the house stands wrong, not the lamp.
+  Signals, subway entrances, flagpoles, toilets and stadium things are only named, never moved.
+
+It prints the gaps that lamps that go would leave (no more than 45 m) and the streets that would lose more than three trees in a row. `pipeline/feet/heights.py <cells.csv> [--write]` puts the things
+that stand in cells whose ground changed onto the new height. Order: ground tiles, then `heights.py`, `houses.py`, `streets_hand.py`, `feet/lay.py` (beds), `feet/road.py`, `wires.py`, `tools/woods.mjs`;
+after them the stairs and hedges, the lamp map at night and the player's walk.
 
 ## Wires
 

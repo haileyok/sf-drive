@@ -191,6 +191,7 @@ def bath_planter(k):
         return np.column_stack([r * np.cos(a) * L / 2 * q[0] + q[2], r * np.sin(a) * B / 2 * q[1], np.full(t, z) + (.10 * np.clip(-np.cos(a) - .2, 0, 1) ** 1.5 if q[3] else 0)])
     R = [shell_((.60, .45, .02, 0), z0), shell_((.78, .72, .01, 0), z0 + .04), shell_((.90, .88, 0, 0), z0 + .20), shell_((.965, .95, 0, 1), z0 + H - .02), shell_((1.0, 1.0, 0, 1), z0 + H), shell_((1.0, 1.0, 0, 1), z0 + H + .025), shell_((.95, .92, 0, 1), z0 + H + .02), shell_((.90, .86, 0, 0), z0 + H - .12)]
     k.loft(R, m, caps=(True, False))
+    k.parts[-1]["firm"] = True                                                             # with 16 corners it is coarse enough
     k.add(shell_((.91, .87, 0, 0), z0 + H - .07), [list(range(36 if not k.lod else 16))], SOIL)
     if z0 > 0:
         for s in (-1, 1):

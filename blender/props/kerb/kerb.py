@@ -441,33 +441,106 @@ def bike_rack(m, v):
 
 # ================================================================ pay station
 def paystation(m, v):
+    """Multi-space pay station of the city (LUKE, Strada): a cabinet 0.36 x 0.28 x 1.55 m whose face looks at the sidewalk (+y here). In front a screen under a peak against the sun, keys,
+    a card reader, a coin slot and a receipt chute, all standing out of the panel with the panel's own picture on their faces; behind a service door with its gap, lock, hinges and vents;
+    on top, close above the head, a short wide solar panel, dark cells in an aluminium frame, on two posts and turned to the face"""
     k = m.k
     col = np.array(k.get("paint", (.095, .13, .17)))
-    w, d, h = .175, .135, 1.42
+    w, d, h = .18, .14, 1.55
+    W, H, cz, y0 = .315, .788 * 1.36, .82, d - .0035  # the pay panel: its size, middle and plane (kerb_sheet.pay)
 
     def fn(P):
         Q = P - [0, 0, h / 2]
         b = rbox(Q, (0, 0, 0), (w, d, h / 2), .022)
-        b = smax(b, (P[..., 2] - h) + .22 * (P[..., 1] + d) - .0, .02)  # the top falls towards the street
-        b = smax(b, -rbox(P, (0, d + .001, .82), (w - .016, .005, .545), .003), .003)
+        b = smax(b, (P[..., 2] - h) + .22 * (P[..., 1] + d) - .0, .02)  # the top falls towards the face
+        b = smax(b, -rbox(P, (0, d + .001, cz), (w - .016, .005, .545), .003), .003)
         return smin(b, smax(np.abs(np.abs(P[..., 2] - .24) - .001) - .002, b + .003, .001), .001)
     m.solid("body", "coat", fn, (-w - .02, -d - .02, 0), (w + .02, d + .02, h + .03), .013, .0008, .5, col, nw=.10)
-    if m.lod < 2:
-        m.panel("panel", "pay", (0, d - .0035, .82), .315, .788 * 1.36, "+y")
-        for f, x in (("+x", w), ("-x", -w)):
-            m.panel("panel", "payside", (x * 1.001, 0, .98), .20, .40, f, lift=.0006)
-        m.panel("panel", "pbadge", (0, -d, 1.12), .20, .20, "-y", lift=.0006)
+
+    def at(u, f):  # a place on the panel's picture -> x, z
+        return -(u - .5) * W, cz + (.5 - f) * H
+
+    def face(u0, u1, f0, f1, y):
+        """that piece of the panel's picture, brought forward to y"""
+        us, fs = np.array([u0, u1, u1, u0]), np.array([f0, f0, f1, f1])
+        x, z = at(us, fs)
+        V = np.stack([x, np.full(4, y), z], 1)
+        F = np.array([[0, 1, 2], [0, 2, 3]])
+        if np.cross(V[1] - V[0], V[2] - V[0])[1] < 0:
+            F = F[:, ::-1]
+        m.add("panel", KERB, m.bend(V), F, np.tile([0., 1, 0], (4, 1)), kerb_sheet.uv("pay", us, 1 - fs))
+
+    def block(u0, u1, f0, f1, out, sw="black", c=None, bev=.003, shrink=0.):
+        """a part that stands `out` metres out of the panel, its front the picture's"""
+        (xa, za), (xb, zb) = at(u0, f0), at(u1, f1)
+        cx, cz_, hx, hz = (xa + xb) / 2, (za + zb) / 2, abs(xa - xb) / 2 - shrink, abs(za - zb) / 2 - shrink
+        m.box("panel", sw, (cx, y0 + out / 2, cz_), (hx, out / 2, hz), bev, col=c)
         if m.lod == 0:
-            m.box("lock", "chrome", (w * .6, -d - .003, .70), (.012, .004, .012), .001)
-            m.box("door", "dark", (0, -d - .0004, .55), (.120, .0008, .16), .0001)
-            m.box("door", "white", (0, -d - .0012, .55), (.117, .0012, .157), .0005, col=col * .95)
-    m.tube("mast", [(0, -.02, h - .03), (0, -.02, h + .16)], .021, (12, 7, 4), None, None, "zinc")
-    t = np.radians(28)
-    c = np.array([0, -.02, h + .185])
-    R = lambda q: np.stack([q[:, 0], q[:, 1] * np.cos(t) + q[:, 2] * np.sin(t), -q[:, 1] * np.sin(t) + q[:, 2] * np.cos(t)], 1)
+            face(u0, u1, f0, f1, y0 + out + .0004)
+        return cx, cz_, hx, hz
+
+    if m.lod < 2:
+        m.panel("panel", "pay", (0, y0, cz), W, H, "+y")
+        for f_, x in (("+x", w), ("-x", -w)):
+            m.panel("panel", "payside", (x * 1.001, 0, .98), .20, .40, f_, lift=.0006)
+        # the screen sits deep in a black frame, under a peak of the body's colour
+        (X, zt), (_, zb) = at(.10, .165), at(.90, .335)      # the frame, outside
+        (Xi, it), (_, ib) = at(.16, .18), at(.84, .32)       # and inside
+        X, Xi = abs(X), abs(Xi)
+        for c_, s_ in (((0, (zt + it) / 2), (X, (zt - it) / 2)), ((0, (ib + zb) / 2), (X, (ib - zb) / 2)), ((-(X + Xi) / 2, (it + ib) / 2), ((X - Xi) / 2, (it - ib) / 2)), (((X + Xi) / 2, (it + ib) / 2), ((X - Xi) / 2, (it - ib) / 2))):
+            m.box("panel", "black", (c_[0], y0 + .006, c_[1]), (s_[0], .006, s_[1]), .002)
+        m.box("panel", "white", (0, y0 + .034, zt + .010), (X + .012, .034, .005), .003, col=col)       # the peak
+        for s in (-1, 1):
+            m.box("panel", "white", (s * (X + .009), y0 + .022, zt - .018), (.003, .022, .026), .002, col=col)
+        # the receipt comes out of a chute with a lip under it
+        block(.16, .84, .69, .80, .030, "black", bev=.006)
+        rx, rz = at(.5, .80)
+        m.box("panel", "black", (0, y0 + .036, rz + .006), (.085, .010, .006), .004)
+    if m.lod == 0:
+        for i in range(12):  # keys
+            u, f = .18 + .15 * (i % 3), .385 + .043 * (i // 3)
+            block(u - .058 * .86, u + .058 * .86, f - .0232 * .72 * .86, f + .0232 * .72 * .86, .006, "grey", (.9, .9, .9), .0025)
+        for i in range(3):  # green, red and yellow
+            u, f = .76, .392 + .055 * i
+            block(u - .06, u + .06, f - .022, f + .022, .008, "grey", (.6, .6, .6), .006)
+        cx, cz_, hx, hz = block(.12, .52, .575, .650, .020, "grey", (.55, .56, .57), .006)        # the card reader
+        m.box("panel", "dark", (cx, y0 + .0215, cz_ - .004), (hx * .78, .0012, .0022), .0005)
+        m.box("panel", "chrome", (cx, y0 + .0208, cz_ - .004), (hx * .84, .0008, .0045), .0005)
+        m.box("panel", "lens", (cx - hx * .86, y0 + .0212, cz_ + hz * .55), (.004, .001, .004), .001, col=(.2, 1.5, .4))   # its light
+        cx, cz_, hx, hz = block(.60, .88, .575, .650, .014, "grey", (.5, .5, .5), .005)          # the coins
+        sx_, sz_ = at(.7425, .6125)
+        m.box("panel", "chrome", (sx_, y0 + .0155, sz_), (.0075, .0015, .024), .0015)
+        m.box("panel", "dark", (sx_, y0 + .0172, sz_), (.0022, .0008, .018), .0004)
+        # behind: the service door with its gap, the lock, two hinges, vents and the number
+        m.box("door", "dark", (0, -d - .001, .76), (.150, .0012, .548), .0006)
+        m.box("door", "white", (0, -d - .0032, .76), (.146, .0022, .544), .0015, col=col * .96)
+        m.box("lock", "chrome", (.112, -d - .0072, .80), (.013, .002, .013), .002)
+        m.box("lock", "dark", (.112, -d - .0094, .80), (.0018, .0006, .0055), .0003)
+        for z in (.34, 1.18):
+            m.tube("hinge", [(-.149, -d - .006, z - .035), (-.149, -d - .006, z + .035)], .0065, (10, 6, 4), None, None, "zinc")
+        for i in range(6):
+            m.box("door", "dark", (0, -d - .0056, .34 + .024 * i), (.085, .0004, .0035), .0003)
+        m.box("door", "steel", (0, -d - .0055, 1.245), (.045, .0005, .014), .0008)
+    if m.lod < 2:
+        m.panel("panel", "pbadge", (0, -d - (.0062 if m.lod == 0 else 0), 1.02), .20, .20, "-y", lift=.0006)
+    # a cap over the top, falling with it
+    t0 = np.arctan(.22)
     k0 = len(m.out)
-    m.box("solar", "grey", (0, 0, 0), (.150, .150, .011), .002, col=(.45, .45, .46))
-    m.panel("solar", "solar", (0, 0, .0115), .29, .29, "+z")
+    m.box("cap", "white", (0, 0, 0), (w + .010, d + .022, .010), .004, col=col * .9)
+    R0 = lambda q: np.stack([q[:, 0], q[:, 1] * np.cos(t0) + q[:, 2] * np.sin(t0), -q[:, 1] * np.sin(t0) + q[:, 2] * np.cos(t0)], 1)
+    for i in range(k0, len(m.out)):
+        q = m.out[i]
+        m.out[i] = (*q[:2], R0(q[2]) + [0, .006, h - .22 * d + .008], q[3], R0(q[4]), *q[5:])
+    # the solar panel on two posts
+    t = np.radians(25)
+    c = np.array([0, -.02, h + .22])
+    for x in (-.12, .12):
+        m.box("solar", "zinc", (x, -.02, (h - .01 + c[2] - .02) / 2), (.014, .014, (c[2] - .02 - h + .01) / 2), .003)
+    k0 = len(m.out)
+    m.box("solar", "steel", (0, 0, 0), (.17, .12, .016), .004, col=(.85, .86, .88))  # no wider than the cabinet
+    m.box("solar", "zinc", (0, .02, -.022), (.135, .015, .008), .002)
+    m.panel("solar", "solar", (0, 0, .0165), .32, .22, "+z")
+    R = lambda q: np.stack([q[:, 0], q[:, 1] * np.cos(t) + q[:, 2] * np.sin(t), -q[:, 1] * np.sin(t) + q[:, 2] * np.cos(t)], 1)
     for i in range(k0, len(m.out)):
         q = m.out[i]
         m.out[i] = (*q[:2], R(q[2]) + c, q[3], R(q[4]), *q[5:])

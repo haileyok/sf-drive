@@ -18,6 +18,7 @@ import shapely
 from scipy.ndimage import minimum_filter1d
 from shapely.ops import substring
 
+import ground_sunk
 import sfm
 from common import CORE, OUT, TILE, WORK
 from ground_curbs import buildings
@@ -122,9 +123,27 @@ def footprints(final):
     return out
 
 
-def stairs(line, t, tread, wall, rail):
+def flight(L, lo, hi, treads, tread, wall):
+    """Broad steps: a riser on each of the lines L (n, 2), foot first, from the ground `lo` below them to that above, `hi`, and level treads between them at the heights `treads`."""
+    n = len(L)
+    Y = [lo - 0.12] + [np.full(len(lo), y) for y in treads] + [hi]                  # the lowest goes on into the ground
+    code, V = 16.0, lambda p, y: (p[0], y, p[1])  # noqa: E731
+    for k in range(n):
+        s = np.r_[0, np.cumsum(np.hypot(*np.diff(L[k], axis=0).T))]
+        for q in range(len(lo) - 1):
+            a, b = L[k][q], L[k][q + 1]
+            d = (b - a) / max(np.hypot(*(b - a)), 1e-9)
+            wall.quad(V(a, Y[k][q]), V(b, Y[k][q + 1]), V(b, Y[k + 1][q + 1]), V(a, Y[k + 1][q]), np.array([d[1], 0, -d[0]]),
+                      [[s[q], code + 0.4], [s[q + 1], code + 0.4], [s[q + 1], code + 0.4 + Y[k + 1][q + 1] - Y[k][q + 1]], [s[q], code + 0.4 + Y[k + 1][q] - Y[k][q]]])
+            if k < n - 1:
+                tread.quad(V(a, Y[k + 1][q]), V(b, Y[k + 1][q + 1]), V(L[k + 1][q + 1], Y[k + 1][q + 1]), V(L[k + 1][q], Y[k + 1][q]), np.array([0, 1.0, 0]), [[0, 0]] * 4)
+    return n
+
+
+def stairs(line, t, tread, wall, rail, slope=None):
+    """slope: the ground that the steps follow, where it isn't the one they stand on"""
     w = width(t)
-    f = steep(line, w)
+    f = steep(line, w, slope or ground_y)
     if f is None:
         return 0
     s, p, left, y = f
@@ -276,12 +295,23 @@ def main():
     n, count, pools = 0, 0, ponds()
     W = pickle.load(open(WORK / "ground_wells.pkl", "rb"))
     wells, under = W["rails"], shapely.union_all(W["under"])
+    for L, lo, hi in ground_sunk.flights():      # cut into pieces at the tiles' borders by the middle of each
+        up = lo.mean() + (hi.mean() - lo.mean()) * np.arange(1, len(L)) / len(L)
+        for q in range(len(lo) - 1):
+            c = (L[0][q] + L[-1][q + 1]) / 2
+            treads, _, wall, _ = tiles[int(c[0] // TILE), int(c[1] // TILE)]
+            k = flight([v[q:q + 2] for v in L], lo[q:q + 2], hi[q:q + 2], up, treads, wall)
+        n, count = n + 1, count + k
     for g, t in lines():
         c = g.interpolate(0.5, normalized=True)
-        if under.contains(c):                    # they have their steps already (ground_wells.py)
+        if under.contains(c) or ground_sunk.replaced(g):                    # they have their steps already (ground_wells.py, ground_sunk.py)
             continue
+        own, slope = ground_sunk.stair(t.get("osm")), None
+        if own is not None:
+            g, (y0, y1) = own
+            slope = lambda x, z, g=g, y0=y0, y1=y1: y0 + (y1 - y0) * shapely.line_locate_point(g, shapely.points(x, z), normalized=True)  # noqa: E731
         treads, dirt, wall, rail = tiles[int(c.x // TILE), int(c.y // TILE)]
-        k = stairs(g, t, dirt if t.get("surface") in MADE else treads, wall, rail)
+        k = stairs(g, t, dirt if t.get("surface") in MADE else treads, wall, rail, slope)
         n, count = n + (k > 0), count + k
     for f in tile_file("").glob("*.sfm"):
         if f.name.endswith("_far.sfm") or f.name.startswith("."):

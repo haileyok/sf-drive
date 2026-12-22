@@ -78,7 +78,9 @@ def gather(sig):
     import streets_cable
     import streets_cars
     import streets_furniture
+    import streets_hand
     import streets_landmarks
+    from heightfield import H
     import streets_lamps
     import streets_lanes
     import streets_signs
@@ -109,6 +111,7 @@ def gather(sig):
     log("lanes", dict(streets_lanes.free(P.rows, g["edges"])))
     streets_lanes.put(OUT / "roadgraph.json", g)
     log("landmarks", streets_landmarks.clear(P.rows))
+    log("by hand", streets_hand.put(P.rows, lambda x, z: float(H.sample(x, z))))
     return P
 
 

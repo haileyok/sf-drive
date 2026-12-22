@@ -63,10 +63,11 @@ def base_wall(B, w, holes=(), low=LOW):
     """plinth, eleven or twelve courses, up to the string course"""
     L = w.L
     with B.paint(ST3, .03):
-        x = 0
-        for a, b in sorted((h[0], h[1]) for h in holes if h[2] < ZP - .2) + [(L, L)]:
+        o = d_(L)                       # at a corner it goes on as far as it stands out, to meet its neighbour
+        x = -o
+        for a, b in sorted((h[0], h[1]) for h in holes if h[2] < ZP - .2) + [(L + o, L + o)]:
             if a - x > .02:
-                B.plinth(w, x, a, low, [-.55, .45, ZP] if B.fine else [ZP], d_(L), A(), 2.2)
+                B.plinth(w, x, a, low, [-.55, .45, ZP] if B.fine else [ZP], o, A(), 2.2, .20, ("L" if x > 0 else "") + ("R" if a < L else ""))
             x = b
     with B.paint(ST, .04):
         if L > 1.0:
@@ -281,7 +282,7 @@ def lobby_front(B, w):
         c = (a + b) / 2
         poster = 0 < i < len(edges)
         with B.paint(ST3, .03):
-            B.plinth(w, a, b, LOW, [ZP] if not f else [.55, ZP], dp + .08, m, 2.2)
+            B.plinth(w, a, b, LOW, [ZP] if not f else [.55, ZP], dp + .08, m, 2.2, .20, "LR")
         hs = [(c - .72, c + .72, 1.45, 3.475)] if poster else []
         with B.paint(ST, .04):
             rusticated(B, w, a, b, ZP, 5.5, hs, dp, 6)
@@ -590,39 +591,64 @@ def stairs(B, s, ya, yb):
     con, rail = M.stucco, IRON()
     g, r = raw("#8c887e"), raw("#7f8683")
     X = lambda x: s * x
-    ln = 1.75
+    ln = 2.6                            # the landing at the storey; the other one takes what the flights leave
     q = 1 if yb > ya else -1            # a: the end of the full storeys
     def box(xa, xb, y0, y1, z0, z1, faces="xXyYzZ"):
         B.box((X((xa + xb) / 2), (y0 + y1) / 2, (z0 + z1) / 2), (xb - xa, abs(y1 - y0), z1 - z0), con, faces=faces)
     def flight(xa, xb, y0, z0, y1, z1):
-        t = .32
-        v = [(X(x), y, z) for x in (xa, xb) for y, z in ((y0, z0), (y1, z1), (y1, z1 - t), (y0, z0 - t))]
-        F = [[0, 1, 5, 4], [3, 7, 6, 2], [0, 3, 2, 1], [4, 5, 6, 7]]
-        flip = (y1 > y0) == (s > 0)
-        B.raw(v, [i if not flip else i[::-1] for i in F], [[(0, 0), (4, 0), (4, 1), (0, 1)]] * 4, con)
+        """from (y0, z0) up to (y1, z1): risers of about 18 cm, a waist of 20 cm under the inner corners"""
+        t = .20
+        n = max(1, round(abs(z1 - z0) / .182)) if f else 1
+        h, g = (z1 - z0) / n, (y1 - y0) / n
+        P = lambda x, y, z: (X(x), y, z)
+        v, F, U = [], [], []
+        def quad(p, uv):
+            F.append(list(range(len(v), len(v) + 4)))
+            v.extend(p)
+            U.append(uv)
+        for i in range(n):
+            ya_, yb_, za_, zb_ = y0 + g * i, y0 + g * (i + 1), z0 + h * i, z0 + h * (i + 1)
+            sa, sb = za_ - t, zb_ - t
+            if f:
+                quad([P(xa, ya_, za_), P(xb, ya_, za_), P(xb, ya_, zb_), P(xa, ya_, zb_)], [(xa, za_), (xb, za_), (xb, zb_), (xa, zb_)])       # riser
+                quad([P(xa, ya_, zb_), P(xb, ya_, zb_), P(xb, yb_, zb_), P(xa, yb_, zb_)], [(xa, ya_), (xb, ya_), (xb, yb_), (xa, yb_)])       # tread
+            else:
+                quad([P(xa, ya_, za_), P(xb, ya_, za_), P(xb, yb_, zb_), P(xa, yb_, zb_)], [(xa, ya_), (xb, ya_), (xb, yb_), (xa, yb_)])
+            top = zb_ if f else za_
+            quad([P(xb, ya_, sa), P(xb, yb_, sb), P(xb, yb_, zb_), P(xb, ya_, top)], [(ya_, sa), (yb_, sb), (yb_, zb_), (ya_, top)])          # sides
+            quad([P(xa, ya_, sa), P(xa, ya_, top), P(xa, yb_, zb_), P(xa, yb_, sb)], [(ya_, sa), (ya_, top), (yb_, zb_), (yb_, sb)])
+        quad([P(xa, y0, z0 - t), P(xa, y1, z1 - t), P(xb, y1, z1 - t), P(xb, y0, z0 - t)], [(xa, y0), (xa, y1), (xb, y1), (xb, y0)])           # soffit
+        quad([P(xa, y0, z0 - t), P(xb, y0, z0 - t), P(xb, y0, z0), P(xa, y0, z0)], [(xa, z0 - t), (xb, z0 - t), (xb, z0), (xa, z0)])
+        if (s < 0) != (y1 < y0):
+            F = [k[::-1] for k in F]
+        B.raw(v, F, U, con)
     def bars(p, p1, h=1.05):
-        """rail with its uprights from p to p1 (x, y, z)"""
+        """rail with its pickets from p to p1 (x, y, z)"""
         a, b = Vector((X(p[0]), p[1], p[2])), Vector((X(p1[0]), p1[1], p1[2]))
         up = Vector((0, 0, 1))
-        for k in ((h, h * .52, .10) if f else (h,)):
+        for k in ((h, .10) if f else (h,)):
             B.cyl(a + up * k, b + up * k, .026, .026, rail, 4)
-        n = max(1, round((b - a).length / (.62 if f else 2.4)))
+        n = max(1, round((b - a).length / (.30 if f else 2.4)))
         for i in range(n + 1):
             v = a.lerp(b, i / n)
-            B.cyl(v, v + up * h, .02, .02, rail, 4)
-    ea, eb = ya + q * ln, yb - q * ln   # inner edges of the landings
+            B.cyl(v, v + up * h, .014 if f else .02, .014 if f else .02, rail, 4)
+    H = 2.575                           # each flight half a storey: fourteen risers
+    run = 13 * .28
+    ea = ya + q * ln                    # inner edge of the landing at the storey
+    eb = ea + q * run                   # inner edge of the half landing, which reaches to yb
     xm = (x0 + x1) / 2
     z = -.95
     with B.paint(g, .05):
-        lv = [(5.15 * k + .20, 5.15 * k + .20 - 1.65) for k in range(1, 5)]
+        lv = [(5.15 * k + .20, 5.15 * k + .20 - H) for k in range(1, 5)]
         for k, (za, zb) in enumerate(lv):
             box(x0, x1, ya, ea, za - .22, za)
             box(x0, x1, yb, eb, zb - .22, zb)
             flight(xm + .05, x1, eb, zb, ea, za)                    # outer flight up to the full storey
             if k:
                 flight(x0, xm - .05, ea, lv[k - 1][0], eb, zb)      # inner one from the storey below
-            else:
-                flight(x0, xm - .05, ea, z, eb, zb)
+            else:                                                   # from the pavement: longer, it starts under the landing
+                n0 = round((zb - z) / .182)
+                flight(x0, xm - .05, eb - q * (n0 - 1) * .28, z, eb, zb)
         for y0, y1 in ((ya, ya + q * .25), (yb - q * .25, yb)):     # the walls that carry it
             box(x0, x0 + .9, min(y0, y1), max(y0, y1), z - .8, 20.6)
     with B.paint(r, 0):
@@ -631,7 +657,12 @@ def stairs(B, s, ya, yb):
             bars((x0, ya + q * .06, za), (x1 - .06, ya + q * .06, za))
             bars((x1 - .06, eb, zb), (x1 - .06, yb, zb))
             bars((x0, yb - q * .06, zb), (x1 - .06, yb - q * .06, zb))
-            bars((x1 - .06, eb, zb), (x1 - .06, ea, za))
+            bars((x1 - .06, eb, zb), (x1 - .06, ea, za))            # both sides of the outer flight, the open one of the inner
+            bars((xm + .09, eb, zb), (xm + .09, ea, za))
+            if k:
+                bars((xm - .09, ea, lv[k - 1][0]), (xm - .09, eb, zb))
+            else:
+                bars((xm - .09, eb - q * (n0 - 1) * .28, z), (xm - .09, eb, zb))
     if f:
         with B.paint(raw("#3f4643"), 0):
             w = Wall(B, (s * XS, 0), (s * XS, 1)) if s > 0 else Wall(B, (s * XS, 1), (s * XS, 0))
@@ -848,8 +879,15 @@ def faces(B):
         note(f"face {i}")
 
 
+def foot_():
+    return [(-XE, YW), (XE, YW), (XE, 36.7), (49.6, 40.3), (-49.6, 40.3), (-XE, 36.7)]
+
+
 def build(B):
     faces(B)
+    from shapely.geometry import box as sbox
+    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
+        classic.pave_foot(B, S.name, foot_(), keep=sbox(-90, -30, -55, 60).union(sbox(55, -30, 90, 60)))
     crown(B)
     note("crown")
     marquee(B)
@@ -929,4 +967,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, S.name, EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
     else:
-        publish(S, build, far, V, footprint=[(-XE, YW), (XE, YW), (XE, 36.7), (49.6, 40.3), (-49.6, 40.3), (-XE, 36.7)], extrude=2.4, reach=5.0, far_size=1024, mid=85, to=350, wear=wear)
+        publish(S, build, far, V, footprint=foot_(), extrude=2.4, reach=5.0, far_size=1024, mid=85, to=350, wear=wear)

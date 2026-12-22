@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from classic import *  # noqa
+import classic
 import lkit
 
 S = Site("sentinel_building", 958.2, 2030.55, 0.0, 9.8, "lidar 2023; front = the round tower, looking north", lots=(46496,))
@@ -478,6 +479,10 @@ def front(B, w, u0, u1, z0, key, door=False):
     else:
         B.window(w, a, b, zs + .05, zh, -.09, st, m, BLACK, (.5,), (), .08, .07, None, .06)
     B.window(w, a, b, zh + .13, zh + .80, -.09, st, m, BLACK, (.2, .4, .6, .8), (), .05, .06, None, .035)
+    if f:
+        with B.paint(BLACK, .02):       # the frames stand back from the wood round them
+            w.reveal(a, b, z0 if door else zs + .05, zh, 0, -.10, m, "LRT" if door else "LRTB")
+            w.reveal(a, b, zh + .13, zh + .80, 0, -.10, m, "LRTB")
 
 
 def board(B, w, c, z0):
@@ -600,8 +605,14 @@ def floods(k, l):
     return o
 
 
+def foot_():
+    return [R0, R1, L1, L0] + arcpts(*C, 1.9, -185, 62, 10)
+
+
 def build(B):
     walls(B)
+    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
+        classic.pave_foot(B, S.name, foot_())
     log("walls")
     tower(B)
     log("tower")
@@ -694,4 +705,4 @@ if __name__ == "__main__":
         n = flag("look")
         look(ob, S.name, EYES, only=None if n is True else [int(v) for v in str(n).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[R0, R1, L1, L0] + arcpts(*C, 1.9, -185, 62, 10), extrude=2.0, reach=4.0, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)
+    publish(S, build, far, V, footprint=foot_(), extrude=2.0, reach=4.0, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)

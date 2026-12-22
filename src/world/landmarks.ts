@@ -19,7 +19,7 @@ type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
 /** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `forms`: finest first; its hull is one of `Hulls`. */
 interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Clock; wear?: Worn }
 /** Dirt, and what the building's floodlights and lamps throw on it at night: `lux` where `light` is white (blender/landmarks/weather.py). */
-interface Worn { dirt: string; light?: string; lux?: number; color?: string }
+interface Worn { dirt: string; light?: string; lux?: number; color?: string; /** all the light has that colour */ one?: boolean }
 /** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
 type Dial = [number, number, number, number, number];
 /** `hands`: hour and minute hand, each its length, width, metres before the wall, and tail. */
@@ -255,7 +255,8 @@ export class Landmarks {
       wear.dirt = map(w.dirt, false);
       if (w.light) {
         wear.light = map(w.light, false);
-        wear.shine(w.lux ?? 0, w.color ?? "#ffffff");
+        wear.shine(w.lux ?? 0, w.color ?? "#ffffff", w.one);
+        m.metadata = { ...m.metadata, ownLight: true };         // haze.ts
       }
     }
     this.one.set(key, m);

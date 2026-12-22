@@ -80,7 +80,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 10. `items_fixtures.py`, then `items_place.py` + `buildings_skyline.py`. New kinds of things need `blender/items/bundle.py` and `publish.sh` before.
 11. `walks.py`: goes round everything that stands on the pavement, so after items and trees. It ends with `walk_things.py` (`walks/`, what single people step around); when only things have moved, that one alone is enough, half a minute.
 12. `node tools/halts.mjs <data>`: after turns and walks.
-13. `nightlight.py`: last of all, `streets.py` has written the lamp map without shops and homes.
+13. `landmark_light.py`, `nightlight.py`: last of all, `streets.py` has written the lamp map without shops, homes and landmarks.
 14. The player's `shops.bin` whenever `shops.json` has changed; `tools/squeeze.py <data>` on the copy that is played.
 
 `billboards.py`, `buildings_skyline.py` and `walks.py` look for `assets` beside the data folder: put links there. The same input must give the same output on every run: no step may depend on the order of a `set`.
@@ -112,7 +112,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
   `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds,
-  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide);
+  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide, 2 sawn stone 60 x 40 cm in courses, 3 one course of darker stones);
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
   concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`),
   5 granite in slabs (colour 0 grey, 1 tan, 2 dark), 6 a station's tiles (u = metres from the daylight; the shader makes it dark there and lit further in); decks u along, v = height on parapets,
@@ -163,6 +163,12 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
   `outlines()` gives the holes for everybody who puts things on the ground. No other stair to the underground belongs inside them.
 - Squares (`pipeline/ground_plazas.py`): the paved squares and pedestrian streets of the city with their paving (slabs, brick, stripes) and its direction; those that matter by hand,
   the others from OpenStreetMap, brick where the aerial is reddish. `roadwear.py` puts an iron grate round the trees that stand on one.
+- Single places by hand (`pipeline/ground_sites.py`): areas, paving, lowered kerbs, floors of landmarks' models that lie below our ground (no ground there) and `BARE`,
+  where a model's own steps lie: no front yard, no wall, nothing planted, flush with the sidewalk.
+- After the step `drops`, before `decks`, three more scripts work on the same heights, in this order: `ground_fills.py`, `ground_hand.py`, `ground_sunk.py` (the sunken floor of
+  the Peace Plaza with its walls and steps, and `BARE`). `drops` starts from the survey each time, so all three belong after it.
+- After every new run of heights: `ground_compare.py <older round>` lists each place that was set by hand (is it still as it was set?), the largest changes of
+  streets and lots, and the tiles' triangles. Read it before the tiles are built.
 - Lots (`pipeline/ground_lots.py`, run by `ground_mesh.py`): OpenStreetMap draws many car parks smaller than their plot, often only the way between the cars. A plot that
   is mostly car park is asphalt as a whole; beside a service way the asphalt goes one bay (5.5 m) further on both sides; yards of workshops and shops (the city's land use
   map) are asphalt too. Other wide yards are concrete in slabs along the plot's borders, nothing on slopes over 28 %. Only what the ground is made of changes, never its
@@ -192,7 +198,8 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
   `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = the share that falls out of shops, above 128, or homes, below,
   and stays low; the shops' share follows the hour, `SHOPS` in `src/core/env.ts`). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
-  late as the game shows them) and windows. `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
+  late as the game shows them), windows and the landmarks' own lamps (`landmark_light.py`). A value q (0 to 1) is 32 q^2 (1 + 5 q^8) lux, up to 192: only `lampLux` in `cityLight.ts` may
+  turn it into light. The alpha of the four corner pixels says so (64; 128: the plain root up to 32 lux, with shops; 255: without). `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
   `buildings_doors.py`, new items or trees; `tools/squeeze.py` then makes the `.webp` that the page takes first.
 
 ### BUILDINGS
