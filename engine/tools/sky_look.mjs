@@ -1,6 +1,6 @@
 /** The sky map without the graphics card: draws wgsl/sky.wgsl in Chrome's SwiftShader at a reduced size and looks out of it like a camera, through
  *  the exposure and film of wgsl/post.wgsl. Run it in a sandbox without the card:
- *    bwrap --bind / / --dev /dev --proc /proc node engine/tools/sky_look.mjs --out sky.png --hour 9 --cloud 0.5 [--kind 0] [--map 1024x512]
+ *    bwrap --bind / / --dev /dev --proc /proc node engine/tools/sky_look.mjs --out sky.png --hour 9 --cloud 0.5 [--kind 0..3, left out: high cloud only] [--map 4096x1792] [--only: draw just the tiles the views see]
  *      [--views "yaw,pitch,fov;..."] [--size 480x270] [--ev 0] [--seed 7.3] [--wgsl other_sky.wgsl] [--time s]
  *      [--mist 0.35] [--count: samples per texel] [--tilecheck: tiles and blend give the same map] [--debug 2..5: the map itself, see sky.wgsl]
  *  yaw is the compass (degrees clockwise from north), pitch up; the views are put side by side, two to a row. */
@@ -9,17 +9,18 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ?
 const here = import.meta.dirname, read = (f) => readFileSync(join(here, '../wgsl', f), 'utf8');
 const { chromium } = createRequire(join(here, '../../package.json'))('playwright-core');
 const sky = arg('wgsl') ? readFileSync(arg('wgsl'), 'utf8') : read('sky.wgsl'), post = read('post.wgsl');
-const take = (name) => { const a = post.indexOf(`fn ${name}(`); let i = post.indexOf('{', a), depth = 0; for (; i < post.length; i++) { if (post[i] === '{') depth++; else if (post[i] === '}' && --depth === 0) break; } return post.slice(a, i + 1); };
+const take = (name, src = post) => { const a = src.indexOf(`fn ${name}(`); let i = src.indexOf('{', a), depth = 0; for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break; } return src.slice(a, i + 1); };
+const lib = read('lib.wgsl'), skyUv = lib.match(/const SKY_UP = [^;]*;/)[0] + '\n' + take('sky_uv', lib), UP = Number(lib.match(/const SKY_UP = ([^;]*);/)[1]);
 const film = [take('lum'), take('film'), take('shown')].join('\n');
 const bin = readFileSync(join(here, '../../src/core/atmosphere.bin'));
-const [mw, mh] = arg('map', '1024x512').split('x').map(Number), [vw, vh] = arg('size', '480x270').split('x').map(Number);
+const [mw, mh] = arg('map', '4096x1792').split('x').map(Number), [vw, vh] = arg('size', '480x270').split('x').map(Number);
 const views = arg('views', '135,8,60;315,8,60;45,25,60;225,25,60').split(';').map((s) => s.split(',').map(Number));
-const opt = { hour: Number(arg('hour', 17)), cloud: Number(arg('cloud', 0.35)), kind: Number(arg('kind', 0)), mist: Number(arg('mist', 0.35)), seed: Number(arg('seed', 7.3)), ev: Number(arg('ev', 0)), time: Number(arg('time', 0)), mw, mh, vw, vh, views,
-  shape: Number(arg('shape', 128)), detail: Number(arg('detail', 64)), wmap: Number(arg('wmap', 1024)), count: process.argv.includes('--count'), tilecheck: process.argv.includes('--tilecheck'), debug: Number(arg('debug', 0)) };
+const opt = { hour: Number(arg('hour', 17)), cloud: Number(arg('cloud', 0.35)), kind: Number(arg('kind', -1)), mist: Number(arg('mist', 0.35)), seed: Number(arg('seed', 7.3)), ev: Number(arg('ev', 0)), time: Number(arg('time', 0)), mw, mh, vw, vh, views,
+  shape: Number(arg('shape', 128)), detail: Number(arg('detail', 64)), wmap: Number(arg('wmap', 1024)), count: process.argv.includes('--count'), tilecheck: process.argv.includes('--tilecheck'), debug: Number(arg('debug', 0)), only: process.argv.includes('--only'), UP };
 const b = await chromium.launch({ channel: 'chromium', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=native', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 const p = await b.newPage(); p.on('console', (m) => console.log('  ', m.text().slice(0, 400)));
 await p.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<p>' })); await p.goto('https://localhost/');
-const res = await p.evaluate(async ([sky, film, bin64, o]) => {
+const res = await p.evaluate(async ([sky, film, bin64, o, skyUv]) => {
   let a = null; for (let k = 0; k < 6 && !a; k++) { a = await navigator.gpu?.requestAdapter().catch(() => null); if (!a) await new Promise((r) => setTimeout(r, 400)); } if (!a) return { err: 'no adapter' };
   const d = await a.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: a.limits.maxStorageBufferBindingSize, maxBufferSize: a.limits.maxBufferSize } });
   const check = async (label, code) => { const m = d.createShaderModule({ label, code }), i = await m.getCompilationInfo(), l = code.split('\n'), bad = i.messages.filter((x) => x.type === 'error'); if (bad.length) throw new Error(bad.slice(0, 6).map((x) => `${label} ${x.lineNum}:${x.linePos} ${x.message}\n    ${l[x.lineNum - 1]?.trim().slice(0, 200)}`).join('\n')); return m; };
@@ -49,7 +50,18 @@ const res = await p.evaluate(async ([sky, film, bin64, o]) => {
       ents.push({ binding: 3, resource: shape.createView() }, { binding: 4, resource: detail.createView() }, { binding: 5, resource: d.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' }) }, { binding: 6, resource: weather.createView() });
     }
     let enc = d.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pipe);
-    pass.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: ents })); pass.dispatchWorkgroups(Math.ceil(o.mw / 8), Math.ceil(o.mh / 8)); pass.end(); d.queue.submit([enc.finish()]); await d.queue.onSubmittedWorkDone();
+    const bg = d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: ents });
+    if (!o.only) { pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(o.mw / 8), Math.ceil(o.mh / 8)); pass.end(); d.queue.submit([enc.finish()]); }
+    else {                                                                   // only the tiles the views look at (the map as lib.wgsl reads it), in the order sky.wgsl numbers them
+      pass.end(); d.queue.submit([enc.finish()]); const TS = 128, TX = o.mw / TS, NT = TX * (o.mh / TS), need = new Set(), u32 = new Uint32Array(uni.buffer, 80, 4), r = Math.PI / 180;
+      for (const [yaw, pitch, fov] of o.views) { const cy = Math.cos(yaw * r), sy = Math.sin(yaw * r), cp = Math.cos(pitch * r), sp = Math.sin(pitch * r), th = Math.tan(fov * r / 2), tw = th * o.vw / o.vh;
+        const fw = [sy * cp, sp, cy * cp], rt = [cy, 0, -sy], up = [fw[1] * rt[2] - fw[2] * rt[1], fw[2] * rt[0] - fw[0] * rt[2], fw[0] * rt[1] - fw[1] * rt[0]];
+        for (let y = 0; y <= o.vh; y += 4) for (let x = 0; x <= o.vw; x += 4) { const qx = x / o.vw * 2 - 1, qy = y / o.vh * 2 - 1, dd = [0, 1, 2].map((j) => fw[j] + rt[j] * qx * tw - up[j] * qy * th), l = Math.hypot(...dd), e = Math.asin(Math.max(-1, Math.min(1, dd[1] / l))) / (Math.PI / 2);
+          const u = Math.atan2(dd[0], dd[2]) / (2 * Math.PI) + 0.5, v = e >= 0 ? o.UP * (1 - Math.pow(e, 2 / 3)) : o.UP + (1 - o.UP) * Math.sqrt(-e);
+          for (const du of [-2, 2]) for (const dv of [-2, 2]) { const i = Math.floor(((u * o.mw + du) % o.mw + o.mw) % o.mw / TS), j = Math.min(o.mh / TS - 1, Math.max(0, Math.floor((v * o.mh + dv) / TS))); need.add(j * TX + i); } } }
+      for (const tj of need) { u32.set([tj < NT / 2 ? 2 * tj : 2 * (tj - NT / 2) + 1, TX, TS, o.count ? 1 : o.debug]); d.queue.writeBuffer(ub, 0, uni); const e = d.createCommandEncoder(), q = e.beginComputePass(); q.setPipeline(pipe); q.setBindGroup(0, bg); q.dispatchWorkgroups(TS / 8, TS / 8, 1); q.end(); d.queue.submit([e.finish()]); }
+      console.log(`${need.size} of ${NT} tiles`); }
+    await d.queue.onSubmittedWorkDone();
     const skyMs = performance.now() - t0;
     if (o.tilecheck) {                                                       // the map drawn again in tiles of 128, 8 a dispatch as renderer.ts does, then blended: same as at once?
       const mk = () => d.createTexture({ size: [o.mw, o.mh], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
@@ -75,7 +87,7 @@ const res = await p.evaluate(async ([sky, film, bin64, o]) => {
 const PI = 3.14159265359;
 struct V { yaw: f32, pitch: f32, fov: f32, ex: f32, w: u32, h: u32, ox: u32, oy: u32, W: u32, mode: u32, p0: u32, p1: u32 }
 @group(0) @binding(0) var<uniform> v: V; @group(0) @binding(1) var m: texture_2d<f32>; @group(0) @binding(2) var smp: sampler; @group(0) @binding(3) var<storage, read_write> o: array<vec4f>;
-fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
+${skyUv}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g: vec3u) {
   if (g.x >= v.w || g.y >= v.h) { return; }
   let r = PI / 180.0; let cy = cos(v.yaw * r); let sy = sin(v.yaw * r); let cp = cos(v.pitch * r); let sp = sin(v.pitch * r); let th = tan(v.fov * r / 2.0); let tw = th * f32(v.w) / f32(v.h);
@@ -104,7 +116,7 @@ fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI);
     cx.putImageData(img, 0, 0); const blob = await cv.convertToBlob({ type: 'image/png' }), buf = new Uint8Array(await blob.arrayBuffer()); let s64 = ''; for (let i = 0; i < buf.length; i += 32768) s64 += String.fromCharCode(...buf.subarray(i, i + 32768));
     return { png: btoa(s64), skyMs, prepMs, mean, sun: s };
   } catch (e) { return { err: String(e.message || e) }; }
-}, [sky, film, bin.toString('base64'), opt]);
+}, [sky, film, bin.toString('base64'), opt, skyUv]);
 await b.close();
 if (res.err) { console.log(res.err); process.exit(1); }
 if (res.tilecheck) { console.log(`> tiles: ${JSON.stringify(res.tilecheck)}`); process.exit(0); }
