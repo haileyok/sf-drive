@@ -212,18 +212,16 @@ fn of_four(q: vec2u) -> vec2u { let k = (hashu(q.x + q.y * 4099u) + u32(env.fram
 fn turn(q: vec2u) -> bool { let n = u32(env.mode); return n < 2u || (q.x + q.y * (n / 2u) + u32(env.frame)) % n == 0u; }
 /** Every pixel takes what the rays of its own four and of the three nearest fours found, as seen from its own place and by its own surface. */
 @compute @workgroup_size(8, 8) fn share(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= env.size.xy)) { return; } let x = spot(g.xy); if (x.t > 9e5 || x.own) { return; } let at = (g.y * env.size.x + g.x) * 3u; let v = -x.d; var D = vec3f(0.0); var S = vec3f(0.0); var w = 0.0; var stir = 0.0; var eD: array<vec3f, 4>; var eS: array<vec3f, 4>; var eK: array<f32, 4>; let side = vec2i(select(-1, 1, (g.x & 1u) == 1u), select(-1, 1, (g.y & 1u) == 1u)); let q0 = vec2i(g.xy / 2u); let n = vec2i(env.size.xy);
+  if (any(g.xy >= env.size.xy)) { return; } let x = spot(g.xy); if (x.t > 9e5 || x.own) { return; } let at = (g.y * env.size.x + g.x) * 3u; let v = -x.d; var D = vec3f(0.0); var S = vec3f(0.0); var w = 0.0; var stir = 0.0; let side = vec2i(select(-1, 1, (g.x & 1u) == 1u), select(-1, 1, (g.y & 1u) == 1u)); let q0 = vec2i(g.xy / 2u); let n = vec2i(env.size.xy);
   for (var i = 0; i < 4; i++) {
     let q = q0 + vec2i(i & 1, i >> 1) * side; let b = q * 2; if (any(q < vec2i(0)) || any(b + 1 >= n)) { continue; } let bu = vec2u(b); let c = noisy[third(bu + vec2u(0u, 1u))]; if (c.x == 0.0) { continue; }
     let k1 = u32(c.x) - 1u; let px = bu + vec2u(k1 & 1u, k1 >> 1u); let z = seen[seen_at(px)]; let tc = bitcast<f32>(z.x); let pc = env.eye.xyz + eye_ray(px) * tc; let same = max(0.0, dot(from_oct(z.z), x.ng)); var k = exp(-abs(dot(pc - x.p, x.ng)) / (env.up.w * x.t * 1.5 + 0.002)) * pow(same, 8.0) * select(0.6, 1.0, i == 0); if (tc > 9e5 || k < 0.02) { continue; }
-    w += k; eK[i] = k; let e = noisy[third(bu + vec2u(1u, 0u))]; if (e.w <= 0.0) { continue; } let h = noisy[third(bu)]; var l = h.xyz; var J = 1.0;
+    w += k; let e = noisy[third(bu + vec2u(1u, 0u))]; if (e.w <= 0.0) { continue; } let h = noisy[third(bu)]; var l = h.xyz; var J = 1.0;
     if (c.z > 0.5) { let to = h.xyz - x.p; let d2 = max(dot(to, to), 1e-6); l = to / sqrt(d2); let hn = from_oct(bitcast<u32>(h.w)); let tc2 = pc - h.xyz; let dc2 = max(dot(tc2, tc2), 1e-6); J = clamp(dc2 / d2 * abs(dot(hn, l)) / max(abs(dot(hn, tc2 / sqrt(dc2))), 0.05), 0.1, 4.0); }
-    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); eD[i] = e.rgb * f.matt * J / e.w; eS[i] = e.rgb * f.mirror * J / e.w; stir += c.w * k;
+    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); D += e.rgb * f.matt * J / e.w * k; S += e.rgb * f.mirror * J / e.w * k; stir += c.w * k;
   }
-  // a lucky find would light sixteen pixels at once: none may outshine what the others found by far
-  if (!(w > 0.0)) { return; } var tD = 0.0; var tS = 0.0; for (var i = 0; i < 4; i++) { tD += lum(eD[i]) * eK[i]; tS += lum(eS[i]) * eK[i]; }
-  let was = noisy[at]; let floorD = lum(was.rgb) / PI * 0.5;
-  for (var i = 0; i < 4; i++) { let r = max(w - eK[i], 0.25 * w); let lD = lum(eD[i]); let lS = lum(eS[i]); D += eD[i] * eK[i] * min(1.0, (max(tD - lD * eK[i], 0.0) / r * 5.0 + floorD + 1e-6) / max(lD, 1e-9)); S += eS[i] * eK[i] * min(1.0, (max(tS - lS * eK[i], 0.0) / r * 3.0 + 1e-6) / max(lS, 1e-9)); }
+  // no find is cut back to what the others found, though a lucky one lights sixteen pixels at once: that took a third of the light from shady places, where it comes from a few bright ones
+  if (!(w > 0.0)) { return; }
   D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S * x.to_spec, stir / w);
 }
 
