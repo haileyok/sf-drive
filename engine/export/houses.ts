@@ -101,14 +101,15 @@ function mat(name: string, m: Record<string, unknown>) {
 const pic = (file: string) => (part ? part.picture(join(TEX, file)) : file);
 /**
  * Full-size scans with height (houses_scans.py) in place of the game's pictures for brick, stone and stucco: metres per picture, how deep the relief that wall.wgsl draws from
- * the height is (m), and how much its hollows darken. Ashlar is drawn larger than the scan, for the big blocks of the city's stone fronts and bases.
+ * the height is (m), and how much its hollows darken. Ashlar is sawn stone in a regular bond (courses of 44 cm, joints of 5 mm), its faces flat: only joints and pits
+ * have relief (houses_scans.py, FLAT).
  */
 const SCANS: Record<string, { size: number; depth: number; cavity: number }> = {
   brickred: { size: 2.5, depth: 0.012, cavity: 0.3 },
   brickdark: { size: 1.9, depth: 0.012, cavity: 0.3 },
   brickbuff: { size: 2.0, depth: 0.012, cavity: 0.3 },
   brickpaint: { size: 1.8, depth: 0.008, cavity: 0.2 },
-  ashlar: { size: 3.2, depth: 0.02, cavity: 0.3 },
+  ashlar: { size: 2.2, depth: 0.006, cavity: 0.25 },
   stucco: { size: 3.2, depth: 0.003, cavity: 0.15 },
 };
 /** Metres per picture of a layer. */
