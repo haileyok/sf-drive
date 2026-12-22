@@ -29,12 +29,17 @@ the Pyramid, with the rest of the city in the distance.
 Nothing in it is painted light: sun, sky and some 28,000 lamps light the street by real light transport, with reflections, bounced colour and soft
 shadows.
 
+![Her on Columbus Avenue, the coupe at the kerb, the Pyramid down the street](docs/pictures/engine-her.jpg)
+
 | | |
 | --- | --- |
 | ![Columbus Avenue at Broadway in the afternoon](docs/pictures/engine-day.jpg) | ![The same corner on a wet night](docs/pictures/engine-night.jpg) |
 | ![A woman at a café table](docs/pictures/engine-cafe.jpg) | ![Down Columbus in the coupe](docs/pictures/engine-drive.jpg) |
 
 All are live, 5 to 11 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
+
+One walks (WASD, Shift runs, the mouse looks) and drives (F gets into the red coupe). People bend on the graphics card: clips, bones, skin and the search tree of
+each body are worked out there anew in every frame.
 
 The city comes in cells with seven levels of detail. What one sees comes first and coarse, then what is near gets fine; pictures start small, and the card asks for
 those it wants sharper.
