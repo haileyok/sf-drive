@@ -19,17 +19,21 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 WORK = Path.home() / "scratch-ref/sf-drive/work/player"
-CARDS = WORK / "girl_hair.npz"
+CARDS = lambda name="girl": WORK / f"{name}_hair.npz"           # the cards of a person (blender/player/hair.py)
 ATLAS = WORK / "hair_atlas.png"
 STRANDS = 50000
 WIDTH = (1.2e-4, 0.4e-4)                                        # m, at root and tip
 STEP = 0.006                                                    # m between points along a strand
+ROOTS = (0.05, 0.05, 0.0035, 0.008, 0.04)
+# a strand whose root lies within the first of the scalp grows out of the skin (the cards of an outer layer begin 1 to 3 cm off it, and their roots
+# in the air show as a ridge), reaches its card's layer over the second (or 4 times as far as its root was off), its root moved aside about the
+# third; a strand whose root lies further off than the fourth (an outer layer) begins up to the fifth further along its card
 unit = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
 
 
-def cards():
+def cards(name="girl"):
     """the cards as grids: list of dicts (rows m, columns c): p (m,c,3), n, uv, occ, fade, tint, atlas column"""
-    z = np.load(CARDS)
+    z = np.load(CARDS(name))
     V, f = z["h_v"].astype(float), z["h_f"]
     n = len(V)
     A = coo_matrix((np.ones(len(f) * 2), (np.r_[f[:, 0], f[:, 0]], np.r_[f[:, 1], f[:, 2]])), shape=(n, n))
@@ -75,10 +79,10 @@ def catmull(P, k):
     return np.r_[np.concatenate(seg), [P[-1]]]
 
 
-def strands(seed=11, want=STRANDS):
+def strands(seed=11, want=STRANDS, name="girl"):
     """the strands in the frame of the cards (hair.py: z up, metres): list of (points (k,3), normals (k,3), lightness)"""
     rg = np.random.default_rng(seed)
-    C = cards()
+    C = cards(name)
     atlas = np.asarray(Image.open(ATLAS)).astype(np.float32) / 255
     cover, shade = atlas[..., 3], atlas[..., 0]
     # how many to try on each card: by its width and the hair its column of the atlas holds; the layer on the scalp twice as dense
@@ -132,7 +136,7 @@ def strands(seed=11, want=STRANDS):
 
 def to_her(S, her):
     """from the cards' frame to girl.bin's: girl.bin carries the same cards, a little larger and higher (export.py); found by matching them"""
-    z = np.load(CARDS)
+    z = np.load(CARDS(her.name))
     V = z["h_v"].astype(float)
     B = her.meshes["hair"]["p"][: len(V)]
     W = np.c_[-V[:, 0], V[:, 2], -V[:, 1]]
@@ -154,17 +158,44 @@ def to_her(S, her):
 def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
     """posed ribbons in her frame: positions, normals, uv, triangles, vertex words; and what was checked. every/widen: a lighter form of the same hair,
     every n-th strand, that much wider (the live picture's); S: strands made already"""
-    S = strands(seed) if S is None else S
+    S = strands(seed, name=her.name) if S is None else S
     move, turn, fit = to_her(S, her)
     hair = her.meshes["hair"]
-    T = cKDTree(hair["p"][: len(np.load(CARDS)["h_v"])])
+    T = cKDTree(hair["p"][: len(np.load(CARDS(her.name))["h_v"])])
     V, Nn, U, X, F = [], [], [], [], []
     at = 0
     rg = np.random.default_rng(seed + 1)
+    # the scalp: the skin of the head as she stands (the cards lie a few millimetres off it, so a strand would begin in the air, and the edge of
+    # the hair would show as a step)
+    sk = her.meshes["skin"]
+    head = sk["p"][:, 1] > her.at[her.idx("neck")][1] + .03
+    scalp, scalp_n = sk["p"][head], sk["n"][head]
+    ST = cKDTree(scalp)
+    grown = 0
     for sid, (p, n, light, _) in enumerate(S):
         if sid % every:
             continue
         p, n = move(p), turn(n)
+        d0, j = ST.query(p[0])
+        if d0 > ROOTS[3] and len(p) > 8:
+            # a card of an outer layer: its strands all begin on the card's root line, which shows as a ridge across the head; each begins a
+            # little further along instead, so the roots spread over a band
+            s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            cut = np.searchsorted(s_, rg.uniform(0, ROOTS[4]))
+            cut = min(cut, len(p) - 6)
+            p, n = p[cut:], n[cut:]
+            d0, j = ST.query(p[0])
+        if d0 < ROOTS[0]:
+            # where it leaves the skin: near its card's root but each on its own, a few millimetres aside and back, or the strands of one card
+            # come out of one hole and the hairline is a row of tufts
+            g0 = unit(p[min(3, len(p) - 1)] - p[0]); a_ = unit(np.cross(scalp_n[j], g0))
+            q = p[0] + a_ * rg.normal(0, ROOTS[2]) - g0 * abs(rg.normal(0, ROOTS[2]))
+            _, j = ST.query(q)
+            s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            t_ = np.clip(1 - s_ / max(ROOTS[1], 4 * d0), 0, 1)          # gently: a strand that rises steeply to its layer catches the light, and
+                                                                        # all of them together draw a ridge where they arrive
+            p = p + (scalp[j] + scalp_n[j] * 3e-4 - p[0]) * (t_ * t_ * (3 - 2 * t_))[:, None]
+            grown += 1
         k = len(p)
         g = unit(np.gradient(p, axis=0))
         n = unit(n - g * (n * g).sum(1, keepdims=True))
@@ -186,4 +217,97 @@ def ribbons(her, M, seed=11, every=1, widen=1.0, S=None):
     A = np.einsum("vk,vkij->vij", hair["w"][j], M[hair["b"][j]])
     Vp = np.einsum("vij,vj->vi", A[:, :, :3], V) + A[:, :, 3]
     Np = unit(np.einsum("vij,vj->vi", A[:, :, :3], Nn))
-    return Vp, Np, U, F, X, dict(strands=len(range(0, len(S), every)), fit_mm=round(fit * 1e3, 2), triangles=len(F), width_mm=[round(w * widen * 1e3, 3) for w in WIDTH])
+    return Vp, Np, U, F, X, dict(strands=len(range(0, len(S), every)), out_of_the_skin=grown, fit_mm=round(fit * 1e3, 2), triangles=len(F),
+                                 width_mm=[round(w * widen * 1e3, 3) for w in WIDTH])
+
+
+BROW = dict(per=300, length=(.0050, .0095), width=(.9e-4, .3e-4), band=((.13, .27), (.20, .80)))
+
+
+def brows(her, M, seed=5):
+    """single hairs of her brows, grown where skin.py painted them on the face sheet (dark strokes; their run is the way the hairs lie), flat on the
+    skin, rising a little and falling back towards the tip; posed as the skin is: positions, normals, uv, triangles, vertex words, what was made"""
+    from scipy.ndimage import gaussian_filter, label, binary_closing
+    rg = np.random.default_rng(seed)
+    img = np.asarray(Image.open(WORK / f"{her.name}_skin_face_c.png").convert("RGB")).astype(np.float32) / 255
+    Hh, Ww = img.shape[:2]
+    (v0, v1), (u0, u1) = BROW["band"]
+    r0, r1, c0, c1 = int(v0 * Hh), int(v1 * Hh), int(u0 * Ww), int(u1 * Ww)
+    L = img[r0:r1, c0:c1] @ np.array([.2126, .7152, .0722], np.float32)
+    skin = float(np.median(L))
+    dark = np.clip((skin - gaussian_filter(L, 1.5)) / max(skin, 1e-3), 0, 1)
+    lab, k = label(binary_closing(dark > .18, iterations=3))
+    if k == 0:
+        return None
+    size = np.bincount(lab.ravel())[1:]
+    keep = [i + 1 for i in np.argsort(-size)[:2] if size[i] > 1500]
+    Ix, Iy = np.gradient(gaussian_filter(L, 2.0), axis=1), np.gradient(gaussian_filter(L, 2.0), axis=0)
+    Jxx, Jxy, Jyy = (gaussian_filter(a, 10.0) for a in (Ix * Ix, Ix * Iy, Iy * Iy))
+    along = .5 * np.arctan2(2 * Jxy, Jxx - Jyy) + np.pi / 2              # least change of brightness: the way the strokes run
+    sk = her.meshes["skin"]
+    uvb, f, P, Nn = sk["uv"], sk["f"], sk["p"], sk["n"]
+    face = uvb[f].mean(1)[:, 0] < 2 / 3
+    fi = np.flatnonzero(face)
+    UV = np.c_[uvb[:, 0] * 1.5, 1 - uvb[:, 1]]                            # the face sheet's u, v (v down the picture)
+    T = cKDTree(UV[f[fi]].mean(1))
+    roots, dirs = [], []
+    for b in keep:
+        ys, xs = np.nonzero(lab == b)
+        w = dark[ys, xs]
+        pick = rg.choice(len(ys), BROW["per"], p=w / w.sum())
+        u = (xs[pick] + c0 + rg.uniform(0, 1, len(pick))) / Ww
+        v = (ys[pick] + r0 + rg.uniform(0, 1, len(pick))) / Hh
+        a = along[ys[pick], xs[pick]]
+        d = np.c_[np.cos(a), np.sin(a)]
+        lateral = np.sign(u - .5)
+        d *= np.sign(d[:, 0] * lateral + 1e-6)[:, None]                   # the hairs point away from the middle of the face
+        lo_, hi_ = np.abs(xs + c0 - Ww / 2).min() / Ww, np.abs(xs + c0 - Ww / 2).max() / Ww
+        medial = np.clip(1 - (np.abs(u - .5) - lo_) / max(hi_ - lo_, 1e-6) / .3, 0, 1)   # the inner third: the hairs stand up
+        d = d * (1 - medial)[:, None] + np.c_[lateral * .25, -np.ones(len(u))] * medial[:, None]
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        roots.append(np.c_[u, v]); dirs.append(d)
+    roots, dirs = np.vstack(roots), np.vstack(dirs)
+    _, cand = T.query(roots, 8)
+    V, N_, U, X, F = [], [], [], [], []
+    at = 0
+    root_vert = []
+    for i, (q, d) in enumerate(zip(roots, dirs)):
+        for c in cand[i]:
+            t = fi[c]
+            a, b_, cc = UV[f[t]]
+            m = np.array([b_ - a, cc - a]).T
+            try:
+                l1, l2 = np.linalg.solve(m, q - a)
+            except np.linalg.LinAlgError:
+                continue
+            if l1 >= -1e-4 and l2 >= -1e-4 and l1 + l2 <= 1 + 1e-4:
+                break
+        else:
+            continue
+        p3 = P[f[t]]
+        p0 = p3[0] + (p3[1] - p3[0]) * l1 + (p3[2] - p3[0]) * l2
+        n0 = unit(Nn[f[t]][0] * (1 - l1 - l2) + Nn[f[t]][1] * l1 + Nn[f[t]][2] * l2)
+        G = np.array([p3[1] - p3[0], p3[2] - p3[0]]).T @ np.linalg.inv(m)          # dP / d(u, v)
+        g = G @ d
+        g = unit(g - n0 * (g @ n0))
+        Lh = rg.uniform(*BROW["length"])
+        s = np.linspace(0, 1, 6)
+        down = unit(np.cross(n0, g)) * np.sign(np.cross(n0, g)[1] * -1 + 1e-9)
+        pts = p0[None] + g[None] * (s * Lh)[:, None] + n0[None] * (.0002 + .0011 * np.sin(np.pi * .75 * s))[:, None] + down[None] * (.0012 * s ** 2 * Lh / .008)[:, None]
+        gg = unit(np.gradient(pts, axis=0))
+        side = unit(np.cross(gg, n0[None]))
+        wdt = (BROW["width"][0] + (BROW["width"][1] - BROW["width"][0]) * s ** 1.3)[:, None] * .5
+        V.append(np.stack([pts - side * wdt, pts + side * wdt], 1).reshape(-1, 3))
+        N_.append(np.repeat(np.tile(n0, (len(s), 1)), 2, 0))
+        U.append(np.stack(np.broadcast_arrays(np.array([0., 1.])[None, :], s[:, None]), -1).reshape(-1, 2))
+        X.append(np.full(2 * len(s), ((60000 + i) & 0xFFFF) | (int(rg.uniform(96, 120)) << 16), np.uint32))
+        j = np.arange(len(s) - 1) * 2 + at
+        F.append(np.concatenate([np.stack([j, j + 1, j + 2], 1), np.stack([j + 1, j + 3, j + 2], 1)]))
+        root_vert.append(f[t][int(np.argmax([1 - l1 - l2, l1, l2]))])
+        at += 2 * len(s)
+    V, N_, U, X, F = map(np.concatenate, (V, N_, U, X, F))
+    rv = np.repeat(np.array(root_vert), 12)
+    A = np.einsum("vk,vkij->vij", sk["w"][rv], M[sk["b"][rv]])
+    Vp = np.einsum("vij,vj->vi", A[:, :, :3], V) + A[:, :, 3]
+    Np = unit(np.einsum("vij,vj->vi", A[:, :, :3], N_))
+    return Vp, Np, U, F, X, dict(hairs=len(root_vert), triangles=len(F))
