@@ -2,6 +2,14 @@ import type { MeshData } from "../core/sfm";
 import { GROUPS, type Kinds, kinds, split, UNIT, unit } from "./facing";
 import { FURNITURE, SPILL, USE } from "./layers";
 import { BLOCK, HOUSES } from "./types";
+import earcut from "earcut";
+
+/**
+ * Trim that no eye in the street comes within 5 m of: what stands more than `high` m over the pavement at the house. There bevels of a few millimetres
+ * are plain edges, small ledges have no top (nobody looks down on them), and curves of mouldings keep only what differs by more than `tol` m from a
+ * straight line. `on`: false makes everything as it was, to compare.
+ */
+export const SLIM = { on: true, high: 6, tol: 0.005, tolMid: 0.003 };
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
 export class Frame {
@@ -326,6 +334,10 @@ export class Sink {
   ground = 0;
   /** Written where the height above the ground would be, or -1: what a board or a lens shines like (BOARD). */
   mark = -1;
+  /** Out of reach of every eye in the street (SLIM): y more than SLIM.high over the pavement. */
+  high(y: number): boolean { return SLIM.on && y - this.ground > SLIM.high; }
+  /** Above the eyes but within reach (3 m to SLIM.high): curves may lose what is under SLIM.tolMid. */
+  raised(y: number): boolean { return SLIM.on && y - this.ground > 3; }
   /** Sort of what is made next, -1: by its size. */
   private sort = -1;
   /** Moves the texture along the wall so that houses don't share the same pattern. */
@@ -675,8 +687,11 @@ export class Sink {
     }
   }
 
-  /** Turned post: profile of (radius, height) pairs from bottom to top, n sides. */
-  lathe(x: number, z: number, y: number, profile: readonly number[], n: number, ao = 1) {
+  /**
+   * Turned post: profile of (radius, height) pairs from bottom to top, n sides. `from`, `span`: only this arc of the turn (radians, from +x towards +z),
+   * for a post standing in a corner whose walls hide the rest.
+   */
+  lathe(x: number, z: number, y: number, profile: readonly number[], n: number, ao = 1, from = 0, span = Math.PI * 2) {
     const B = this.solid, np = profile.length / 2;
     B.room(np * 2 * (n + 1), (np - 1) * n * 12);
     let R = 0;
@@ -695,7 +710,7 @@ export class Sink {
       if (Math.hypot(r1 - r0, h1 - h0) < 1e-5) { base[k] = -1; continue; }
       const [a0, b0] = soft(k, k - 1), [a1, b1] = soft(k, k + 1), a = (base[k] = B.n), o = ny[k] < -0.5 ? ao * 0.75 : ao;
       for (let i = 0; i <= n; i++) {
-        const t = (i / n) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), u = t * Math.max(r0, r1);
+        const t = from + (i / n) * span, c = Math.cos(t), s = Math.sin(t), u = t * Math.max(r0, r1);
         this.put(B, x + c * r0, y + h0, z + s * r0, c * a0, b0, s * a0, u, y + h0, r0 < r1 ? o * 0.85 : o);
         this.put(B, x + c * r1, y + h1, z + s * r1, c * a1, b1, s * a1, u, y + h1, o);
       }
@@ -712,6 +727,8 @@ export class Sink {
 
   /** Box on the wall whose front edges are taken off by b: they catch the light. */
   bevel(F: Frame, u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, b = 0.004, faces = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, ao = 1) {
+    // out of reach: a bevel of a few millimetres is a plain edge, and the top of a small ledge is seen by nobody
+    if (b <= 0.006 && this.high(v0)) { this.box(F, u0, u1, v0, v1, w0, w1, w1 - w0 <= 0.06 ? faces & ~F_TOP : faces, ao); return; }
     if (u1 - u0 < 2.2 * b || v1 - v0 < 2.2 * b || w1 - w0 < 1.2 * b) { this.box(F, u0, u1, v0, v1, w0, w1, faces, ao); return; }
     const L = faces & F_LEFT ? b : 0, R = faces & F_RIGHT ? b : 0, T = faces & F_TOP ? b : 0, D = faces & F_BOTTOM ? b : 0, w = w1 - b;
     const was = this.sort, mine = this.boxSort(u1 - u0, v1 - v0, w1 - w0), edge = (f: () => void) => { this.sort = SEEN; f(); this.sort = mine; };
@@ -889,6 +906,24 @@ export class Sink {
       this.quad(X(a, e0), v0, Z(a, e0), X(a, e1), v1, Z(a, e1), X(b, e1), v1, Z(b, e1), X(b, e0), v0, Z(b, e0));
     }
     this.sort = was;
+  }
+
+  /** A flat polygon square to the wall at u, facing dir along it (+1: towards growing u): points (w, v) from y, in order round the edge. */
+  side(F: Frame, u: number, dir: number, y: number, pts: readonly number[], ao = 1) {
+    const B = this.solid, n = pts.length / 2, tris = earcut(pts as number[]);
+    if (!tris.length) return;
+    B.room(n, tris.length);
+    B.sort(this.sort < 0 ? SEEN : this.sort);
+    const c = B.n, nx = F.tx * dir, nz = F.tz * dir;
+    for (let i = 0; i < n; i++) this.put(B, F.x(u, pts[i * 2]), y + pts[i * 2 + 1], F.z(u, pts[i * 2]), nx, 0, nz, pts[i * 2] * -dir, y + pts[i * 2 + 1], ao);
+    for (let t = 0; t < tris.length; t += 3) {
+      const i = tris[t], j = tris[t + 1], k = tris[t + 2];
+      // as two() writes them: reversed to the order whose cross product is the normal
+      const ax = F.x(u, pts[j * 2]) - F.x(u, pts[i * 2]), ay = pts[j * 2 + 1] - pts[i * 2 + 1], az = F.z(u, pts[j * 2]) - F.z(u, pts[i * 2]);
+      const bx = F.x(u, pts[k * 2]) - F.x(u, pts[i * 2]), by = pts[k * 2 + 1] - pts[i * 2 + 1], bz = F.z(u, pts[k * 2]) - F.z(u, pts[i * 2]);
+      const along = (ay * bz - az * by) * nx + (ax * by - ay * bx) * nz;
+      if (along > 0) { B.idx[B.m++] = c + i; B.idx[B.m++] = c + k; B.idx[B.m++] = c + j; } else { B.idx[B.m++] = c + i; B.idx[B.m++] = c + j; B.idx[B.m++] = c + k; }
+    }
   }
 
   /** A bracket under a cornice as it looks from the other side of the street, for the picture and the sun alike. `P`: its outline from the foot to the top, pairs of depth and height above y0. */
