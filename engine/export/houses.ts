@@ -16,9 +16,12 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rea
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
-import { shopProbe, type ShopSpot } from "../../src/buildings/parts";
+import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
+import { escapes } from "../../src/buildings/facade";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, TileJson } from "../../src/buildings/types";
+import { shapeOf, ringOf } from "../../src/buildings/roof";
+import { outline } from "../../src/buildings/outline";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
 
@@ -1062,13 +1065,19 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
     // floor and ceiling of the bay: from the wall line out to the bottoms of its panes, a fan from the middle of the wall line
     const pts = g.flatMap((p) => [[p.a[0], p.d[0]], [p.a[1], p.d[1]]]).filter((q) => q[1] > 0.01).sort((p, q) => p[0] - q[0]);
     if (!pts.length) continue;
-    const ring = [[lo, 0], ...pts, [hi, 0]], P = (q: number[], y: number) => [e.o[0] + e.t[0] * q[0] + e.n[0] * q[1], y, e.o[1] + e.t[2] * q[0] + e.n[2] * q[1]];
-    const fc = [...k.floor.map((v) => srgb(v / 0.85)), 255], cc = [245, 244, 240, 255], c = [(lo + hi) / 2, 0];
-    for (let q = 0; q + 1 < ring.length; q++) {
-      for (const [y, nn, col, m] of [[k.y0, [0, 1, 0], fc, M.roomFloor()], [k.y1, [0, -1, 0], cc, M.roomCeiling()]] as const) {
-        const v = out.verts;
-        for (const p of [c, ring[q], ring[q + 1]]) out.vert(P(p, y), nn, 0, 0, col, 0);
-        out.tri(v, v + 1, v + 2, m);
+    // one fan for each bay of the group, from the wall line under its outermost panes: one over all of them closed the wall between two bays too, standing out of it
+    const each: number[][][] = [[pts[0]]];
+    for (let q = 1; q < pts.length; q++) { if (pts[q][0] - pts[q - 1][0] > 0.3) each.push([]); each[each.length - 1].push(pts[q]); }
+    const P = (q: number[], y: number) => [e.o[0] + e.t[0] * q[0] + e.n[0] * q[1], y, e.o[1] + e.t[2] * q[0] + e.n[2] * q[1]];
+    const fc = [...k.floor.map((v) => srgb(v / 0.85)), 255], cc = [245, 244, 240, 255];
+    for (const one of each) {
+      const a0 = one[0][0], a1 = one[one.length - 1][0], ring = [[a0, 0], ...one, [a1, 0]], c = [(a0 + a1) / 2, 0];
+      for (let q = 0; q + 1 < ring.length; q++) {
+        for (const [y, nn, col, m] of [[k.y0, [0, 1, 0], fc, M.roomFloor()], [k.y1, [0, -1, 0], cc, M.roomCeiling()]] as const) {
+          const v = out.verts;
+          for (const p of [c, ring[q], ring[q + 1]]) out.vert(P(p, y), nn, 0, 0, col, 0);
+          out.tri(v, v + 1, v + 2, m);
+        }
       }
     }
   }
@@ -1432,6 +1441,277 @@ function triBox(v0: number[], v1: number[], v2: number[], h: number[]): boolean 
   return true;
 }
 
+/**
+ * For tests: corners of room surfaces (walls, floors, ceilings of rooms and shops) that stand out of the house as drawn: a level ray from the corner (1 cm into its triangle)
+ * outwards, square to the outline's nearest edge, meets nothing of the house within 2.5 m (no wall, glass or trim in front of it).
+ */
+const roomOut = { houses: 0, tris: 0, worst: [] as string[] };
+function roomCheck(out: Mesh, f0: number, b: Building, ox: number, oz: number) {
+  const foot = new Foot(b, ox, oz), P = out.pos.a, I = out.idx.a, M = out.mats.a, f1 = out.idx.n / 3;
+  const inner = (m: number) => { const nm = mats[m].name; return nm.startsWith("room") || nm.startsWith("in_") || nm === "ceiling panel" || nm === "sheer" || nm.startsWith("curtain") || nm === "roller shade" || nm === "blind slat" || nm === "lamp shade" || nm.startsWith("shop") || nm === "behind"; };
+  // the house's outer surfaces in cells of 0.5 m by their boxes
+  const cells = new Map<string, number[]>(), key = (i: number, j: number) => i + "," + j;
+  for (let f = f0; f < f1; f++) {
+    if (inner(M[f])) continue;
+    const xs = [0, 1, 2].map((c) => P[I[f * 3 + c] * 3]), zs = [0, 1, 2].map((c) => P[I[f * 3 + c] * 3 + 2]);
+    for (let i = Math.floor(Math.min(...xs) * 2); i <= Math.floor(Math.max(...xs) * 2); i++) for (let j = Math.floor(Math.min(...zs) * 2); j <= Math.floor(Math.max(...zs) * 2); j++) { const k = key(i, j); const l = cells.get(k); if (l) l.push(f); else cells.set(k, [f]); }
+  }
+  const hit = (o: number[], d: number[]) => {
+    const seen = new Set<number>();
+    for (let s = 0; s <= 16; s += 0.25) {
+      const i = Math.floor((o[0] + d[0] * s) * 2), j = Math.floor((o[2] + d[2] * s) * 2);
+      for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) for (const f of cells.get(key(i + di, j + dj)) ?? []) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        const v = [0, 1, 2].map((c) => [P[I[f * 3 + c] * 3], P[I[f * 3 + c] * 3 + 1], P[I[f * 3 + c] * 3 + 2]]);
+        const e1 = [v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]], e2 = [v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]];
+        const pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+        if (Math.abs(det) < 1e-12) continue;
+        const tv = [o[0] - v[0][0], o[1] - v[0][1], o[2] - v[0][2]], u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+        if (u < 0 || u > 1) continue;
+        const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]], w = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
+        if (w < 0 || u + w > 1) continue;
+        const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+        if (t > 0 && t < 16.5) return true;
+      }
+    }
+    return false;
+  };
+  let n = 0, first = "";
+  for (let f = f0; f < f1; f++) {
+    const nm = mats[M[f]].name;
+    if (!(nm.startsWith("room") || nm.startsWith("in_") || nm === "ceiling panel")) continue;
+    const v = [0, 1, 2].map((c) => [P[I[f * 3 + c] * 3], P[I[f * 3 + c] * 3 + 1], P[I[f * 3 + c] * 3 + 2]]), c = [0, 1, 2].map((k) => (v[0][k] + v[1][k] + v[2][k]) / 3);
+    let bad = false;
+    for (const q of v) {
+      const l = Math.hypot(c[0] - q[0], c[1] - q[1], c[2] - q[2]) || 1, o = [q[0] + ((c[0] - q[0]) / l) * 0.01, q[1] + ((c[1] - q[1]) / l) * 0.01 + 0.002, q[2] + ((c[2] - q[2]) / l) * 0.01];
+      const e = foot.nearest(o[0], o[2]);
+      // a party wall the neighbour covers is not drawn: rooms are only judged against fronts
+      if (foot.kindAt(o[0], o[2]) !== "street") continue;
+      if (!hit(o, [e.n[0], 0, e.n[2]])) { bad = true; if (!first) first = `${mats[M[f]].name} at ${(o[0] + ORIGIN[0]).toFixed(2)},${o[1].toFixed(2)},${(o[2] + ORIGIN[2]).toFixed(2)}`; break; }
+    }
+    if (bad) n++;
+  }
+  if (n) { roomOut.houses++; roomOut.tris += n; roomOut.worst.push(`${b.id} ${b.style} ${n} tris (${first})`); }
+}
+process.on("exit", () => { if (process.env.ROOMCHECK) console.log("room surfaces out of the house as drawn:", roomOut.houses, "houses", roomOut.tris, "triangles;", roomOut.worst.join("; ")); });
+
+// ------------------------------------------------------------------------------------------------ cables and conduits on the fronts (ring A)
+/**
+ * What photographs of the old streets show on nearly every front: a telephone or television cable stapled down one end of it, from under the cornice to a grey box by
+ * the pavement, often also along under the cornice; on shops and flats a steel conduit from the meter box up over the roof's edge. Each is laid over the house as made:
+ * the depth of the front is read along its line by rays, and it is pulled straight between clips that hold it to the wall about every half metre, so where a moulding,
+ * a sill or a bay stands in its way it goes over or round it. Not where items or props (lamps, signs) stand on its line.
+ */
+const WM = {
+  cable: () => mat("cable", { family: "pbr", base: [0.035, 0.035, 0.035], rough: 0.5, metal: 0 }),
+  conduit: () => mat("conduit", { family: "pbr", base: [0.6, 0.6, 0.58], rough: 0.42, metal: 1 }),
+  box: () => mat("utility box", { family: "pbr", base: [0.42, 0.42, 0.4], rough: 0.55, metal: 0 }),
+};
+const WIRED = new Set(["victorian", "edwardian", "apartment_old", "commercial_old", "marina", "midcentury", "storefront", "warehouse"]);
+const wireStats = { cables: 0, along: 0, conduits: 0, boxes: 0, blocked: 0, tris: 0, why: { short: 0, props: 0, gap: 0, recess: 0, ridge: 0 } };
+function wiring(out: Mesh, f0: number, foot: Foot, hid: number) {
+  const b = foot.b;
+  if (!b || !WIRED.has(b.style)) return;
+  const r = (q: number) => fh(hid * 0.917 + q * 5.3);
+  const P = out.pos.a, I = out.idx.a, f1 = out.idx.n / 3, t0 = out.idx.n / 3;
+  // street fronts: outward normal, facing a street within 11 m, at least 3 m long
+  const fronts: { a: number[]; t: number[]; n: number[]; L: number; part: number }[] = [];
+  foot.rings.forEach((rg, pi) => {
+    for (let i = 0, j = rg.length - 2; i < rg.length; j = i, i += 2) {
+      const ax = rg[j], az = rg[j + 1], dx = rg[i] - ax, dz = rg[i + 1] - az, L = Math.hypot(dx, dz);
+      if (L < 3) continue;
+      const tx = dx / L, tz = dz / L, mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
+      if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
+      const st = street(mx, mz), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+      if (!(off > 0.8 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8)) continue;
+      // t runs so that (t, up, n) is right-handed as seen from the street: u = 0 at the left end
+      const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [rg[i], rg[i + 1]];
+      fronts.push({ a, t, n, L, part: pi });
+    }
+  });
+  if (!fronts.length) return;
+  fronts.sort((p, q) => q.L - p.L);
+  const F = fronts[0], top = foot.ys[F.part][1];
+  // the house's triangles near the front, in the front's frame: u along it, y up, w out from its line
+  const near: number[][][] = [];
+  for (let q = f0; q < f1; q++) {
+    const v = [0, 1, 2].map((k) => { const a = I[q * 3 + k] * 3, x = P[a] - F.a[0], z = P[a + 2] - F.a[1]; return [x * F.t[0] + z * F.t[1], P[a + 1], x * F.n[0] + z * F.n[1]]; });
+    if (Math.max(v[0][2], v[1][2], v[2][2]) < -0.6 || Math.min(v[0][2], v[1][2], v[2][2]) > 2.5) continue;
+    if (Math.max(v[0][0], v[1][0], v[2][0]) < -0.5 || Math.min(v[0][0], v[1][0], v[2][0]) > F.L + 0.5) continue;
+    near.push(v);
+  }
+  /** How far out the house stands at (u, y): a ray from 3 m out, straight in; -1 where it meets nothing within 3.6 m. */
+  const depth = (list: number[][][], u: number, y: number) => {
+    let best = -1;
+    for (const v of list) {
+      // the ray (u, y, 3) -> (u, y, -0.6): solve in the (u, y) plane
+      const d1u = v[1][0] - v[0][0], d1y = v[1][1] - v[0][1], d2u = v[2][0] - v[0][0], d2y = v[2][1] - v[0][1], det = d1u * d2y - d2u * d1y;
+      if (Math.abs(det) < 1e-12) continue;
+      const pu = u - v[0][0], py = y - v[0][1], a = (pu * d2y - d2u * py) / det, c = (d1u * py - pu * d1y) / det;
+      if (a < 0 || c < 0 || a + c > 1) continue;
+      const w = v[0][2] + a * (v[1][2] - v[0][2]) + c * (v[2][2] - v[0][2]);
+      if (w > best && w < 3) best = w;
+    }
+    return best;
+  };
+  const strip = (u0: number, u1: number, y0: number, y1: number) => near.filter((v) => Math.max(v[0][0], v[1][0], v[2][0]) >= u0 && Math.min(v[0][0], v[1][0], v[2][0]) <= u1 && Math.max(v[0][1], v[1][1], v[2][1]) >= y0 && Math.min(v[0][1], v[1][1], v[2][1]) <= y1);
+  /** A line over the front, from s0 to s1 (along y at u, or along u at y), pulled straight between clips: [s, w] where it bends. Null where the front is missing on it. */
+  /**
+   * A line over the front, from s0 to s1 (along y at u, or along u at y), pulled straight between clips: [s, w] where it bends. Null where the front is missing on it or
+   * it would cross a window. With lift, a line up the front starts above what is missing or deep at its foot (a shop's window, a door's recess).
+   */
+  const lay = (vertical: boolean, at: number, s0: number, s1: number, rad: number, lift = false) => {
+    const ds = 0.025, list = vertical ? strip(at - 0.03, at + 0.03, s0 - 0.1, s1 + 0.1) : strip(s0 - 0.1, s1 + 0.1, at - 0.03, at + 0.03);
+    let pr: number[] = [], ridge = 0;
+    const wide = vertical ? strip(at - 0.1, at + 0.1, s0 - 0.1, s1 + 0.1) : list;
+    for (let s = s0; s <= s1 + 1e-6; s += ds) {
+      let w = -1;
+      for (const o of [-rad, 0, rad]) w = Math.max(w, vertical ? depth(list, at + o, s) : depth(list, s, at + o));
+      pr.push(w < -0.5 ? -9 : w);
+      // standing out of the front on both sides of it: the line runs on a pipe or a pilaster
+      if (vertical && w > depth(wide, at - 0.08, s) + 0.03 && w > depth(wide, at + 0.08, s) + 0.03) ridge++;
+    }
+    if (ridge > pr.length * 0.25) { wireStats.why.ridge++; return null; }
+    // the wall itself: the most common depth of the upper part; clips only on it
+    const hist = new Map<number, number>();
+    for (const w of pr.slice(lift ? Math.floor(pr.length * 0.4) : 0)) if (w > -9) { const k = Math.round(w * 100); hist.set(k, (hist.get(k) ?? 0) + 1); }
+    if (!hist.size) { wireStats.why.gap++; return null; }
+    const wall = [...hist].sort((p, q) => q[1] - p[1])[0][0] / 100;
+    if (lift) {
+      let cut = -1;
+      for (let i = 0; i < pr.length * 0.6; i++) if (pr[i] < wall - 0.03) cut = i;
+      if (cut >= 0) { pr = pr.slice(cut + 4); s0 += (cut + 4) * ds; }
+      if (pr.length * ds < 2.5) { wireStats.why.short++; return null; }
+    }
+    if (pr.some((w) => w === -9)) { wireStats.why.gap++; return null; }
+    if (pr.filter((w) => w < wall - 0.03).length > pr.length * 0.15) { wireStats.why.recess++; return null; }
+    const pins = [0];
+    while (pins[pins.length - 1] < pr.length - 1) {
+      const last = pins[pins.length - 1];
+      let k = -1;
+      for (let i = last + 16; i < Math.min(pr.length, last + 29); i++) if (Math.abs(pr[i] - wall) < 0.012) k = i;
+      if (k < 0) for (let i = last + 29; i < pr.length; i++) if (Math.abs(pr[i] - wall) < 0.012) { k = i; break; }
+      if (k < 0 || pr.length - 1 - k < 8) k = pr.length - 1;
+      pins.push(k);
+    }
+    const pts: number[][] = [];
+    for (let p = 0; p + 1 < pins.length; p++) {
+      // the upper hull of the depths between two clips: a string pulled over them
+      const h: number[] = [];
+      for (let i = pins[p]; i <= pins[p + 1]; i++) {
+        while (h.length >= 2) { const A = h[h.length - 2], B = h[h.length - 1]; if ((B - A) * (pr[i] - pr[A]) - (pr[B] - pr[A]) * (i - A) >= 0) h.pop(); else break; }
+        h.push(i);
+      }
+      for (const i of p ? h.slice(1) : h) pts.push([s0 + i * ds, pr[i] + rad + 0.002]);
+    }
+    // what bends less than 1.5 mm is straight
+    const keep = [pts[0]];
+    for (let i = 1; i + 1 < pts.length; i++) {
+      const A = keep[keep.length - 1], B = pts[i + 1], C = pts[i], l = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+      if (Math.abs((C[0] - A[0]) * (B[1] - A[1]) - (C[1] - A[1]) * (B[0] - A[0])) / l > 0.0015) keep.push(C);
+    }
+    keep.push(pts[pts.length - 1]);
+    return keep;
+  };
+  const tube = (pts: number[][], rad: number, m: number, sides: number) => {
+    const v = out.verts, k = pts.length;
+    for (let i = 0; i < k; i++) {
+      const p = pts[Math.max(0, i - 1)], q = pts[Math.min(k - 1, i + 1)], d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(d[0], d[1], d[2]) || 1;
+      d[0] /= l; d[1] /= l; d[2] /= l;
+      // a: square to the line and level where it can be, b: square to both
+      let a = [d[2], 0, -d[0]];
+      const al = Math.hypot(a[0], a[2]);
+      if (al < 0.2) a = [F.t[0], 0, F.t[1]]; else a = [a[0] / al, 0, a[2] / al];
+      const c = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
+      for (let j = 0; j <= sides; j++) {
+        const th = (j / sides) * Math.PI * 2, ca = Math.cos(th), sa = Math.sin(th), nn = [a[0] * ca + c[0] * sa, a[1] * ca + c[1] * sa, a[2] * ca + c[2] * sa];
+        out.vert([pts[i][0] + nn[0] * rad, pts[i][1] + nn[1] * rad, pts[i][2] + nn[2] * rad], nn, j / sides, i, [255, 255, 255, 255], 0);
+      }
+    }
+    for (let i = 0; i + 1 < k; i++) for (let j = 0; j < sides; j++) {
+      const A = v + i * (sides + 1) + j, B = A + 1, C = A + sides + 1, D = C + 1;
+      out.tri(A, C, D, m); out.tri(A, D, B, m);
+    }
+  };
+  /** How far out the front stands anywhere behind a box of half sizes hw, hh at (u, y): the box stands on the highest of it. */
+  const standoff = (u: number, y: number, hw: number, hh: number) => {
+    const list = strip(u - hw - 0.01, u + hw + 0.01, y - hh - 0.01, y + hh + 0.01);
+    let w = -1;
+    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) w = Math.max(w, depth(list, u - hw + (i / 4) * 2 * hw, y - hh + (j / 4) * 2 * hh));
+    return w;
+  };
+  const world = (u: number, y: number, w: number) => [F.a[0] + F.t[0] * u + F.n[0] * w, y, F.a[1] + F.t[1] * u + F.n[1] * w];
+  const box = (u: number, y: number, w0: number, hw: number, hh: number, d: number, m: number) => {
+    const cs = [[u - hw, y - hh], [u + hw, y - hh], [u + hw, y + hh], [u - hw, y + hh]], o = (c: number[], w: number) => world(c[0], c[1], w);
+    const nf = [F.n[0], 0, F.n[1]], tf = [F.t[0], 0, F.t[1]];
+    out.quad(cs.map((c) => o(c, w0 + d)), nf, [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], 0, m);
+    out.quad([o(cs[0], w0), o(cs[1], w0), o(cs[1], w0 + d), o(cs[0], w0 + d)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], 0, m);
+    out.quad([o(cs[3], w0), o(cs[2], w0), o(cs[2], w0 + d), o(cs[3], w0 + d)], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], 0, m);
+    out.quad([o(cs[0], w0), o(cs[3], w0), o(cs[3], w0 + d), o(cs[0], w0 + d)], tf.map((x) => -x), [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], 0, m);
+    out.quad([o(cs[1], w0), o(cs[2], w0), o(cs[2], w0 + d), o(cs[1], w0 + d)], tf, [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], 0, m);
+    wireStats.boxes++;
+  };
+  /** The tops of items and props on the line from (u0, y0) to (u1, y1). */
+  const hits = (u0: number, u1: number, y0: number, y1: number) => OBST.filter((w) => {
+    const cs = [0, 1, 2, 3].map((c) => { const x = w[c & 1 ? 3 : 0] - F.a[0], z = w[c & 2 ? 5 : 2] - F.a[1]; return [x * F.t[0] + z * F.t[1], x * F.n[0] + z * F.n[1]]; });
+    if (Math.max(...cs.map((c) => c[0])) - Math.min(...cs.map((c) => c[0])) > 4 || Math.max(...cs.map((c) => c[1])) < 0.03) return false;
+    return Math.min(...cs.map((c) => c[0])) < u1 + 0.08 && Math.max(...cs.map((c) => c[0])) > u0 - 0.08 && Math.min(...cs.map((c) => c[1])) < 0.6 && Math.max(...cs.map((c) => c[1])) > -0.2 && w[1] < y1 + 0.08 && w[4] > y0 - 0.08;
+  }).map((w) => w[4]);
+  /** Items and props on the line from (u, y0) to (u, y1) or along it. */
+  const inWay = (u0: number, u1: number, y0: number, y1: number) => OBST.some((w) => {
+    const cs = [0, 1, 2, 3].map((c) => { const x = w[c & 1 ? 3 : 0] - F.a[0], z = w[c & 2 ? 5 : 2] - F.a[1]; return [x * F.t[0] + z * F.t[1], x * F.n[0] + z * F.n[1]]; });
+    // a tree's crown or a whole awning is a box far bigger than what stands at the wall; what is wholly behind the front (in a shop's window) is no matter
+    if (Math.max(...cs.map((c) => c[0])) - Math.min(...cs.map((c) => c[0])) > 4 || Math.max(...cs.map((c) => c[1])) < 0.03) return false;
+    const hit = Math.min(...cs.map((c) => c[0])) < u1 + 0.08 && Math.max(...cs.map((c) => c[0])) > u0 - 0.08 && Math.min(...cs.map((c) => c[1])) < 0.6 && Math.max(...cs.map((c) => c[1])) > -0.2 && w[1] < y1 + 0.08 && w[4] > y0 - 0.08;
+    return hit;
+  });
+  const g = (u: number) => { const p = world(u, 0, 0.3); return pavement(p[0], p[2]); };
+  const cable = b.style !== "warehouse" && r(1) < (b.style === "storefront" ? 0.45 : 0.8), conduit = (b.style === "commercial_old" || b.style === "storefront" || b.style === "apartment_old" || b.style === "warehouse" || b.parts.some((p) => p.edges?.some((e) => e.shop))) && r(2) < 0.45;
+  const ends = r(3) < 0.5 ? [0.17, F.L - 0.17] : [F.L - 0.17, 0.17], tries = [0, 0.25, 0.5].flatMap((d) => ends.map((u) => (u < F.L / 2 ? u + d : u - d)));
+  let used = -1;
+  if (cable) for (const u of tries) {
+    const gy = g(u), y1 = top - 0.35 - 0.3 * r(5);
+    // above what stands on its line low down: an awning, a lamp, a small sign
+    let y0 = gy + 0.75 + 0.25 * r(4);
+    for (const h of hits(u, u, y0, Math.min(y1, gy + 5))) y0 = Math.max(y0, h + 0.25);
+    if (y1 - y0 < 2.5 || hits(u, u, y0, y1).length) { wireStats.blocked++; wireStats.why[y1 - y0 < 2.5 ? "short" : "props"]++; continue; }
+    const pts = lay(true, u, y0, y1, 0.0045, true);
+    if (!pts) { wireStats.blocked++; continue; }
+    y0 = pts[0][0];
+    tube(pts.map((p) => world(u, p[0], p[1])), 0.0045, WM.cable(), 6);
+    box(u, y0 - 0.1, Math.max(pts[0][1] - 0.0065, standoff(u, y0 - 0.1, 0.08, 0.11)), 0.08, 0.11, 0.065, WM.box());
+    wireStats.cables++; used = u;
+    // and along under the cornice, from its top to the other end, where the front lets it
+    if (r(6) < 0.45) {
+      const y = pts[pts.length - 1][0], a = u < F.L / 2 ? u : 0.17, e = u < F.L / 2 ? F.L - 0.17 : u;
+      if (!inWay(a, e, y - 0.05, y + 0.05)) {
+        const run = lay(false, y, a, e, 0.0045);
+        if (run) { tube(run.map((p) => world(p[0], y, p[1])), 0.0045, WM.cable(), 6); wireStats.along++; }
+      }
+    }
+    break;
+  }
+  if (conduit) for (const d of [0.3, 0.6, 0.9]) {
+    const u = used < 0 ? (ends[1] < F.L / 2 ? d : F.L - d) : used < F.L / 2 ? F.L - d : d, gy = g(u), y0 = gy + 1.25, y1 = top + 0.25;
+    if (!inWay(u - 0.2, u + 0.2, y0 - 0.3, y1)) {
+      const pts = lay(true, u, y0 + 0.25, top - 0.1, 0.0115);
+      if (pts) {
+        const last = pts[pts.length - 1];
+        // over the edge of the roof, and bent back down: a rain cap
+        pts.push([y1, last[1]]);
+        const P3 = pts.map((p) => world(u, p[0], p[1]));
+        P3.push(world(u, y1 + 0.08, last[1] + 0.07), world(u, y1 - 0.02, last[1] + 0.14));
+        tube(P3, 0.0115, WM.conduit(), 8);
+        box(u, y0, Math.max(pts[0][1] - 0.0125, standoff(u, y0, 0.16, 0.24)), 0.16, 0.24, 0.14, WM.box());
+        wireStats.conduits++;
+        break;
+      } else wireStats.blocked++;
+    } else wireStats.blocked++;
+  }
+  wireStats.tris += out.idx.n / 3 - t0;
+}
+
 /** Invented names, short enough to stand letter over letter: clubs and bars on Broadway, cafés and trattorias on Columbus. */
 const BLADE_NAMES: Record<string, string[]> = {
   Broadway: ["MOONGLOW", "CABARET", "PELICAN", "FLAMINGO", "STARLITE", "NITE OWL", "CASBAH", "JAZZ", "LUCKY STAR", "TROPIC", "VELVET", "LANTERN", "PARADISO", "TOPAZ", "ZANZIBAR", "SHOWBOAT", "COMEDY", "BURLESQUE", "DANCING", "COCKTAILS", "LIQUORS", "HOTEL", "LOUNGE", "SAPPHIRE", "GIRLS GIRLS"],
@@ -1445,6 +1725,14 @@ const BM = {
   bulb: () => mat("sign bulbs", { family: "pbr", base: [0.8, 0.78, 0.7], rough: 0.1, metal: 0, emit: [4000, 2900, 1700], when: "night" }),
 };
 const blades: { x: number; z: number; word: string }[] = [];
+/** Every fire escape made so far (the foot of its decks on the wall, in the scene, and the underside of the lowest): no blade sign hangs in front of one. */
+const ESCAPES: { a: number[]; b: number[]; y: number }[] = [], escapeCount: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
+let bladeEscapes = 0;
+/** Whether a sign at wall point E would hang in front of, under or beside a fire escape: within 1.5 m of its wall and 0.8 m of its ends along it. */
+const byEscape = (E: number[]) => ESCAPES.some((e) => {
+  const dx = e.b[0] - e.a[0], dz = e.b[1] - e.a[1], L = Math.hypot(dx, dz) || 1, tx = dx / L, tz = dz / L, px = E[0] - e.a[0], pz = E[1] - e.a[1], s = px * tx + pz * tz;
+  return s > -0.8 && s < L + 0.8 && Math.abs(px * tz - pz * tx) < 1.5;
+});
 const bladeOut = new Mesh();
 let bladeTris = 0;
 
@@ -1500,6 +1788,7 @@ function bladeSigns(out: Mesh, foot: Foot, seen: Shops, hid: number, fine: boole
       const E = [sp.E[0] + sp.t[0] * du, sp.E[1] + sp.t[1] * du];
       if (du && !foot.inside(E[0] - sp.n[0] * 0.15, E[1] - sp.n[1] * 0.15)) continue;
       if (blades.some((b) => Math.hypot(b.x - E[0], b.z - E[1]) < 5)) continue;
+      if (byEscape(E)) { bladeEscapes++; continue; }
       const r = (q: number) => fh(hid * 1.3 + q * 7.7 + E[0] * 0.11);
       const close = Math.hypot(E[0] - CROSS[0], E[1] - CROSS[1]) < 90;
       const S = 0.38, Pw = close ? 1.15 + 0.4 * r(1) : 0.9 + 0.35 * r(1), T = 0.3, gy = foot.ys[sp.part][0], top = foot.ys[sp.part][1];
@@ -1756,6 +2045,31 @@ console.log("tiles of ring C's northern rows:", tiles.filter((t) => tileFile(t).
 console.log("houses left out because a landmark stands there:", [...UNDER].filter(([, e]) => e.all).map(([id, e]) => `${id} (${e.name})`).join(", "));
 console.log("parts of houses left out for a landmark:", [...UNDER].filter(([, e]) => !e.all).map(([id, e]) => `${id} ${[...e.parts].join("+")} (${e.name})`).join(", "));
 
+/**
+ * A shed roof that rises to a street front is a false front: the flats and shops of San Francisco stand behind a front as high as the top of their roof's slope, which falls to
+ * the back behind it. The data has the eaves at the low side, so the front stood bare above them, a storey high and more: a windowless floor over the cornice. Such a part gets
+ * a flat roof under a parapet, its top as high as the slope over its street fronts, and the floors go up to it.
+ */
+const FALSE_FRONT = new Set(["victorian", "edwardian", "apartment_old", "commercial_old", "storefront"]);
+const falseFronts = { parts: 0, raised: 0 };
+function falseFront(b: Building) {
+  if (!FALSE_FRONT.has(b.style)) return;
+  for (const p of b.parts) {
+    const r = p.roof, n = p.ring.length / 2;
+    if (r?.type !== "shed" || !(r.ridge! > p.y1 + 1.2)) continue;
+    const at = shapeOf(p, p.ring).at;
+    let hi = -Infinity;
+    for (let e = 0; e < n; e++) {
+      const e2 = (e + 1) % n, x0 = p.ring[e * 2], z0 = p.ring[e * 2 + 1], x1 = p.ring[e2 * 2], z1 = p.ring[e2 * 2 + 1];
+      if (p.edges?.[e]?.k !== "street" || Math.hypot(x1 - x0, z1 - z0) < 2) continue;
+      hi = Math.max(hi, at(x0, z0), at(x1, z1));
+    }
+    if (!(hi >= p.y1 + 1.2)) continue;
+    falseFronts.parts++; falseFronts.raised += hi - 0.6 - p.y1;
+    p.y1 = hi - 0.6; p.roof = { type: "flat", parapet: 0.6 };
+  }
+}
+
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
 const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean }[] = [];
 let northCount = 0;
@@ -1776,11 +2090,13 @@ for (const tile of tiles) {
       if (Math.abs(da) > WIDE) return;
     }
     if (!ONLY.includes(ring)) return;
+    falseFront(b);
     want.push({ tile, json, i, ring, d, north }); count[ring]++;
     if (north) northCount++;
   });
 }
 console.log("houses by ring", count, "of them in ring C's northern rows", northCount, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log("shed roofs rising to a street front, made false fronts:", falseFronts.parts, "parts, raised by", (falseFronts.raised / Math.max(1, falseFronts.parts)).toFixed(2), "m on average");
 
 const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, number[]>;
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
@@ -1791,6 +2107,9 @@ for (const { tile, json, i, ring, d, north } of want) {
   let gen: Gen[];
   houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
+  // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
+  escapeLook.plain = ring === "C";
+  escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
@@ -1825,8 +2144,10 @@ for (const { tile, json, i, ring, d, north } of want) {
     }
     for (const [k, g] of [...groups].sort((a, b) => b[1].out - a[1].out).slice(0, 40)) console.log("out:", k, g.n, g.box.map((x) => x.toFixed(2)).join(" "), "col", g.col.join(","), "n", g.nrm.join(","), "x", g.x & 255, g.x >> 8);
   }
+  if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
   if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
   if (shopRoomsNow.length) shopsForItems();
+  if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
   if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
     const b = json.buildings![i], outside = probe;
@@ -1846,7 +2167,9 @@ if (part && ONLY.includes("A") && ONLY.includes("B")) {
   console.log("for items:", FOR_ITEMS.shops.length, "shop rooms,", FOR_ITEMS.windows.length, "windows, in", f);
 }
 if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
-console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length);
+console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length, "places given up for a fire escape:", bladeEscapes);
+console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
+console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
