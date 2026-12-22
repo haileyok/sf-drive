@@ -1,14 +1,22 @@
 // Car paint (part props): a clear coat over a base coat with metal flakes, dulled where dust lies.
-// The colour is the instance's word, 0xRRGGBB in sRGB (parked cars get theirs from the map, as in the game); 0, or m.p[4] = 1 (a company's own colours),
-// keeps the material's base. detail (car_film): its roughness channel is the dust and road film, rising towards the sills (0 polished .. 1 dull).
+// The instance's word: 0xRRGGBB in sRGB (parked cars get theirs from the map, as in the game) | how dirty the car is (0..255) << 24. Paint 0, or
+// m.p[4] = 1 (a company's own colours), keeps the material's base. detail (car_film): its roughness channel is the dust and road film (0 polished .. 1 dull).
+// The paint's uv says how high a point is: v = 1 - (grade + height / 1.6 m) / 4 (blender/props/cars/tex.py paint_uv); road film rises from the sills.
 // m.p[1]: coat where clean (1); m.p[2]: share of cars with metallic paint (0..1), chosen per instance; m.p[3]: roughness of the base coat under the lacquer.
 fn car_paint_rgb(w: u32) -> vec3f { return vec3f(f32((w >> 16u) & 255u), f32((w >> 8u) & 255u), f32(w & 255u)) / 255.0; }
 
 fn surface_car_paint(h: Hit, m: Material) -> Surface {
   var s = surface_pbr(h, m);
-  let own = m.p[4] > 0.5 || h.ix == 0u;
+  let own = m.p[4] > 0.5 || (h.ix & 0xffffffu) == 0u;
   if (!own) { s.base = clamp(to_linear(car_paint_rgb(h.ix)) * h.col.rgb, vec3f(0.02), vec3f(0.85)); }
-  let dust = clamp(s.rough, 0.0, 1.0);
+  var dust = clamp(s.rough, 0.0, 1.0);
+  // road film: grey-brown, thick at the sills and behind the wheels, uneven and a little streaky, as much as this car has
+  let dirt = f32((h.ix >> 24u) & 255u) / 255.0;
+  let high = 1.6 * fract(4.0 * (1.0 - h.uv.y));
+  let streak = fbm3(h.p * vec3f(7.0, 1.8, 7.0));
+  let film = clamp((1.0 - smoothstep(0.1, 0.78, high)) * dirt * (0.45 + 1.1 * streak), 0.0, 1.0);
+  s.base = mix(s.base, vec3f(0.15, 0.135, 0.115), film * 0.8);
+  dust = max(dust, film);
   // metallic or solid, the same for the whole car: from its colour word
   let metallic = f32(((h.ix * 2654435761u) >> 24u)) / 256.0 < m.p[2];
   if (metallic) {
