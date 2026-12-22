@@ -3,13 +3,15 @@ stands 1 mm proud): the slabs are cut round a box in the walk, with a joint abou
 road often sits in a collar of newer asphalt or of concrete, 4 mm proud of the road, so that the lid lies a little below it; and the road
 has settled round each lid and box in it, a few mm, where water then stands (map.py).
 
-Rows as ITEMS' part reads them: round7/data/items, and within its radius of the origin the dressed placement it names in parts/items/part.json.
+Rows as ITEMS' parts read them: round7/data/items, and over the city's nine tiles their dressed placement (work/items/tl2, SF_LIDS_DRESSED;
+without it, within 225 m of the origin the one parts/items/part.json names).
 
   rows(box) -> [Cover]
 """
 from __future__ import annotations
 
 import json
+import os
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,9 @@ SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = (830.0, 2135.0)
 KINDS = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights", "steel_plate"}
 BUILT = SF / "work/items/built"
+# ITEMS' dressed placement of the city's nine tiles (x 446..1214, z 1751..2519): inside those its rows stand for the placed ones
+DRESSED = Path(os.environ.get("SF_LIDS_DRESSED", SF / "work/items/tl2"))
+CITY = (446.0, 1751.0, 1214.0, 2519.0)
 LIDS = {"manhole_lid", "cistern_lid"}                       # what may sit in a collar
 BOXES = {"water_box", "pull_box", "cleanout", "vault_lights", "trench_drain"}
 
@@ -35,15 +40,18 @@ class Cover:
 
 
 def sources():
-    """(placed dir, dressed dir or None, radius) as ITEMS' part was made."""
-    placed, dressed, r = SF / "round7/data/items", None, 225.0
+    """(placed dir, dressed dir or None, where the dressed rows stand for the placed ones: (x, z) -> bool): the city's nine tiles from
+    DRESSED where that is, else as ITEMS' one part was made (dressed within 225 m of the origin)."""
+    placed, dressed = SF / "round7/data/items", None
     f = SF / "engine/parts/items/part.json"
     if f.exists():
         info = json.loads(f.read_text()).get("info", {})
         placed = Path(info.get("placed", placed))
         if info.get("dressed"):
             dressed = Path(info["dressed"].split(":")[0])
-    return placed, dressed, r
+    if DRESSED.is_dir():
+        return placed, DRESSED, lambda x, z: CITY[0] <= x < CITY[2] and CITY[1] <= z < CITY[3]
+    return placed, dressed, lambda x, z: math.hypot(x - ORIGIN[0], z - ORIGIN[1]) < 225.0
 
 
 _outline = {}
@@ -59,7 +67,7 @@ def outline(kind, look):
 
 
 def rows(box):
-    placed, dressed, R = sources()
+    placed, dressed, inside = sources()
     x0, z0, x1, z1 = box
     out = []
     for i in range(int(x0 // 256), int(x1 // 256) + 1):
@@ -71,7 +79,7 @@ def rows(box):
             mine = [(D["kinds"][r[0]], r, i, j) for r in D["rows"]]
             if dressed is not None and (dressed / f.name).exists():
                 E = json.loads((dressed / f.name).read_text())
-                near = lambda r, i=i, j=j: math.hypot(i * 256 + r[2] - ORIGIN[0], j * 256 + r[4] - ORIGIN[1]) < R  # noqa: E731
+                near = lambda r, i=i, j=j: inside(i * 256 + r[2], j * 256 + r[4])  # noqa: E731
                 mine = [q for q in mine if not near(q[1])] + [(E["kinds"][r[0]], r, i, j) for r in E["rows"] if near(r)]
             for kind, r, ii, jj in mine:
                 if kind not in KINDS:
