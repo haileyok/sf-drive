@@ -305,6 +305,10 @@ for (let j = T[1]; j <= T[3]; j++)
     if (!existsSync(f)) continue;
     for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) for (const n of list) rows.push({ kind, n, x: n[0] + i * TILE, z: n[2] + j * TILE });
   }
+/** The wooden utility poles that part wires hangs its lines on (engine/export/wires_plan.mjs: the city's poles are not in the round's rows): rows of kind
+ *  utility_pole, look 0 plain or 1 with transformers, turned along their lines, and which model (part wires ends its lines on that model's insulators); in the tiles' modes. */
+const WIRES_PLAN = process.env.SF_WIRES_PLAN ?? join(homedir(), 'scratch-ref/sf-drive/work/props/wires/plan.json');
+if (MODE && existsSync(WIRES_PLAN)) for (const p of JSON.parse(readFileSync(WIRES_PLAN, 'utf8')).poles) rows.push({ kind: 'utility_pole', n: [0, p.y, 0, p.heading, 1, p.look], x: p.x, z: p.z, key: p.key });
 // the nearest first, so that a look is chosen where it is seen best
 rows.sort((a, b) => away(a.x, a.z) - away(b.x, b.z));
 
@@ -331,7 +335,12 @@ const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
  *  --own-trees keeps them (a scene without part trees). In the nine tiles every tree and palm is theirs. */
 const TREES_PART = new Set(['tree_ficus', 'tree_pittosporum', 'tree_olive', 'tree_young', 'tree_cherry', 'tree_elm', 'tree_brisbane', 'tree_magnolia', 'tree_plane', 'tree_ginkgo', 'tree_plum', 'tree_metrosideros']);
 const OWN_TREES = process.argv.includes('--own-trees');
-const theirs = (kind, x, z, ring) => !OWN_TREES && (MODE ? inBox(NINE, x, z) && /^(tree|palm)_/.test(kind) : ring <= 1 && TREES_PART.has(kind));
+/** Park and grove trees just outside the nine tiles that ITEMS plants in trees@far (world x, z of each, rewritten with every build of theirs): a tree of ours
+ *  within 1.5 m of one of them is left out, in every tile mode alike, so that every run chooses its looks in the same order. */
+const ITEM_TREES = process.env.SF_ITEM_TREES ?? join(homedir(), 'scratch-ref/sf-drive/work/items/trees/stage/trees@far/rows.json');
+const itemTrees = MODE && existsSync(ITEM_TREES) ? JSON.parse(readFileSync(ITEM_TREES, 'utf8')).map((t) => [t.x, t.z]) : [];
+const byItems = (x, z) => itemTrees.some(([tx, tz]) => (tx - x) ** 2 + (tz - z) ** 2 < 1.5 * 1.5);
+const theirs = (kind, x, z, ring) => !OWN_TREES && (MODE ? /^(tree|palm)_/.test(kind) && (inBox(NINE, x, z) || byItems(x, z)) : ring <= 1 && TREES_PART.has(kind));
 
 /**
  * Drive lanes (the round's road graph, as network.ts lays them): a parked car whose middle comes nearer than 2.3 m to a lane's line, alongside it (less
@@ -379,7 +388,7 @@ for (const row of rows) {
   if (MODE && kind === 'parked_car' && laneBeside(x, z, n[3]) < LANE_ROOM) { if (mine(x, z)) bump(count, 'parked cars left out of a drive lane'); continue; }
   const tall = /^(tree|palm)_/.test(kind);
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
-  let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
+  let key = (row.key in man.kinds ? row.key : null) ?? t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
   if (!key) { if (mine(x, z)) bump(fell, kind); continue; }
   if (!used.has(key) && usedOf(kind) >= capOf(kind)) { // one of those there, of the same body if there is one
     const all = [...used].filter((k) => k.startsWith(`${kind}.`)), same = all.filter((k) => body(k) === body(key)), pool = same.length ? same : all;
@@ -464,6 +473,7 @@ if (RINGS >= 2 && (!MODE || FAR) && existsSync(CROWNS)) {   // in the nine tiles
       if (got) break;
     }
     if (!got) { bump(tally, 'round a floodlight: left out'); continue; }
+    if (byItems(got.x, got.z)) { bump(tally, 'in trees@far: left out'); continue; }
     // the look as tall and as wide as the lidar says (not only the few that the streets use: these stand alone on the skyline)
     const u = (placeHash(got.x, got.z) % 1000) / 1000, kind = kindOf(got.h, got.r, u);
     let t = null, least = Infinity, hh = placeHash(got.z, got.x);
