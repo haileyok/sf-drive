@@ -17,7 +17,7 @@ H = lambda *x: zlib.crc32(repr(x).encode())
 def build(B):
     LE.engine_mode()
     M = OF.mats()
-    G = OF.glass("lme_glass_101", (.56, .60, .62))
+    G = OF.glass("lme_glass_101", (.42, .45, .47))
     CB.M = OF.Proxy(CB.M, ("tower_windows",), G)
     CB.HALL.mat = LE.pane
     with OF.blinds(G, .3, 101):
