@@ -173,7 +173,8 @@ class Body:
 def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05, calm=False, rounds=1, carry=None):
     """body: Body or f(step) -> Body. carry: f(places, step) -> places, what the body under them does in this step: the cloth goes with it and only what is left over is for the springs. bend: N m (denim 1e-4, jersey 5e-6), weight: kg/m2, damp: what is left of the speed after a step of dt"""
     one = g.one; act = np.flatnonzero(g.used & (one == np.arange(len(one)))); x, v = g.x.copy(), g.v.copy(); r = g.h * .62; pairs = np.zeros((0, 2), np.int64); sew = g.sew if ks > 0 else g.sew[:0]; B = body; h = dt / sub; kb = bend * h * h / (weight * g.h ** 2 * .866)
-    pi, pz = (np.asarray(pin[0], np.int64), np.broadcast_to(np.asarray(pin[1], float), (len(pin[0]),)).copy()) if pin is not None else (np.zeros(0, np.int64), np.zeros(0))
+    follow = pin[1] if pin is not None and callable(pin[1]) else None                       # pin: (corners, height) or (corners, f(step) -> heights)
+    pi, pz = (np.asarray(pin[0], np.int64), np.broadcast_to(np.asarray(follow(0) if follow else pin[1], float), (len(pin[0]),)).copy()) if pin is not None else (np.zeros(0, np.int64), np.zeros(0))
     if getattr(g, 'mem', None) is None or len(g.mem) != len(g.b): g.mem = np.zeros(len(g.b)); g.fresh = True
     bt = np.zeros((len(g.b), 3))
     if give and g.fresh: crease(x, g.b, g.bk, g.mem, bt, 0., getattr(g, 'keep', 0.)); g.fresh = False
@@ -185,6 +186,7 @@ def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90,
         n = len(x); A = sp.coo_matrix((np.ones(len(g.e)), (g.e[:, 0], g.e[:, 1])), (n, n)).tocsr(); A = A + A.T; ring = (A + A @ A).tocsr(); ring.data[:] = 1
     for s in range(steps):
         if callable(body): B = body(s)
+        if follow is not None: pz[:] = follow(s)
         if carry is not None: x[act] = carry(x[act], s)
         q, qn, d = B.near(x[act]); near = d < .035; w = wind(x[act], s) if wind is not None else np.zeros((len(act), 3))
         if own and s % every == 0: t = cKDTree(x[act]); pr = t.query_pairs(r * 1.35, output_type="ndarray"); pr = act[pr]; far = np.asarray(ring[pr[:, 0], pr[:, 1]]).ravel() == 0; pairs = pr[far].astype(np.int64)

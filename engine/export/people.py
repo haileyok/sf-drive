@@ -581,6 +581,8 @@ def write(S, out):
         return here
     meshes = []
     stage_her(S.ground, S.things, S.built, out)
+    import people_cafe
+    cafe = people_cafe.stage_cafe(S, out, write_person)
     for i, q in enumerate(S.people):
         look = S.cache(q["look"])
         v, n = look.skin(q["M"])
@@ -599,14 +601,13 @@ def write(S, out):
     blob.close()
     json.dump(dict(meshes=meshes), open(out / "stage.json", "w"), indent=0)
     keep = [{k: v for k, v in q.items() if k not in ("M", "scale")} for q in S.people]
-    json.dump(dict(origin=ORIGIN.tolist(), her=HER, coupe=COUPE, people=keep), open(out / "scene.json", "w"), indent=1)
+    json.dump(dict(origin=ORIGIN.tolist(), her=HER, cafe=cafe, coupe=COUPE, people=keep), open(out / "scene.json", "w"), indent=1)
 
 
-def stage_her(ground, things, built, out):
-    """the player, staged by herself (her.json, her.bin), so that she can be made again without the crowd (people.py --her): her body as she
-    stands at ease in the game, soles on the ground under them, and her hair as strands, a mesh of its own with the same place"""
+def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=True, **more):
+    """one person staged by herself: <file>.json and <file>.bin (her body, her hair as strands in two forms), all in her own frame, placed by m"""
     import people_her
-    blob = open(out / "her.bin", "wb")
+    blob = open(out / f"{file}.bin", "wb")
     at = 0
 
     def put(a):
@@ -616,6 +617,29 @@ def stage_her(ground, things, built, out):
         here = at
         at += len(b)
         return here
+    names = sorted(set(T.tolist()))
+    keys = ("family", "p", "flags", "weave")
+    meshes = [dict(name=title, verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")), uv=put(U.astype("<f4")), idx=put(F.astype("<u4")),
+                   mats=put(np.array([names.index(x) for x in T], "<u2")),
+                   materials=[dict(name=x, kind=mats[x]["kind"], **({"color": mats[x]["files"][0], "detail": mats[x]["files"][1]} if mats[x]["files"][0] else {}),
+                                   rough=mats[x]["rough"], metal=mats[x]["metal"], base=mats[x].get("base", [1, 1, 1]), **{k: mats[x][k] for k in keys if k in mats[x]})
+                              for x in names], m=m)]
+    info = {}
+    if hair:
+        colour = dict(people_her.HAIR, base=[round(float(c), 4) for c in her.hair_colour], **({"p": her.hair_p} if getattr(her, "hair_p", None) else {}))
+        for form, (hv, hn, hu, hf, hx, info[form]) in people_her.hair(her):
+            meshes.append(dict(name=f"{title}'s hair ({form})", form=form, verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
+                               uv=put(hu.astype("<f4")), idx=put(hf.astype("<u4")), x=put(hx.astype("<u4")), mats=put(np.zeros(len(hf), "<u2")),
+                               materials=[dict(name=f"{her.label} hair", **colour)], m=m))
+    blob.close()
+    json.dump(dict(bin=f"{file}.bin", meshes=meshes, **more), open(out / f"{file}.json", "w"), indent=0)
+    return info
+
+
+def stage_her(ground, things, built, out):
+    """the player, staged by herself (her.json, her.bin), so that she can be made again without the crowd (people.py --her): her body as she
+    stands at ease in the game, soles on the ground under them, and her hair as strands, a mesh of its own with the same place"""
+    import people_her
     her = people_her.Her()
     V, N, U, F, T, mats = people_her.mesh(her, out)
     h = HER["heading"]
@@ -630,18 +654,7 @@ def stage_her(ground, things, built, out):
     if built is not None:
         hit += ["houses as drawn"] * (built.hits(w[::2], y) > 0)
     m = [cs, 0, sn, HER["x"] - ORIGIN[0], 0, 1, 0, y - ORIGIN[1], -sn, 0, cs, HER["z"] - ORIGIN[2]]
-    names = sorted(set(T.tolist()))
-    meshes = [dict(name="the player", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")), uv=put(U.astype("<f4")), idx=put(F.astype("<u4")),
-                   mats=put(np.array([names.index(x) for x in T], "<u2")),
-                   materials=[dict(name=x, kind=mats[x]["kind"], **({"color": mats[x]["files"][0], "detail": mats[x]["files"][1]} if mats[x]["files"][0] else {}), rough=mats[x]["rough"], metal=mats[x]["metal"],
-                                   base=mats[x].get("base", [1, 1, 1]), **{k: mats[x][k] for k in ("family", "p", "flags") if k in mats[x]}) for x in names], m=m)]
-    info = {}
-    for form, (hv, hn, hu, hf, hx, info[form]) in people_her.hair(her):
-        meshes.append(dict(name=f"the player's hair ({form})", form=form, verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
-                           uv=put(hu.astype("<f4")), idx=put(hf.astype("<u4")), x=put(hx.astype("<u4")), mats=put(np.zeros(len(hf), "<u2")),
-                           materials=[dict(name="her hair", **people_her.HAIR)], m=m))
-    blob.close()
-    json.dump(dict(bin="her.bin", meshes=meshes), open(out / "her.json", "w"), indent=0)
+    info = write_person(out, "her", "the player", her, V, N, U, F, T, mats, m)
     HER.update(y=round(y, 3), hit=hit, triangles=len(F), hair=info)
     print(f"her: {len(F)} triangles at y {y:.3f}, in: {hit}; hair: {info}", flush=True)
 
@@ -652,6 +665,7 @@ def main():
     ap.add_argument("--out", default=str(STAGE))
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--her", action="store_true", help="only the player, again (her.json, her.bin, her entry of scene.json)")
+    ap.add_argument("--cafe", action="store_true", help="only the woman at the café table, again (cafe.json, cafe.bin, cafe entry of scene.json)")
     a = ap.parse_args()
     if a.her:
         ground = world.Ground()
@@ -664,6 +678,15 @@ def main():
         return
     S = Scene(a.seed)
     log = plan(S)
+    if a.cafe:
+        import people_cafe
+        found = people_cafe.stage_cafe(S, Path(a.out), write_person)
+        sc = Path(a.out) / "scene.json"
+        if sc.exists():
+            j = json.load(open(sc))
+            j["cafe"] = found
+            json.dump(j, open(sc, "w"), indent=1)
+        return
     for l in log:
         if not l[3]:
             print("not placed:", l)
