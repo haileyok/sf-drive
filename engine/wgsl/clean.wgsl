@@ -71,11 +71,11 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   if (hair) { sun = hair_light(f0, b.w, nn, v, L); }
   else if (nl > 0.0) { let h = normalize(v + L); let a1 = max(b.w * b.w, 0.004); let a2 = a1 * a1; let nh = dot(nn, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
     let lv = dot(L, v); let sg = b.w * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let matt = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; sun = base * (1.0 - all) * matt * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl; }
-  else if (tt.w > 0.0) { sun = base * tt.w * -nl / PI; }
+  else if (tt.w > 0.0) { sun = base * tt.w * -nl / PI * select(vec3f(1.0), vec3f(0.97, 1.05, 0.6), (s1.z & 4u) != 0u); }
   c += sun * env.sunLight.rgb * D.w; c = add.rgb + T * c * add.w;
   if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i + 2u].z / 32.0) * 5000.0; }
   if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; } else if (view == 10u) { c = add.rgb; }
-  textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), t));
+  textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), select(t, -t, M.w > 0.015)));      // a minus: something that moves has a part in its light
 }
 
 fn soft(c0: vec3f, k: f32) -> vec3f { let l = lum(c0) * k; let c = c0 * min(1.0, 80.0 / max(l, 1e-9)); return c * k / (1.0 + min(l, 80.0)); }
@@ -85,9 +85,10 @@ fn ycc(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, 
 fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 @group(0) @binding(11) var<storage, read_write> out_: array<vec4f>;
 @compute @workgroup_size(8, 8) fn gather(@builtin(global_invocation_id) g: vec3u) {
-  let N = vec2u(S.w, S.h); if (any(g.xy >= N)) { return; } let n = vec2f(env.size.xy); let uv = (vec2f(g.xy) + 0.5) / vec2f(N); let ex = bitcast<f32>(S.last); let at = uv * n - env.shift.xy; let c0 = floor(at); 
-  var sum = vec3f(0.0); var w = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var near = 1e9; var np = vec2f(0.0); var most = 0.0;
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let d = q + 0.5 - at; let k = exp(-2.9 * dot(d, d)); let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; m1 += v; m2 += v * v; most = max(most, k); if (c.a < near) { near = c.a; np = q; } } }
+  let N = vec2u(S.w, S.h); if (any(g.xy >= N)) { return; } let n = vec2f(env.size.xy); let uv = (vec2f(g.xy) + 0.5) / vec2f(N); let ex = bitcast<f32>(S.last) * 0.2;      // little pressed together: dark leaves before a bright wall must not swallow its light
+  let at = uv * n - env.shift.xy; let c0 = floor(at); 
+  var sum = vec3f(0.0); var w = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var near = 1e9; var np = vec2f(0.0); var most = 0.0; var calm = true; var open_ = true;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let d = q + 0.5 - at; let k = exp(-2.9 * dot(d, d)); let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; m1 += v; m2 += v * v; most = max(most, k); let far = abs(c.a); calm = calm && c.a > 0.0; open_ = open_ && far > 9e5; if (far < near) { near = far; np = q; } } }
   let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let now = sum / w;
   let r = ray(np + (uv * n - (np + 0.5)) * 0.0); let q0 = (uv * 2.0 - 1.0); let r1 = normalize(env.ahead.xyz + env.right.xyz * q0.x - env.up.xyz * q0.y); let far = near > 9e5; let p = select(moved_back(env.eye.xyz + r1 * near, seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w), r1, far); let b = before(p, far); let bu = b.xy / n; _ = r;
   var c = now; var k = 1.0; var g15 = 0.0;                             // g15: for how many more frames this place counts as glowing
@@ -101,8 +102,10 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
       var glows = false; var moves = false; let me = vec2i(at);
       for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w) != 0u; } }
       let held = floor(textureLoad(old, g.xy, 0).a / 64.0); g15 = select(max(0.0, held - 1.0), 24.0, glows); if (g15 > 0.0 && !moves) { hc = mix(hc, hy, 0.96); }
+      // nor may leaves run together: what the last frames gathered is cut back to what this one happens to find round here only where something can have changed
+      let was = ycc(max(past(bu, ex).rgb, vec3f(0.0))); if (calm && !open_ && !moves && abs(was.x - mean.x) < 0.5 * max(was.x, mean.x)) { hc = hy; }
     }
-    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), len + 64.0 * g15));
+    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 48.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), len + 64.0 * g15));
   } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }

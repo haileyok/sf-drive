@@ -55,18 +55,22 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     r.t = t; r.p = h.p; r.n = h.ng; r.some = true; let col = mix(s.base, s.base * 0.9, s.metal); r.base = col;
     if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; }
     var E = vec3f(0.0); let ns = select(h.ng, s.n, sharp); let c = dot(ns, env.sun.xyz);
-    let cell = find(cell_key(h.p, h.ng, rnd2()), false);
+    // which side is towards the sun? What is thin, a leaf or an awning, shines on its other side too
+    let thin = !((m.flags & THIN) == 0u) && any(s.through > vec3f(0.0)); let side = select(-1.0, 1.0, dot(h.ng, env.sun.xyz) > 0.0); let n = h.ng * side; let cell = find(cell_key(h.p, n, rnd2()), false); var B = vec3f(0.0);
     // for light that comes round a corner it is enough to know how much of the sun gets to that cell; it is asked again now and then
-    if (env.sunLight.y > 1e-6 && c > 0.0 && dot(h.ng, env.sun.xyz) > 0.0) {
-      var asked = 0u; if (!sharp && cell != NONE) { asked = atomicLoad(&cells[cell + 7u]); }
-      if (asked >= 8u && rnd1() > 0.12) { E = env.sunLight.rgb * bitcast<f32>(atomicLoad(&cells[cell + 6u])) * c; }
+    if (env.sunLight.y > 1e-6 && c * side > 0.0 && (side > 0.0 || thin)) {
+      var gets = vec3f(0.0); var asked = 0u; if (!sharp && cell != NONE) { asked = atomicLoad(&cells[cell + 7u]); }
+      if (asked >= 8u && rnd1() > 0.12) { gets = vec3f(bitcast<f32>(atomicLoad(&cells[cell + 6u]))); }
       else {
-        passed = vec3f(1.0); spread = vec2f(0.02, 0.0093); if (shadow(away(h.p + h.ng * h.lift, h.ng), sun_way(rnd2()), 1e30).tri != NONE) { passed = vec3f(0.0); } E = env.sunLight.rgb * passed * c;
-        if (!sharp && cell != NONE) { let was = select(bitcast<f32>(atomicLoad(&cells[cell + 6u])), 0.0, asked == 0u); atomicStore(&cells[cell + 6u], bitcast<u32>(mix(was, passed.y, 1.0 / f32(min(asked + 1u, 32u))))); atomicStore(&cells[cell + 7u], asked + 1u); }
+        passed = vec3f(1.0); spread = vec2f(0.02, 0.0093); if (shadow(away(h.p + n * h.lift, n), sun_way(rnd2()), 1e30).tri == NONE) { gets = passed; }
+        if (!sharp && cell != NONE) { let was = select(bitcast<f32>(atomicLoad(&cells[cell + 6u])), 0.0, asked == 0u); atomicStore(&cells[cell + 6u], bitcast<u32>(mix(was, gets.y, 1.0 / f32(min(asked + 1u, 32u))))); atomicStore(&cells[cell + 7u], asked + 1u); }
       }
+      if (side > 0.0) { E = env.sunLight.rgb * gets * c; } else { B = env.sunLight.rgb * gets * -c; }
     }
-    let q = remembered(cell); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
-    r.L += T * col * E / PI; return r;
+    // the rest of the light from memory: this side's, and for what is thin the other's
+    var mine = cell; if (side < 0.0) { mine = find(cell_key(h.p, h.ng, rnd2()), false); } let q = remembered(mine); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
+    if (thin) { var other = cell; if (side > 0.0) { other = find(cell_key(h.p, -h.ng, rnd2()), false); } let p = remembered(other); B += select(E * 0.6 * select(1.0, 0.0, side > 0.0), p.rgb, p.w > 0.0); }
+    r.L += T * (col * E + s.through * B) / PI; return r;
   }
   return r;
 }
@@ -100,7 +104,7 @@ fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside:
     if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
     A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
-    B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), select(0u, f.inst + 1u - env.moving, f.inst >= env.moving));
+    B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | select(0u, 4u, s.through.b * s.base.g < s.through.g * s.base.b * 0.8) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), select(0u, f.inst + 1u - env.moving, f.inst >= env.moving));
     break;
   }
   through_ = false; if (tolds > 0u) { note(); }
@@ -125,13 +129,15 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
   let g = ws / f32(M) * passed * tree.y; *D += bd * g; *S += bs * g;
 }
 
+/** Light that has gone through a leaf (surfaces/tree.wgsl), without making it more or less. */
+const LEAF = vec3f(0.97, 1.05, 0.6);
 /** What a pixel of `seen` says about its surface, ready for light. */
-struct Spot { p: vec3f, d: vec3f, t: f32, ng: vec3f, s: Surface, k: Lobes, thin: f32, o: vec3f, hair: bool, inside: bool, to_spec: vec3f, own: bool }
+struct Spot { p: vec3f, d: vec3f, t: f32, ng: vec3f, s: Surface, k: Lobes, thin: f32, o: vec3f, hair: bool, inside: bool, to_spec: vec3f, own: bool, tint: vec3f }      // tint: of light that comes through
 fn spot(px: vec2u) -> Spot {
   var x: Spot; let at = seen_at(px); let s0 = seen[at]; x.t = bitcast<f32>(s0.x); x.d = eye_ray(px); if (x.t > 9e5) { return x; }
   let s1 = seen[at + 1u]; let a = unpack4x8unorm(s0.w); let f0 = unpack4x8unorm(s1.x); x.thin = unpack4x8unorm(s1.y).w; x.p = env.eye.xyz + x.d * x.t; x.ng = from_oct(s0.z); x.s = surface_of(a.rgb * a.rgb, from_oct(s0.y), a.w); x.hair = (s1.z & 2u) != 0u; if (x.hair) { x.s.hair = x.s.n; x.s.n = x.ng; }
   let ar = max(x.s.rough * x.s.rough, 0.002); x.k.a2 = ar * ar; x.k.f0 = f0.rgb * f0.rgb; let ab = env_ab(x.s.rough, max(dot(x.s.n, -x.d), 1e-3)); x.k.comp = 1.0 + x.k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); x.k.sigma = x.s.rough * 0.5; x.to_spec = select(1.0 / max(x.k.f0 * ab.x + ab.y, vec3f(0.01)) / x.k.comp, vec3f(1.0), x.hair);
-  x.inside = (s1.z & 1u) != 0u; x.o = away(x.p + x.ng * f32((s1.z >> 17u) & 0x3fffu) * 1e-5, x.ng);
+  x.tint = select(vec3f(1.0), LEAF, (s1.z & 4u) != 0u); x.inside = (s1.z & 1u) != 0u; x.o = away(x.p + x.ng * f32((s1.z >> 17u) & 0x3fffu) * 1e-5, x.ng);
   x.own = x.hair || x.thin > 0.0 || x.s.rough < 0.3 || env.live.y > 0.5;                              // smooth, thin and new things get a ray of their own
   return x;
 }
@@ -140,7 +146,7 @@ fn spot(px: vec2u) -> Spot {
 fn kept_at(px: vec2u, old: bool) -> u32 { let n = env.size.x * env.size.y; return n * 3u + select(0u, n, ((u32(env.frame) & 1u) == 1u) != old) + px.y * env.size.x + px.x; }
 struct Worth { d: vec3f, s: vec3f, to: vec4f, l: f32 }
 fn worth(id: u32, u: vec2f, x: Spot, both: bool) -> Worth {
-  var w: Worth; let e = lamp_light(lamp(id), x.p, u, &w.to); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); w.d = e * f.matt; w.s = e * f.mirror; w.l = lum(x.s.base * w.d + w.s); return w;
+  var w: Worth; let e = lamp_light(lamp(id), x.p, u, &w.to); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); w.d = e * f.matt; if (dot(x.s.n, w.to.xyz) < 0.0) { w.d *= x.tint; } w.s = e * f.mirror; w.l = lum(x.s.base * w.d + w.s); return w;
 }
 fn packed(u: vec2f) -> f32 { return floor(u.x * 255.99) * 256.0 + floor(u.y * 255.99); }
 fn unpacked(f: f32) -> vec2f { return (vec2f(floor(f / 256.0), f % 256.0) + 0.5) / 256.0; }
@@ -248,7 +254,7 @@ fn sixteenths() -> vec2u { return (env.size.xy + 31u) / 32u; }
     indoors = room; let c = come(o, l, width, fan, what == 0u); var L = c.L; if (bad(L)) { L = vec3f(0.0); }
     if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); return; }
     if (what == 1u) {
-      L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let D = L * f.matt / r.pdf * PI; let S = L * f.mirror / r.pdf * x.to_spec; if (!bad(D) && !bad(S)) { noisy[at] += vec4f(D, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
+      L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let D = L * f.matt / r.pdf * PI * select(vec3f(1.0), x.tint, dot(x.s.n, l) < 0.0); let S = L * f.mirror / r.pdf * x.to_spec; if (!bad(D) && !bad(S)) { noisy[at] += vec4f(D, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
       if (mine) { noisy[third(b)] = select(vec4f(l, 0.0), vec4f(c.p, bitcast<f32>((to_oct(c.n) & 0xfffffffeu) | select(0u, 1u, indoors))), c.some); noisy[third(b + vec2u(1u, 0u))] = vec4f(L, r.pdf); noisy[third(b + vec2u(0u, 1u))] = vec4f(1.0 + f32((px.x & 1u) + (px.y & 1u) * 2u), c.t, select(0.0, 1.0, c.some), select(0.0, 1.0, stirred)); }
       return;
     }
