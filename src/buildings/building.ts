@@ -384,7 +384,9 @@ function buildPart(x: Ctx, part: Part): void {
     if (len < 0.05 || w.lo >= part.y1) continue;
     const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5, !x.far && !up ? behindShop(b, w, lv.floors[0], part.y1) : -Infinity);
     const over = w.k === "street" ? pf : ps, top = part.y1 + over;
-    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), skin = w.k === "street" || w.jog || (tower && lod < 2) ? c.body : c.side;
+    // a short wall between two street fronts is part of the front (a step or a cut corner), not a party wall laid bare: boards of concrete between two strips of brick
+    const between = w.k !== "party" && len < 2.5 && walls[(i + walls.length - 1) % walls.length].k === "street" && walls[(i + 1) % walls.length].k === "street";
+    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), skin = w.k === "street" || w.jog || between || (tower && lod < 2) ? c.body : c.side;
     if (lod < 2 && w.k !== "street" && !w.jog && !tower && b.style !== "church") {
       const front = (q: Wall) => q.k === "street" && q.lo < top - 1, end = shape.pitched ? part.y1 - 0.1 : top;
       if (front(walls[(i + walls.length - 1) % walls.length])) turnCorner(x, F, true, bottom, end);
