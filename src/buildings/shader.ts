@@ -180,9 +180,9 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
     return;
   }
   if (l >= ${METAL}) {
-    // handles, hinges, tubes: bare metal, a little dull where hands don't reach
+    // handles, hinges, tubes: bare metal, a little dull where hands don't reach (gently: a big brass frame was blotchy)
     float s = fnoise(vFuv * 3.0);
-    f_alb = flin(vFtint.rgb) * (0.82 + 0.3 * s); f_metal = 1.0; f_rough = clamp(vFdat.y + 0.25 * (s - 0.4), 0.08, 1.0); f_nrm = N; f_ao = vFtint.a; f_sun = 1.0; return;
+    f_alb = flin(vFtint.rgb) * (0.89 + 0.15 * s); f_metal = 1.0; f_rough = clamp(vFdat.y + 0.12 * (s - 0.4), 0.08, 1.0); f_nrm = N; f_ao = vFtint.a; f_sun = 1.0; return;
   }
   wallSurf(l, vFuv, flin(vFtint.rgb), P, dist, f_alb, n, f_rough);
   f_nrm = normalize(N * sqrt(max(0.05, 1.0 - dot(n, n))) + T * n.x + B * n.y);
