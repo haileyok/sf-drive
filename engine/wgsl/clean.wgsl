@@ -1,5 +1,4 @@
-// The live picture, second half: remembers what the last frames found (settle), smooths what is still rough along surfaces but not across edges (smooth_, after Schied et al.
-// 2017, "Spatiotemporal Variance-Guided Filtering"), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
+// The live picture, second half: remembers what the last frames found (settle), smooths what is still rough (smooth.wgsl), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32, mist: vec4f,
@@ -61,33 +60,11 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   o[i + 2u] = vec4f(m1, m2, len, mix(hx.w, D.w * D.w, kv));
 }
 
-@compute @workgroup_size(8, 8) fn smooth_(@builtin(global_invocation_id) g: vec3u) {
-  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); if (t > 9e5) { o[i] = vec4f(0.0); o[i + 1u] = vec4f(0.0); o[i + 2u] = vec4f(0.0); return; }
-  let nn = from_oct(s.y); let ng = from_oct(s.z); let p = env.eye.xyz + ray(vec2f(g.xy)) * t; let st = i32(1u << S.step_); let me = a[i]; let mm = a[i + 1u]; let x0 = a[i + 2u]; let l0 = lum(me.rgb); let m0 = lum(mm.rgb); let rough = unpack4x8unorm(s.w).w;
-  // how rough the picture still is here: from memory if there is any, else from the neighbours
-  var vr = 0.0; var vw = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let m = a[(q.y * n.x + q.x) * 3u + 2u]; let k = select(0.5, 1.0, x == 0) * select(0.5, 1.0, y == 0); vr += max(0.0, m.y - m.x * m.x) * k; vw += k; } }
-  let sd = sqrt(vr / vw) / sqrt(max(1.0, min(x0.z, 32.0) * 0.5)); let fresh = clamp(1.0 - x0.z / 6.0, 0.0, 1.0);
-  // a new place that found nothing by bad luck must not take itself for the measure: there the neighbours' mean is it
-  var m1 = m0; if (fresh > 0.0) { var c = 0.0; var k = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y) * st, vec2i(0), vec2i(n) - 1)); let j = (q.y * n.x + q.x) * 3u; if (abs(bitcast<f32>(seen[j].x) - t) < 0.03 * t) { c += lum(a[j + 1u].rgb); k += 1.0; } } } m1 = mix(m0, max(m0, c / max(k, 1.0)), fresh); }
-  let dark = 0.2 / max(bitcast<f32>(S.last), 1e-9);                         // what is hardly lighter than black in the picture is no edge for a new place
-  let l1 = mix(l0, max(l0, x0.x), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + 1e-4 + dark * fresh); let sm = 1.0 / (m1 * mix(0.25, 1.2, fresh) + sd * 2.0 + 1e-4 + 2.0 * dark * fresh);
-  let svar = sqrt(max(0.0, x0.w - me.w * me.w)); let sv = 1.0 / (svar * 1.2 + 0.02); let px = env.up.w * t * f32(st);
-  var D = vec4f(me.rgb, 0.0); var Mi = mm; var w = 1.0; var wm = 1.0; var V = me.w; var wv = 1.0; let tight = 1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)); const K = array<f32, 3>(0.375, 0.25, 0.0625);
-  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
-    if (x == 0 && y == 0) { continue; } let q = vec2i(g.xy) + vec2i(x, y) * st; if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let j = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seen[j]; let tz = bitcast<f32>(z.x); if (tz > 9e5) { continue; }
-    let pq = env.eye.xyz + ray(vec2f(q)) * tz; let off = abs(dot(pq - p, ng)); let nz = max(0.0, dot(nn, from_oct(z.y))); let k = K[abs(x)] * K[abs(y)] / (0.375 * 0.375); let e = exp(-off / (px * 0.7 + 0.004)); let c = a[j]; let cm = a[j + 1u];
-    let wd = k * e * pow(nz, 48.0) * exp(-abs(lum(c.rgb) - l0) * sl); D += vec4f(c.rgb * wd, 0.0); w += wd;
-    let ws = k * e * pow(nz, 48.0 * tight) * exp(-abs(lum(cm.rgb) - m0) * sm); Mi += vec4f(cm.rgb * ws, 0.0); wm += ws;
-    if (S.step_ < 2u) { let wq = k * e * pow(nz, 16.0) * exp(-abs(c.w - me.w) * sv); V += c.w * wq; wv += wq; }
-  } }
-  o[i] = vec4f(D.rgb / w, V / wv); o[i + 1u] = vec4f(Mi.rgb / wm, mm.w); o[i + 2u] = x0;
-}
-
 fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let q = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return vec2f(-1.04, 1.04) * q + r.zw; }
 @compute @workgroup_size(8, 8) fn compose(@builtin(global_invocation_id) g: vec3u) {
   let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); let add = bitcast<vec4f>(seen[i + 2u]); if (t > 9e5) { textureStore(to, g.xy, vec4f(add.rgb, 1e6)); return; }
   let s1 = seen[i + 1u]; let b = unpack4x8unorm(s.w); let base = b.rgb * b.rgb; let q = unpack4x8unorm(s1.x); let f0 = q.rgb * q.rgb; let tt = unpack4x8unorm(s1.y); let T = tt.rgb * tt.rgb; let nn = from_oct(s.y); let v = -ray(vec2f(g.xy)); let nv = max(dot(nn, v), 1e-3); let L = env.sun.xyz; let nl = dot(nn, L);
-  let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let D = a[i]; let M = a[i + 1u]; let view = u32(env.live.z);
+  let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let view = u32(env.live.z); var D = textureLoad(from_, g.xy, 0); var M = textureLoad(old, g.xy, 0); D = vec4f(D.rgb / bitcast<f32>(S.last), D.w); M = vec4f(M.rgb / bitcast<f32>(S.last), M.w); if (view == 7u) { D = a[i]; M = a[i + 1u]; }      // smooth.wgsl keeps light times S.last
   var c = D.rgb / PI * base * (1.0 - all) + M.rgb * all * comp; var sun = vec3f(0.0);
   let hair = (s1.z & 2u) != 0u; if (hair) { c = M.rgb; }                 // hair has no one mirror colour, so its light comes as it is
   let skin = f32((s1.z >> 8u) & 255u) / 255.0;
