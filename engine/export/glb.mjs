@@ -200,7 +200,7 @@ export function finest(man, key) {
 
 const perPart = new WeakMap();
 function store(part) {
-  if (!perPart.has(part)) perPart.set(part, { materials: new Map(), pictures: new Map(), glass: new Map(), panes: new Map() });
+  if (!perPart.has(part)) perPart.set(part, { materials: new Map(), pictures: new Map(), glass: new Map(), panes: new Map(), same: new Map() });
   return perPart.get(part);
 }
 
@@ -232,6 +232,7 @@ function picture(part, file, tag) {
  * opts.nodes: array of node names, a RegExp or a function; default: the finest form of each (.l0, or nodes without a level).
  * opts.materials: slot -> manifest material; opts.tex: folder the manifest's `tex/...` paths are in (default: the GLB's folder).
  * opts.sources: folders with full-size pictures (default SOURCES). opts.override(slot, m, gltfMaterial) -> m. opts.prefix: before every mesh name.
+ * opts.tag: materials are made anew for each tag (so that override can differ, e.g. a lit lens); materials that come out the same are shared anyway.
  * Returns { meshes: Map(node -> mesh number), materials: Map(slot -> material number), tris }.
  */
 export async function addGlb(part, file, opts = {}) {
@@ -291,7 +292,7 @@ function materials(part, glb, list, opts) {
   mkdirSync(cache, { recursive: true });
   for (const { i, slot } of list) {
     const d = opts.materials?.[slot], gm = i >= 0 ? glb.json.materials[i] : {};
-    const key = d ? `manifest:${texDir}:${slot}` : `glb:${glb.file}:${i}`;
+    const key = `${d ? `manifest:${texDir}:${slot}` : `glb:${glb.file}:${i}`}:${opts.tag ?? ''}`;
     if (s.materials.has(key)) { out.set(i, s.materials.get(key)); continue; }
     const t = d ? fromManifest(d, texDir) : fromGltf(glb, gm, cache);
     jobs.push({ color: t.color, normal: t.normal, orm: t.orm, cache, sources: opts.sources ?? SOURCES });
@@ -303,7 +304,8 @@ function materials(part, glb, list, opts) {
     todo.forEach((w, k) => {
       const m = describe(part, w, got[k]);
       const done = opts.override ? opts.override(w.slot, m, w.gm) ?? m : m;
-      const n = part.material(done);
+      const same = JSON.stringify(done), n = s.same.get(same) ?? part.material(done);
+      s.same.set(same, n);
       if (done.flags?.includes('glass')) s.glass.set(n, { alpha: w.t.alpha ?? 1, flat: w.t.flat ?? [1, 1, 1] });
       s.materials.set(w.key, n);
       out.set(w.i, n);
