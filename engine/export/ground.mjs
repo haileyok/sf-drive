@@ -2,7 +2,8 @@
  * Part `ground`: the round7 tiles, ring A rebuilt at its finest by fine/build.py, all in the `ground` surface program (engine/wgsl/surfaces/ground.wgsl)
  * with full-size scans laid at their real size in metres of the world.
  *   ring A and B (tiles within 120 m of the block): the near tiles and their markings (paint, rails), in ring A fine/build.py's tiles and fine.sfm
- *   ring C and D: the far tiles; beyond the city's tiles the land and sea of far_land.sfm
+ *   ring C and D: the far tiles (where engine/export/tunnel.py mended one, its copy), north of the city's tiles those of engine/export/north
+ *   ($SF_GROUND_NORTH); beyond them the land and sea of far_land.sfm
  * Pictures come from engine/export/ground_tex.py (run it first, into $SF_GROUND_TEX), far_land unfolded by ground_land.py (into $SF_GROUND_LAND),
  * the ground map of ring A from fine/map.py (into the fine folder).
  *
@@ -19,6 +20,7 @@ const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
 const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
+const PATCH = process.env.SF_GROUND_PATCH ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/patch');  // far tiles mended for the engine (tunnel.py)
 
 /** SFM1: [{name, material, attrs: {position, normal, uv, ...}: {data, size}, index}] */
 function readSfm(file) {
@@ -41,15 +43,16 @@ function readSfm(file) {
 
 const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 
-// our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel), scan and the reflectance it should
+// our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar, 8 tactile), scan and the reflectance it should
 // have on average, a second scan (and its reflectance) mixed in, a third (asphalt: the road's own 30 m scan; walk: stains), how much it strays at
 // large, how much darker it gets when wet; `plain` stays in the pbr family
 const KINDS = {
-  asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.065], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
-  tar: { kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.065], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
+  asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  tar: { kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
   patch: { kind: 1, scan: 'clean_asphalt', refl: 0.085, b: ['asphalt_02c', 0.09], c: 'aerial_asphalt_01', vary: 0.08, soak: 0.25 },
   walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
   kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
+  kerb_a: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
   lot: { kind: 0, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4 },
   paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
   brick: { kind: 0, scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42], vary: 0.08, soak: 0.4 },
@@ -60,7 +63,8 @@ const KINDS = {
   joint: { kind: 5, scan: 'dirty_concrete', refl: 0.14, vary: 0.1, soak: 0.4 },
   rock: { kind: 0, scan: 'granular_concrete', refl: 0.20, vary: 0.1, soak: 0.3 },
   concrete: { kind: 0, scan: 'concrete_wall_008', refl: 0.35, b: ['dirty_concrete', 0.3], vary: 0.08, soak: 0.4 },
-  tactile: { plain: [0.50, 0.36, 0.05], rough: 0.6 },
+  collar: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['concrete_floor_02', 0.18], vary: 0.1, soak: 0.4 },
+  tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
   water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
   terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
   paint_white: { kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
@@ -68,14 +72,15 @@ const KINDS = {
   paint_red: { kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
   paint_green: { kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
   steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1 },
+  kerb_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.25, metal: 1, rough: 0.9, vary: 0.6 },
 };
 const BY_NAME = {
-  road: 'asphalt', parking: 'asphalt', sidewalk: 'walk', median: 'walk', ramp: 'walk', curb: 'kerb', kerb: 'kerb', tactile: 'tactile',
+  road: 'asphalt', parking: 'asphalt', sidewalk: 'walk', median: 'walk', ramp: 'walk', curb: 'kerb', kerb: 'kerb_a', tactile: 'tactile',
   brick: 'brick', path: 'paving', pitch: 'paving', grass: 'grass', meadow: 'grass', ivy: 'wild', weeds: 'wild', dirt: 'dirt', mulch: 'dirt',
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
-  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch',
+  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
@@ -94,17 +99,24 @@ function scanTex(name) {
 }
 const MAP = join(FINE, 'ground_map.png');
 const mapTex = existsSync(MAP) ? part.texture(part.picture(MAP), 'linear') : -1;
+// the stencils on ring A's kerbs (fine/stencils.py): a square picture, 1.44 m across, 16 rows of 9 cm
+const LETTERS = join(FINE, 'kerb_letters.png');
+const lettersTex = existsSync(LETTERS) ? part.texture(part.picture(LETTERS), 'linear') : -1;
 for (const [k, d] of Object.entries(KINDS)) {
   if (d.plain) { matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }); continue; }
   const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan];
   const p = [d.kind, s.metres, own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapTex, d.paint ? 0.1 : own.soak ?? 0.3];
-  if (own.b && !d.paint) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
-  if (own.c && !d.paint) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
+  if (own.b) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
+  if (own.c) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
+  if (d.letters && lettersTex >= 0) { p[6] = lettersTex; p[7] = 1.44; p[8] = 0.09; }
   matId[k] = part.material({
     name: k, family: 'ground', color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)),
-    base: d.paint ?? d.tint ?? [1, 1, 1], rough: d.paint ? d.rough : 1, metal: d.metal ?? 0, bump: 1, p: p.map((v) => +v.toFixed(5)),
+    base: d.paint ?? d.color ?? d.tint ?? [1, 1, 1], rough: d.rough ?? 1, metal: d.metal ?? 0, bump: 1, p: p.map((v) => +v.toFixed(5)),
   });
 }
+
+/** col.a of a mesh that brings none, by kind (a missing col reads as white with a = 1): a walk some dirt, a kerb no paint, paint little wear. */
+const NO_COL_A = { 2: 64, 3: 26, 4: 0 };
 
 /** One mesh of many sfm meshes: positions moved by `off` and then by -ORIGIN, normals unpacked, uv from the place, a material per triangle. */
 function merge(name, list, off) {
@@ -112,11 +124,14 @@ function merge(name, list, off) {
   for (const m of list) { nv += m.verts; nt += m.index.length / 3; }
   if (!nt) return null;
   const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(nt * 3), mats = new Uint16Array(nt);
-  const hasCol = list.some((m) => m.attrs.color), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
+  const hasCol = list.some((m) => m.attrs.color || NO_COL_A[KINDS[kindOf(m)].kind] !== undefined), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
+  const xw = list.some((m) => m.attrs.word) ? new Uint32Array(nv) : undefined;           // the vertex word (kerbs: what is stencilled there)
   let v0 = 0, t0 = 0;
   for (const m of list) {
     const k = kindOf(m), id = matId[k], s = 1;               // uv in metres: the ground program lays each scan at its size
     if (col && m.attrs.color) { const C = m.attrs.color.data, cs = m.attrs.color.size; for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = c < cs ? C[i * cs + c] : 255; }
+    else if (col && NO_COL_A[KINDS[k].kind] !== undefined) for (let i = 0; i < m.verts; i++) col[(v0 + i) * 4 + 3] = NO_COL_A[KINDS[k].kind];
+    if (xw && m.attrs.word) { const X = m.attrs.word.data; for (let i = 0; i < m.verts; i++) xw[v0 + i] = Math.round(X[i]); }
     const P = m.attrs.position.data, N = m.attrs.normal?.data, ns = m.attrs.normal?.size ?? 0;
     for (let i = 0; i < m.verts; i++) {
       const x = P[i * 3] + off[0] - ORIGIN[0], y = P[i * 3 + 1] + off[1] - ORIGIN[1], z = P[i * 3 + 2] + off[2] - ORIGIN[2];
@@ -135,7 +150,7 @@ function merge(name, list, off) {
     mats.fill(id, t0, t0 + m.index.length / 3);
     v0 += m.verts; t0 += m.index.length / 3;
   }
-  return part.mesh({ name, pos, nrm, uv, col, idx, mats });
+  return part.mesh({ name, pos, nrm, uv, col, idx, mats, ...(xw ? { x: xw } : {}) });
 }
 
 const dist = (x0, z0, x1, z1) => Math.hypot(Math.max(BLOCK[0] - x1, 0, x0 - BLOCK[2]), Math.max(BLOCK[1] - z1, 0, z0 - BLOCK[3]));
@@ -152,24 +167,96 @@ for (const [i, j] of tiles) {
     const m = merge(`ground ${i}_${j} near`, list, off);
     if (m !== null) { part.instance(m); near++; }
   } else {
-    const f = join(R7, `data/ground/${i}_${j}_far.sfm`);
+    const patched = join(PATCH, `${i}_${j}_far.sfm`), f = existsSync(patched) ? patched : join(R7, `data/ground/${i}_${j}_far.sfm`);
     if (!existsSync(f)) continue;
     const m = merge(`ground ${i}_${j} far`, readSfm(f), off);
     if (m !== null) { part.instance(m); far++; }
   }
 }
+// north of the city's tiles (z 2560 on: Telegraph Hill, Washington Square, North Beach down to the wharves) ring C and D from the same pipeline
+// run on a core of its own (engine/export/north): far tiles like the others, cut out of far_land below
+const NORTH = process.env.SF_GROUND_NORTH ?? join(homedir(), 'scratch-ref/sf-drive/engine/north/data/ground');
+const north = [];
+for (const f of existsSync(NORTH) ? readdirSync(NORTH).sort() : []) {
+  const g = /^(-?\d+)_(-?\d+)_far\.sfm$/.exec(f);
+  if (!g) continue;
+  const r = [+g[1] * TILE, +g[2] * TILE, (+g[1] + 1) * TILE, (+g[2] + 1) * TILE];
+  if (r[0] >= grid[0] && r[2] <= grid[2] && r[1] >= grid[1] && r[3] <= grid[3]) continue;     // the city's own tiles win
+  const m = merge(`ground ${g[1]}_${g[2]} far`, readSfm(join(NORTH, f)), [r[0], 0, r[1]]);
+  if (m !== null) { part.instance(m); far++; north.push(r); }
+}
+
+/** A mesh of far_land with the rectangle r = [x0, z0, x1, z1] cut out: triangles across its edge clipped to the four pieces round it, and from
+ *  the cut a skirt `skirt` m down, as the land there may stand higher than the tiles' edge (at x 0 by 0.75 m). */
+function cutOut(m, r, skirt = 3) {
+  const P = m.attrs.position.data, N = m.attrs.normal.data, ns = m.attrs.normal.size, I = m.index;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+  if (x1 <= r[0] || x0 >= r[2] || z1 <= r[1] || z0 >= r[3]) return m;
+  const V = [], T = [];                                     // the mesh's own corners first, then those the cut makes
+  for (let i = 0; i < m.verts; i++) V.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * ns], N[i * ns + 1], N[i * ns + 2]);
+  const put = (v) => { V.push(...v); return V.length / 6 - 1; };
+  const clip = (poly, axis, at, keep) => {                  // keep: +1 the side >= at, -1 the side <= at; v = [x, y, z, nx, ny, nz]
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k], b = poly[(k + 1) % poly.length], da = keep * (a[axis] - at), db = keep * (b[axis] - at);
+      if (da >= 0) out.push(a);
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) { const t = da / (da - db); out.push(a.map((v, c) => v + (b[c] - v) * t)); }
+    }
+    return out;
+  };
+  for (let t = 0; t < I.length; t += 3) {
+    const tri = [0, 1, 2].map((c) => { const i = I[t + c]; return [P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * ns], N[i * ns + 1], N[i * ns + 2]]; });
+    const xs = tri.map((v) => v[0]), zs = tri.map((v) => v[2]);
+    const out = Math.max(...xs) <= r[0] || Math.min(...xs) >= r[2] || Math.max(...zs) <= r[1] || Math.min(...zs) >= r[3];
+    const inside = Math.min(...xs) >= r[0] && Math.max(...xs) <= r[2] && Math.min(...zs) >= r[1] && Math.max(...zs) <= r[3];
+    if (inside) continue;
+    if (out) { T.push(I[t], I[t + 1], I[t + 2]); continue; }
+    const pieces = [
+      clip(tri, 0, r[0], -1),
+      clip(tri, 0, r[2], 1),
+      clip(clip(clip(tri, 0, r[0], 1), 0, r[2], -1), 2, r[1], -1),
+      clip(clip(clip(tri, 0, r[0], 1), 0, r[2], -1), 2, r[3], 1),
+    ];
+    for (const q of pieces) {
+      if (q.length < 3) continue;
+      const ids = q.map(put);
+      for (let k = 1; k + 1 < ids.length; k++) {
+        const a = q[0], b = q[k], c = q[k + 1];
+        if (Math.abs((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) < 1e-6) continue;
+        T.push(ids[0], ids[k], ids[k + 1]);
+      }
+      const on = (v, w) => (Math.abs(v[0] - r[0]) < 1e-4 && Math.abs(w[0] - r[0]) < 1e-4) || (Math.abs(v[0] - r[2]) < 1e-4 && Math.abs(w[0] - r[2]) < 1e-4)
+        ? Math.min(v[2], w[2]) >= r[1] - 1e-4 && Math.max(v[2], w[2]) <= r[3] + 1e-4
+        : ((Math.abs(v[2] - r[1]) < 1e-4 && Math.abs(w[2] - r[1]) < 1e-4) || (Math.abs(v[2] - r[3]) < 1e-4 && Math.abs(w[2] - r[3]) < 1e-4))
+          && Math.min(v[0], w[0]) >= r[0] - 1e-4 && Math.max(v[0], w[0]) <= r[2] + 1e-4;
+      for (let k = 0; k < q.length; k++) {
+        const a = q[k], b = q[(k + 1) % q.length];
+        if (Math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-3 || !on(a, b)) continue;
+        const ia = ids[k], ib = ids[(k + 1) % q.length], ja = put([a[0], a[1] - skirt, a[2], ...a.slice(3)]), jb = put([b[0], b[1] - skirt, b[2], ...b.slice(3)]);
+        T.push(ia, ja, ib, ib, ja, jb);                       // (the engine draws both sides)
+      }
+    }
+  }
+  const nv = V.length / 6, pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
+  for (let i = 0; i < nv; i++) for (let c = 0; c < 3; c++) { pos[i * 3 + c] = V[i * 6 + c]; nrm[i * 3 + c] = V[i * 6 + 3 + c]; }
+  return { name: m.name, material: m.material, verts: nv, index: new Uint32Array(T), attrs: { position: { data: pos, size: 3 }, normal: { data: nrm, size: 3 } } };
+}
+
 // what fine/build.py rebuilt in ring A, in world coordinates
 if (existsSync(join(FINE, 'fine.sfm'))) {
   const f = readSfm(join(FINE, 'fine.sfm'));
   for (const m of f) { const k = merge(`ring A ${m.name}`, [m], [0, 0, 0]); if (k !== null) part.instance(k); }
 }
-// the land and the sea around the city, but not what lies wholly over its tiles
+// the land and the sea around the city, but not what lies wholly over its tiles, and with the north tiles cut out (in one if they make a rectangle)
+const nb = north.reduce((b, r) => [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[2]), Math.max(b[3], r[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+const holes = north.length && north.length * TILE * TILE === (nb[2] - nb[0]) * (nb[3] - nb[1]) ? [nb] : north;
 const land = readSfm(process.env.SF_GROUND_LAND ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/far_land_plain.sfm')).filter((m) => {
   const P = m.attrs.position.data;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
   return !(x0 >= grid[0] && x1 <= grid[2] && z0 >= grid[1] && z1 <= grid[3]);
-});
+}).map((m) => holes.reduce((a, r) => cutOut(a, r), m)).filter((m) => m.index.length);
 for (let k = 0; k < land.length; k += 64) { const m = merge(`far land ${k / 64}`, land.slice(k, k + 64), [0, 0, 0]); if (m !== null) part.instance(m); }
-console.log(`near tiles ${near}, far tiles ${far}, far land pieces ${land.length}`);
+console.log(`near tiles ${near}, far tiles ${far} (${north.length} of them north), far land pieces ${land.length}`);
 part.done();

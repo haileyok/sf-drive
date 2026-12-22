@@ -527,7 +527,7 @@ def build():
         put(WORK / name, out[-1])
     M = out[0]
     f = np.array([sum(len(m["index"]) for m in v) for v in out[1].values()])
-    print(f"far: {f.sum()} triangles in {len(f)} tiles, most {f.max()}")
+    print(f"far: {f.sum()} triangles in {len(f)} tiles, most {f.max() if len(f) else 0}")
     put(WORK / "ground_decks.pkl", info)
     n = defaultdict(int)
     for l in M.values():

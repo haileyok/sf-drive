@@ -92,6 +92,8 @@ def make(m, on):
     nt.links.new(col, mul.inputs[6])
     sheet = m.get("sheet")
     f = LMA / f"tex/{sheet}_c.webp" if sheet else None
+    if "files" in e:                                      # a sheet of the engine's own (lm_mosaic.py)
+        f = Path(e["files"]["color"])
     if f and f.exists():
         im = nt.nodes.new("ShaderNodeTexImage")
         im.image = bpy.data.images.load(str(f), check_existing=True)

@@ -499,8 +499,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       }
     }
   }
-  // ---- fire escape
-  if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8 && b.escape !== 0) {
+  // ---- fire escape: old apartment houses, and the larger Edwardian ones of many flats
+  if ((st === "apartment_old" ? r(53) < 0.8 : st === "edwardian" && b.units >= 6 && r(53) < 0.55) && n >= 3 && len > 6 && b.escape !== 0) {
     const gaps: [number, number][] = [];
     let at = 0.2;
     for (const y of bays) { gaps.push([at, y.u0 - 0.1]); at = y.u1 + 0.1; }
@@ -1171,6 +1171,14 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
   gone.forEach((q, i) => { if (q) { const [u0, u1] = pier(i); ops.push({ u0, u1, v0: Math.min(f.gnd(u0), f.gnd(u1)) - 0.5, v1: topV, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); } });
   ops.sort((p, o) => p.u0 - o.u0);
   strip(k, F, 0, len, f.bottom, f0, ops, baseM, 0, 0.8, 1);
+  // ---- fire escape: rooms and hotels over the shops of an old commercial house, from the first storey over them
+  if (st === "commercial_old" && n >= 2 && len > 7 && r(58) < 0.65 && b.escape !== 0) {
+    const m = len * (r(59) < 0.5 ? 0.5 : r(59) < 0.75 ? 0.3 : 0.7), h = Math.min(1.7, m - 0.3, len - m - 0.3);
+    let high = -Infinity;
+    for (let u = m - h; u <= m + h + 1e-6; u += h / 4) high = Math.max(high, f.gnd(u));
+    const first = floors.findIndex((y, i) => i < n && y - 0.11 - high >= 2.8);
+    if (h > 1.1 && first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(60) < 0.6 ? undefined : { ...c.trim, wear: 0.6 }); }
+  }
   if (!k.hi) return;
   s.use(st === "tower_glass" || st === "office_mid" ? c.body : c.trim);
   if (st !== "tower_glass" && st !== "warehouse") s.sweep(world(F, [0, 0, len, 0]), false, f0 - 0.3, scaleP(beltOf(k), 1.2, 1.5), true);

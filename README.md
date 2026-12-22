@@ -22,6 +22,25 @@ All pictures are taken in the game, in real time.
 
 It is work in progress.
 
+## A new engine
+
+The city is moving to a renderer of its own, written for this one purpose on WebGPU (`engine/`, Chrome only). So far it draws one block of Columbus Avenue.
+Nothing in it is painted light: sun, sky and some 25,000 lamps light the street by real light transport, with reflections, bounced colour and soft
+shadows.
+
+| | |
+| --- | --- |
+| ![Columbus Avenue at Broadway in the afternoon](docs/pictures/engine-day.jpg) | ![The same corner on a wet night](docs/pictures/engine-night.jpg) |
+
+Both are live, about 13 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
+
+The city comes in cells with seven levels of detail. What one sees comes first and coarse, then what is near gets fine; pictures start small, and the card asks for
+those it wants sharper.
+
+There are two renderers over the same scene. A path tracer in a compute shader shows how good the block can look; the live picture, a few rays per pixel with
+a memory of light in the world and the noise taken out, is measured against it. `engine/CONTRACT.md` says how parts of the scene are written and how
+materials are programmed. Eighty cars and a bus or two drive through it; people stand and sit, and will walk.
+
 ## Keys
 
 | Key | |

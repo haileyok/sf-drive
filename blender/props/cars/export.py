@@ -98,7 +98,7 @@ if __name__ == "__main__":
         r = lambda *q: [round(float(x), 4) for x in q]
         e = glb.entry(f"{key}.far.glb", body, near=f"{key}.near.glb", wheels=[r(-x, z, mid - y) for x, y, z in info["hubs"]], radius=round(info["radius"], 4))
         e["min"][1], e["size"][1] = 0, e["max"][1]
-        if inside:
+        if inside and "helm" in info:
             x, y, z = info["helm"]
             e["helm"] = r(-x, z, mid - y, np.radians(info["tilt"]))  # middle of the steering wheel, how far it leans
             if "doors" in info:

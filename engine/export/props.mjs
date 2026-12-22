@@ -9,19 +9,24 @@
  * (a tree's trunk), then the finest; ring C (to 400 m) the middle form, and only what stands higher than 2.5 m.
  * Looks are chosen as src/world/props.ts does (the same hash of the place, not the same look within 45 m), trees by height, cars get the paint of the map.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { fineLeaves } from './props_leaves.mjs';
 import { groundAt } from './props_ground.mjs';
-import { carShape, rackMesh, decalMesh } from './props_cars.mjs';
+import { carShape, rackMesh, decalMesh, driverSeat } from './props_cars.mjs';
+import { POLE, poleDresser } from './props_poles.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
+/** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
+const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
 const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
+/** Part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens near the block. --standing: as before part traffic, cars standing in their lanes and lenses lit as at TIME. */
+const MOVING = !process.argv.includes('--standing');
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400];
 
 /** metres from the block */
@@ -47,9 +52,16 @@ const LIT = {
 };
 
 const man = readManifest(join(R7, 'assets/props'));
+if (existsSync(join(CARS, 'manifest.json'))) {
+  const c = readManifest(CARS, { trees: false }), rel = (f) => f && relative(man.dir, join(CARS, f));
+  for (const [k, e] of Object.entries(c.kinds)) if (/^(parked_)?car\.v\d+/.test(k)) man.kinds[k] = { ...e, glb: rel(e.glb), near: rel(e.near), mid: rel(e.mid) };
+  for (const [k, n] of Object.entries(c.looks ?? {})) if (/^parked_car\.v\d+$/.test(k)) man.looks[k] = n;
+  Object.assign(man.materials, c.materials);
+}
 const part = new Part(NAME);
-const count = new Map(), fell = new Map(), leafStats = {};
+const count = new Map(), fell = new Map(), leafStats = {}, drivers = [];
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
+const dressPole = poleDresser(part, (k) => bump(count, k));
 
 // ---------------------------------------------------------------- looks (as src/world/props.ts)
 
@@ -110,8 +122,8 @@ const PAINTS = [0xeceae5, 0x1d2f4d, 0x9ea2a5, 0x17181b, 0x6e1416, 0x4c5054, 0x2f
 const cars = [];
 /** Colours that are about, but fewer: maroon, red, blues, greens, sage, gold, bronze, cream, plum, teal, orange, yellow, brown. */
 const COLOURFUL = [0x7a1f22, 0x9b2a1f, 0x23466b, 0x3c6e8f, 0x2e4a3a, 0x5f7a52, 0xb89b6a, 0x8c5a2b, 0xd8c7a0, 0x4b2e4f, 0x1f5c5a, 0xc46a2a, 0xe2c13a, 0x6c8f9e, 0x5a3a22, 0x30507a];
-/** The instance word of a car for car_paint.wgsl: paint 0xRRGGBB, dirt 0..1 in the top byte. */
-const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 255) << 24)) >>> 0;
+/** The instance word of a car for car_paint.wgsl and car_lamp.wgsl: paint 0xRRGGBB, dirt 0..15 in bits 24-27 (28-31: lamps, part traffic sets them). */
+const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 15) << 24)) >>> 0;
 const luma = (c) => (0.3 * (c >> 16) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255)) / 255;
 const alikePaint = (a, b) => { const d = Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255)); return d < 78 || (d < 130 && Math.abs(luma(a) - luma(b)) < 0.09); };
 const body = (key) => key.replace(/^(\w+\.v\d+)\..*$/, '$1');
@@ -286,14 +298,14 @@ let tris = 0;
 // what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
 const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
 const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
-/** Places other parts fill: [x, z, kinds, why]. */
+/** Places other parts fill: [x, z, kinds, metres, why] (a car whose middle is nearer than that would touch the coupe). */
 const fineNodes = new Set();
-const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, "PLAYER's coupe"]];
+const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
-  const out = LEAVE_OUT.find(([lx, lz, k]) => k.test(kind) && Math.hypot(x - lx, z - lz) < 1.5);
-  if (out) { bump(count, `left out for ${out[3]}`); continue; }
+  const out = LEAVE_OUT.find(([lx, lz, k, r]) => k.test(kind) && Math.hypot(x - lx, z - lz) < r);
+  if (out) { bump(count, `left out for ${out[4]}`); continue; }
   const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
   let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
@@ -339,8 +351,61 @@ for (const { kind, n, x, z } of rows) {
     if (ring === 0 && node.endsWith('.l0')) await dressCar(file, node, key, M, more.x, h);
   }
   part.instance(m, M, more);
+  if (ring === 0 && POLE.test(kind)) await dressPole(kind, key, file, node, M, placeHash(x, z));
   bump(count, `${kind} ${'ABC'[ring]}`);
   tris += part.json.meshes[m].tris;
+}
+
+// ---------------------------------------------------------------- the trees round Coit Tower, beyond the round's lists: the crowns of the 2023 lidar (LANDMARKS)
+
+const CROWNS = process.env.SF_CROWNS ?? join(homedir(), 'scratch-ref/sf-drive/work/landmarks/pts/coit_crowns.json');
+if (RINGS >= 2 && existsSync(CROWNS)) {
+  // kept clear: the base, the terraces in front of it, and the floodlights 15.5 and 21 m out at 6-10 m, at 22.5 + 45 k degrees from the front
+  const TOWER = [883.04, 2678.62], BASE = 85.6, FRONT = (346 * Math.PI) / 180, fx = Math.sin(FRONT), fz = Math.cos(FRONT), lamps = [];
+  for (let k = 0; k < 8; k++) { const b = FRONT + ((22.5 + 45 * k) * Math.PI) / 180; for (const d of [15.5, 21]) for (const up of [6, 8, 10]) lamps.push([TOWER[0] + Math.sin(b) * d, TOWER[1] + Math.cos(b) * d, BASE + up]); }
+  /** The floodlight that a crown (from 35 % of its height to its top, r wide) comes within a metre of, if any. */
+  const lampIn = (x, z, gy, h, r) => lamps.find(([lx, lz, ly]) => ((lx - x) ** 2 + (lz - z) ** 2) / (r + 1) ** 2 + (ly - gy - 0.675 * h) ** 2 / (0.325 * h + 1) ** 2 < 1);
+  // what grows on Telegraph Hill: tall blue gums and Monterey pines, wide cypresses, and small trees under them
+  const kindOf = (h, r, u) => (h >= 20 ? (u < 0.7 ? 'tree_eucalyptus' : 'tree_pine') : h >= 9 ? (r / h > 0.38 ? 'tree_cypress' : u < 0.5 ? 'tree_pine' : u < 0.75 ? 'tree_eucalyptus' : 'tree_cypress')
+    : ['tree_pittosporum', 'tree_metrosideros', 'tree_olive'][Math.floor(u * 3)]);
+  const tally = new Map(), hill = groundAt([TOWER[0] - 90, TOWER[1] - 90, TOWER[0] + 90, TOWER[1] + 90]);   // GROUND's far tiles there, once they come
+  for (const [cx, cz, gy, top, cr] of JSON.parse(readFileSync(CROWNS, 'utf8')).crowns) {
+    const dx = cx - TOWER[0], dz = cz - TOWER[1], along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+    if (Math.hypot(dx, dz) < 12.1 || (along > 0 && along < 32 && Math.abs(across) < 7.2)) { bump(tally, 'on the base or the terraces: left out'); continue; }
+    // a crown round a floodlight moves away from it by up to 4 m, else it is a little smaller, else it goes
+    let got = null;
+    for (const s of [1, 0.85, 0.72]) {
+      for (let m = 0; m <= 4 && !got; m++) {
+        const near = lampIn(cx, cz, gy, (top - gy) * s, cr * s), [lx, lz] = near ?? [cx - 1, cz], l = Math.hypot(cx - lx, cz - lz) || 1;
+        const x = cx + ((cx - lx) / l) * m, z = cz + ((cz - lz) / l) * m;
+        if (!lampIn(x, z, gy, (top - gy) * s, cr * s)) got = { x, z, h: (top - gy) * s, r: cr * s, why: s < 1 ? 'smaller for a floodlight' : m ? 'moved for a floodlight' : 'as the lidar has it' };
+      }
+      if (got) break;
+    }
+    if (!got) { bump(tally, 'round a floodlight: left out'); continue; }
+    // the look as tall and as wide as the lidar says (not only the few that the streets use: these stand alone on the skyline)
+    const u = (placeHash(got.x, got.z) % 1000) / 1000, kind = kindOf(got.h, got.r, u);
+    let t = null, least = Infinity, hh = placeHash(got.z, got.x);
+    for (let k = 0, n = man.looks[kind] ?? 0; k < n; k++) {
+      const key = `${kind}.v${k}`, e = man.kinds[key];
+      if (!e?.size) continue;
+      hh = Math.imul(hh ^ (hh >>> 15), 2246822519) >>> 0;
+      const cost = Math.abs(Math.log(got.h / e.size[1])) + 0.5 * Math.abs(Math.log((got.r * 2 * e.size[1]) / got.h / Math.max(1, e.size[0]))) + (used.has(key) ? 0 : 0.12) + (hh / 4294967296) * 0.15;
+      if (cost < least) [t, least] = [{ key, scale: Math.min(1.35, Math.max(0.75, got.h / e.size[1])) }, cost];
+    }
+    if (!t) { bump(fell, kind); continue; }
+    remember(t.key, got.x, got.z);
+    used.add(t.key);
+    const [file, node] = await form(t.key, 2), m = await mesh(file, node);
+    if (m === undefined) continue;
+    const y = hill(got.x, got.z, gy);
+    part.instance(m, matrix(got.x, y ?? gy - 0.2, got.z, (u * 43.98) % 6.2832, t.scale));
+    bump(tally, got.why);
+    if (y === null) bump(tally, 'on the lidar\'s ground (no part ground there)');
+    bump(count, `${kind} by Coit Tower`);
+    tris += part.json.meshes[m].tris;
+  }
+  console.log(`trees round Coit Tower: ${[...tally].map(([k, v]) => `${v} ${k}`).join(', ')}`);
 }
 
 // ---------------------------------------------------------------- signals, as src/world/signals.ts shows them at TIME seconds
@@ -364,23 +429,29 @@ function state(id) {
   }
   return { light: 'red', left: 0 };
 }
+/** Unless --standing, part traffic lights the lenses of the heads within its reach that follow a plan (engine/export/traffic.mjs: the same test). */
+const moved = (h) => MOVING && groups.has(String(h.group)) && Math.hypot(h.x - 830, h.z - 2135) < 250;
 const lightOf = (h) => {
   const s = state(h.group);
   if (h.kind === 'signal_head_ped') return s.light !== 'green' ? 'ped_hand' : s.left > 11 ? 'ped_walk' : 'ped_hand'; // the flashing hand, caught lit
   return `lens_${s.light}`;
 };
+const heads = [];
 for (const h of sig.heads) {
   const ring = ringOf(h.x, h.z);
   if (ring > Math.min(RINGS, 1)) continue; // a lit lens is seen far, but a head is 30 cm: B is enough
   const key = look(`${h.kind}.v${h.variant ?? 0}`, h.x, h.z) ?? resolve(h.kind, h.variant ?? 0);
   if (!key) { bump(fell, h.kind); continue; }
-  const [file, node] = await form(key, ring), on = lightOf(h);
+  const [file, node] = await form(key, ring), on = moved(h) ? '' : lightOf(h);
   const m = await mesh(file, node, on, (slot, mat) => {
     if (slot !== on) return mat;
     const [nits, c] = LIT[slot];
     return { ...mat, emit: c.map((v) => +(v * nits).toFixed(1)) };
   });
-  part.instance(m, matrix(h.x, h.y, h.z, h.heading, 1));
+  const HM = matrix(h.x, h.y, h.z, h.heading, 1);
+  part.instance(m, HM);
+  const [f0, n0] = await form(key, 0);
+  heads.push({ group: String(h.group), kind: h.kind, key, node: n0, file: f0, x: h.x, z: h.z, m: HM.map((v) => +v.toFixed(5)) }); // for part traffic's lit lenses
   bump(count, `${h.kind} ${'ABC'[ring]}`);
   tris += part.json.meshes[m].tris;
 }
@@ -447,10 +518,12 @@ const carLamps = (stopped, hazard) => (slot, m) => {
 };
 
 /** One car in a lane, `centre` metres along it (its own origin), standing on its four wheels on the drawn road (traffic.ts pose). */
-async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = false, hazard = false } = {}) {
+async function placeCar(key, lane, centre, { paint, stopped = false, hazard = false } = {}) {
   const k = man.kinds[key], p = along(lane.L, centre);
   if (!p) return false;
-  const [x, z, hd] = p, r = ringOf(x, z), hubs = k.wheels ?? [[-0.8, 0.33, 1.4], [0.8, 0.33, 1.4], [-0.8, 0.33, -1.4], [0.8, 0.33, -1.4]];
+  const [x, z, hd] = p, r = ringOf(x, z);
+  paint ??= r === 0 && rnd() < 0.4 ? COLOURFUL[Math.floor(rnd() * COLOURFUL.length)] : pickPaint(); // near the block as many colours as the parked cars
+  const hubs = k.wheels ?? [[-0.8, 0.33, 1.4], [0.8, 0.33, 1.4], [-0.8, 0.33, -1.4], [0.8, 0.33, -1.4]];
   const base = hubs[0][2] - hubs[2][2], w = 0.76, sh = Math.sin(hd), ch = Math.cos(hd), zc = (hubs[0][2] + hubs[2][2]) / 2;
   const gy = (f, s2) => ground(x + sh * f + ch * s2, z + ch * f - sh * s2) ?? ground(x, z) ?? 0;
   const fl = gy(zc + base / 2, -w), fr = gy(zc + base / 2, w), rl = gy(zc - base / 2, -w), rr = gy(zc - base / 2, w);
@@ -462,6 +535,11 @@ async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = fals
   const word = carWord(paint, 0.1 + rnd() * 0.7);
   part.instance(m, M, { x: word });
   tris += part.json.meshes[m].tris;
+  if (r <= 1) { // somebody has to drive it: where, for part people
+    const [f0, n0] = await form(key, 0), seat = driverSeat(await carShape(f0, n0)); // the finest form has the inside
+    if (seat) drivers.push({ car: key, ring: 'ABC'[r], stopped, heading: +hd.toFixed(4), pitch: +pitch.toFixed(4), roll: +roll.toFixed(4), ...Object.fromEntries(Object.entries(seat).map(([q, v]) => [q, apply(M, v).map((c) => +c.toFixed(3))])) });
+    else bump(count, `traffic without a seat found (${key})`);
+  }
   // wheels: the left ones turned round to show their outside
   if (`${key}.wheel` in man.kinds) {
     const [wf, wn] = await form(`${key}.wheel`, r), wm = await mesh(wf, wn);
@@ -530,7 +608,7 @@ const STAGED = [
   { what: 'car up Columbus', key: 'car.v9', edge: 5677, off: 2.27, x: 874, z: 2124, paint: 0x6e1416 },
   { what: 'delivery van double parked', key: 'car.v16', edge: 2892, off: 0.54, x: 840, z: 2140, hazard: true, paint: 0xd8c59b },
 ];
-if (!process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
+if (!MOVING && !process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
   for (const s of STAGED) {
     if (!(s.key in man.kinds)) { bump(fell, s.key); continue; }
     const got = s.stop ? (() => { const lane = lanes.filter((q) => q.e.id === s.edge).sort((p, q) => Math.abs(p.l.offset - s.off) - Math.abs(q.l.offset - s.off))[0]; return lane && { lane, at: lane.line - 1.2 - man.kinds[s.key].max[2] }; })() : laneAt(s.edge, s.off, s.x, s.z);
@@ -539,7 +617,7 @@ if (!process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
   }
 
 // the others, from the stop line backwards: a queue before a red light or a stop sign, cars on their way behind it
-for (const lane of lanes) {
+for (const lane of MOVING ? [] : lanes) {
   const { e, l, nth, L, line, light, ctl } = lane, busy = BUSY[e.cls] ?? 0.4, v = e.speed * 0.447;
   seed = (e.id * 7919 + nth * 104729 + l.dir * 13) >>> 0;
   let at = line - 1.0 - rnd() * 0.6, queue = light !== 'green' ? Math.floor(rnd() * (1.5 + 6 * busy)) : ctl === 'stop' ? (rnd() < 0.5 ? 1 : 0) : 0;
@@ -557,6 +635,9 @@ for (const lane of lanes) {
   }
 }
 
+// the drivers' places, world minus ORIGIN like everything in the part: wheel = steering wheel centre, hip, eye; heading as the car's
+writeFileSync(join(part.dir, 'heads.json'), JSON.stringify({ why: 'signal heads as drawn here, for the lit lenses of part traffic', moving: MOVING, heads }));
+writeFileSync(join(part.dir, 'drivers.json'), JSON.stringify({ why: 'traffic of part props; a driver in each, from part people', frame: 'world minus ORIGIN, metres, y up', drivers }, null, 0));
 part.done();
 console.log([...count].sort().map(([k, v]) => `${k} ${v}`).join(', '));
 if (fell.size) console.log('without a model:', [...fell].map(([k, v]) => `${k} ${v}`).join(', '));

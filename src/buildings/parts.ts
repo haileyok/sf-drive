@@ -334,8 +334,12 @@ export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, 
 
 export const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
 
+/** For tools that make houses seen only from afar but at full detail otherwise: their fire escapes plain (decks, two rails as strips and a slanting stair, as at a lower level), not bar by bar. */
+export const escapeLook = { plain: false };
+
 /** Balconies with ladders over the floors of an old apartment house. */
 export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
+  if (escapeLook.plain && look.hi) look = { ...look, hi: false, fine: false };
   const { s } = look, d = 1.0;
   for (let i = first; i <= last; i++) {
     const y = floors[i] - 0.05, k = lookAt(look, y);
@@ -352,6 +356,13 @@ export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors:
       if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
       if (k.hi) for (let j = 1; j < 6; j++) upright(k, F, u, (j / 6) * d, y, y + 0.9, 0.008);
       if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
+    }
+    if (i === first && k.hi) {
+      // the drop ladder of the lowest deck, held up in its guides over the deck until somebody lets it down; it stands in a gap of the rail at the free end
+      const uL = i % 2 === 0 ? u1 - 0.62 : u0 + 0.22, wL = d + 0.05, y0 = y - 0.35, y1 = y + 2.25;
+      for (const u of [uL, uL + 0.4]) s.bar(F.x(u, wL), y0, F.z(u, wL), F.x(u, wL), y1, F.z(u, wL), 0.032);
+      for (let v = y0 + 0.15; v < y1 - 0.05; v += 0.3) s.bar(F.x(uL, wL), v, F.z(uL, wL), F.x(uL + 0.4, wL), v, F.z(uL + 0.4, wL), 0.02);
+      for (const v of [y - 0.04, y + 0.95]) for (const u of [uL - 0.03, uL + 0.43]) s.bar(F.x(u, d - 0.03), v, F.z(u, d - 0.03), F.x(u, wL + 0.03), v, F.z(u, wL + 0.03), 0.03);
     }
     if (i < last) {
       // stair up to the next balcony
@@ -388,7 +399,8 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number; key: number }
+/** A shop front as made: door is the middle of the door (u, -1 without), dw its width, recess how deep its entry goes in behind the wall. */
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; dw?: number; recess?: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number; key: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
 /** Floor in front of a shop's door: cast and smoothed, painted, or red tiles. */
@@ -514,7 +526,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.75);
   }
   const awning = !o.steel && r(7) < 0.38;
-  if (!o.steel) shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
+  if (!o.steel) shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, dw, recess: dc > 0 ? rev + dd : 0, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const { col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan);

@@ -54,7 +54,7 @@ for (let k = 0; k * 256 < all; k++) {
 // what follows each other is alike: differences to the one before, block by block, would save more; the packing finds some of it
 for (let k = 0; k < 6; k++) put(`corners${k}`, c6.slice(all * k, all * (k + 1))); put('cornerblocks', cb); t2.forEach((w, k) => put(`triangles${k}`, w)); put('triangleblocks', base);
 const N = load('nodes.bin'), nn = N.length / 20, turned = new Uint32Array(N.length); for (let i = 0; i < nn; i++) for (let w = 0; w < 20; w++) turned[w * nn + i] = N[i * 20 + w]; for (let k = 0; k < 4; k++) put(`nodes${k}`, turned.slice(nn * 5 * k, nn * 5 * (k + 1)));
-for (const f of ['inst', 'mats', 'recs', 'texrefs', 'tlas']) put(f, load(`${f}.bin`).slice()); copyFileSync(join(from, 'ground.bin'), join(tmp, 'ground.bin'));
+for (const f of ['inst', 'mats', 'recs', 'texrefs', 'tlas']) put(f, load(`${f}.bin`).slice()); copyFileSync(join(from, 'ground.bin'), join(tmp, 'ground.bin')); for (const m of json.movers ?? []) if (existsSync(join(from, `moves_${m}.json`))) copyFileSync(join(from, `moves_${m}.json`), join(tmp, `moves_${m}.json`));
 await Promise.all(jobs); say(Object.entries(sizes).map(([k, [a, b]]) => `${k} ${(a / 1e6).toFixed(1)} -> ${(b / 1e6).toFixed(1)} MB`).join(', '));
 let pics: { bytes: number }[];
 if (process.argv.includes('--shapes')) { rmSync(join(tmp, 'pic'), { recursive: true }); execFileSync('cp', ['-al', join(to, 'pic'), join(tmp, 'pic')]); pics = JSON.parse(readFileSync(join(to, 'scene.json'), 'utf8')).pics; }

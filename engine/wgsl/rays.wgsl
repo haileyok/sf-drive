@@ -1,8 +1,7 @@
 // Rays through the scene: a 2-wide tree over the instances, an 8-wide compressed one in each mesh. The way through the 8-wide nodes follows Ylitie, Karras and Laine 2017
 // and the kernels of tinybvh (MIT, Jacco Bikker; after CUDA code by AlanWBFT). Written once, made twice: @closest and @shadow (src/programs.ts puts in NAME and SHADOW).
 struct Found { t: f32, u: f32, v: f32, tri: u32, inst: u32 }
-var<private> st: array<u32, 28>;
-var<private> top: array<u32, 28>;
+var<private> st: array<u32, 40>;       // what waits: first branches of the tree over the instances, above them those of the mesh one is in (one list is quicker than two)
 var<private> passed: vec3f;          // what glass left of the light, for shadow rays
 var<private> spread: vec2f;          // width of the ray: at its start, and more per metre
 
@@ -18,7 +17,7 @@ fn inverse(d: vec3f) -> vec3f { return 1.0 / select(d, select(vec3f(-1e-12), vec
 fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
   var f = Found(far, 0.0, 0.0, NONE, 0u);
   let r0 = inverse(d0);
-  var tn = 0u; var cur = 0u;
+  var tn = 0u; var cur = env.start;
   loop {
     if ((cur & 0x80000000u) != 0u) {
       let ii = env.at0.x + (cur & 0x7fffffffu) * 8u;
@@ -27,11 +26,11 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
       let D = vec3f(dot(m0.xyz, d0), dot(m1.xyz, d0), dot(m2.xyz, d0));
       let R = inverse(D); let neg = R < vec3f(0.0); let len = length(D);
       let octinv = (7u - (select(0u, 4u, neg.x) | select(0u, 2u, neg.y) | select(0u, 1u, neg.z))) * 0x01010101u;
-      var sp = 0u; var parent = 0u; var ng = vec2u(0u, 0x80000000u);
+      var sp = tn; var parent = 0u; var ng = vec2u(0u, 0x80000000u);
       loop {
         let imask = ng.y; let bit = firstLeadingBit(ng.y); let cbase = ng.x;
         ng.y &= ~(1u << bit);
-        if (ng.y > 0x00ffffffu && sp < 28u) { st[sp] = (parent << 8u) | (ng.y >> 24u); sp++; }
+        if (ng.y > 0x00ffffffu && sp < 40u) { st[sp] = (parent << 8u) | (ng.y >> 24u); sp++; }
         let slot = (bit - 24u) ^ (octinv & 255u);
         let node = cbase + countOneBits(imask & ~(0xffffffffu << slot));
         let a = (base.x + node) * 5u;
@@ -74,22 +73,22 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
           if (SHADOW) { return f; }
         }
         if (ng.y <= 0x00ffffffu) {
-          if (sp == 0u) { break; }
+          if (sp == tn) { break; }
           sp--; let e = st[sp]; parent = e >> 8u; let pa = (base.x + parent) * 5u;
           ng.x = nodes[pa + 1u].x; ng.y = ((e & 255u) << 24u) | (nodes[pa].w >> 24u);
         }
       }
       if (tn == 0u) { break; }
-      tn--; cur = top[tn]; continue;
+      tn--; cur = st[tn]; continue;
     }
     let a = env.at1.x + cur * 4u; let ll = words[a]; let lh = words[a + 1u]; let rl = words[a + 2u]; let rh = words[a + 3u];
     let a0 = (bitcast<vec3f>(ll.xyz) - o0) * r0; let a1 = (bitcast<vec3f>(lh.xyz) - o0) * r0; let b0 = (bitcast<vec3f>(rl.xyz) - o0) * r0; let b1 = (bitcast<vec3f>(rh.xyz) - o0) * r0;
     let an = min(a0, a1); let af = max(a0, a1); let bn = min(b0, b1); let bf = max(b0, b1);
     let na = max(max(an.x, an.y), max(an.z, 0.0)); let fa = min(min(af.x, af.y), min(af.z, f.t)); let nb = max(max(bn.x, bn.y), max(bn.z, 0.0)); let fb = min(min(bf.x, bf.y), min(bf.z, f.t));
     let ha = na <= fa; let hb = nb <= fb;
-    if (ha && hb) { let first = na <= nb; top[tn] = select(ll.w, lh.w, first); tn++; cur = select(lh.w, ll.w, first); }
+    if (ha && hb) { let first = na <= nb; st[tn] = select(ll.w, lh.w, first); tn++; cur = select(lh.w, ll.w, first); }
     else if (ha) { cur = ll.w; } else if (hb) { cur = lh.w; }
-    else { if (tn == 0u) { break; } tn--; cur = top[tn]; }
+    else { if (tn == 0u) { break; } tn--; cur = st[tn]; }
   }
   return f;
 }

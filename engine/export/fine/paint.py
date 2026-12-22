@@ -104,9 +104,10 @@ def strip(c, along, across, length, width, allowed, least, longest):
     return out
 
 
-def crosswalks(B, allowed):
+def crosswalks(B, allowed, ways=None):
     """{material: [polygons]} of the bars and side lines of the merged bands. The longest crosswalks are laid first, and a later
-    one stops square before ground an earlier one has painted, so that two never cross."""
+    one stops square before ground an earlier one has painted, so that two never cross. ways, if given, gets the angle of the way
+    cars go over each piece (by id)."""
     out = defaultdict(list)
     taken = []
     for b in sorted(B, key=lambda b: -sum(hi - lo for lo, hi in b["spans"])):
@@ -129,6 +130,8 @@ def crosswalks(B, allowed):
                     mine += strip(c, u, right_of(u), hi - lo, .3, free, 1.0, False)
             if mine:
                 out[mat] += mine
+                if ways is not None:
+                    ways.update({id(q): float(np.arctan2(t[1], t[0])) for q in mine})
                 taken.append(shapely.convex_hull(shapely.union_all(mine)).buffer(0.25))
     return out
 
@@ -216,17 +219,70 @@ def drape(road, P, thick=THICK):
     return Vs, Ns, Fs
 
 
-def meshes(road, shapes):
-    """{material: (V, N, F)} of all painted polygons."""
+def age(c):
+    """How worn the paint at plan point c is before tyres and feet (0 fresh .. 0.3): a slow field, so that a crosswalk or a stretch of line,
+    painted on one day, ages as one, and a little of each piece's own."""
+    x, z = c
+    f = 0.5 + 0.25 * (np.sin(x / 13.1 + 1.3) * np.sin(z / 17.7 + 0.4) + np.sin((x - z) / 23.3 + 2.1) * np.cos((x + z) / 9.7))
+    h = (np.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1.0
+    return float(np.clip(0.02 + 0.24 * f + 0.06 * (h - 0.5), 0.0, 0.3))
+
+
+class Lanes:
+    """The way cars go at any point of the road, off roadwear's wear strips (uv: offset from the lane's middle, metres along it)."""
+
+    def __init__(self, wear):
+        P, G = [], []
+        for m in wear:
+            if m.name != "wear" or m.uv is None:
+                continue
+            T = m.V[m.F][:, :, [0, 2]]
+            A = np.asarray(m.uv, float)[m.F][:, :, 1]
+            e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+            d1, d2 = A[:, 1] - A[:, 0], A[:, 2] - A[:, 0]
+            det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+            ok = np.abs(det) > 1e-9
+            g = np.column_stack([(d1 * e2[:, 1] - d2 * e1[:, 1]), (d2 * e1[:, 0] - d1 * e2[:, 0])])[ok] / det[ok, None]
+            good = np.hypot(*g.T) > 0.5                     # metres along per metre: about 1 inside a strip
+            P.append(T[ok][good]); G.append(g[good])
+        self.P = np.concatenate(P) if P else np.zeros((0, 3, 2))
+        self.G = np.concatenate(G) if G else np.zeros((0, 2))
+        self.tree = shapely.STRtree(shapely.polygons(self.P)) if len(self.P) else None
+
+    def angle(self, c):
+        """The angle of the way at plan point c, None off the strips."""
+        if self.tree is None:
+            return None
+        k = self.tree.query(shapely.Point(c), predicate="intersects")
+        if not len(k):
+            return None
+        g = self.G[k[0]]
+        return float(np.arctan2(g[1], g[0]))
+
+
+def meshes(road, shapes, lanes=None, ways=None):
+    """{material: (V, N, F, C)} of all painted polygons. C: rg the way cars go over it (cos and sin of twice its angle, from 0..255), a its
+    age (0..0.3: older paint is a little greyer and yellower, and wears through sooner). The way is the lanes' where there are any, else the
+    piece's long side; a crosswalk's pieces have theirs in `ways` (by id), whatever lanes cross there."""
     out = {}
     for mat, P in shapes.items():
-        Vs, Ns, Fs, n = [], [], [], 0
+        Vs, Ns, Fs, Cs, n = [], [], [], [], 0
         for p in P:
             v, nn, f = drape(road, p)
-            Vs += v; Ns += nn; Fs += [c + n for c in f]
-            n += sum(len(a) for a in v)
+            a = age(p.centroid.coords[0])
+            th = (ways or {}).get(id(p))
+            if th is None and lanes is not None:
+                th = lanes.angle(p.centroid.coords[0])
+            if th is None:
+                r = np.asarray(p.minimum_rotated_rectangle.exterior.coords)[:3]
+                e = r[1:] - r[:-1]
+                q = e[int(np.argmax(np.hypot(*e.T)))]
+                th = float(np.arctan2(q[1], q[0]))
+            c = np.round([127.5 + 127 * np.cos(2 * th), 127.5 + 127 * np.sin(2 * th), 255, 255 * a]).astype(np.uint8)
+            Vs += v; Ns += nn; Fs += [q + n for q in f]; Cs += [np.tile(c, (len(q), 1)) for q in v]
+            n += sum(len(q) for q in v)
         if Vs:
-            out[mat] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+            out[mat] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     return out
 
 

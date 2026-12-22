@@ -434,6 +434,8 @@ def paved():
     from ground_curbs import _layer
 
     Y = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
+    if not Y["yards"]:
+        return set()
     G, K = [], []
     for g, p in _layer("land_use", ("resunits", "retail", "pdr", "mips", "cie", "visitor", "med"), True):
         G.append(g)

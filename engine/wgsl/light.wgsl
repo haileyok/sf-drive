@@ -25,7 +25,7 @@ fn eval(s: Surface, k: Lobes, v: vec3f, l: vec3f, sharp: bool) -> Eval {
   let nl = dot(s.n, l); let nv = max(dot(s.n, v), 1e-3); var e = Eval(vec3f(0.0), 0.0);
   if (nl <= 0.0) { if (k.pt > 0.0) { e.f = s.through * (-nl) / PI; e.pdf = k.pt * (-nl) / PI; } return e; }
   let h = normalize(v + l); let nh = dot(s.n, h); let vh = max(dot(v, h), 0.0); let F = fresnel(k.f0, vh); var under = 1.0;
-  if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), vh).x; under = 1.0 - s.coat * fresnel(vec3f(0.04), nl).x; if (sharp) { let D = ggx_d(COAT_A2, nh); e.f += Fc * D * ggx_v(COAT_A2, nl, nv) * nl; e.pdf += k.pc * D * nh / max(4.0 * vh, 1e-6); } }
+  if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), vh).x; under = 1.0 - s.coat * fresnel(vec3f(0.04), nl).x; if (sharp) { let tn = top_of(s); let th = dot(tn, h); let tl = max(dot(tn, l), 0.0); let D = ggx_d(COAT_A2, th); e.f += Fc * D * ggx_v(COAT_A2, tl, max(dot(tn, v), 1e-3)) * tl; e.pdf += k.pc * D * th / max(4.0 * vh, 1e-6); } }
   e.f += k.dif * matt(k.sigma, nl, nv, dot(l, v)) * skin_edge(nl, s.skin) * under; e.pdf += k.pd * nl / PI;
   if (sharp || k.a2 > 0.003) { let D = ggx_d(k.a2, nh); e.f += F * D * ggx_v(k.a2, nl, nv) * nl * k.comp * under; let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); e.pdf += k.ps * D * lam * vh / max(4.0 * vh * nv, 1e-6); }
   return e;
@@ -63,17 +63,25 @@ fn reach(k: u32, at: vec3f, n: vec3f, both: bool) -> f32 {
   if (!both && dot(v, n) + dot(half_, abs(n)) <= -0.05) { return 0.0; }                       // all of it lies behind the surface
   let d2 = dot(v, v); let r2 = dot(half_, half_); return a.w / max(d2, max(r2, 0.04));
 }
-/** Which of the two trees is asked, and one over the chance of that: mostly the one on this side of the glass. x: root + 1 or 0, y: weight */
+/** Which lamps are asked: those in rooms, those in the open, or those that move; and one over the chance of that: mostly the ones on this side of the glass.
+ *  x: 0 none, 1 a tree, 2 the moving ones; y: weight; z: root of the tree */
 var<private> indoors: bool;
-fn which_tree(r: f32) -> vec2f {
-  if (env.trees.y == 0u && env.trees.w == 0u) { return vec2f(0.0); } if (env.trees.w == 0u) { return vec2f(f32(env.trees.x) + 1.0, 1.0); } if (env.trees.y == 0u) { return vec2f(f32(env.trees.z) + 1.0, 1.0); }
-  let q = select(0.18, 0.85, indoors); if (r < q) { return vec2f(f32(env.trees.z) + 1.0, 1.0 / q); } return vec2f(f32(env.trees.x) + 1.0, 1.0 / (1.0 - q));
+fn which_tree(r0: f32) -> vec3f {
+  var r = r0; var w = 1.0;
+  if (env.lampsMoving > 0u) { let q = select(0.3, 0.05, indoors); if (r < q) { return vec3f(2.0, 1.0 / q, 0.0); } r = (r - q) / (1.0 - q); w = 1.0 / (1.0 - q); }
+  if (env.trees.y == 0u && env.trees.w == 0u) { return vec3f(0.0); } if (env.trees.w == 0u) { return vec3f(1.0, w, f32(env.trees.x)); } if (env.trees.y == 0u) { return vec3f(1.0, w, f32(env.trees.z)); }
+  let q = select(0.18, 0.85, indoors); if (r < q) { return vec3f(1.0, w / q, f32(env.trees.z)); } return vec3f(1.0, w / (1.0 - q), f32(env.trees.x));
+}
+/** One lamp of those. x: its number, y: the chance it had. */
+fn draw_from(tree: vec3f, at: vec3f, n: vec3f, both: bool, r: f32) -> vec2f {
+  if (tree.x > 1.5) { return vec2f(f32(env.firstLamp + min(env.lampsMoving - 1u, u32(r * f32(env.lampsMoving)))), 1.0 / f32(env.lampsMoving)); }
+  return draw_lamp(u32(tree.z), at, n, both, r);
 }
 /** Light from the lamps: eight drawn, one of them taken by what it would give, one ray to it. */
 fn lamps(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f) -> vec3f {
-  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let root = u32(tree.x) - 1u; let both = k.pt > 0.0 || is_hair(s); const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
+  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let both = k.pt > 0.0 || is_hair(s); const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
-    let c = draw_lamp(root, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
+    let c = draw_from(tree, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
     let f = eval(s, k, v, to.xyz, false).f * e; let w = lum(f) / c.y; if (!(w > 0.0)) { continue; }
     ws += w; let q = w / ws; if (pick < q) { best = f / lum(f); bt = to; bw = w; pick = pick / q; } else { pick = (pick - q) / (1.0 - q); }
   }

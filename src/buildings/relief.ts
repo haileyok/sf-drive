@@ -5,11 +5,13 @@
  */
 import { furniture } from "./furniture";
 import { BARE, FURNISHED, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
-import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopSpill, signText, world } from "./parts";
+import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopProbe, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
+/** Layers that are laid or cast, not joined: a panel or a board drawn in one of them shows its joints running across it. */
+const MASONRY = [L.stucco, L.brickred, L.brickdark, L.brickbuff, L.brickpaint, L.ashlar, L.granite, L.concrete, L.boardform];
 type Prof = readonly number[];
 
 /** Crown mould of projection 1 and height 1: bead, cove, corona, cyma. */
@@ -670,9 +672,9 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     }
     s.use(fm);
     s.bevel(F, a, b, head - 0.05, head, g, g + 0.055, 0.005, F_FRONT | F_BOTTOM, 0.85);
-    // stall riser: tiles, panels, boards or plain
-    const d = -rev + 0.035, top = floor + bh;
-    s.use(sort === 0 ? { ...bulk, layer: L.trim, wear: 0.12 } : bulk);
+    // stall riser: tiles, panels, boards or plain. Panels and boards are joinery: painted in the colour of the base, not cut in its brick or stone
+    const d = -rev + 0.035, top = floor + bh, joinery = (sort === 1 || sort === 2) && MASONRY.includes(bulk.layer);
+    s.use(sort === 0 || joinery ? { ...bulk, layer: L.trim, wear: sort === 0 ? 0.12 : Math.min(bulk.wear, 0.3) } : bulk);
     if (sort === 0) {
       const tw = 0.152, m = Math.max(1, Math.floor((b - a) / tw)), th = 0.076, nv = Math.max(1, Math.floor((bh - 0.09) / th)), pad = (b - a - m * tw) / 2;
       s.use({ layer: L.concrete, r: 90, g: 88, b: 84, wear: 0.5 }); s.front(F, a, b, floor, top, d - 0.003, 0.7, 0.9);
@@ -732,6 +734,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     glass(o.u0, o.u1);
     s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.8);
   }
+  if (!o.steel) shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, dw, recess: dc > 0 ? rev + D : 0, sign: o.sign, awning: false, floor, glass: floor + bh, kind: plan.kind, name, byte: shop, key: o.key });
   if (o.sign) {
     const { kind, col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan), sw = u1 - u0, uc = (u0 + u1) / 2;
     if (kind === BOARD.box) s.use(fm); else s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });

@@ -8,9 +8,9 @@ HATCH = dict(  # small wedge-shaped hybrid hatchback
     section=[(.10, -.16), (.17, -.085), (.24, -.036), (.36, -.026), (.50, -.008), (.64, .004), (.76, .003), (.88, -.010), (.98, -.030), (1.08, -.06), (1.3, -.2)],
     bottom=[(-.2, .22), (.3, .19), (.9, .19), (2.3, .175), (3.6, .20), (4.3, .26), (4.7, .32)],
     hood=[(-.1, .60), (.06, .72), (.20, .80), (.50, .905), (.85, .985), (1.12, 1.030), (1.5, 1.02), (2.5, .995), (3.4, 1.045), (3.9, 1.09), (4.7, 1.11)],
-    hood_crown=.10, hood_edge=.12, shoulder_r=[(0, .17), (.9, .16), (1.3, .12), (1.8, .075), (3.2, .075), (3.9, .10), (4.6, .12)],
+    hood_crown=.075, hood_edge=.065, shoulder_r=[(0, .17), (.9, .16), (1.3, .12), (1.8, .075), (3.2, .075), (3.9, .10), (4.6, .12)],
     front=[(.16, .10), (.13, .18), (.045, .25), (.012, .36), (.0, .47), (.004, .58), (.03, .67), (.09, .75), (.20, .84), (.4, .95)],
-    front_plan=(.50, 3.3), corner_f=.16,
+    front_plan=(.50, 3.3), corner_f=.14,
     rear=[(4.30, .15), (4.40, .24), (4.475, .36), (4.49, .50), (4.47, .62), (4.44, .74), (4.41, .86), (4.37, .98), (4.31, 1.08), (4.22, 1.2), (4.0, 1.4)],
     rear_plan=(.36, 3.0), corner_r=.14,
     belt=[(.9, .93), (1.4, .945), (2.2, .965), (3.0, .995), (3.7, 1.04), (4.4, 1.08)],
@@ -114,11 +114,11 @@ def layout(s):
     A["lamp_f"] = dict(view=y["lamp_f"][0], y=(-1, 1.6), gap=.003, panel=1, fin="cover", solid=1, poly=rnd(y["lamp_f"][1]))
     A["lamp_r"] = dict(view=y["lamp_r"][0], y=(3, 9), gap=.003, panel=1, fin="cover_red", solid=1, poly=rnd(y["lamp_r"][1]))
     A["hood"] = dict(view="top", y=(-1, 1.5), z=(.5, g("hood_z", 1.35)), poly=rnd(y["hood"]))
-    A["windscreen"] = dict(view="top", panel=1, fin="frit", gap=.005, y=(.5, 2.8), z=(.85, 3), poly=rnd(y["windscreen"]))
+    A["windscreen"] = dict(view="top", panel=1, fin="frit", gap=.006, edge=.006, y=(.5, 2.8), z=(.85, 3), poly=rnd(y["windscreen"]))
     A["cowl"] = dict(view="top", panel=1, fin="trim", y=(.5, 1.8), z=(.75, g("cowl_z", 1.4)), poly=rnd(y["cowl"]))
     view, out, inn, inside = y["back_glass"] or (None, None, None, None)
     if view and not inside:  # the back window is a panel of its own and the lid lies behind it
-        A["backwin"] = dict(view=view, panel=1, fin="frit", gap=.005, y=(2.8, 9), z=(.9, 3), poly=rnd(out))
+        A["backwin"] = dict(view=view, panel=1, fin="frit", gap=.006, edge=.006, y=(2.8, 9), z=(.9, 3), poly=rnd(out))
         A["bw_glass"] = dict(view=view, y=(2.8, 9), fin="glass", only=("backwin",), poly=rnd(inn))
     if "lid_top" in y:
         A["tailgate"] = dict(view="top", y=(3.0, 9), z=y["lid_z"], poly=rnd(y["lid_top"]), also=[dict(view="front", y=(3.6, 9), z=(.4, y["lid_z"][0] + .02), poly=rnd(y["lid_back"]))])
@@ -182,7 +182,7 @@ SEDAN = dict(  # mid-size family sedan
     section=[(.10, -.17), (.17, -.09), (.24, -.040), (.36, -.028), (.50, -.008), (.64, .004), (.76, .003), (.88, -.012), (.98, -.034), (1.08, -.065), (1.3, -.2)],
     bottom=[(-.2, .22), (.3, .185), (.9, .18), (2.4, .165), (3.8, .19), (4.5, .26), (5.0, .33)],
     hood=[(-.1, .62), (.05, .715), (.18, .775), (.50, .855), (.90, .925), (1.22, .975), (1.6, .975), (2.6, .965), (3.6, 1.015), (4.05, 1.065), (4.5, 1.092), (4.75, 1.092), (5.1, 1.06)],
-    hood_crown=.075, hood_edge=.10, hood_fold=dict(x0=.40, x1=.60, y0=.30, y1=1.25, amp=.010, soft=.07),
+    hood_crown=.07, hood_edge=.075, hood_fold=dict(x0=.40, x1=.60, y0=.30, y1=1.25, amp=.005, soft=.10),
     shoulder_r=[(0, .15), (.9, .13), (1.3, .10), (1.9, .07), (3.4, .07), (4.0, .09), (4.9, .10)],
     front=[(.16, .11), (.13, .18), (.045, .25), (.012, .36), (.0, .47), (.002, .56), (.022, .64), (.07, .71), (.17, .78), (.36, .87)],
     front_plan=(.47, 3.4), corner_f=.14,
