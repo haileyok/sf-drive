@@ -831,16 +831,16 @@ export class Sink {
 
   /**
    * Light from a shop on what is before it, added to the picture where somebody may come near. `p`: four corners clockwise as seen from outside; `uv`: where they lie,
-   * in metres from the middle of the shop or board; `seed`, `mark`: whose light; `size`: width and lower and upper edge of what shines; `strength`: SPILL.near alone.
-   * What it falls on has the colour now in use.
+   * in metres from the middle of the shop or board; `seed`, `mark`: whose light; `size`: width and lower and upper edge of what shines; `strength`: SPILL.near alone,
+   * one for all corners or one each (it runs smoothly between them). What it falls on has the colour now in use.
    */
-  spill(kind: number, p: readonly number[], uv: readonly number[], seed: number, mark: number, size: readonly number[], strength = 1) {
+  spill(kind: number, p: readonly number[], uv: readonly number[], seed: number, mark: number, size: readonly number[], strength: number | readonly number[] = 1) {
     if (this.grain > 1) return;
     const B = (this.panes ??= new Buf(256, true)), a = B.n;
     B.room(4, 6);
     B.sort(SEEN);
     for (let k = 0; k < 4; k++) {
-      this.put(B, p[k * 3], p[k * 3 + 1], p[k * 3 + 2], 0, 1, 0, uv[k * 2], uv[k * 2 + 1], strength);
+      this.put(B, p[k * 3], p[k * 3 + 1], p[k * 3 + 2], 0, 1, 0, uv[k * 2], uv[k * 2 + 1], typeof strength === "number" ? strength : strength[k]);
       const i = (a + k) * 4;
       B.dat[i] = kind; B.dat[i + 1] = seed; B.dat[i + 2] = mark; B.dat[i + 3] = 0;
       B.win![i] = byte(size[0] * 10); B.win![i + 1] = byte(size[1] * 40); B.win![i + 2] = byte(size[2] * 40);

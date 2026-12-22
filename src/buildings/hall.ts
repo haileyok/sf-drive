@@ -8,15 +8,15 @@ import type { Building } from "./types";
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-const BRASS = metal(190, 150, 84, 0.32), STEEL = metal(176, 178, 180, 0.3);
+const BRASS = metal(198, 166, 108, 0.3), STEEL = metal(176, 178, 180, 0.3);
 
 /** Which of the three halls a house has (HALL, layers.ts), and the colour of its door: bronze, steel or dark paint. */
 export function hallOf(b: Building, r: number): { byte: number; frame: readonly number[]; bare: boolean; /** panels and a crown on its side walls (`lining`) */ lined?: boolean } {
   const flats = b.use === "apartments" || b.use === "flats" || b.use === "mixed" && b.style !== "commercial_old", now = b.style === "tower_glass" || b.style === "office_mid";
-  if (b.style === "apartment_old") return r < 0.75 || b.use === "hotel" ? { byte: HALL, frame: r < 0.4 ? [104, 80, 48] : [150, 116, 62], bare: true } : { byte: HALL + 2, frame: FRAMES[r < 0.9 ? 0 : 5], bare: false };
+  if (b.style === "apartment_old") return r < 0.75 || b.use === "hotel" ? { byte: HALL, frame: r < 0.4 ? [92, 76, 58] : [176, 150, 104], bare: true } : { byte: HALL + 2, frame: FRAMES[r < 0.9 ? 0 : 5], bare: false };
   const kind = b.use === "hotel" ? (now && r < 0.5 ? 1 : 0) : b.style === "warehouse" || flats ? 2 : now ? 1 : 0;
   // bare metal, but for the painted frames of flats and works
-  return kind === 2 ? { byte: HALL + 2, frame: FRAMES[r < 0.6 ? 0 : r < 0.8 ? 2 : 3], bare: false } : now ? { byte: HALL + kind, frame: r < 0.3 ? [44, 45, 48] : [150, 152, 152], bare: true } : { byte: HALL + kind, frame: r < 0.6 ? [104, 80, 48] : [150, 116, 62], bare: true };
+  return kind === 2 ? { byte: HALL + 2, frame: FRAMES[r < 0.6 ? 0 : r < 0.8 ? 2 : 3], bare: false } : now ? { byte: HALL + kind, frame: r < 0.3 ? [44, 45, 48] : [150, 152, 152], bare: true } : { byte: HALL + kind, frame: r < 0.6 ? [92, 76, 58] : [176, 150, 104], bare: true };
 }
 
 /** `y`: floor, `hd`: top of the opening, `D`: how far behind the wall the glass is, `inn`: how much of that is steps, `g`: the pavement. */
@@ -131,16 +131,20 @@ function hallF(k: Look, F: Frame, o: Hall): void {
     s.flat(F, u - r * 0.75, u + r * 0.75, -D * 0.45 - r * 0.75, -D * 0.45 + r * 0.75, hd - 0.012, false); s.mark = -1;
   }
   // the light lies before everything that stands out from the walls: panels, rail and crown were black at night
-  const lit = (p: number[], strength: number) => s.spill(SPILL.near, p, [0, 0, 0, 0, 0, 0, 0, 0], byte, 0, [0, 0, 0], strength), d0 = -D + 0.11, e = o.lined ? 0.04 : 0.012, c = o.lined ? 0.08 : e, top = o.lined ? hd - 0.1 : hd, over_ = hd - 0.012;
+  // not even: the lamps shine down, so the sides are brightest high up and towards the door, the ceiling round them dim (it was a flat cream lightbox)
+  const lit = (p: number[], strength: number | number[]) => s.spill(SPILL.near, p, [0, 0, 0, 0, 0, 0, 0, 0], byte, 0, [0, 0, 0], strength), d0 = -D + 0.11, e = o.lined ? 0.04 : 0.012, c = o.lined ? 0.08 : e, top = o.lined ? hd - 0.1 : hd, over_ = hd - 0.012;
+  const mid = y + Math.min(1.3, (top - y) * 0.5), lo = [0.08, 0.2, 0.32, 0.2], hi = [0.2, 0.4, 0.52, 0.32];
   s.use({ layer: L.trim, r: 170, g: 165, b: 156, wear: 0.2 });
-  lit([...P(u0 + e, 0, y), ...P(u0 + e, 0, top), ...P(u0 + e, d0, top), ...P(u0 + e, d0, y)], 0.45);
-  lit([...P(u1 - e, d0, y), ...P(u1 - e, d0, top), ...P(u1 - e, 0, top), ...P(u1 - e, 0, y)], 0.45);
-  if (o.lined) {
-    lit([...P(u0 + e, 0, top), ...P(u0 + c, 0, over_), ...P(u0 + c, d0, over_), ...P(u0 + e, d0, top)], 0.43);
-    lit([...P(u1 - e, d0, top), ...P(u1 - c, d0, over_), ...P(u1 - c, 0, over_), ...P(u1 - e, 0, top)], 0.43);
+  for (const [v0, v1, k] of [[y, mid, lo], [mid, top, hi]] as const) {
+    lit([...P(u0 + e, 0, v0), ...P(u0 + e, 0, v1), ...P(u0 + e, d0, v1), ...P(u0 + e, d0, v0)], [k[0], k[1], k[2], k[3]]);
+    lit([...P(u1 - e, d0, v0), ...P(u1 - e, d0, v1), ...P(u1 - e, 0, v1), ...P(u1 - e, 0, v0)], [k[3], k[2], k[1], k[0]]);
   }
-  lit([...P(u0 + c, d0, over_), ...P(u0 + c, 0, over_), ...P(u1 - c, 0, over_), ...P(u1 - c, d0, over_)], 0.4);
-  lit([...P(u0, -o.inn, y + 0.02), ...P(u0, d0, y + 0.02), ...P(u1, d0, y + 0.02), ...P(u1, -o.inn, y + 0.02)], 0.5);
+  if (o.lined) {
+    lit([...P(u0 + e, 0, top), ...P(u0 + c, 0, over_), ...P(u0 + c, d0, over_), ...P(u0 + e, d0, top)], [0.4, 0.4, 0.5, 0.5]);
+    lit([...P(u1 - e, d0, top), ...P(u1 - c, d0, over_), ...P(u1 - c, 0, over_), ...P(u1 - e, 0, top)], [0.5, 0.5, 0.4, 0.4]);
+  }
+  lit([...P(u0 + c, d0, over_), ...P(u0 + c, 0, over_), ...P(u1 - c, 0, over_), ...P(u1 - c, d0, over_)], [0.24, 0.13, 0.13, 0.24]);
+  lit([...P(u0, -o.inn, y + 0.02), ...P(u0, d0, y + 0.02), ...P(u1, d0, y + 0.02), ...P(u1, -o.inn, y + 0.02)], [0.28, 0.5, 0.5, 0.28]);
   s.use({ layer: 0, r: 132, g: 128, b: 122, wear: 0 });
   const p0 = u0 - 1.6, p1 = u1 + 1.6, v = low0 + 0.035, out = 4.6;
   s.spill(SPILL.ground, [...P(p0, out, v), ...P(p0, 0.02, v), ...P(p1, 0.02, v), ...P(p1, out, v)], [p0 - uc, out, p0 - uc, 0.02, p1 - uc, 0.02, p1 - uc, out], byte, 0, [W, y - low0 + 0.1, hd - low0]);

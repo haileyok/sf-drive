@@ -20,7 +20,7 @@ export const WATER_F: Prof = [0, 0, 0.03, 0, 0.03, 0.15, 0.036, 0.166, 0.052, 0.
 export const scaled = (p: Prof, a: number, b: number): number[] => p.map((v, i) => (i & 1 ? v * b : v * a));
 
 export const metal = (r: number, g: number, b: number, rough: number): Mat => ({ layer: METAL, r, g, b, wear: rough });
-const BRASS = metal(190, 150, 84, 0.32), STEEL = metal(176, 178, 180, 0.3), IRON: Mat = { layer: L.trim, r: 26, g: 26, b: 28, wear: 0.25 };
+const BRASS = metal(198, 166, 108, 0.3), STEEL = metal(176, 178, 180, 0.3), IRON: Mat = { layer: L.trim, r: 26, g: 26, b: 28, wear: 0.25 };
 const sashMat = (k: Look): Mat => { const c = SASH_COLORS[k.c.sash]; return { layer: L.trim, r: c[0], g: c[1], b: c[2], wear: k.c.trim.wear }; };
 
 /** Mouldings that run round a rectangle on the wall: profile of (distance inwards, height over w). `fill`: closes the middle. */
