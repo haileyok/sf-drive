@@ -1,0 +1,20 @@
+import { createReadStream, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { defineConfig } from "vite";
+
+const base = join(process.env.SF_ENGINE ?? join(homedir(), "scratch-ref/sf-drive/engine"), "scene");
+export default defineConfig({
+  root: import.meta.dirname, base: "./", cacheDir: process.env.VITE_CACHE ?? join(import.meta.dirname, "../node_modules/.vite-engine"),
+  plugins: [{
+    name: "scene",                                            // the packed scenes lie outside the repository
+    configureServer(server) {
+      server.middlewares.use((q, r, next) => {
+        const p = decodeURIComponent((q.url ?? "").split("?")[0]); if (!p.startsWith("/scene/") || p.includes("..")) { next(); return; }
+        try { const f = join(base, p.slice(7)), s = statSync(f); r.setHeader("content-length", s.size); r.setHeader("content-type", p.endsWith(".json") ? "application/json" : "application/octet-stream"); r.setHeader("cache-control", "no-cache"); if (q.method === "HEAD") r.end(); else createReadStream(f, { highWaterMark: 1 << 20 }).pipe(r); } catch { r.statusCode = 404; r.end(); }
+      });
+    },
+  }],
+  server: { hmr: false, host: "127.0.0.1", port: 5200, strictPort: true, fs: { allow: [join(import.meta.dirname, "..")] } },
+  build: { target: "es2023", outDir: process.env.SF_OUT ?? "dist", emptyOutDir: true },
+});

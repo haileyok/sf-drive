@@ -57,6 +57,8 @@ Budget for the first picture: 15 million triangles in memory without repeats, 6 
     "flags": ["cutout"],                // cutout | thin | glass | lit | nocast
     "color": "tex/stucco_c.webp",       // sRGB, alpha = opacity for cutout
     "detail": "tex/stucco_d.webp",      // linear: r,g = normal x,y (0.5 = flat, x along +u, y along +v), b = roughness, a = metal
+                                        // or from single pictures: { "normal": "tex/n.png", "gl": true, "rough": ["tex/arm.png", 1], "metal": ["tex/arm.png", 2] }
+                                        // ([file, channel]; gl = green points up in the picture, as Poly Haven's nor_gl and Blender's do)
     "height": "tex/stucco_h.webp",      // optional, linear, one channel
     "emissive": "tex/sign_e.webp",      // optional, sRGB, times `emit`
     "base": [1,1,1], "rough": 1, "metal": 1, "bump": 1, "emit": [0,0,0],
