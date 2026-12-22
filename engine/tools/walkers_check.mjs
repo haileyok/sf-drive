@@ -1,12 +1,13 @@
 /** The walkers on the CPU, the way the card bends them, to look at before believing them:
  *    node engine/tools/walkers_check.mjs <person> <clip> [frames] [out.bin] [--part <dir>]
- * Reads the part walkers (part.json, part.bin, moves.json, moves.bin) and writes the posed body and head for each frame:
- * out.bin = u32 length of a JSON head, the head ({ body: { verts, tris }, head: {...}, frames }), then the triangles of body and head (u32),
- * then per frame the body's corners and the head's (f32 x 3), in the figure's own frame (soles on y = 0 at rest, looking to +z).
+ * Reads the part walkers (part.json, part.bin, moves.json, moves.bin) and writes the posed body, head and ponytail (if any) for each frame:
+ * out.bin = u32 length of a JSON head, the head ({ pieces: [{ name, verts, tris }], frames, ... }), then the triangles of each piece (u32),
+ * then per frame the corners of each piece in turn (f32 x 3), in the figure's own frame (soles on y = 0 at rest, looking to +z).
  *
  * The pose, as the card has it: per bone the clips' turns, each between its two frames, mixed by their shares as a normalised sum (signs turned
  * to match the first), then down the chain from the hips: placed = parent * offset * turn; a bone's matrix = placed * inverse(rest), rest being
- * only the place of the joint. The hips' place = mix of the clips' (each times the person's hip height). The head rides on the head bone. */
+ * only the place of the joint. The hips' place = mix of the clips' (each times the person's hip height). The head rides on the head bone; a
+ * ponytail's corner says in bits 24 to 31 how far down it is: 0 the first bone of moves.tail, 128 the second, 255 the third, shares between. */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -22,7 +23,7 @@ const at = (T, o, n) => new T(bin.buffer.slice(bin.byteOffset + o, bin.byteOffse
 const mesh = (name) => { const m = part.meshes.find((q) => q.name === name); if (!m) throw new Error(`no mesh "${name}"`); return { m, pos: at(Float32Array, m.pos, m.verts * 3), idx: at(Uint32Array, m.idx, m.tris * 3), x: m.x !== undefined ? at(Uint32Array, m.x, m.verts) : null }; };
 const person = moves.people.find((p) => p.name === who), clip = moves.clips.findIndex((c) => c.name === clipName);
 if (!person || clip < 0) throw new Error(`person ${who} or clip ${clipName} unknown: ${moves.people.map((p) => p.name)} / ${moves.clips.map((c) => c.name)}`);
-const body = mesh(`${who} body`), head = mesh(`${who} head`);
+const body = mesh(`${who} body`), head = mesh(`${who} head`), tail = part.meshes.some((q) => q.name === `${who} tail`) ? mesh(`${who} tail`) : null;
 
 // rest: the joints, from the offsets down the chain
 const rest = new Float64Array(B * 3);
@@ -75,23 +76,26 @@ function pose(P, M) {
   return M;
 }
 
-const C = moves.clips[clip], N = Number(nArg ?? C.frames), out = outArg ?? `walkers_${who}_${clipName}.bin`;
-const M = new Float64Array(B * 12), nb = body.m.verts, nh = head.m.verts, frames = new Float32Array(N * (nb + nh) * 3);
+const C = moves.clips[clip], N = Number(nArg || C.frames), out = outArg ?? `walkers_${who}_${clipName}.bin`;
+const pieces = [body, head, ...(tail ? [tail] : [])], total = pieces.reduce((a, p) => a + p.m.verts, 0);
+const M = new Float64Array(B * 12), frames = new Float32Array(N * total * 3);
+const put = (o, v, bs, ws, px, py, pz) => { for (let r = 0; r < 3; r++) { let a = 0; for (let k = 0; k < bs.length; k++) { const m = bs[k] * 12 + r * 4; a += ws[k] * (M[m] * px + M[m + 1] * py + M[m + 2] * pz + M[m + 3]); } frames[o + v * 3 + r] = a; } };
 for (let f = 0; f < N; f++) {
   pose({ clip: [clip], at: [(f * C.frames) / N], share: [1] }, M);
-  const o = f * (nb + nh) * 3;
-  for (let v = 0; v < nb; v++) {
-    const x = body.x[v], bs = [x & 63, (x >>> 6) & 63, (x >>> 12) & 63], wa = ((x >>> 18) & 127) / 127, wb = ((x >>> 25) & 127) / 127, ws = [wa, wb, 1 - wa - wb];
-    const px = body.pos[v * 3], py = body.pos[v * 3 + 1], pz = body.pos[v * 3 + 2];
-    for (let r = 0; r < 3; r++) { let a = 0; for (let k = 0; k < 3; k++) { const m = bs[k] * 12 + r * 4; a += ws[k] * (M[m] * px + M[m + 1] * py + M[m + 2] * pz + M[m + 3]); } frames[o + v * 3 + r] = a; }
+  let o = f * total * 3;
+  for (let v = 0; v < body.m.verts; v++) {
+    const x = body.x[v], wa = ((x >>> 18) & 127) / 127, wb = ((x >>> 25) & 127) / 127;
+    put(o, v, [x & 63, (x >>> 6) & 63, (x >>> 12) & 63], [wa, wb, 1 - wa - wb], body.pos[v * 3], body.pos[v * 3 + 1], body.pos[v * 3 + 2]);
   }
-  const hb = moves.head * 12;
-  for (let v = 0; v < nh; v++) {
-    const px = head.pos[v * 3], py = head.pos[v * 3 + 1], pz = head.pos[v * 3 + 2];
-    for (let r = 0; r < 3; r++) frames[o + (nb + v) * 3 + r] = M[hb + r * 4] * px + M[hb + r * 4 + 1] * py + M[hb + r * 4 + 2] * pz + M[hb + r * 4 + 3];
+  o += body.m.verts * 3;
+  for (let v = 0; v < head.m.verts; v++) put(o, v, [moves.head], [1], head.pos[v * 3], head.pos[v * 3 + 1], head.pos[v * 3 + 2]);
+  o += head.m.verts * 3;
+  if (tail) for (let v = 0; v < tail.m.verts; v++) {
+    const d = tail.x[v] >>> 24, T = moves.tail, bs = d <= 128 ? [T[0], T[1]] : [T[1], T[2]], s = d <= 128 ? d / 128 : (d - 128) / 127;
+    put(o, v, bs, [1 - s, s], tail.pos[v * 3], tail.pos[v * 3 + 1], tail.pos[v * 3 + 2]);
   }
 }
-const hd = Buffer.from(JSON.stringify({ body: { verts: nb, tris: body.m.tris }, head: { verts: nh, tris: head.m.tris }, frames: N, clip: clipName, person: who, seconds: (C.seconds * N) / C.frames, metres: C.metres * person.hip }));
+const hd = Buffer.from(JSON.stringify({ pieces: pieces.map((p) => ({ name: p.m.name, verts: p.m.verts, tris: p.m.tris })), frames: N, clip: clipName, person: who, seconds: (C.seconds * N) / C.frames, metres: C.metres * person.hip }));
 const len = Buffer.alloc(4); len.writeUInt32LE(hd.length);
-writeFileSync(out, Buffer.concat([len, hd, Buffer.from(body.idx.buffer), Buffer.from(head.idx.buffer), Buffer.from(frames.buffer)]));
-console.log(`${who} ${clipName}: ${N} frames of ${nb} + ${nh} corners -> ${out}`);
+writeFileSync(out, Buffer.concat([len, hd, ...pieces.map((p) => Buffer.from(p.idx.buffer)), Buffer.from(frames.buffer)]));
+console.log(`${who} ${clipName}: ${N} frames of ${pieces.map((p) => p.m.verts).join(' + ')} corners -> ${out}`);
