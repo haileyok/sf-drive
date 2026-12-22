@@ -90,7 +90,7 @@ class Body:
         top = Z - (self.zc(Y) - s["hood_crown"] * X ** 2 - s.get("hood_edge", 0) * np.maximum(X, 0) ** 6)
         if "hood_fold" in s:  # raised centre of the hood
             h = s["hood_fold"]
-            wx = h["x0"] + (h["x1"] - h["x0"]) * np.clip((Y - h["y0"]) / (h["y1"] - h["y0"]), 0, 1)
+            wx = h["x0"] + (h["x1"] - h["x0"]) * step(Y, h["y0"], h["y1"])  # eased at both ends: a straight ramp leaves a crease in the reflection where it stops
             top = top - h["amp"] * (1 - step(X, wx - h["soft"], wx + h["soft"])) * step(Y, h["y0"] - .1, h["y0"] + .25)
         f = smax(f, top, self.sh(Y))
         front = self.fr(Z) + s["front_plan"][0] * (np.abs(X) / s["w"]) ** s["front_plan"][1] - Y

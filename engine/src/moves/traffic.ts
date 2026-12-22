@@ -23,7 +23,7 @@ interface LaneJ { name: string; street: string; ctl: string; group: string | nul
 interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[] }
 interface PathJ { id: number; pts: number[]; speed: number; y: number[]; bends?: number[]; lane?: LaneJ; turn?: TurnJ }
 interface Data {
-  bodies: BodyJ[]; paints: [number, number][]; plans: PlanJ[]; clear: number; start: number; paths: PathJ[]; cars?: number; night?: number; main?: string[];
+  bodies: BodyJ[]; paints: [number, number][]; plans: PlanJ[]; clear: number; start: number; paths: PathJ[]; cars?: number; night?: number; main?: string[]; drivers?: string[];
   carLenses: { plan: string; segs: [number, string | null][] }[];
   pedLenses: { group: string; walk: string | null; hand: string | null; flash: string | null; count: string | null }[];
 }
@@ -71,6 +71,8 @@ interface Car {
   halt: number; wait: number; over: number;
   /** its driver's place (-1: none); the frame in which it last went away */
   seat: number; gone: number;
+  /** who drives it (a mesh of data.drivers) */
+  who: string;
   /** paint and dirt; the hour after which its lamps burn; when its blinker flashes */
   word: number; dusk: number; beat: number;
   /** x, y, z, heading, pitch, roll, steer, spin: at the end of its last step (p1) and of the one before (p0) */
@@ -169,6 +171,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   };
 
   // ---- bodies and their looks
+  const people = data.drivers?.length ? data.drivers : ['driver'];
   const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, whole: b.whole ?? null, driver: b.driver, length: b.length, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
     lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12] }));
   let paintSum = 0;
@@ -181,7 +184,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   const N = data.cars ?? 48, pool: Car[] = [];
   for (let i = 0; i < N; i++) pool.push({
     slot: i, live: false, id: 0, body: bodies[0], path: lanes[0], s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
-    bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, word: 0, dusk: 18, beat: 0,
+    bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', word: 0, dusk: 18, beat: 0,
     p0: new Float64Array(8), p1: new Float64Array(8), t1: 0, y: 0, pitch: 0, roll: 0, pv: 0, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false,
   });
@@ -241,6 +244,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     c.bold = 0.82 + 0.3 * rnd(); c.side = (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
     c.word = ((paint() & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
+    c.who = people[Math.floor(rnd() * people.length)];
     if (body.bus) buses++;
     const calls = stops(c);
     while (calls && c.halt < calls.length && calls[c.halt] < s + c.length / 2) c.halt++;
@@ -615,7 +619,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
         }
         seats[j] = c; c.seat = j;
       }
-      for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && c.d2 < SEATED * 1.2) put(N * 4 + j, 'driver', c.m[4]); }
+      for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && c.d2 < SEATED * 1.2) put(N * 4 + j, c.who, c.m[4]); }
       // lenses: the car heads of each plan as its cycle says, the hands and figures for people on foot as their group's green
       let s = N * 4 + DRIVERS;
       for (const l of carL) {
