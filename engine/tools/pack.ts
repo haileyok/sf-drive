@@ -33,7 +33,7 @@ const parts = names.map((n) => {
   return { n, dir, json, read, close: () => closeSync(fd) };
 });
 
-for (const p of parts) p.json.instances = p.json.instances.filter((i) => i.form !== 'reference');
+for (const p of parts) p.json.instances = p.json.instances.filter((i) => i.form !== 'reference' && !(p.n === 'people' && names.includes('coupe') && /^coupe /.test(p.json.meshes[i.mesh].name)));      // the coupe one drives stands there now
 
 // --- pictures
 interface Pic { key: string; class: number; layer: number; use: string; from: object }
