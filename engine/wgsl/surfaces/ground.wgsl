@@ -2,7 +2,8 @@
 // uv is in metres (flat: x and -z of the world, walls: along and down), so every scan is laid at its own size and turned as the program likes:
 // two or three scans at different sizes and angles, mixed by their heights under large noise, so that no repeat shows.
 // The pictures' detail has the height (0..1) in its alpha. The ground map of ring A (fine/map.py) adds tyre polish, oil, grime and hollows.
-//   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar strip (asphalt with a sealed or open crack on it)
+//   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar strip (asphalt with a sealed or open crack on it),
+//           8 warning plate (its domes are geometry)
 //   m.p[1]  metres of the material's own scan            m.p[2]  its gain (reflectance wanted / mean of the picture)
 //   m.p[3]  second scan: number of its colour in the part's textures (its detail is the next one), -1 for none
 //   m.p[4]  its metres                                    m.p[5]  its gain
@@ -10,7 +11,8 @@
 //   m.p[9]  how much the reflectance strays at large (share)
 //   m.p[10] the ground map's number in the textures, -1 for none
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
-// col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1, paint: wear)
+// col: rgb tint (per slab, per patch, the colour of a painted kerb, paint's age), a: per kind (walk: dirt, kerb: paint 0..1, paint: wear 0..0.3,
+//      warning plate: 1 on the plate and at a dome's foot, 0 on its top)
 // A tar strip's uv is its own (roadwear.py): metres along, -1..1 across + 4 * code (0 sealed, 1 open crack, 2 broken to pieces, 3 and up the
 // sealed joint of a patch); its asphalt is laid by the world's plan as everywhere else.
 
@@ -90,15 +92,18 @@ fn ground_wet(s0: Surface, h: Hit, soak: f32, depth: f32) -> Surface {
   return s;
 }
 
-fn ground_asphalt(h: Hit, m: Material, mp: vec4f) -> Surface {
+// the asphalt before water: its surface and the height of its stones (0..1), for paint and for where water stands
+struct GroundDry { s: Surface, h: f32 }
+fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   let w = ground_world(h).xz;
-  // three asphalts: the material's own at its size, the same 1.37 times larger and turned, a fresher one; under the road's own 30 m scan
+  // three asphalts: the material's own at its size, the same 1.37 times larger and turned, a finer one of the same lightness (fresher
+  // asphalt is darker, but it comes in patches with straight edges: those are geometry); under the road's own 30 m scan
   let a = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
   let b = ground_layer(h, m.color, m.detail, m.p[1] * 1.37, m.p[2], 2.13, vec2f(0.37, 0.71));
   var l = ground_mix(a, b, ground_fbm(w + vec2f(13.0, 7.0), 2.6), 0.08);
   if (m.p[3] >= 0.0) {
     let c = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 0.83, vec2f(0.19, 0.53));
-    l = ground_mix(l, c, smoothstep(0.55, 0.8, ground_fbm(w + vec2f(71.0, 3.0), 7.0)), 0.06);
+    l = ground_mix(l, c, smoothstep(0.4, 0.8, ground_fbm(w + vec2f(71.0, 3.0), 7.0)), 0.1);
   }
   var col = l.c;
   if (m.p[6] >= 0.0) {
@@ -123,9 +128,16 @@ fn ground_asphalt(h: Hit, m: Material, mp: vec4f) -> Surface {
   s.base = clamp(col * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
   s.n = normal_from(h, l.n, m.bump);
   s.rough = clamp(rough, 0.2, 1.0);
-  // water stands in the map's hollows, in the dips of the wheel paths and in the pores of the surface
-  let depth = mp.a * 25.5 + mp.r * 1.2 + (ground_noise(w + 5.0, 1.7) - 0.6) * 2.0 - (l.h - 0.5) * 0.8;
-  return ground_wet(s, h, m.p[11], depth);
+  return GroundDry(s, l.h);
+}
+// how deep water could stand on asphalt here (mm): the map's hollows (sags, ruts, gutters' dips), a little more in the wheel paths, less on
+// the stones' tips; the small noise only breaks the rim, it makes no pools of its own
+fn ground_asphalt_depth(w: vec2f, mp: vec4f, hs: f32) -> f32 {
+  return mp.a * 25.5 + mp.r * 0.8 + (ground_fbm(w + 5.0, 0.35) - 0.5) * 0.8 - (hs - 0.5) * 0.8 - 0.5;
+}
+fn ground_asphalt(h: Hit, m: Material, mp: vec4f) -> Surface {
+  let d = ground_asphalt_dry(h, m, mp);
+  return ground_wet(d.s, h, m.p[11], ground_asphalt_depth(ground_world(h).xz, mp, d.h));
 }
 
 fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
@@ -153,26 +165,29 @@ fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
     s.base = mix(s.base, g.c, g.k);
     s.rough = mix(s.rough, g.r, g.k);
   }
-  let depth = mp.a * 25.5 + (ground_noise(w + 9.0, 1.3) - 0.65) * 1.5 - (l.h - 0.5) * 0.6;
+  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - (l.h - 0.5) * 0.6 - 0.6;
   return ground_wet(s, h, m.p[11], depth);
 }
 
 fn ground_paint(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h).xz;
-  // the asphalt under it, laid as the road lays it, for its height and for where the paint has gone
-  let a = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
-  // wear: tyres in the wheel paths, feet and weather everywhere, patchy; paint goes first from the tips of the stones
-  let wear = clamp(0.12 + 0.75 * mp.r + 0.45 * (ground_fbm(w * 1.0 + 3.0, 1.6) - 0.5) + h.col.a, 0.0, 1.0);
-  let cover = 1.0 - smoothstep(1.0 - wear - 0.08, 1.0 - wear + 0.08, a.h);
-  var paint = m.base * (0.93 + 0.1 * ground_noise(w, 0.35));
-  // rubber off the tyres darkens what is left, most in the wheel paths and where cars brake
-  paint *= mix(vec3f(1.0), vec3f(0.62, 0.6, 0.58), clamp(mp.r * 0.9 + mp.g * 0.6, 0.0, 1.0));
-  paint = mix(paint, paint * vec3f(0.85, 0.82, 0.76), mp.b + 0.15);
-  var s = default_surface(h);
-  s.base = clamp(mix(a.c * 0.8, paint, cover), vec3f(0.02), vec3f(0.85));
-  s.n = normal_from(h, a.n * mix(1.0, 0.35, cover), m.bump);
-  s.rough = clamp(mix(a.r, m.rough, cover), 0.2, 1.0);
-  let depth = mp.a * 25.5 + mp.r * 1.2 + (ground_noise(w + 5.0, 1.7) - 0.6) * 2.0 - 2.5;
+  // the asphalt under it, laid exactly as the road beside it is laid: where the paint has gone it is that asphalt
+  var ma = m; ma.base = vec3f(1.0); ma.rough = 1.0;
+  var ha = h; ha.col = vec4f(1.0);
+  let a = ground_asphalt_dry(ha, ma, mp);
+  // wear: its age (col.a, 0..0.3), tyres in the wheel paths, feet and weather everywhere, patchy; paint goes first from the tips of the stones
+  let wear = clamp(0.06 + 0.7 * mp.r + 0.4 * (ground_fbm(w + 3.0, 1.6) - 0.5) + 0.15 * (ground_fbm(w * 3.1 + 7.0, 0.5) - 0.5) + h.col.a, 0.0, 1.0);
+  let cover = 1.0 - smoothstep(1.0 - wear - 0.06, 1.0 - wear + 0.06, a.h);
+  var paint = m.base * h.col.rgb * (0.94 + 0.08 * ground_fbm(w, 0.35));
+  // rubber off the tyres darkens what is left, most in the wheel paths and where cars brake; dust greys it a little everywhere
+  paint *= mix(vec3f(1.0), vec3f(0.66, 0.64, 0.62), clamp(mp.r * 0.8 + mp.g * 0.5, 0.0, 1.0));
+  paint = mix(paint, paint * vec3f(0.86, 0.83, 0.78), mp.b * 0.8 + 0.08);
+  var s = a.s;
+  s.base = clamp(mix(a.s.base, paint, cover), vec3f(0.02), vec3f(0.85));
+  s.n = normalize(mix(a.s.n, normal_from(h, vec2f(0.0), 0.0), cover * 0.6));
+  s.rough = clamp(mix(a.s.rough, m.rough, cover), 0.2, 1.0);
+  // paint stands 2.5 mm proud of the asphalt beside it: water stands on it only where the road's own hollow is deeper than that
+  let depth = ground_asphalt_depth(w, mp, a.h) - 2.5 * cover;
   return ground_wet(s, h, mix(0.3, m.p[11], cover), depth);
 }
 
@@ -194,7 +209,7 @@ fn ground_kerb(h: Hit, m: Material, mp: vec4f) -> Surface {
   s.base = clamp(mix(col * m.base, h.col.rgb * 0.9, paint), vec3f(0.02), vec3f(0.85));
   s.n = normal_from(h, l.n * mix(1.0, 0.4, paint), m.bump);
   s.rough = clamp(mix(l.r * m.rough, 0.55, paint), 0.3, 1.0);
-  let depth = mp.a * 25.5 + (ground_noise(w.xz + 9.0, 1.3) - 0.7) * 1.5;
+  let depth = (ground_fbm(w.xz + 9.0, 0.3) - 0.5) * 0.6 - 1.2;
   return ground_wet(s, h, mix(m.p[11], 0.1, paint), depth);
 }
 
@@ -215,19 +230,50 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f) -> Surface {
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;
   }
-  let depth = mp.a * 25.5 + (ground_noise(w + 9.0, 1.3) - 0.7) * 1.5;
+  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - 0.4 + select(0.0, 1.5, m.p[0] > 4.5 && m.p[0] < 5.5);
   return ground_wet(s, h, m.p[11], depth);
 }
 
+// steel: bare where it is grey, rusty where the scan is brown. m.p[9] > 0: a kerb's steel angle, its arris polished bright by tyres and
+// shoes, and painted with the kerb (col) except where it is polished
 fn ground_steel(h: Hit, m: Material) -> Surface {
   let l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  let w = ground_world(h);
+  var rust = clamp((l.c.r - l.c.b) / max(lum(l.c), 0.02) * 1.5, 0.0, 1.0);
+  var polish = 0.0; var paint = 0.0;
+  if (m.p[9] > 0.0) {
+    let arris = smoothstep(0.2, 0.6, h.ns.y) * (1.0 - smoothstep(0.85, 0.98, h.ns.y));
+    polish = m.p[9] * arris * smoothstep(0.3, 0.7, ground_fbm(w.xz * 3.0 + w.y, 0.5));
+    paint = h.col.a * (1.0 - smoothstep(0.25, 0.75, arris * 0.7 + 0.6 * (ground_fbm(w.xz * 2.0 + w.y, 0.6) - 0.5) + 0.2));
+  }
+  rust *= 1.0 - polish;
   var s = default_surface(h);
-  let rust = clamp((l.c.r - l.c.b) / max(lum(l.c), 0.02) * 1.5, 0.0, 1.0);
-  s.base = clamp(mix(vec3f(0.55, 0.55, 0.53), l.c, rust) * m.base, vec3f(0.02), vec3f(0.85));
-  s.metal = (1.0 - rust) * m.metal;
-  s.n = normal_from(h, l.n, m.bump);
-  s.rough = clamp(mix(0.35, l.r, rust) * m.rough, 0.15, 1.0);
+  let bare = mix(vec3f(0.55, 0.55, 0.53), vec3f(0.75, 0.74, 0.72), polish);
+  s.base = clamp(mix(mix(bare, l.c, rust) * m.base, h.col.rgb * 0.85, paint), vec3f(0.02), vec3f(0.85));
+  s.metal = (1.0 - rust) * (1.0 - paint) * m.metal;
+  s.n = normal_from(h, l.n * (1.0 - 0.7 * max(polish, paint)), m.bump);
+  s.rough = clamp(mix(mix(mix(0.35, l.r, rust), 0.22, polish), 0.5, paint) * m.rough, 0.15, 1.0);
   return ground_wet(s, h, 0.1, -3.0);
+}
+
+// the yellow warning plates: cast polymer with grit in it, its domes as geometry (col.a 1 at their feet and on the plate, 0 on their tops).
+// Dirt settles on the plate between the domes and round their feet; shoes scuff and grey the tops and polish them a little.
+fn ground_tactile(h: Hit, m: Material, mp: vec4f) -> Surface {
+  let w = ground_world(h).xz;
+  let l = ground_layer(h, m.color, m.detail, m.p[1] * 0.5, 1.0, 0.7, vec2f(0.3, 0.6));
+  let top = 1.0 - h.col.a;
+  let n1 = ground_fbm(w + 3.0, 0.7); let n2 = ground_fbm(w * 1.7 + 11.0, 0.12);
+  var col = m.base * (0.93 + 0.12 * n2);
+  let dirt = clamp(0.2 + 0.6 * mp.b + 0.5 * (n1 - 0.5) + 0.25 * (0.5 - l.h), 0.0, 1.0) * (1.0 - top);
+  col = mix(col, col * vec3f(0.5, 0.46, 0.4) + vec3f(0.02, 0.018, 0.015), dirt);
+  let scuff = top * clamp(0.35 + 0.5 * (n2 - 0.5) + 0.3 * (n1 - 0.5), 0.0, 1.0);
+  col = mix(col, vec3f(lum(col)) * vec3f(0.92, 0.9, 0.86), scuff * 0.45);
+  var s = default_surface(h);
+  s.base = clamp(col, vec3f(0.02), vec3f(0.85));
+  s.n = normal_from(h, l.n, 0.35 * m.bump);
+  s.rough = clamp(mix(m.rough, m.rough * 0.78, scuff) + 0.12 * dirt, 0.25, 1.0);
+  let depth = mp.a * 25.5 - 0.8 - 5.0 * top + (n2 - 0.5) * 0.6;
+  return ground_wet(s, h, m.p[11], depth);
 }
 
 // the same hit, but with uv as the plan lays it on flat ground (x and -z of the scene), its pixel's footprint and directions to match
@@ -316,6 +362,7 @@ fn surface_ground(h: Hit, m: Material) -> Surface {
     case 4u: { return ground_kerb(h, m, mp); }
     case 6u: { return ground_steel(h, m); }
     case 7u: { return ground_tar(h, m, mp); }
+    case 8u: { return ground_tactile(h, m, mp); }
     default: { return ground_plain(h, m, mp); }
   }
 }

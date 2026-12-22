@@ -1,5 +1,5 @@
 """Sidewalk slabs with real joints. Every slab is its own piece of 3 ft squares laid out from the kerb along its straight runs, with a groove
-between them (walls down to a joint 5 mm below the surface); slabs beside a tree are lifted by its roots. Beds round the trees and the covers
+between them (walls down to a joint 6 mm below the surface); each has settled or tipped by a few mm, slabs beside a tree are lifted by its roots. Beds round the trees and the covers
 that are set into the walk are holes here, for others to fill.
 
   slabs(walk, kerbs, holes, trees, rng) -> [mesh dicts]
@@ -124,6 +124,12 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
                 if d.min() < LIFT and rng.random() < 0.7:
                     y = y + rng.uniform(0.006, 0.035) * np.clip(1 - d / LIFT, 0, 1) ** 1.5
                     dirt = min(1.0, dirt + 0.3)
+            # settling: every slab has sunk or tipped a little on its own ground, a few mm, and one in ten has rocked further; water finds it
+            c0 = V2.mean(0)
+            a = rng.uniform(0, 2 * np.pi)
+            g = rng.uniform(0.0005, 0.005) if rng.random() > 0.1 else rng.uniform(0.008, 0.016)
+            y = y + np.clip(rng.normal(-0.001, 0.0012), -0.0035, 0.002) + g * ((V2 - c0) @ np.array([np.cos(a), np.sin(a)]))
+            y = np.maximum(y, surface(V2) - DEPTH + 0.0015)
             tops.append((V2, y, F, tone(p.centroid, rng, dirt)))
             nslab += 1
             for r, ext in [(p.exterior, True), *((q, False) for q in p.interiors)]:
