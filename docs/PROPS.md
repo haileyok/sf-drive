@@ -552,7 +552,7 @@ rough pixel where a file has none. `mirror: true` in the manifest (paint, glass,
 ## Against the houses
 
 The houses are drawn from their own data, the props from theirs, and the two don't always agree. `pipeline/feet/houses.py <data> [--write]` holds every row of `data/props` against the walls as drawn
-(`data/buildings`: the parts of a house between knee and head height, not the outline of its plot and not a bay window above). A tree whose trunk comes within 0.28 m of a wall, or anything else inside one:
+(`data/buildings`: the parts of a house between knee and head height, not the outline of its plot and not a bay window above). A tree whose trunk is in a wall or within 0.12 m of one (its bark touches it; a tree that stands free in a garden stays), or anything else inside one:
 - steps aside up to 3 m (a street lamp up to 10 m), onto ground of its own sort (trees on sidewalk, lot, grass or soil; posts also on paths; never road, water or a house), clear of the kerb, of walls,
   of other things and of small items, and no more than 0.8 m higher or lower;
 - or goes, with its sign or blade, its bed and its row in `woods.bin`. Parked cars in a wall go.
