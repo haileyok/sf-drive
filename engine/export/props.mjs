@@ -9,7 +9,7 @@
  * (a tree's trunk), then the finest; ring C (to 400 m) the middle form, and only what stands higher than 2.5 m.
  * Looks are chosen as src/world/props.ts does (the same hash of the place, not the same look within 45 m), trees by height, cars get the paint of the map.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -17,7 +17,7 @@ import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { fineLeaves } from './props_leaves.mjs';
 import { groundAt } from './props_ground.mjs';
-import { carShape, rackMesh, decalMesh } from './props_cars.mjs';
+import { carShape, rackMesh, decalMesh, driverSeat } from './props_cars.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -48,7 +48,7 @@ const LIT = {
 
 const man = readManifest(join(R7, 'assets/props'));
 const part = new Part(NAME);
-const count = new Map(), fell = new Map(), leafStats = {};
+const count = new Map(), fell = new Map(), leafStats = {}, drivers = [];
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
 
 // ---------------------------------------------------------------- looks (as src/world/props.ts)
@@ -286,14 +286,14 @@ let tris = 0;
 // what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
 const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
 const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
-/** Places other parts fill: [x, z, kinds, why]. */
+/** Places other parts fill: [x, z, kinds, metres, why] (a car whose middle is nearer than that would touch the coupe). */
 const fineNodes = new Set();
-const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, "PLAYER's coupe"]];
+const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
-  const out = LEAVE_OUT.find(([lx, lz, k]) => k.test(kind) && Math.hypot(x - lx, z - lz) < 1.5);
-  if (out) { bump(count, `left out for ${out[3]}`); continue; }
+  const out = LEAVE_OUT.find(([lx, lz, k, r]) => k.test(kind) && Math.hypot(x - lx, z - lz) < r);
+  if (out) { bump(count, `left out for ${out[4]}`); continue; }
   const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
   let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
@@ -447,10 +447,12 @@ const carLamps = (stopped, hazard) => (slot, m) => {
 };
 
 /** One car in a lane, `centre` metres along it (its own origin), standing on its four wheels on the drawn road (traffic.ts pose). */
-async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = false, hazard = false } = {}) {
+async function placeCar(key, lane, centre, { paint, stopped = false, hazard = false } = {}) {
   const k = man.kinds[key], p = along(lane.L, centre);
   if (!p) return false;
-  const [x, z, hd] = p, r = ringOf(x, z), hubs = k.wheels ?? [[-0.8, 0.33, 1.4], [0.8, 0.33, 1.4], [-0.8, 0.33, -1.4], [0.8, 0.33, -1.4]];
+  const [x, z, hd] = p, r = ringOf(x, z);
+  paint ??= r === 0 && rnd() < 0.4 ? COLOURFUL[Math.floor(rnd() * COLOURFUL.length)] : pickPaint(); // near the block as many colours as the parked cars
+  const hubs = k.wheels ?? [[-0.8, 0.33, 1.4], [0.8, 0.33, 1.4], [-0.8, 0.33, -1.4], [0.8, 0.33, -1.4]];
   const base = hubs[0][2] - hubs[2][2], w = 0.76, sh = Math.sin(hd), ch = Math.cos(hd), zc = (hubs[0][2] + hubs[2][2]) / 2;
   const gy = (f, s2) => ground(x + sh * f + ch * s2, z + ch * f - sh * s2) ?? ground(x, z) ?? 0;
   const fl = gy(zc + base / 2, -w), fr = gy(zc + base / 2, w), rl = gy(zc - base / 2, -w), rr = gy(zc - base / 2, w);
@@ -462,6 +464,11 @@ async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = fals
   const word = carWord(paint, 0.1 + rnd() * 0.7);
   part.instance(m, M, { x: word });
   tris += part.json.meshes[m].tris;
+  if (r <= 1) { // somebody has to drive it: where, for part people
+    const [f0, n0] = await form(key, 0), seat = driverSeat(await carShape(f0, n0)); // the finest form has the inside
+    if (seat) drivers.push({ car: key, ring: 'ABC'[r], stopped, heading: +hd.toFixed(4), pitch: +pitch.toFixed(4), roll: +roll.toFixed(4), ...Object.fromEntries(Object.entries(seat).map(([q, v]) => [q, apply(M, v).map((c) => +c.toFixed(3))])) });
+    else bump(count, `traffic without a seat found (${key})`);
+  }
   // wheels: the left ones turned round to show their outside
   if (`${key}.wheel` in man.kinds) {
     const [wf, wn] = await form(`${key}.wheel`, r), wm = await mesh(wf, wn);
@@ -557,6 +564,8 @@ for (const lane of lanes) {
   }
 }
 
+// the drivers' places, world minus ORIGIN like everything in the part: wheel = steering wheel centre, hip, eye; heading as the car's
+writeFileSync(join(part.dir, 'drivers.json'), JSON.stringify({ why: 'traffic of part props; a driver in each, from part people', frame: 'world minus ORIGIN, metres, y up', drivers }, null, 0));
 part.done();
 console.log([...count].sort().map(([k, v]) => `${k} ${v}`).join(', '));
 if (fell.size) console.log('without a model:', [...fell].map(([k, v]) => `${k} ${v}`).join(', '));
