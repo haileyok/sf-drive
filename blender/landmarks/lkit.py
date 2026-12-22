@@ -524,8 +524,11 @@ def red_light(B, x, y, z, r=.15, pole=1.6):
     B.sphere((x, y, z + pole + r * .6), r, plain("aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0), 8, 5)
 
 
-def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=True, stroke=.18, vertical=False, step=1.25, serif=False):
-    """raised letters on the wall w, from depth d0 to d1; width squeezes or stretches the line; vertical = one letter below the other"""
+def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=True, stroke=.18, vertical=False, step=1.25, serif=False, side_tint=None):
+    """raised letters on the wall w, from depth d0 to d1; width squeezes or stretches the line; vertical = one letter below the other;
+    side_tint: the colour of back and sides when it is not that of the face (letters that shine on their face only, painted metal behind)"""
+    import contextlib
+    other = (lambda: B.paint(side_tint, 0)) if side_tint is not None else contextlib.nullcontext
     if serif:
         from serif import text_shapes  # roman capitals
     else:
@@ -553,13 +556,15 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
                     s = (b - a).cross(c - a)
                     if abs(s) > 1e-9:
                         F.append(list(t) if (s > 0) != fl else list(t)[::-1])
-                B.raw([w.P(x, y, d) for x, y in pts], F, [[pts[i] for i in f] for f in F], m)
+                with (other() if fl else contextlib.nullcontext()):
+                    B.raw([w.P(x, y, d) for x, y in pts], F, [[pts[i] for i in f] for f in F], m)
             for q, r in enumerate(rings if d1 - d0 > .006 else ()):         # painted letters have no sides
                 ar = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
                 if (ar < 0) != (q > 0):
                     r = r[::-1]
-                for (a, za), (b, zb) in zip(r, r[1:] + r[:1]):
-                    B.quad(w.P(a, za, d1), w.P(a, za, d0), w.P(b, zb, d0), w.P(b, zb, d1), side)
+                with other():
+                    for (a, za), (b, zb) in zip(r, r[1:] + r[:1]):
+                        B.quad(w.P(a, za, d1), w.P(a, za, d0), w.P(b, zb, d0), w.P(b, zb, d1), side)
 
 
 # ------------------------------------------------------------------ vertex AO

@@ -686,12 +686,13 @@ def roofs(B, F=None):
 
 
 def sign(B):
-    """PORT OF SAN FRANCISCO on a steel frame, read from the bay"""
+    """PORT OF SAN FRANCISCO on a steel frame, read from the bay: neon on the faces only. From the Embarcadero one sees the frame and the
+    letters' backs of dark painted sheet metal, the wrong way round (as the photos from the Hyatt show)"""
     t = IRON()
     for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):
         w = Wall(B, (a - AX, 4.6), (b - AX, 4.6))
         with B.paint((1, 1, 1), 0):
-            letters(B, w, txt, 0, 20.0, 2.25, -.10, .14, SIGN(), SIGN(), width=w.L, stroke=.17)
+            letters(B, w, txt, 0, 20.0, 2.25, -.10, .14, SIGN(), IRON(), width=w.L, stroke=.17, side_tint=raw("#2b2c29"))
         with B.paint(raw("#3b4038"), 0):
             n = round(w.L / (2.45 if B.fine else 4.9))
             for z in (19.9, 21.1, 22.2):
@@ -983,9 +984,9 @@ def build(B):
 
 def far(B):
     F = far_mat()
-    for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):       # red at night, from the hills too
+    for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):       # red at night from the bay and the bridge; from the city one sees their dark backs, too small to keep
         w = Wall(B, (a - AX, 4.6), (b - AX, 4.6))
-        letters(B, w, txt, 0, 20.0, 2.25, -.002, .002, SIGN(), SIGN(), width=w.L, stroke=.17)
+        letters(B, w, txt, 0, 20.0, 2.25, -.002, .002, SIGN(), SIGN(), width=w.L, stroke=.17, back=False)
     with B.put(AX, 0):
         X = R1
         w = Wall(B, (-X, -VF), (X, -VF))
