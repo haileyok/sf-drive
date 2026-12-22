@@ -30,19 +30,28 @@ STAGE = Path.home() / "scratch-ref/sf-drive/work/walkers/stage"
 GROUND = Path.home() / "scratch-ref/sf-drive/engine/parts"
 FPS = 30
 
-SKELETON = [("hips", None), ("spine", "hips"), ("chest", "spine"), ("neck", "chest"), ("head", "neck")]
+SKELETON = [("hips", None), ("spine", "hips"), ("spine2", "spine"), ("chest", "spine2"), ("neck", "chest"), ("head", "neck")]
 for _s in "LR":
     SKELETON += [(f"clav{_s}", "chest"), (f"uarm{_s}", f"clav{_s}"), (f"farm{_s}", f"uarm{_s}"), (f"hand{_s}", f"farm{_s}"),
                  (f"thumb{_s}", f"hand{_s}"), (f"fingers{_s}", f"hand{_s}"), (f"tips{_s}", f"fingers{_s}")]
 for _s in "LR":
     SKELETON += [(f"thigh{_s}", "hips"), (f"shin{_s}", f"thigh{_s}"), (f"foot{_s}", f"shin{_s}"), (f"toe{_s}", f"foot{_s}")]
 SKELETON += [("spare", "hips"), ("bag", "chest")]          # spare: the cloth between the legs (coats, skirts), half way between the thighs
+SKELETON += [("tail1", "head"), ("tail2", "tail1")]        # a ponytail (a mesh "<person> tail": figures.ts bends it by the hair's corner words, bits 24 to 31)
 NAMES = [n for n, _ in SKELETON]
+# leaning and looking (figures.ts Pose: lean, look), spread over the bones: a share of the leaning below 1 (spine, the sum 1), 1 + a share of the
+# looking from 1 on (neck and head, the sum of the shares 1)
+BEND = dict(spine=.3, spine2=.35, chest=.35, neck=1.4, head=1.6)
+# the hands closing (a clip's `close`, 0: as they hang at rest, 1: a loose fist): degrees for the first bones of the fingers, their second ones, the
+# thumb, all about one axis: the one round which the fingers of the crowd's resting hand close (blender/people/mh.py Person, the back of the hand
+# outwards and a little to the front), for the left hand; the right one's mirrored
+CLOSE = dict(fingers=55., tips=70., thumb=18.)
 PARENT = [NAMES.index(p) if p else -1 for _, p in SKELETON]
 BI = {n: i for i, n in enumerate(NAMES)}
 HEAD = BI["head"]
 assert len(NAMES) <= 64 and all(p < i for i, p in enumerate(PARENT))
-# the crowd's 24 bones (people.BONES) in this skeleton; its `tail` (hair behind the head) is the head's, rigid
+# the crowd's 24 bones (people.BONES) in this skeleton; its `tail` (hair behind the head) is the head's, rigid. `spine2` has no corners of the
+# crowd's: it stands where their chest does and takes half of the chest's turn
 FROM = [BI[n] if n in BI else HEAD for n in crowd.BONES]
 CB = crowd.B
 
@@ -115,40 +124,68 @@ class Source:
                     J[BI[n]] = P[n]
             for s in "LR":
                 J[BI["thumb" + s]] = P[f"finger1-2.{s}"]; J[BI["fingers" + s]] = P[f"finger3-1.{s}"]; J[BI["tips" + s]] = P[f"finger3-2.{s}"]
+            J[BI["spine2"]] = P["chest"]
+            J[BI["tail1"]] = P["head"] + [0, .05, -.10]; J[BI["tail2"]] = J[BI["tail1"]] + [0, -.17, -.02]
             self._rest[body] = J
         return self._rest[body]
 
     def clip(self, body, name, J):
-        """a crowd clip for body `body` in this skeleton's terms: local turns (frames, bones, 4), hips (frames, 3) in metres, seconds a cycle, metres a
-        cycle; resampled to FPS, a looped clip without its last frame doubled"""
-        c = self.c.clips[name]; M = self.c.moves[body, c["first"]:c["first"] + c["moments"]]          # (n, 24, 3, 4)
-        n = len(M); G = quat(M[..., :3])                                                                   # turns against rest, per crowd bone
-        # this skeleton's turns in the world (frames, bones, 4): the crowd's; the hand's own bones with the hand; spare half way between the thighs
-        W = np.zeros((n, len(NAMES), 4))
-        for i, b in enumerate(crowd.BONES):
-            if b in BI and b != "spare":
-                W[:, BI[b]] = G[:, i]
-        for s in "LR":
-            for b in ("thumb", "fingers", "tips"):
-                W[:, BI[b + s]] = W[:, BI["hand" + s]]
-        W[:, BI["spare"]] = slerp(W[:, BI["thighL"]], W[:, BI["thighR"]], np.full((n, 1), .5))
-        for t in range(n):                                                                                  # one sign along time
-            if t:
-                W[t] *= np.sign((W[t] * W[t - 1]).sum(-1, keepdims=True) + 1e-12)
-        hips = np.einsum("tij,j->ti", M[:, CB["hips"], :, :3], J[0]) + M[:, CB["hips"], :, 3]
-        loop = c["stride"] > 0 or name.startswith(("walk", "jog"))
-        frames = max(2, round(c["seconds"] * FPS))
-        # resample: frame f at the crowd's moment f * n / frames (looped: wrapping round)
-        s = np.arange(frames) * n / frames; i0 = np.floor(s).astype(int); u = (s - i0)[:, None]; i1 = (i0 + 1) % n if loop else np.minimum(i0 + 1, n - 1)
-        Wr = np.stack([slerp(W[i0, b], W[i1, b], u) for b in range(len(NAMES))], 1)
-        Hr = hips[i0] * (1 - u) + hips[i1] * u
-        local = np.empty_like(Wr)
-        for b, p in enumerate(PARENT):
-            local[:, b] = Wr[:, b] if p < 0 else qmul(qconj(Wr[:, p]), Wr[:, b])
-        local /= np.linalg.norm(local, axis=-1, keepdims=True)
-        for t in range(frames):
-            local[t] *= np.where(local[t, :, 3:] < 0, -1, 1)                                                # w >= 0: the card turns signs to match anyway
-        return dict(local=local, hips=Hr, seconds=frames / FPS, metres=c["stride"], loop=loop, world=Wr)
+        """a crowd clip for body `body` in this skeleton's terms (from_matrices); every one of them is closed: walks are cycles, standing ends as it began"""
+        c = self.c.clips[name]
+        return from_matrices(self.c.moves[body, c["first"]:c["first"] + c["moments"]], J, c["stride"], c["seconds"], True)
+
+
+def closing():
+    """the axis round which the fingers of a resting left hand close (3,), as mh.Person makes the crowd's resting hands: the forearm 15 degrees to
+    the front and 6 to the side, the fingers further down than it, the back of the hand outwards and a little to the front"""
+    from mh import norm
+    a, e = math.radians(11.), math.radians(15.)
+    ax = norm(np.array([-math.sin(a * .55), -math.cos(e), math.sin(e)]))
+    h = norm(ax + np.array([0, -.35, .06])); side = norm(np.array([-1., 0, .38]))
+    return -norm(np.cross(h, side))
+
+
+def about(axis, deg):
+    t = math.radians(deg) / 2
+    return np.array([*(np.asarray(axis) * math.sin(t)), math.cos(t)])
+
+
+def from_matrices(M, J, stride, seconds, loop, close=0.):
+    """a clip as the crowd's are kept (moments, 24 bones, 3, 4: each bone placed * inverse(rest), blender/people/moves.py lay) in this skeleton's
+    terms, for joints at rest J: local turns (frames, bones, 4), hips (frames, 3) in metres, seconds and metres a cycle; resampled to FPS, a looped
+    clip without its last frame doubled. The hand's own bones close by `close` (CLOSE); spine2 takes half of the chest's turn"""
+    n = len(M); G = quat(M[..., :3])                                                                   # turns against rest, per crowd bone
+    Wt = np.zeros((n, len(NAMES), 4))
+    for i, b in enumerate(crowd.BONES):
+        if b in BI and b != "spare":
+            Wt[:, BI[b]] = G[:, i]
+    for s in "LR":
+        for b in ("thumb", "fingers", "tips"):
+            Wt[:, BI[b + s]] = Wt[:, BI["hand" + s]]
+    Wt[:, BI["spare"]] = slerp(Wt[:, BI["thighL"]], Wt[:, BI["thighR"]], np.full((n, 1), .5))
+    Wt[:, BI["spine2"]] = slerp(Wt[:, BI["spine"]], Wt[:, BI["chest"]], np.full((n, 1), .5))
+    Wt[:, BI["tail1"]] = Wt[:, BI["tail2"]] = Wt[:, HEAD]                                                  # a ponytail hangs as at rest (swing: walkers_her)
+    for t in range(1, n):                                                                               # one sign along time
+        Wt[t] *= np.sign((Wt[t] * Wt[t - 1]).sum(-1, keepdims=True) + 1e-12)
+    hips = np.einsum("tij,j->ti", M[:, CB["hips"], :, :3], J[0]) + M[:, CB["hips"], :, 3]
+    frames = max(2, round(seconds * FPS))
+    # resample: frame f at moment f * n / frames (looped: wrapping round)
+    t_ = np.arange(frames) * n / frames if loop else np.arange(frames) * (n - 1) / max(frames - 1, 1)
+    i0 = np.floor(t_).astype(int); u = (t_ - i0)[:, None]; i1 = (i0 + 1) % n if loop else np.minimum(i0 + 1, n - 1)
+    Wr = np.stack([slerp(Wt[i0, b], Wt[i1, b], u) for b in range(len(NAMES))], 1)
+    Hr = hips[i0] * (1 - u) + hips[i1] * u
+    local = np.empty_like(Wr)
+    for b, p in enumerate(PARENT):
+        local[:, b] = Wr[:, b] if p < 0 else qmul(qconj(Wr[:, p]), Wr[:, b])
+    if close:
+        ac = closing()
+        for s, a in (("L", ac), ("R", ac * [1, -1, -1])):                                            # an axis in the mirror: x stays, y and z turn round
+            for b in ("fingers", "tips", "thumb"):
+                local[:, BI[b + s]] = about(a, CLOSE[b] * close)
+    local /= np.linalg.norm(local, axis=-1, keepdims=True)
+    for t in range(frames):
+        local[t] *= np.where(local[t, :, 3:] < 0, -1, 1)                                                # w >= 0: the card turns signs to match anyway
+    return dict(local=local, hips=Hr, seconds=frames / FPS, metres=stride, loop=loop, world=Wr)
 
 
 def chain(local, hips, J):
@@ -191,12 +228,28 @@ def slide(loc, hips, J, metres):
     return worst
 
 
+def soles(m, c, J, low=.0015):
+    """how far the soles slide where they stand on the ground: the body's corners that are within `low` of the ground in three frames running, how far
+    they go between the last two along the ground (the clip walks on the spot, the ground goes back by `metres` a cycle): the most, and 19 in 20 below"""
+    k = m["v"][:, 1] < .05
+    n = len(c["local"]); V = skin(m["v"][k], unpack(m["x"][k]), *chain(c["local"], c["hips"], J), J)
+    V[:, :, 2] += (np.arange(n) * c["metres"] / n)[:, None]
+    on = V[:, :, 1] < low                                                    # the ground is y = 0, where the soles are at rest
+    if c["loop"]:
+        on, V = np.concatenate([on, on[:1]]), np.concatenate([V, V[:1] + [0, 0, c["metres"]]])
+    both = on[:-2] & on[1:-1] & on[2:]                                       # on the ground the frame before too: not where a heel comes down
+    d = np.linalg.norm(V[2:, :, [0, 2]] - V[1:-1, :, [0, 2]], axis=2)[both]
+    return (float(d.max()), float(np.percentile(d, 95)), int(both.any(1).sum()), float(-V[:, :, 1].min())) if len(d) else (0., 0., 0, float(-V[:, :, 1].min()))
+
+
 # ---------------------------------------------------------------- a body
 
 def body(src, name, out):
     """one person of the crowd as a walker: body (bending) and head (rigid), in the resting pose; materials as people.py writes them for a look"""
     look = crowd.Look(name); L = src.c.looks[name]; k = L["body"]
-    J = src.rest(k)
+    # the crowd's bodies stand barefoot on y = 0 as their clips were laid; shod they stand higher by the soles of their shoes
+    lift = float(-look.v[:, 1].min()); up = np.array([0, lift, 0])
+    J0 = src.rest(k); J = J0 + up
     W = np.zeros((len(look.v), len(NAMES)))
     for i, b in enumerate(FROM):
         W[:, b] += look.W[:, i]
@@ -212,7 +265,7 @@ def body(src, name, out):
     for which, ff in (("body", fb), ("head", fh)):
         u_, inv = np.unique(ff, return_inverse=True); lf = inv.reshape(-1, 3)
         mats = np.array([crowd.MATS[int(q)] for q in p[ff[:, 0]]]); names = sorted(set(mats))
-        m = dict(name=f"{name} {which}", v=look.v[u_], n=look.n[u_], u=look.u[u_], f=lf, mats=np.array([names.index(x) for x in mats]), src=u_, edge=np.isin(u_, edge),
+        m = dict(name=f"{name} {which}", v=look.v[u_] + up, n=look.n[u_], u=look.u[u_], f=lf, mats=np.array([names.index(x) for x in mats]), src=u_, edge=np.isin(u_, edge),
                  materials=[dict(name=f"walker {name} {x}", kind=x, color=c, detail=d) for x in names])
         if which == "body":
             w = W[u_]; top = np.argsort(-w, 1)[:, :3]; tw = np.take_along_axis(w, top, 1); tw /= tw.sum(1, keepdims=True)
@@ -220,7 +273,7 @@ def body(src, name, out):
             m["x"] = (top[:, 0] | top[:, 1] << 6 | top[:, 2] << 12 | a << 18 | b << 25).astype(np.uint32)
             m["W"] = w
         meshes.append(m)
-    return dict(name=name, body=k, J=J, hip=float(J[0, 1]), meshes=meshes, walk=L["clips"].get("walk", "walk_m"))
+    return dict(name=name, body=k, J=J, J0=J0, lift=lift, hip=float(J[0, 1]), meshes=meshes, walk=L["clips"].get("walk", "walk_m"))
 
 
 def unpack(x):
@@ -292,7 +345,7 @@ def write(people, clips, walks, out):
                        feet=c["feet"], made_for=c["made_for"]))
     allf = np.concatenate(frames).astype("<i2")
     allf.tofile(out / "moves.bin")
-    data = dict(bones=[dict(name=n, parent=p) for n, p in zip(NAMES, PARENT)], head=HEAD,
+    data = dict(bones=[dict(name=n, parent=p, **({"bend": BEND[n]} if n in BEND else {})) for n, p in zip(NAMES, PARENT)], head=HEAD, tail=[HEAD, BI["tail1"], BI["tail2"]],
                 people=[dict(name=q["name"], hip=round(q["hip"], 4), offsets=np.round([q["J"][b] - (q["J"][p] if p >= 0 else 0) for b, p in enumerate(PARENT)], 4).ravel().tolist())
                         for q in people],
                 clips=cl, walks=walks, frame_bytes=allf.shape[1] * 2)
@@ -300,25 +353,48 @@ def write(people, clips, walks, out):
     return data
 
 
+def check(name, c, J, m):
+    """what a clip does on the body it was made for: when the heels come down, how far the soles slide where they stand"""
+    c["feet"] = contacts(c["local"], c["hips"], J, c["seconds"])
+    sl = soles(m, c, J)
+    print(f"  {name}: {len(c['local'])} frames, {c['seconds']:.3f} s, {c['metres']:.3f} m a cycle ({c['metres'] / c['seconds']:.2f} m/s), heels down at {c['feet']}, "
+          f"soles on the ground slide {sl[0] * 1e3:.1f} mm a frame at most, {sl[1] * 1e3:.1f} mm for 19 in 20 ({sl[2]} frames with some), "
+          f"{sl[3] * 1e3:.1f} mm into the ground at most", flush=True)
+
+
 def main():
-    names = sys.argv[1:] or ["m01"]
+    names = [a.rstrip("!") for a in sys.argv[1:]] or ["m01"]
     src = Source(); out = STAGE
     out.mkdir(parents=True, exist_ok=True)
     people, clips = [], {}
     for name in names:
+        if name == "her":
+            import pickle
+            import walkers_her
+            keep = out / "her_body.pkl"                                   # her body takes minutes; `her` again makes only her clips anew, `her!` both
+            if keep.exists() and name + "!" not in sys.argv[1:]:
+                q = pickle.loads(keep.read_bytes())
+            else:
+                q = walkers_her.body(out); q = {k: v for k, v in q.items() if k not in ("her", "M", "P")}; keep.write_bytes(pickle.dumps(q))
+            people.append(q)
+            print(f"her: hips at {q['hip']:.3f} m, {dict((m['name'], len(m['f'])) for m in q['meshes'])}", flush=True)
+            # the farthest back her clothes reach between the ponytail's ends, near the middle (at rest, in the chest's axes as at rest)
+            v = q["meshes"][0]["v"]; band = (np.abs(v[:, 0]) < .06) & (v[:, 1] > q["tip"][1]) & (v[:, 1] < q["J"][BI["tail1"], 1])
+            back = float(v[band, 2].min())
+            for cn, c in walkers_her.clips(q["J"], q["tip"], back).items():
+                c["hip"] = q["hip"]; c["made_for"] = name; check(cn, c, q["J"], q["meshes"][0]); clips[cn] = c
+            continue
         q = body(src, name, out); people.append(q)
         tri = {m["name"]: len(m["f"]) for m in q["meshes"]}
         print(f"{name}: body type {q['body']}, hips at {q['hip']:.3f} m, {tri}", flush=True)
         cn = q["walk"]
         if cn not in clips:
-            c = src.clip(q["body"], cn, q["J"]); c["hip"] = q["hip"]; c["made_for"] = name
-            c["feet"] = contacts(c["local"], c["hips"], q["J"], c["seconds"])
-            print(f"  {cn}: {len(c['local'])} frames, {c['seconds']:.3f} s, {c['metres']:.3f} m a cycle ({c['metres'] / c['seconds']:.2f} m/s), heels down at {c['feet']}, "
-                  f"planted heel slides {slide(c['local'], c['hips'], q['J'], c['metres']) * 1e3:.1f} mm a frame at most", flush=True)
+            c = src.clip(q["body"], cn, q["J0"]); c["hips"][:, 1] += q["lift"]; c["hip"] = q["hip"]; c["made_for"] = name
+            check(cn, c, q["J"], q["meshes"][0])
             # the same as the crowd's own matrices? (the body's corners both ways)
             M = src.c.moves[q["body"], src.c.clips[cn]["first"]]
             bm = q["meshes"][0]; mine = skin(bm["v"], unpack(bm["x"]), *chain(c["local"][:1], c["hips"][:1], q["J"]), q["J"])[0]
-            theirs = crowd.Look(name).skin(M)[0][bm["src"]]; e = np.linalg.norm(mine - theirs, axis=1)[~bm["edge"]]
+            theirs = crowd.Look(name).skin(M)[0][bm["src"]] + [0, q["lift"], 0]; e = np.linalg.norm(mine - theirs, axis=1)[~bm["edge"]]
             print(f"  frame 0 against the crowd's own matrices (corners off the neck's edge): off by {np.median(e) * 1e3:.1f} mm in the middle, "
                   f"{np.percentile(e, 99) * 1e3:.1f} mm for 99 in 100, {e.max() * 1e3:.1f} mm at most", flush=True)
             clips[cn] = c

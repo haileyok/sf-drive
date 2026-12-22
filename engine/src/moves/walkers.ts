@@ -12,8 +12,9 @@
 export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
 export interface Put {
   (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void;
-  /** the card's own: body and head of `person` placed by m (rows of 3x4, scene) and bent by the pose */
-  figure?: (slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose) => void;
+  /** the card's own: body and head of `person` placed by m (rows of 3x4, scene) and bent by the pose; `slot` counts figures by themselves (0 to 79) and
+   * stays with the same one from frame to frame */
+  figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose): void;
 }
 export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void }
 
@@ -38,9 +39,8 @@ export default function start(raw: unknown, _clock: () => number, _files = ""): 
     walkers.push({ person, name: person.name, clip, walk, len: (walk.y.length - 1) * 0.5, s: 1, way: 1, speed, rate: speed / cycle * c.seconds, frame: 0, scale, tint: 0xffffffff,
       turning: 0, yaw: 0, m: new Float64Array(12), pose: { clip: [clip, clip, clip], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] } });
   }
-  const bodyName = walkers.map((w) => `${w.name} body`), headName = walkers.map((w) => `${w.name} head`);
   return {
-    slots: walkers.length * 2,
+    slots: 0,                                                                            // figures have numbers of their own
     step(_time, dt, _eye, put) {
       for (let i = 0; i < walkers.length; i++) {
         const w = walkers[i], c = data.clips[w.clip], P = w.walk.pts;
@@ -63,8 +63,7 @@ export default function start(raw: unknown, _clock: () => number, _files = ""): 
         // model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy)
         m[0] = cy * s; m[1] = 0; m[2] = sy * s; m[3] = x; m[4] = 0; m[5] = s; m[6] = 0; m[7] = y; m[8] = -sy * s; m[9] = 0; m[10] = cy * s; m[11] = z;
         w.pose.at[0] = w.frame;
-        if (put.figure) put.figure(i * 2, w.name, m, w.tint, w.pose);
-        else { put(i * 2, bodyName[i], m); put(i * 2 + 1, headName[i], m); }      // until the card bends them: standing at rest
+        put.figure(i, w.name, m, w.tint, w.pose);
       }
     },
   };

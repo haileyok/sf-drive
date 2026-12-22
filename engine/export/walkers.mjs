@@ -13,13 +13,16 @@ const at = (T, offset, count) => new T(bin.buffer.slice(bin.byteOffset + offset,
 const KIND = { skin: { flags: [] }, hair: { flags: ['cutout'] }, strands: { flags: [] }, cloth: { flags: [] }, shoes: { flags: [] }, eyes: { flags: [] }, lashes: { flags: [] }, metal: { flags: [] } };
 
 const part = new Part('walkers');
+// further pictures of the families (cloth: the threads, a tile), once each
+const extra = new Map();
+const texture = (f) => { if (!extra.has(f)) extra.set(f, part.texture(part.picture(join(STAGE, f)), 'detail')); return extra.get(f); };
 for (const m of j.meshes) {
   const ids = m.materials.map((q) => {
     const pics = {};
     if (q.color) pics.color = part.picture(join(STAGE, q.color));
     if (q.detail) pics.detail = part.picture(join(STAGE, q.detail));
     return part.material({ name: q.name, family: q.family ?? 'pbr', ...KIND[q.kind], ...pics, base: q.base ?? [1, 1, 1], rough: q.rough ?? 1, metal: q.metal ?? 1, bump: 1,
-      ...(q.p ? { p: q.p } : {}), ...(q.flags ? { flags: q.flags } : {}) });
+      ...(q.p ? { p: q.weave ? q.p.map((v, i) => (i === 5 ? texture(q.weave) : v)) : q.p } : {}), ...(q.flags ? { flags: q.flags } : {}) });
   });
   const local = at(Uint16Array, m.mats, m.tris);
   part.mesh({
