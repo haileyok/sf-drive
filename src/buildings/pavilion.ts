@@ -6,12 +6,12 @@ import { flatRoof, offsetRing } from "./roof";
 import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, Frame, type Mat } from "./sink";
 import type { Part } from "./types";
 
-const STONE: Mat = { layer: L.ashlar, r: 224, g: 217, b: 203, wear: 0.3 }, STEEL: Mat = { layer: L.trim, r: 46, g: 72, b: 58, wear: 0.12 }, SOFFIT: Mat = { layer: L.trim, r: 232, g: 230, b: 224, wear: 0.08 };
+const STONE: Mat = { layer: L.ashlar, r: 224, g: 217, b: 203, wear: 0.3 }, STEEL: Mat = { layer: L.trim, r: 184, g: 187, b: 186, wear: 0.12 }, SOFFIT: Mat = { layer: L.trim, r: 232, g: 230, b: 224, wear: 0.08 };
 /** Names on the sign boards whose room is the usual cafe (SHOP_ROOMS, LOOK_OF in layers.ts). */
 const CAFES = [26, 28, 30, 33, 34, 36];
 const SLAB = 0.26, OVER = 0.95, POST = 0.055;
 
-/** A cafe that stands free on a square: glass on all sides between slim posts of green painted steel, on a stone foot, under a thin flat roof that reaches out over it. It carries no name. */
+/** A cafe that stands free on a square: glass on all sides between slim posts of light grey steel (as both on Union Square), on a stone foot, under a thin flat roof that reaches out over it. It carries no name. */
 export function pavilion(x: Ctx, part: Part, outline: Wall[]): void {
   const { s, b, lod, r } = x, walls = simplify(outline, x.far ? 2.2 : 1.05);
   const eaves = part.y1 - SLAB, beam = eaves - 0.16, roof = offsetRing(walls, () => OVER);
