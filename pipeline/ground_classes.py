@@ -32,6 +32,7 @@ import ground_decks
 import ground_lawn
 import ground_levels as gl
 import ground_plazas
+import ground_sites
 import ground_profile as gp
 import ground_ramps
 import ground_wild
@@ -164,6 +165,8 @@ def overlays():
             c = "path"
         if c and g.area > 6 and (cover or not on_roof(g)):
             out[c].append((g, t))
+    for g, c in ground_sites.AREAS:
+        out[c].append((g, {}))
     out["parking"] = [(g, {}) for g in drives()["parking"]]
     # paths: only where there is green around them, and plazas' own areas come from the polygons above
     green = shapely.unary_union([g for g, _ in out["grass"]]).buffer(1.0)
@@ -186,6 +189,10 @@ def overlays():
         c = "dirt" if t.get("surface") in ("dirt", "ground", "unpaved", "compacted", "gravel", "fine_gravel", "earth") or hw == "path" and not t.get("surface") else "path"
         g = g.simplify(0.15).buffer(min(w, 6) / 2, quad_segs=2, cap_style="flat").intersection(wide)
         out[c].append((shapely.unary_union([g.intersection(green)] + [g.intersection(lots[i]) for i in lst.query(g, predicate="intersects")]), t))
+    # what is set by hand goes before all that lies there on the map
+    own, there = [g for g, _ in ground_sites.AREAS], shapely.union_all([g for g, _ in ground_sites.AREAS])
+    for c, l in out.items():
+        out[c] = [(g if any(g is q for q in own) or not g.intersects(there) else g.difference(there), t) for g, t in l]
     return out
 
 
@@ -377,6 +384,10 @@ def _block(k):
         else:
             out += [(p, g or "median", -2) for p in parts(rest)]
     else:
+        for g in ground_sites.PAVED:
+            if g.intersects(rest):
+                out += [(p, "sidewalk", -2) for p in parts(both(rest, g)) if p.area > 0.01]
+                rest = less(rest, g)
         # below a freeway: car parks and bare ground, no gardens. The sidewalk runs on.
         fw = [_g["fw"][i] for i in _g["fwt"].query(rest, predicate="intersects")]
         if fw:

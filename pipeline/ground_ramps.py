@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from common import RAW, WORK, ll_to_xz
+import ground_sites
 from ground_io import put
 from ground_profile import CURB_H
 
@@ -49,7 +50,7 @@ def drives(lines, who, blocks, ramps):
     if not f.exists():
         print("no driveways.json: no kerb cuts")
         return []
-    D = np.array(json.loads(f.read_text()), float)
+    D = np.array(json.loads(f.read_text()) + [list(c) for c in ground_sites.CUTS], float)
     st = shapely.STRtree(lines)
     dirs = np.column_stack([np.sin(D[:, 3]), np.cos(D[:, 3])])
     got = {}

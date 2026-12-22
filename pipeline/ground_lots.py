@@ -166,6 +166,8 @@ def banks(log=print):
     free = rasterize(doors()) > 0
     log("in front of doors, garages and gates:", int((m & free).sum()), "m2 left as they are")
     m = nd.binary_opening(m & ~free, np.ones((2, 2))) | thin & ~free
+    # it never rains under a freeway
+    m &= ~nd.binary_dilation(np.isfinite(np.load(WORK / "deck.npy", mmap_mode="r")), iterations=2)
     # how far a slope turns away from the sun, which stands in the south: 1 = straight to the north. +z is north
     shade = np.where(slope > 8, -gz / np.maximum(np.hypot(gx, gz), 1e-6), 0)
     crown = np.load(WORK / "canopy.npy", mmap_mode="r") > 3
