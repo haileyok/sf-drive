@@ -321,7 +321,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const off = (W2[a * 4 + 1] - 128) * 0.1, wide = W2[a * 4 + 2] * 0.1, together = shop && wide >= x1 - x0 - 0.05 && Math.abs(off) <= wide / 2 + 0.05;
       if (shop) { ry0 = y0 - (bare ? 0.05 : 0.6); ry1 = Math.max(y1 + 0.4, y0 + 3.2); }
       const C = pt((x0 + x1) / 2, (y0 + y1) / 2, -R), b0 = pt(x0, ry0, -R), b1 = pt(x1, ry0, -R);
-      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: (shop ? 4.5 : 3) + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j };
+      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: shop ? 7 + 6 * hh : 3 + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j };
       if (foot.inside(C[0] - n[0] * 0.3, C[2] - n[2] * 0.3) && !own) {
         // a window in a wall: the room square to it, as wide as its cell (or the shop), as deep as the house lets it be
         const lo = together ? (x0 + x1) / 2 - off - wide / 2 : Math.max(i * cw, x0 - 1.2), hi = together ? lo + wide : Math.min((i + 1) * cw, x1 + 1.2);
@@ -330,8 +330,9 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         if (was?.k !== undefined) shopRoomsNow[was.k].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
         if (was?.room) continue;
         const o = pt((x0 + x1) / 2, 0, -R), hw = (x1 - x0) / 2;
+        coveredNow = false;
         const got = was ? null : room(out, foot, [o[0], o[2]], t, n, lo - (x0 + x1) / 2 + 0.03, hi - (x0 + x1) / 2 - 0.03, -0.12, look, probe, -hw, hw, [pt(x0, y0, 0)[1], pt(x0, y1, 0)[1]]), made = !!got;
-        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, k: got && shop && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [] }) - 1 : undefined });
+        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, k: got && shop && !coveredNow && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [], inside: lastInside }) - 1 : undefined });
         // the shop's first pane, for items: where its glass runs
         const sk = together && !was ? seen[seen.length - 1]?.k : undefined;
         if (sk !== undefined) shopRoomsNow[sk].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
@@ -391,7 +392,8 @@ let ringNow = "A";
  * windows with their sills and what hangs behind them. Scene coordinates (world minus ORIGIN), y up. Written to work/houses/rooms_for_items.json.
  */
 const FOR_ITEMS = { shops: [] as Record<string, unknown>[], windows: [] as Record<string, unknown>[] };
-type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number };
+type Inside = { kind: number | null; fixed: Record<string, unknown>[]; backDoor: Record<string, unknown> | null; floor: string; walls: string; ceiling: string; second: boolean };
+type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null };
 let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room) {
@@ -511,6 +513,159 @@ class Foot {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ the insides of shops
+
+/** Pictures for the insides of shops (houses_rooms_tex.py): metres per picture across and down, and a clear coat for what is polished. */
+const ROOM_TEX: Record<string, { size: number[]; coat: number; tint?: boolean }> = {
+  in_checker: { size: [1.2, 1.2], coat: 0.5 }, in_hex: { size: [0.5, 0.51962], coat: 0.15 }, in_vct: { size: [1.2, 1.2], coat: 0.35, tint: true }, in_oak: { size: [1.83, 1.83], coat: 0.35, tint: true },
+  in_terrazzo: { size: [0.8, 0.8], coat: 0.6 }, in_concrete: { size: [2, 2], coat: 0.3 }, in_subway: { size: [0.6, 0.6], coat: 0, tint: true }, in_plaster: { size: [3.2, 3.2], coat: 0, tint: true },
+  in_brick: { size: [1, 1], coat: 0 }, in_bead: { size: [1.83, 1.83], coat: 0.2, tint: true }, in_beadp: { size: [1.83, 1.83], coat: 0, tint: true }, in_tin: { size: [0.61, 0.61], coat: 0, tint: true },
+  in_marble: { size: [1, 1], coat: 0.6 },
+};
+const RM = (name: string) => mat(name, { family: "pbr", color: pic(`${name}_c.webp`), detail: pic(`${name}_d.png`), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, ROOM_TEX[name].coat, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+const IM = {
+  paint: () => mat("shop paint", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0 }),
+  gloss: () => mat("shop gloss paint", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.25, metal: 0, p: [0, 0.4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  steel: () => mat("stainless steel", { family: "pbr", base: [0.68, 0.67, 0.65], rough: 0.3, metal: 1 }),
+  brass: () => mat("brass", { family: "pbr", base: [0.82, 0.62, 0.35], rough: 0.25, metal: 1 }),
+  laminate: () => mat("laminate top", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.35, metal: 0, p: [0, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  granite: () => mat("black granite top", { family: "pbr", base: [0.04, 0.04, 0.04], rough: 0.15, metal: 0, p: [0, 0.8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+/** By kind of shop (SHOP_KIND_NAMES): the floors it may have, its wainscots, how likely bare brick is, its paints (linear) and its counter. */
+const SHOP_LOOK: { floors: string[]; wains: (string | null)[]; brick: number; paints: number[][]; counter: string | null }[] = [
+  { floors: ["in_vct", "in_vct", "in_oak", "in_terrazzo", "in_concrete"], wains: [null, null, "in_beadp"], brick: 0.1, paints: [[0.78, 0.76, 0.7], [0.72, 0.74, 0.7], [0.8, 0.8, 0.78]], counter: "front" },
+  { floors: ["in_oak", "in_oak", "in_concrete", "in_terrazzo"], wains: [null, null, "in_beadp"], brick: 0.3, paints: [[0.8, 0.8, 0.78], [0.74, 0.7, 0.64], [0.3, 0.33, 0.3], [0.62, 0.6, 0.56]], counter: "front" },
+  { floors: ["in_hex", "in_hex", "in_checker", "in_oak", "in_terrazzo", "in_concrete"], wains: ["in_subway", "in_subway", "in_bead", "in_beadp", null], brick: 0.35, paints: [[0.78, 0.74, 0.64], [0.2, 0.3, 0.24], [0.66, 0.7, 0.66], [0.8, 0.79, 0.75], [0.6, 0.42, 0.28]], counter: "cafe" },
+  { floors: ["in_hex", "in_checker", "in_oak", "in_oak", "in_terrazzo"], wains: ["in_subway", "in_bead", null, null], brick: 0.4, paints: [[0.42, 0.12, 0.1], [0.74, 0.68, 0.56], [0.22, 0.3, 0.26], [0.78, 0.74, 0.66]], counter: "back" },
+  { floors: ["in_vct", "in_terrazzo", "in_checker"], wains: ["in_subway", null], brick: 0.05, paints: [[0.7, 0.78, 0.8], [0.8, 0.8, 0.76], [0.78, 0.74, 0.56]], counter: "fold" },
+  { floors: ["in_checker", "in_checker", "in_hex", "in_vct"], wains: ["in_subway", "in_subway", "in_beadp"], brick: 0.15, paints: [[0.8, 0.8, 0.78], [0.3, 0.42, 0.4], [0.66, 0.7, 0.72]], counter: "desk" },
+  { floors: ["in_concrete", "in_concrete", "in_oak"], wains: [null], brick: 0.15, paints: [[0.82, 0.82, 0.8]], counter: "desk" },
+  { floors: ["in_vct", "in_vct", "in_checker", "in_terrazzo"], wains: [null, "in_beadp", "in_subway"], brick: 0.05, paints: [[0.8, 0.8, 0.76], [0.74, 0.78, 0.72], [0.78, 0.72, 0.6]], counter: "front" },
+  { floors: ["in_oak", "in_oak", "in_hex", "in_checker", "in_concrete"], wains: ["in_bead", null, null], brick: 0.5, paints: [[0.1, 0.14, 0.12], [0.3, 0.06, 0.06], [0.06, 0.06, 0.07], [0.46, 0.36, 0.26]], counter: "bar" },
+  { floors: ["in_oak", "in_oak", "in_vct", "in_concrete"], wains: [null, "in_bead"], brick: 0.25, paints: [[0.72, 0.66, 0.54], [0.3, 0.36, 0.3], [0.78, 0.76, 0.7]], counter: "front" },
+  { floors: ["in_concrete", "in_oak", "in_vct"], wains: [null], brick: 0.2, paints: [[0.8, 0.8, 0.78], [0.74, 0.72, 0.68]], counter: null },
+];
+const VCT_TINTS = [[1, 1, 1], [0.96, 0.92, 0.82], [0.86, 0.9, 0.84], [0.84, 0.88, 0.94], [0.9, 0.86, 0.86]], OAK_TINTS = [[1, 1, 1], [1, 1, 1], [0.78, 0.68, 0.6], [0.62, 0.52, 0.46]];
+const DOOR_PAINT = [[0.06, 0.14, 0.09], [0.04, 0.04, 0.04], [0.28, 0.05, 0.04], [0.78, 0.78, 0.74], [0.38, 0.4, 0.4], [0.12, 0.2, 0.32]];
+const COUNTER_FRONT = ["in_bead", "in_beadp", "in_subway", "paint", "in_bead"];
+let lastInside: Inside | null = null;
+const insideCount = { rooms: 0, counters: 0, doors: 0, second: 0, tris: 0 }, insideFloors: Record<string, number> = {};
+/** The shop front nearest to a point (scene coordinates, within 3 m), with the world-to-scene shift of its tile. */
+function spotNear(x: number, z: number) {
+  let best: (typeof spotsNow)[number] | null = null, bd = 3;
+  for (const q of spotsNow) { const u = (q.spot.u0 + q.spot.u1) / 2, d = Math.hypot(q.spot.F.x(u, 0) + q.ox - ORIGIN[0] - x, q.spot.F.z(u, 0) + q.oz - ORIGIN[2] - z); if (d < bd) { bd = d; best = q; } }
+  return best;
+}
+/**
+ * The inside of a shop's room (frame P: along t, outwards n; a0..a1 across, w0 behind the glass to w1 at the back, floor y0, ceiling y1): a floor of tiles, boards, terrazzo or
+ * concrete by the kind of shop; walls painted over plaster, with a wainscot of tiles or beadboard and a rail, or bare brick; a pressed tin ceiling in old houses; skirting and a
+ * crown strip; a door in the back wall in line with the street door; and a counter where the kind of shop has one (listed for items, who keep 0.9 m in front of it clear).
+ * Where a corner shop's second room overlaps the first (one per frontage), it gets walls only.
+ */
+function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], a0: number, a1: number, w0: number, w1: number, y0: number, y1: number, k: Look): Inside {
+  const tri0 = out.idx.n, r = (q: number) => fh(k.key * 0.613 + q * 7.31), pick = <T,>(xs: T[], q: number) => xs[Math.floor(r(q) * xs.length) % xs.length];
+  const fr = P((a0 + a1) / 2, 0, w0), sp = spotNear(fr[0], fr[2]), kind = sp ? sp.spot.kind : null, L = SHOP_LOOK[kind ?? 0] ?? SHOP_LOOK[0];
+  const W = a1 - a0, D = w0 - w1, nt = [-t[0], 0, -t[2]], nn = [-n[0], 0, -n[2]];
+  // a corner shop's second room: its middle inside a room this house has already made
+  const C2 = P((a0 + a1) / 2, 0, (w0 + w1) / 2), second = shopRoomsNow.some((q) => {
+    const [, , b0, b1, wb] = q.got, wa = q.w0 ?? -0.12, d = [C2[0] - q.o[0], C2[2] - q.o[2]], a = d[0] * q.t[0] + d[1] * q.t[2], w = d[0] * q.n[0] + d[1] * q.n[2];
+    return a > b0 - 0.3 && a < b1 + 0.3 && w < wa + 0.3 && w > wb - 0.3;
+  });
+  /** One face in the room's frame: the corners as (a, y, w), facing nrm, uv planar in metres over the picture's size. */
+  const face = (cs: number[][], nrm: number[], m: number, name: string | null, col: number[], plane: "aw" | "ay" | "wy") => {
+    const sz = name ? ROOM_TEX[name].size : [1, 1], uv: number[] = [];
+    for (const c of cs) { const u = plane === "ay" ? c[0] : c[2], v = plane === "aw" ? c[2] : y0 - c[1]; uv.push(plane === "aw" ? c[0] / sz[0] : u / sz[0], v / sz[1]); }
+    out.quad(cs.map((c) => P(c[0], c[1], c[2])), nrm, uv, col, 0, m);
+  };
+  const box = (ba0: number, ba1: number, by0: number, by1: number, bw0: number, bw1: number, m: number, name: string | null, col: number[], skip = "") => {
+    // bw0 the nearer the street (larger w)
+    if (!skip.includes("t")) face([[ba0, by1, bw1], [ba1, by1, bw1], [ba1, by1, bw0], [ba0, by1, bw0]], [0, 1, 0], m, name, col, "aw");
+    if (!skip.includes("f")) face([[ba0, by0, bw0], [ba1, by0, bw0], [ba1, by1, bw0], [ba0, by1, bw0]], n, m, name, col, "ay");
+    if (!skip.includes("b")) face([[ba0, by0, bw1], [ba1, by0, bw1], [ba1, by1, bw1], [ba0, by1, bw1]], nn, m, name, col, "ay");
+    if (!skip.includes("l")) face([[ba0, by0, bw0], [ba0, by0, bw1], [ba0, by1, bw1], [ba0, by1, bw0]], nt, m, name, col, "wy");
+    if (!skip.includes("r")) face([[ba1, by0, bw0], [ba1, by0, bw1], [ba1, by1, bw1], [ba1, by1, bw0]], t, m, name, col, "wy");
+    if (skip.includes("u")) return;
+    face([[ba0, by0, bw1], [ba1, by0, bw1], [ba1, by0, bw0], [ba0, by0, bw0]], [0, -1, 0], m, name, col, "aw");
+  };
+  const tint = (c: number[]) => [...c.map((v) => srgb(Math.min(1, v))), 255], white = [255, 255, 255, 255];
+  // the floor
+  const floor = pick(L.floors, 1), ftint = floor === "in_vct" ? pick(VCT_TINTS, 2) : floor === "in_oak" ? pick(OAK_TINTS, 2) : [1, 1, 1];
+  insideFloors[floor] = (insideFloors[floor] ?? 0) + 1;
+  face([[a0, y0, w0], [a1, y0, w0], [a1, y0, w1], [a0, y0, w1]], [0, 1, 0], RM(floor), floor, tint(ftint), "aw");
+  // the ceiling: pressed tin in two of three old shops, painted
+  const tin = r(3) < 0.62, ctint = kind === 8 && r(4) < 0.5 ? [0.24, 0.08, 0.06] : r(4) < 0.7 ? [0.86, 0.85, 0.8] : [0.8, 0.76, 0.66];
+  face([[a0, y1, w1], [a1, y1, w1], [a1, y1, w0], [a0, y1, w0]], [0, -1, 0], RM(tin ? "in_tin" : "in_plaster"), tin ? "in_tin" : "in_plaster", tint(ctint), "aw");
+  // the walls: back, left, right; one of them may be bare brick, the others painted with or without a wainscot
+  const paint = pick(L.paints, 5), wain = pick(L.wains, 6), wtint = wain === "in_subway" ? pick([[1, 1, 1], [1, 1, 1], [0.32, 0.5, 0.4], [0.06, 0.06, 0.06], [0.7, 0.8, 0.86]], 7) : wain === "in_beadp" ? pick([[0.86, 0.85, 0.8], [0.22, 0.32, 0.26], [0.7, 0.74, 0.7]], 7) : [1, 1, 1];
+  const brickWall = r(8) < L.brick ? Math.floor(r(9) * 3) : -1, wh = Math.min(1.25, (y1 - y0) * 0.36), rail = tint(wain === "in_bead" ? [0.5, 0.36, 0.22] : wain === "in_subway" ? wtint.map((v) => v * 0.9) : wtint.map((v) => v * 0.96));
+  const walls: [number[][], number[], "ay" | "wy"][] = [
+    [[[a0, 0, w1], [a1, 0, w1]], n, "ay"], [[[a0, 0, w0], [a0, 0, w1]], t, "wy"], [[[a1, 0, w1], [a1, 0, w0]], nt, "wy"],
+  ];
+  walls.forEach(([[p, q], nrm, plane], i) => {
+    const quad = (ya: number, yb: number, m: number, name: string | null, col: number[]) => face([[p[0], ya, p[2]], [q[0], ya, q[2]], [q[0], yb, q[2]], [p[0], yb, p[2]]], nrm, m, name, col, plane);
+    if (i === brickWall) { quad(y0, y1, RM("in_brick"), "in_brick", white); return; }
+    if (wain) {
+      quad(y0, y0 + wh, RM(wain), wain, tint(wtint));
+      quad(y0 + wh, y1, RM("in_plaster"), "in_plaster", tint(paint));
+    } else quad(y0, y1, RM("in_plaster"), "in_plaster", tint(paint));
+  });
+  // skirting, the rail over a wainscot and a crown strip under the ceiling, round the three walls
+  const trimc = tint(wain === "in_bead" || paint[0] < 0.35 ? [0.32, 0.22, 0.14] : paint.map((v) => v * 0.92)), crown = tint(ctint.map((v) => v * 0.97));
+  const strips: [number, number, number, number[], number][] = [[y0, y0 + 0.12, 0.015, trimc, IM.gloss()], [y1 - 0.09, y1, 0.05, crown, IM.paint()]];
+  if (wain) strips.push([y0 + wh - 0.01, y0 + wh + 0.045, 0.03, rail, IM.gloss()]);
+  for (const [ya, yb, d, col, m] of strips) {
+    if (brickWall !== 0) box(a0, a1, ya, yb, w1 + d, w1, m, null, col, "bu");
+    if (brickWall !== 1) box(a0, a0 + d, ya, yb, w0, w1 + d, m, null, col, "lfu");
+    if (brickWall !== 2) box(a1 - d, a1, ya, yb, w0, w1 + d, m, null, col, "rfu");
+  }
+  // where the street door is, across: the back door goes in line with it, the counter to the other side
+  let da = (a0 + a1) / 2 + (r(10) - 0.5) * W * 0.4;
+  if (sp && sp.spot.door > 0) { const q = [sp.spot.F.x(sp.spot.door, 0) + sp.ox - ORIGIN[0], sp.spot.F.z(sp.spot.door, 0) + sp.oz - ORIGIN[2]], o = P(0, 0, 0); da = (q[0] - o[0]) * t[0] + (q[1] - o[2]) * t[2]; }
+  const dw = 0.86, dh = Math.min(2.05, y1 - y0 - 0.25);
+  da = Math.min(a1 - dw / 2 - 0.25, Math.max(a0 + dw / 2 + 0.25, da));
+  const inside: Inside = { kind, fixed: [], backDoor: null, floor, walls: brickWall >= 0 ? `brick ${["back", "left", "right"][brickWall]}, ${wain ?? "plain"}` : wain ?? "plain", ceiling: tin ? "pressed tin" : "plaster", second };
+  if (!second && W > dw + 0.6 && D > 2.5) {
+    // the door at the back: a leaf with two raised panels, its casing, a knob and a kick plate
+    const dc = tint(pick(DOOR_PAINT, 11)), cas = 0.07, l0 = da - dw / 2, l1 = da + dw / 2;
+    box(l0 - cas, l1 + cas, y0, y0 + dh + cas, w1 + 0.022, w1, IM.gloss(), null, trimc, "bu");
+    box(l0, l1, y0, y0 + dh, w1 + 0.03, w1 + 0.022, IM.gloss(), null, dc, "bu");
+    for (const [pa, pb] of [[y0 + 0.95, y0 + dh - 0.12], [y0 + 0.14, y0 + 0.78]]) box(l0 + 0.12, l1 - 0.12, pa, pb, w1 + 0.038, w1 + 0.03, IM.gloss(), null, dc, "bu");
+    box(l0 + 0.02, l1 - 0.02, y0 + 0.01, y0 + 0.22, w1 + 0.032, w1 + 0.03, IM.steel(), null, white, "bu");
+    const ka = da < (a0 + a1) / 2 ? l1 - 0.07 : l0 + 0.07;
+    box(ka - 0.025, ka + 0.025, y0 + 0.93, y0 + 0.98, w1 + 0.09, w1 + 0.03, IM.brass(), null, white, "b");
+    const g = P(da, 0, w1);
+    inside.backDoor = { centre: [r3(g[0]), r3(g[2])], width: r3(dw + 2 * cas), height: r3(dh), keepClear: 0.9 };
+    insideCount.doors++;
+  }
+  // the counter: along the side away from the street door, by kind
+  const kindC = second ? null : L.counter, cd = kindC === "desk" ? 0.55 : kindC === "fold" ? 0.7 : 0.64;
+  if (kindC && W >= 2.6 && D >= 3.5) {
+    const right = da < (a0 + a1) / 2, ca0 = right ? a1 - cd : a0, ca1 = right ? a1 : a0 + cd;
+    const span: Record<string, number[]> = {
+      front: [w0 - 1.0, w0 - 1.0 - Math.min(2.2, D * 0.3)], desk: [w0 - 1.2, w0 - 1.2 - Math.min(1.4, D * 0.22)], cafe: [w0 - 1.4, w0 - 1.4 - Math.min(4.2, D * 0.5)],
+      bar: [w0 - 1.8, Math.max(w1 + 1.0, w0 - 1.8 - 9)], back: [w1 + 0.9 + Math.min(3.2, D * 0.35), w1 + 0.9], fold: [w1 + 0.9 + Math.min(3, D * 0.4), w1 + 0.9],
+    };
+    const [cw0, cw1] = span[kindC], ch = kindC === "bar" ? 1.07 : kindC === "fold" ? 0.9 : kindC === "desk" ? 0.98 : 1.0;
+    if (cw0 - cw1 >= 0.9 && cw1 > w1 + 0.3) {
+      const front = kindC === "fold" ? "paint" : pick(COUNTER_FRONT, 12), top = kindC === "bar" ? pick(["in_oak", "in_oak", "in_marble", "granite"], 13) : kindC === "fold" ? "laminate" : pick(["in_marble", "in_oak", "granite", "laminate", "steel"], 13);
+      const fm = front === "paint" ? IM.gloss() : RM(front), fcol = front === "paint" ? tint(pick(DOOR_PAINT, 14)) : front === "in_beadp" ? tint(pick([[0.86, 0.85, 0.8], [0.22, 0.32, 0.26], [0.12, 0.12, 0.12]], 14)) : front === "in_subway" ? tint(wtint) : white;
+      const tm = top === "granite" ? IM.granite() : top === "laminate" ? IM.laminate() : top === "steel" ? IM.steel() : RM(top), tcol = top === "laminate" ? tint(pick([[0.8, 0.8, 0.76], [0.5, 0.12, 0.1], [0.3, 0.3, 0.3]], 15)) : white;
+      // body (a kick recessed 7 cm at the foot on the customer's side), then the top overhanging 3 cm
+      const inner = right ? ca0 : ca1, s = right ? 1 : -1;
+      box(right ? ca0 + 0.07 : ca0, right ? ca1 : ca1 - 0.07, y0, y0 + 0.1, cw0, cw1, IM.paint(), null, tint([0.06, 0.06, 0.06]), "tu" + (right ? "r" : "l"));
+      box(ca0, ca1, y0 + 0.1, y0 + ch - 0.04, cw0, cw1, fm, front === "paint" ? null : front, fcol, "tu" + (right ? "r" : "l"));
+      box(right ? inner - 0.03 : ca0, right ? ca1 : inner + 0.03, y0 + ch - 0.04, y0 + ch, cw0 + 0.03, cw1 - 0.03, tm, tm === IM.granite() || tm === IM.laminate() || tm === IM.steel() ? null : top, tcol, right ? "r" : "l");
+      if (kindC === "bar") box(right ? inner - 0.22 : inner + 0.18, right ? inner - 0.18 : inner + 0.22, y0 + 0.2, y0 + 0.24, cw0, cw1, IM.brass(), null, white, "");
+      const c = P((ca0 + ca1) / 2, 0, (cw0 + cw1) / 2);
+      inside.fixed.push({ what: kindC === "bar" ? "bar counter" : kindC === "fold" ? "folding counter" : kindC === "desk" ? "desk" : "counter", centre: [r3(c[0]), r3(c[2])], along: [r3(n[0]), r3(n[2])], width: r3(cw0 - cw1), depth: r3(cd + 0.03), height: r3(ch), customerSide: [r3(-s * t[0]), r3(-s * t[2])] });
+      insideCount.counters++;
+    }
+  }
+  insideCount.rooms++; if (second) insideCount.second++;
+  insideCount.tris += (out.idx.n - tri0) / 3;
+  return inside;
+}
+
 /**
  * A room behind a wall: the wall's frame (a point o on it, along t, outwards n), from a0 to a1 along it, from depth w0 inwards as deep as look says. It never leaves the outline of its
  * house: points every 5 cm along every side (and every 2 cm on it), on it and 8 cm further out (the thickness of a wall), are tested against the footprint; it gets shallower first
@@ -550,6 +705,8 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     if (s < 1 && b1 - b0 > a1 - a0 - 0.05) continue;
     for (const d of depths) {
       if (!fits(b0, b1, w0 - d, 0.05, 0.002, -0.04, -0.08) || !fits(b0, b1, w0 - d, 0.02, 0.001)) continue;
+      // a shop's room stops short of the shop rooms the house has already made (from another frontage); one that overlaps them even at its shallowest is a corner shop's second
+      if (k.use === USE.shop && d > 0.6 + 1e-6 && shopRoomsNow.some((q) => overlaps(rectOf(o, t, n, b0, b1, w0, w0 - d), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])))) continue;
       const [lo, hi] = span(b0, b1, w0 - d);
       if (hi < win[1] + 0.02 || lo > win[0] - 0.01 || hi - lo < 1.8) continue;
       depth = d; a0 = b0; a1 = b1; y0 = lo; y1 = hi;
@@ -557,6 +714,9 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     }
   }
   if (!depth) return null;
+  // a shop's pane (a door's glass, a sidelight) whose room would stand in a shop room already made: that room is behind it, nothing is made
+  coveredNow = k.use === USE.shop && shopRoomsNow.some((q) => overlaps(rectOf(o, t, n, a0, a1, w0, w0 - depth), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])));
+  if (coveredNow) { roomsCovered++; lastInside = null; return [y0, y1, a0, a1, w0 - depth]; }
   roomsMade++;
   if (y1 < k.y1 - 0.01) roomsLowered++;
   const w1 = w0 - depth;
@@ -566,16 +726,32 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     const [lo, hi] = span(a0, a1, w1);
     if (!fits(a0, a1, w1, 0.01, 0.0005) || hi < y1 - 0.11 || lo > y0 + 1e-6) { const q = P((a0 + a1) / 2, y0, w0 - depth / 2); probe.push([q[0] + ORIGIN[0], q[2] + ORIGIN[2], w0, depth, a1 - a0, 0, y0]); }
   }
-  // back, sides, floor, ceiling, all facing into the room
-  out.quad([P(a0, y0, w1), P(a1, y0, w1), P(a1, y1, w1), P(a0, y1, w1)], n, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
-  out.quad([P(a0, y0, w0), P(a0, y0, w1), P(a0, y1, w1), P(a0, y1, w0)], t, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
-  out.quad([P(a1, y0, w1), P(a1, y0, w0), P(a1, y1, w0), P(a1, y1, w1)], [-t[0], 0, -t[2]], [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
-  out.quad([P(a0, y0, w0), P(a1, y0, w0), P(a1, y0, w1), P(a0, y0, w1)], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], fc, 0, M.roomFloor());
-  out.quad([P(a0, y1, w1), P(a1, y1, w1), P(a1, y1, w0), P(a0, y1, w0)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], cc, 0, M.roomCeiling());
+  // back, sides, floor, ceiling, all facing into the room; a shop near the block gets floor, walls, ceiling, a counter and a door at the back of its own (shopInside)
+  lastInside = null;
+  if (k.use === USE.shop && (ringNow === "A" || ringNow === "B")) lastInside = shopInside(out, P, t, n, a0, a1, w0, w1, y0, y1, k);
+  else {
+    out.quad([P(a0, y0, w1), P(a1, y0, w1), P(a1, y1, w1), P(a0, y1, w1)], n, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
+    out.quad([P(a0, y0, w0), P(a0, y0, w1), P(a0, y1, w1), P(a0, y1, w0)], t, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
+    out.quad([P(a1, y0, w1), P(a1, y0, w0), P(a1, y1, w0), P(a1, y1, w1)], [-t[0], 0, -t[2]], [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
+    out.quad([P(a0, y0, w0), P(a1, y0, w0), P(a1, y0, w1), P(a0, y0, w1)], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], fc, 0, M.roomFloor());
+    out.quad([P(a0, y1, w1), P(a1, y1, w1), P(a1, y1, w0), P(a0, y1, w0)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], cc, 0, M.roomCeiling());
+  }
   lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
   return [y0, y1, a0, a1, w1];
 }
-let roomsMade = 0, roomsLeft = 0, roomsLowered = 0;
+let roomsMade = 0, roomsLeft = 0, roomsLowered = 0, roomsCovered = 0, coveredNow = false;
+/** A room's plan: its four corners (x, z), from a frame (o, along t, outwards n), across a0..a1, from wa behind the wall back to wb. */
+const rectOf = (o: number[], t: number[], n: number[], a0: number, a1: number, wa: number, wb: number) =>
+  [[a0, wa], [a1, wa], [a1, wb], [a0, wb]].map(([a, w]) => [o[0] + t[0] * a + n[0] * w, o[1] + t[2] * a + n[2] * w]);
+/** Do two convex plans overlap by more than 5 cm (separating axes)? */
+function overlaps(A: number[][], B: number[][]) {
+  for (const P of [A, B]) for (let i = 0; i < P.length; i++) {
+    const j = (i + 1) % P.length, ax = -(P[j][1] - P[i][1]), az = P[j][0] - P[i][0], l = Math.hypot(ax, az) || 1;
+    const pa = A.map((p) => (p[0] * ax + p[1] * az) / l), pb = B.map((p) => (p[0] * ax + p[1] * az) / l);
+    if (Math.max(...pa) < Math.min(...pb) + 0.05 || Math.max(...pb) < Math.min(...pa) + 0.05) return false;
+  }
+  return true;
+}
 let quadsTurned = 0;
 
 /**
@@ -618,12 +794,12 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
   const why = office ? "office" : shop ? "shop" : hotel ? "hotel room" : "flat", hours = (Math.round(r2(when[0]) * 100) | (Math.round(r2(when[1]) * 100) << 16)) >>> 0;
   if (shop && litByItems(P, a0, a1, w0, w1, k.y0, k.y1)) { shopsLitByItems++; return; }
   if (office || shop) {
-    // panels in the ceiling, one for every three metres or so of the room's width
-    const n = Math.max(1, Math.round((a1 - a0) / 3)), m = M.panel(), y = k.y1 - 0.01, s = 0.3;
-    for (let q = 0; q < n; q++) {
-      const a = a0 + ((a1 - a0) * (q + 0.5)) / n, c = P(a, y, wm), t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
-      out.quad([P(a - s, y, wm - s), P(a + s, y, wm - s), P(a + s, y, wm + s), P(a - s, y, wm + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
-      part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + 1) % 4]), kelvin, when: when.map(r2), inside: true, why });
+    // panels in the ceiling, one for every three metres or so of the room's width, and of a shop's depth one row for every four and a half
+    const n = Math.max(1, Math.round((a1 - a0) / 3)), rows = shop ? Math.max(1, Math.round((w0 - w1) / 4.5)) : 1, m = M.panel(), y = k.y1 - 0.01, s = 0.3;
+    for (let q = 0; q < n; q++) for (let j = 0; j < rows; j++) {
+      const a = a0 + ((a1 - a0) * (q + 0.5)) / n, wq = rows > 1 ? w0 + ((w1 - w0) * (j + 0.5)) / rows : wm, c = P(a, y, wq), t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
+      out.quad([P(a - s, y, wq - s), P(a + s, y, wq - s), P(a + s, y, wq + s), P(a - s, y, wq + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
+      part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + j + 1) % 4]), kelvin, when: when.map(r2), inside: true, why });
     }
     return;
   }
@@ -650,13 +826,14 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
     // the room for all the panes; where that does not fit (a bay round a corner, a shop's front on a cut corner), for as many of them side by side as fit, the others dark
     const order = [...g].sort((p, q) => Math.min(...p.a) - Math.min(...q.a)), A0 = (p: (typeof g)[0]) => Math.min(...p.a), A1 = (p: (typeof g)[0]) => Math.max(...p.a);
     let got: number[] | null = null, keep = order;
+    coveredNow = false;
     const ownRoom = new Set<(typeof g)[0]>();
     for (let len = order.length; len >= 1 && !got; len--) for (let i = 0; i + len <= order.length && !got; i++) {
       const sub = order.slice(i, i + len), all = len === order.length, b0 = all ? lo : A0(sub[0]) - 0.25, b1 = all ? hi : A1(sub[len - 1]) + 0.25;
       got = room(out, foot, e.o, e.t, e.n, b0 + 0.03, b1 - 0.03, w0, k, probe, A0(sub[0]), A1(sub[len - 1]), win);
       if (got) keep = sub;
     }
-    if (sh && got && (ringNow === "A" || ringNow === "B")) shopRoomsNow.push({ o: [e.o[0], 0, e.o[1]], t: e.t, n: e.n, got, w0, panes: keep.map((p) => [...p.pane[0], ...p.pane[3], p.pane[1][1]]) });
+    if (sh && got && !coveredNow && (ringNow === "A" || ringNow === "B")) shopRoomsNow.push({ o: [e.o[0], 0, e.o[1]], t: e.t, n: e.n, got, w0, panes: keep.map((p) => [...p.pane[0], ...p.pane[3], p.pane[1][1]]), inside: lastInside });
     // a pane left over (the slanted one of a bay on a corner): a room of its own against the other wall it faces, else dark
     for (const p of g) {
       if (got && keep.includes(p)) continue;
@@ -980,7 +1157,8 @@ function shopsForItems() {
       normal: [r3(r.n[0]), r3(r.n[2])], along: [r3(r.t[0]), r3(r.t[2])], front: r3(w0),
       glass: r.panes.map((p) => ({ from: [r3(p[0]), r3(p[2])], to: [r3(p[3]), r3(p[5])], sill: r3(p[1]), head: r3(p[6]) })),
       door: best && sp && sp.door > 0 ? { from: at(best, sp.door - dw / 2).map(r3), to: at(best, sp.door + dw / 2).map(r3), width: r3(dw), recess: r3(sp.recess ?? 0) } : null,
-      fixed: [], free: { back: r3(a1 - a0), left: r3(w0 - w1), right: r3(w0 - w1) },
+      fixed: r.inside?.fixed ?? [], backDoor: r.inside?.backDoor ?? null, finish: r.inside ? { floor: r.inside.floor, walls: r.inside.walls, ceiling: r.inside.ceiling } : null, second: r.inside?.second ?? false,
+      free: { back: r3(a1 - a0), left: r3(w0 - w1), right: r3(w0 - w1) },
     });
   }
 }
@@ -1415,6 +1593,7 @@ console.log("shop rooms that ITEMS lights with lamps of their own (no panels fro
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
 console.log("sign boards (plain, lamps, box, letters, halo, neon, lenses):", signCount.join(", "), "triangles", signTris, signTrisBy.join(", "));
 console.log("lights for signs (neon points, lit letters, halos, light boxes):", signLights.join(", "));
+console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.stringify(insideFloors), "shop panes whose room is another shop's:", roomsCovered);
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
