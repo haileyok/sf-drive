@@ -117,8 +117,9 @@ const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
       // nor may leaves run together: what the last frames gathered is cut back to what this one happens to find round here only where something can have changed
       let was = ycc(max(past(bu, ex).rgb, vec3f(0.0))); if (calm && !open_ && !moves && abs(was.x - mean.x) < 0.5 * max(was.x, mean.x)) { hc = hy; }
     }
-    let keen = select(sumM, sumS, still); let kn = select(mostM, mostS, still); let fresh = (keen + sum * 0.03) / (kn + w * 0.03); let gain = min(kn, 1.0) + 0.01;       // gain: how much this frame has to say about this very place
+    let keen = select(sumM, sumS, still); let kn = select(mostM, mostS, still);  let gain = min(kn, 1.0) + 0.01;       // gain: how much this frame has to say about this very place
     let full = select(KEEN.w, KEEN.z, still) * min(1.0, 3.14159 / (select(km, ks, still))); let had = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still), full);
+    let thin = mix(1.5, 0.03, clamp(had * 0.5, 0.0, 1.0)); let fresh = (keen + sum * thin) / (kn + w * thin);      // a place that has gathered little yet takes from further round, or a new picture looks like a sieve
     k = gain / (had + gain); if (mx > 1.0 && !still) { k = max(k, 0.09 * min(1.0, gain * 2.0)); }
     // what is remembered has nothing to do with what is here now: something went away. Then this frame counts, even if it found nothing very near
     // did somebody stand here one frame ago who has left? Near them a place took their colours too (the nearest of nine leads), so it is asked as widely: the middle and four corners

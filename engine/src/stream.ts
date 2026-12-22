@@ -24,7 +24,7 @@ export interface Opening { at: [number, number, number, number]; bytes: number; 
 export const GENTLE = 1.5;
 /** Into so many pieces the tree over everything may take cells and things apart, and places in the list of what its leaves name. */
 const PIECES = 16384, TABLE = PIECES * 8, APART = Number(new URLSearchParams(location.search).get("pieces") ?? 0);
-const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, the car before it */ LEAVE = 22;
+const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, the car before it */ LEAVE = 22, /** and what makes the near things as good as the opening shows them: levels 0 to 3 of what one sees within some 15 to 40 m */ FINE = 420;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
 class Room {
@@ -93,7 +93,7 @@ export class Stream {
   private ask(c: Cell, d: number, seen = false): boolean {
     const sees = seen || this.sees(c, d);
     // rough and near: 10..22, behind one: 23..35 | the far city one looks at, which is light: 100..150, behind one: 440..490 | the rest by distance, coarse before fine
-    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 + (sees || d < 40 ? 0 : 13) : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 340) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
+    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 + (sees || d < 40 ? 0 : 13) : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 340) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.strayed && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
@@ -114,7 +114,7 @@ export class Stream {
   /** Waits until everything that belongs to a place is there. */
   async settle(eye: [number, number, number]) { this.changed = true; for (;;) { this.update(eye, 200e6); if (!this.changed && !this.building && !this.want.size && !this.asked && !this.got.length) { this.changed = true; this.last = 0; this.update(eye, 200e6); while (this.building) await new Promise((r) => setTimeout(r, 4)); if (!this.want.size && !this.asked) return; } await this.device.queue.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, 10)); } }
   /** Bytes still to come for a first, coarse picture round the eye, and for everything. */
-  left(): { first: number; all: number; near: number } { let first = 0, all = 0, near = 0; for (const list of [this.want, this.way]) for (const [u, p] of list) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; if (p < LEAVE) near += b; } return { first, all, near }; }
+  left(): { first: number; all: number; near: number; fine: number } { let first = 0, all = 0, near = 0, fine = 0; for (const list of [this.want, this.way]) for (const [u, p] of list) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; if (p < LEAVE) near += b; if (p >= 300 && p < FINE) fine += b; } return { first, all, near, fine }; }
   /** from each square of 32 m in the block, how much one sees of each of 64 x 64 squares of 64 m round the origin (tools/sight.mjs) */ private sight!: Uint8Array; /** everything only as for a first picture (tools/sight.mjs) */ private coarse = new URLSearchParams(location.search).has("coarse"); private get rough() { return Number(new URLSearchParams(location.search).get("coarse")) || this.j.first; }
   get block(): number[] { return this.j.block ?? [-160, -128, 160, 128]; }
   /** Can any of a cell be seen from here, with the houses in between? */
@@ -170,9 +170,11 @@ export class Stream {
   private shown = new Set<number>();
 
   /** The opening goes when the cells are as good: all there, or one has left the spot and at least the coarse ones near by are there. */
+  private strayed = false;
   private until() {
-    const o = this.opening; if (!o) return; const away = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]) > 1.5 || this.ahead[0] * Math.sin((o.at[3] * Math.PI) / 180) + this.ahead[1] * Math.cos((o.at[3] * Math.PI) / 180) < 0.85, left = this.left();
-    if (left.all ? away && !left.near : !this.asked && !this.got.length) this.opening = null;
+    const o = this.opening; if (!o) return; const away = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]) > 1.5 || this.ahead[0] * Math.sin((o.at[3] * Math.PI) / 180) + this.ahead[1] * Math.cos((o.at[3] * Math.PI) / 180) < 0.85, left = this.left(), way = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]); if (away && !this.strayed) { this.strayed = true; this.changed = true; }
+    // a few steps from where it was made for it still looks better than coarse cells
+    if (left.all ? away && !left.near && (!left.fine || way > 7) : !this.asked && !this.got.length) this.opening = null;
   }
   /** Does a cell lie aside of what the opening shows? */
   private aside(c: Cell): boolean { const o = this.opening!, a = [Math.sin((o.at[3] * Math.PI) / 180), Math.cos((o.at[3] * Math.PI) / 180)]; for (const x of [c[1], c[3]]) for (const z of [c[2], c[4]]) { const dx = x - o.at[0], dz = z - o.at[2]; if (dx * a[0] + dz * a[1] > 0.62 * Math.hypot(dx, dz)) return false; } return !(o.at[0] > c[1] - 8 && o.at[0] < c[3] + 8 && o.at[2] > c[2] - 8 && o.at[2] < c[4] + 8); }

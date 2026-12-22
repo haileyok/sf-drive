@@ -1,3 +1,4 @@
+import { START } from "./start";
 import { Pictures, type Pic } from "./pictures";
 import { Stream } from "./stream";
 import { LAMP, lampNumbers, type LightJson } from "./lamp";
@@ -35,7 +36,7 @@ async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: numbe
 
 /** A scene in cells: first a coarse picture of everything round `eye`, the rest comes while one looks. */
 async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pics: Pic[] }, progress: (share: number, what: string) => void): Promise<Scene> {
-  const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? 135), eye: [number, number, number] = [Number(q.get("x") ?? 797) - 830, 0, Number(q.get("z") ?? 2193) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
+  const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? START.yaw), eye: [number, number, number] = [Number(q.get("x") ?? START.x) - 830, 0, Number(q.get("z") ?? START.z) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
   const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words, stream.masks, stream.gauge);
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
