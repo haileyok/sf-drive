@@ -159,11 +159,13 @@ def boards(size, count, seed, profile, butt=True):
     t = tone[idx]
     if butt:
         for i in range(count):
-            for _ in range(1 if r.random() < 0.75 else 2):
-                x0 = r.uniform(0, size)
+            two, x0 = r.random() >= 0.75, r.uniform(0, size)
+            if (i * 5 + 2) % count % 3:   # boards are 4 to 5 m long, so two rows in three show none here, and paint has filled the joints of the others
+                continue
+            for _ in range(1):
                 d = np.abs((X - x0 + size / 2) % size - size / 2)
                 m = (idx == i)
-                h = np.where(m, h - 0.003 * np.exp(-((d / 0.0012) ** 2)), h)
+                h = np.where(m, h - (0.0022 if two else 0.0014) * np.exp(-((d / 0.0012) ** 2)), h)
                 side = ((X - x0) % size) < size * 0.45
                 t = np.where(m & side, t * (1 + r.normal(0, 0.012)), t)
     return X, Y, f, idx, h, t

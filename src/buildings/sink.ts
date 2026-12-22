@@ -1,6 +1,6 @@
 import type { MeshData } from "../core/sfm";
 import { GROUPS, type Kinds, kinds, split, UNIT, unit } from "./facing";
-import { USE } from "./layers";
+import { FURNITURE, SPILL, USE } from "./layers";
 import { BLOCK, HOUSES } from "./types";
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
@@ -183,6 +183,102 @@ class Buf {
       if (s !== SEEN && dark && at[s] >= 0) { const o = at[s] + k, q = dark[o]; index[q] = x; index[q + 1] = y; index[q + 2] = z; dark[o] = q + 3; }
     }
     return { index, uses: plain ? [0, a, 0, a, 0, a] : [0, a, a, p - a, b, p - b], faces, shade };
+  }
+  /**
+   * Cuts what has been made since index m0 and vertex n0 into slabs between the planes (x, y, z)·d = at[0], at[1] ... (ascending), and lays them out one after the other, each slab with
+   * vertices of its own. A triangle across a plane is cut along it: its new vertices lie between the old ones, and everything that is drawn flat stays the same, so that a window, its room
+   * and its panes look as before on both sides, in one form or the other. Furniture is not cut: it goes wholly to the slab of its middle, as does what isn't the same all over (`same`).
+   * Returns where each slab ends: index, vertex.
+   */
+  slabs(m0: number, n0: number, d: readonly number[], at: readonly number[]): [number, number][] {
+    const k = at.length + 1, S = this.sorts, tris: number[][] = Array.from({ length: k }, () => []);
+    const side = (v: number) => this.pos[v * 3] * d[0] + this.pos[v * 3 + 1] * d[1] + this.pos[v * 3 + 2] * d[2], slabOf = (x: number) => { let i = 0; while (i < at.length && x >= at[i]) i++; return i; };
+    const same = (a: number, b: number) => {
+      const { dat, nor, trim, win, win2 } = this;
+      if (dat[a * 4] !== dat[b * 4] || dat[a * 4 + 1] !== dat[b * 4 + 1] || dat[a * 4 + 3] !== dat[b * 4 + 3] || nor[a * 4 + 3] !== nor[b * 4 + 3]) return false;
+      // the window shader takes these from one corner only (flat), the household from the paint as well (vFhome)
+      if (trim) for (let c = 0; c < 4; c++) if (trim[a * 4 + c] !== trim[b * 4 + c] || win![a * 4 + c] !== win![b * 4 + c] || win2![a * 4 + c] !== win2![b * 4 + c] || (c < 3 && this.tint[a * 4 + c] !== this.tint[b * 4 + c])) return false;
+      return true;
+    };
+    // a vertex between a and b, t of the way
+    const between = (a: number, b: number, t: number): number => {
+      if (t <= 1e-6) return a;
+      if (t >= 1 - 1e-6) return b;
+      this.room(1, 0);
+      const v = this.n++, { pos, nor, uv, tint, dat } = this, l = (A: Float32Array, n: number) => { for (let c = 0; c < n; c++) A[v * n + c] = A[a * n + c] + (A[b * n + c] - A[a * n + c]) * t; };
+      const r = (A: Int8Array | Uint8Array, c: number) => Math.round(A[a * 4 + c] + (A[b * 4 + c] - A[a * 4 + c]) * t);
+      l(pos, 3); l(uv, 2);
+      for (let c = 0; c < 4; c++) { nor[v * 4 + c] = c === 3 ? nor[a * 4 + 3] : r(nor, c); tint[v * 4 + c] = r(tint, c); dat[v * 4 + c] = c === 2 ? r(dat, 2) : dat[a * 4 + c]; }
+      if (this.trim) for (let c = 0; c < 4; c++) { this.trim[v * 4 + c] = this.trim[a * 4 + c]; this.win![v * 4 + c] = this.win![a * 4 + c]; this.win2![v * 4 + c] = this.win2![a * 4 + c]; }
+      return v;
+    };
+    let si = 0;
+    while (si + 2 < S.length && S[si + 2] <= m0) si += 2;
+    for (let i = m0; i < this.m; i += 3) {
+      while (si + 2 < S.length && S[si + 2] <= i) si += 2;
+      const sort = S.length && S[si] <= i ? S[si + 1] : -1, a = this.idx[i], b = this.idx[i + 1], c = this.idx[i + 2], sa = side(a), sb = side(b), sc = side(c);
+      const lo = slabOf(Math.min(sa, sb, sc)), hi = slabOf(Math.max(sa, sb, sc));
+      if (lo === hi) { tris[lo].push(a, b, c, sort); continue; }
+      if (this.dat[a * 4] === FURNITURE || !same(a, b) || !same(a, c)) { tris[slabOf((sa + sb + sc) / 3)].push(a, b, c, sort); continue; }
+      // from plane to plane: what lies before it is that slab's, the rest goes on
+      let poly = [a, b, c];
+      for (let j = lo; j < hi && poly.length >= 3; j++) {
+        const below: number[] = [], above: number[] = [];
+        for (let q = 0; q < poly.length; q++) {
+          const P = poly[q], Q = poly[(q + 1) % poly.length], dP = side(P) - at[j], dQ = side(Q) - at[j];
+          (dP < 0 ? below : above).push(P);
+          if (dP < 0 !== dQ < 0) { const R = between(P, Q, dP / (dP - dQ)); below.push(R); above.push(R); }
+        }
+        for (let q = 1; q + 1 < below.length; q++) tris[j].push(below[0], below[q], below[q + 1], sort);
+        poly = above;
+      }
+      for (let q = 1; q + 1 < poly.length; q++) tris[hi].push(poly[0], poly[q], poly[q + 1], sort);
+    }
+    // each slab its own vertices, in its order
+    const n = this.n - n0, map = new Int32Array(n), order: number[] = [], ends: [number, number][] = [], start: number[] = [];
+    for (let g = 0; g < k; g++) {
+      start.push(order.length);
+      map.fill(-1);
+      const T = tris[g];
+      for (let t = 0; t < T.length; t += 4) for (let q = 0; q < 3; q++) { const v = T[t + q] - n0; if (map[v] < 0) { map[v] = order.length; order.push(v); } T[t + q] = map[v]; }
+    }
+    start.push(order.length);
+    const copy = <A extends Float32Array | Int8Array | Uint8Array>(A: A, w: number) => { const was = A.slice(n0 * w, (n0 + n) * w); for (let i = 0; i < order.length; i++) for (let c = 0; c < w; c++) A[(n0 + i) * w + c] = was[order[i] * w + c]; };
+    if (order.length > n) this.room(order.length - n, 0);
+    copy(this.pos, 3); copy(this.nor, 4); copy(this.uv, 2); copy(this.tint, 4); copy(this.dat, 4);
+    if (this.trim) { copy(this.trim, 4); copy(this.win!, 4); copy(this.win2!, 4); }
+    // and its triangles, with their sorts as before
+    while (S.length && S[S.length - 2] >= m0) S.length -= 2;
+    let m = m0, count = 0;
+    for (const T of tris) count += T.length / 4;
+    this.m = m0;
+    this.room(0, count * 3);
+    for (let g = 0; g < k; g++) {
+      const T = tris[g];
+      for (let t = 0; t < T.length; t += 4) {
+        if (T[t + 3] >= 0) { this.m = m; this.sort(T[t + 3]); }
+        this.idx[m] = n0 + T[t]; this.idx[m + 1] = n0 + T[t + 1]; this.idx[m + 2] = n0 + T[t + 2]; m += 3;
+      }
+      ends.push([m, n0 + start[g + 1]]);
+    }
+    this.m = m;
+    this.n = n0 + order.length;
+    return ends;
+  }
+  /** Another with only the triangles from index i0 to i1, of the vertices from v0 to v1, and their sorts. */
+  part(i0: number, i1: number, v0: number, v1: number): Buf {
+    const o = new Buf(Math.max(1, v1 - v0), !!this.trim), S = this.sorts;
+    o.pos.set(this.pos.subarray(v0 * 3, v1 * 3)); o.nor.set(this.nor.subarray(v0 * 4, v1 * 4)); o.uv.set(this.uv.subarray(v0 * 2, v1 * 2)); o.tint.set(this.tint.subarray(v0 * 4, v1 * 4)); o.dat.set(this.dat.subarray(v0 * 4, v1 * 4));
+    if (this.trim) { o.trim!.set(this.trim.subarray(v0 * 4, v1 * 4)); o.win!.set(this.win!.subarray(v0 * 4, v1 * 4)); o.win2!.set(this.win2!.subarray(v0 * 4, v1 * 4)); }
+    o.room(0, i1 - i0);
+    for (let i = i0; i < i1; i++) o.idx[i - i0] = this.idx[i] - v0;
+    o.n = v1 - v0;
+    o.m = i1 - i0;
+    let j = 0;
+    while (j + 2 < S.length && S[j + 2] <= i0) j += 2;
+    if (S.length && S[j] <= i0) { o.sorts.push(0, S[j + 1]); j += 2; }
+    for (; j < S.length && S[j] < i1; j += 2) if (S[j] > i0) o.sorts.push(S[j] - i0, S[j + 1]);
+    return o;
   }
   room(v: number, i: number) {
     if (this.n + v > this.cap) {
@@ -735,22 +831,37 @@ export class Sink {
 
   /**
    * Light from a shop on what is before it, added to the picture where somebody may come near. `p`: four corners clockwise as seen from outside; `uv`: where they lie,
-   * in metres from the middle of the shop or board; `seed`, `mark`: whose light; `size`: width and lower and upper edge of what shines; `strength`: SPILL.near alone.
-   * What it falls on has the colour now in use.
+   * in metres from the middle of the shop or board; `seed`, `mark`: whose light; `size`: width and lower and upper edge of what shines; `strength`: SPILL.near alone,
+   * one for all corners or one each (it runs smoothly between them). What it falls on has the colour now in use.
    */
-  spill(kind: number, p: readonly number[], uv: readonly number[], seed: number, mark: number, size: readonly number[], strength = 1) {
+  spill(kind: number, p: readonly number[], uv: readonly number[], seed: number, mark: number, size: readonly number[], strength: number | readonly number[] = 1) {
     if (this.grain > 1) return;
     const B = (this.panes ??= new Buf(256, true)), a = B.n;
     B.room(4, 6);
     B.sort(SEEN);
     for (let k = 0; k < 4; k++) {
-      this.put(B, p[k * 3], p[k * 3 + 1], p[k * 3 + 2], 0, 1, 0, uv[k * 2], uv[k * 2 + 1], strength);
+      this.put(B, p[k * 3], p[k * 3 + 1], p[k * 3 + 2], 0, 1, 0, uv[k * 2], uv[k * 2 + 1], typeof strength === "number" ? strength : strength[k]);
       const i = (a + k) * 4;
       B.dat[i] = kind; B.dat[i + 1] = seed; B.dat[i + 2] = mark; B.dat[i + 3] = 0;
       B.win![i] = byte(size[0] * 10); B.win![i + 1] = byte(size[1] * 40); B.win![i + 2] = byte(size[2] * 40);
       B.win2![i + 3] = USE.spill;
     }
     this.two(B, a);
+  }
+
+  /**
+   * Light from the window `s` on what is right beside its glass, colour `on`: `p` as for spill, `uv` where they lie in the pattern of the window (as in `window`, with the same colour in
+   * use), so that they know which window it is and whether anybody is in.
+   */
+  glow(s: WinSpec, on: Mat, p: readonly number[], uv: readonly number[]) {
+    if (this.grain > 1) return;
+    const a = this.panes?.n ?? 0;
+    this.spill(SPILL.home, p, uv, s.seed, s.use, [s.cw * 2, s.ch, 0]);
+    const B = this.panes!;
+    for (let i = a * 4; i < B.n * 4; i += 4) {
+      B.trim![i] = s.trim[0]; B.trim![i + 1] = s.trim[1]; B.trim![i + 2] = s.trim[2]; B.trim![i + 3] = s.sash;
+      B.win2![i] = on.r; B.win2![i + 1] = on.g; B.win2![i + 2] = on.b;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ for the sun
@@ -851,6 +962,39 @@ export class Sink {
         emit(P, d, U[best[0]], U[best[1]], V[best[2]], V[best[3]]);
       }
     }
+  }
+
+  /**
+   * The house made since index m and vertex n of each of the walls and the glass (Buf.slabs): with `keep` only that slab stays; else each slab that has anything ends a house of its own.
+   * Returns, for each of those, its number and where its walls and its glass begin and end, as vertices.
+   */
+  slabs(m: [number, number], n: [number, number], d: readonly number[], at: readonly number[]): { k: number; solid: [number, number]; glass: [number, number] }[] {
+    if (this.planes.size) this.plain();
+    const A = this.solid.slabs(m[0], n[0], d, at), B = this.glass.slabs(m[1], n[1], d, at), out: { k: number; solid: [number, number]; glass: [number, number] }[] = [];
+    let a0 = m[0], b0 = m[1], v0 = n[0], w0 = n[1];
+    A.forEach(([a, v], k) => {
+      const [b, w] = B[k];
+      if (a === a0 && b === b0) return;
+      this.solid.cuts.push(a); this.solid.full.push(v); this.glass.cuts.push(b); this.glass.full.push(w);
+      out.push({ k, solid: [v0, v], glass: [w0, w] });
+      a0 = a; b0 = b; v0 = v; w0 = w;
+    });
+    return out;
+  }
+
+  /** All that has been made, one house, laid out in slabs as `slabs` does, for `piece`: where they end in each of walls, glass and panes. */
+  layOut(d: readonly number[], at: readonly number[]): ([number, number][] | null)[] {
+    if (this.planes.size) this.plain();
+    return [this.solid, this.glass, this.panes].map((B) => (B?.m ? B.slabs(0, 0, d, at) : null));
+  }
+
+  /** Slab k of those laid out by `layOut`, as a house of its own. */
+  piece(ends: readonly ([number, number][] | null)[], k: number): Sink {
+    const o = new Sink(1, this.grain) as unknown as { solid: Buf; glass: Buf; panes: Buf | null }, of = (B: Buf | null, e: [number, number][] | null) => (B && e ? B.part(k ? e[k - 1][0] : 0, e[k][0], k ? e[k - 1][1] : 0, e[k][1]) : null);
+    o.solid = of(this.solid, ends[0]) ?? o.solid;
+    o.glass = of(this.glass, ends[1]) ?? o.glass;
+    o.panes = of(this.panes, ends[2]);
+    return o as unknown as Sink;
   }
 
   /** A house is complete. */

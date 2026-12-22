@@ -40,7 +40,7 @@ SHOP_CLS = {"FS", "FS5", "FS15", "F2", "AC", "ACG", "C", "CZ", "CM", "HC", "RH1"
 # usual floor height, and what the ground floor has on top of that; roof build-up below the measured roof surface
 FLOOR = {"victorian": 3.25, "edwardian": 3.1, "marina": 2.9, "midcentury": 2.75, "modern_res": 3.0, "apartment_old": 3.05,
          "commercial_old": 3.9, "warehouse": 4.6, "storefront": 4.4, "office_mid": 3.7, "tower_glass": 3.9,
-         "tower_stone": 3.7, "civic": 4.8, "church": 7.0, "shed": 2.8}
+         "tower_stone": 3.7, "civic": 4.8, "church": 7.0, "shed": 2.8, "pavilion": 3.8}
 GROUND = {"apartment_old": 0.8, "commercial_old": 1.3, "modern_res": 0.8, "office_mid": 2.0, "tower_glass": 2.5, "tower_stone": 2.5, "civic": 1.0}
 
 
@@ -363,6 +363,11 @@ KNOWN = [
 # The Painted Ladies, 710 to 720 Steiner Street, and the larger house at 722: general impression of their colours.
 PAINTED = {"710": [0.78, 0.66, 0.52], "712": [0.90, 0.85, 0.68], "714": [0.60, 0.68, 0.74], "716": [0.88, 0.84, 0.74],
            "718": [0.66, 0.74, 0.62], "720": [0.86, 0.74, 0.62], "722": [0.83, 0.80, 0.70]}
+
+
+def cafe_pavilion(t):
+    """A small glazed house on a square where people eat and drink, as on Union Square. Playgrounds have pavilions too."""
+    return t.get("building") == "pavilion" and (t.get("amenity") in ("cafe", "restaurant", "fast_food", "bar", "ice_cream") or "shop" in t)
 
 
 def known(name, addr=""):

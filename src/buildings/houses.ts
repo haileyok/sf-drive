@@ -1295,7 +1295,7 @@ export class Houses {
   /** All that the eye sees of a tile or of a house. */
   private show(b: Body | null | undefined, to: number): void {
     if (!b) return;
-    const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = this.bridged;
+    const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = every ? 0 : this.bridged;
     for (const s of b.spans) s?.bundle.runs[to].part();
     for (let u = 0; u < b.n; u++) {
       if (b.n > 1 && !view.off && !this.holds(b.units, u * UNIT)) continue;
@@ -1314,7 +1314,7 @@ export class Houses {
       // a single house has two lists for the sun, the first of them for the finest map alone
       const two = C === s.shade && step === 1, R = s.bundle.runs[to];
       R.part();
-      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.shaded);
+      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.every ? 0 : this.shaded);
     }
   }
   /** Says for each unit which groups the sun may light. */
@@ -1327,7 +1327,7 @@ export class Houses {
   private picture(far: boolean): number {
     const pages = far ? this.outer : this.inner;
     for (const p of pages) for (let i = 0; i < 3; i++) p.clear(i);
-    const all = view.off, box = this.box, every = this.every, bridge = this.bridged;
+    const all = view.off, box = this.box, every = this.every, bridge = every ? 0 : this.bridged;
     for (const k of this.order) {
       const t = this.tiles[k];
       if (t.now === NOTHING || (this.hid[k] && !all) || (far ? t.now === 1 && t.next < 2 : t.now !== 1 && t.next !== 1)) continue;
@@ -1365,7 +1365,7 @@ export class Houses {
 
   /** The lists of a map of the sun (1 to 4), or of the mirror (5). */
   private others(q: number): number {
-    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.shaded;
+    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.every ? 0 : this.shaded;
     for (const p of this.flat) p.clear(to);
     // half the width of what the map covers, and how much wider it is taken
     const u = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[0], K[1], K[2]), v = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[4], K[5], K[6]), a = Math.abs(K[0]), b = Math.abs(K[1]), c = Math.abs(K[2]), d = Math.abs(K[4]), e = Math.abs(K[5]), f = Math.abs(K[6]);

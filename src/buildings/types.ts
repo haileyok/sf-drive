@@ -36,7 +36,7 @@ export interface Part {
 
 export type Style =
   | "victorian" | "edwardian" | "marina" | "midcentury" | "modern_res" | "apartment_old" | "commercial_old" | "warehouse"
-  | "storefront" | "office_mid" | "tower_glass" | "tower_stone" | "civic" | "church" | "shed";
+  | "storefront" | "office_mid" | "tower_glass" | "tower_stone" | "civic" | "church" | "shed" | "pavilion";
 
 export interface Building {
   id?: string;
@@ -57,6 +57,12 @@ export interface Building {
   steps?: number[][];
   /** Garage doors to leave out, because no drive could reach them: x, z on the wall. */
   shut?: number[][];
+  /** Real trees, meters, sign posts, lamps, poles and hydrants of the street in front of it, that no garage drive may run through: x, z, how far from the middle it is in the way (pipeline/buildings_drives.py). */
+  keep?: number[][];
+  /** 0: no fire escape, its lowest deck would hang over a public flight of steps or too low over the ground (pipeline/buildings_escapes.py). */
+  escape?: 0;
+  /** A large house comes in slabs (index.ts `pieces`): a direction dx, dy, dz, then where (x, y, z)·d is cut, ascending (dev/slabs.ts, pipeline/buildings_slabs.py). */
+  slabs?: number[];
   /** Boards or shingles outside, whatever the style says (houseboats). */
   wood?: 1;
   /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */

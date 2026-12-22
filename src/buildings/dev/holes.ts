@@ -12,7 +12,9 @@ const [file, which, out] = process.argv.slice(2), json = JSON.parse(readFileSync
 const ids = json.buildings.map((b, i) => [b, i] as const).filter(([b]) => !b.landmark && (!process.env.STYLE || b.style === process.env.STYLE) && (which[0] !== "=" || b.id === which.slice(1))).slice(0, which[0] !== "=" ? Number(which) : 99);
 let all = 0;
 /** by house: the box around it, for finding those that stand wall to wall */
-const table = buildTile(json, 1, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, boxes = new Map(Array.from({ length: table.length / ROW }, (_, h) => [table[h * ROW], table.subarray(h * ROW + 7, h * ROW + 13)] as const));
+const table = buildTile(json, 1, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, boxes = new Map<number, number[]>();
+// a large house has a row for each slab (index.ts `pieces`)
+for (let h = 0; h < table.length / ROW; h++) { const i = Math.floor(table[h * ROW]), q = Array.from(table.subarray(h * ROW + 7, h * ROW + 13)), was = boxes.get(i); boxes.set(i, was ? q.map((v, k) => (k < 3 ? Math.min(v, was[k]) : Math.max(v, was[k]))) : q); }
 for (const [b, i] of ids) {
   let open_ = 0;
   const own = buildTile(json, 0, { ids: [i], fine: true }) as HouseMesh[], me = boxes.get(i);
