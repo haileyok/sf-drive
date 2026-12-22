@@ -121,7 +121,16 @@ class Line:
         T = np.column_stack([np.interp(S, self.dq, self.dd[:, 0]), np.interp(S, self.dq, self.dd[:, 1])])
         self.T = T / np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
         N = np.column_stack([-self.T[:, 1], self.T[:, 0]])
-        self.N = N if shapely.contains_xy(self.K, *(self.P + N * 0.08).T).mean() >= 0.5 else -N
+        if not hasattr(self, "side"):
+            self.side = 1.0 if shapely.contains_xy(self.K, *(self.P + N * 0.08).T).mean() >= 0.5 else -1.0
+        self.N = N * self.side
+
+    def frame(self, s):
+        """Points, tangents and normals into the kerb at any s, as set() makes them."""
+        P = self.at(s)
+        T = np.column_stack([np.interp(s, self.dq, self.dd[:, 0]), np.interp(s, self.dq, self.dd[:, 1])])
+        T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
+        return P, T, np.column_stack([-T[:, 1], T[:, 0]]) * self.side
 
 
 def sweep(ln, y0, yt, yb, paint):
@@ -238,8 +247,9 @@ def kerb_paint_fn():
         return lambda p: np.zeros(len(p), int)
 
 
-def build(curb, road, walk_h, near, least=0.3):
-    """curb, road: the tiles' meshes; walk_h(points) -> heights of the walk; near: where kerbs are rebuilt.
+def build(curb, road, walk_h, near, least=0.3, gut=None):
+    """curb, road: the tiles' meshes; walk_h(points) -> heights of the walk; near: where kerbs are rebuilt; gut: the gutters (gutters.py),
+    which are told each line and say where its foot must stand lower and where it needs more sections for that.
     -> ({material: (V, N, F, C)}, plan the new kerbs cover, stats)"""
     K, R = footprint(curb, up=0.0), footprint(road)
     lines = shapely.line_merge(shapely.intersection(K.boundary, R.buffer(0.01)))
@@ -288,6 +298,15 @@ def build(curb, road, walk_h, near, least=0.3):
             y0, yt, yb = (np.interp(S, ln.S, v) for v in (y0, yt, yb))
             pc = code
             ln.set(S)
+        if gut is not None:
+            more = gut.stations(ln, y0)
+            if len(more):
+                S = np.unique(np.round(np.r_[ln.S, more], 5))
+                S = S[np.r_[True, np.diff(S) > 3e-4]]
+                y0, yt, yb = (np.interp(S, ln.S, v) for v in (y0, yt, yb))
+                pc = pc[np.clip(np.searchsorted(ln.S, S + 1e-9, "right") - 1, 0, len(ln.S) - 1)]
+                ln.set(S)
+            y0 = y0 - gut.depth(ln, ln.S)
         rings, mats, C, groove = sweep(ln, y0, yt, yb, pc)
         stat["steel"] += ln.steel; stat["chips"] += len(ln.chips); stat["joints"] += len(ln.joints); stat["painted"] += float((pc > 0).sum())
         # smooth runs of sections of one kind (full, or a groove's inset ones); between a full and an inset section a groove's wall, flat

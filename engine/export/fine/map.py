@@ -13,12 +13,14 @@ and from the heights of the rebuilt ground.
 """
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
 
 import numba
 import numpy as np
+import shapely
 from PIL import Image
 from scipy import ndimage
 
@@ -88,7 +90,8 @@ def main(out, fine):
         ij = f.stem.split("_")
         off = [int(ij[0]) * TILE, 0, int(ij[1]) * TILE] if len(ij) == 2 and f.stem != "fine" else [0, 0, 0]
         for m in sfm.read(f):
-            if m["material"] in ("rail",) or m["material"].startswith("paint"):
+            # the floors of the boxes under ITEMS' lids hold no water that shows: the lid lies over them
+            if m["material"] in ("rail",) or m["material"].startswith("paint") or m["name"] == "box floor":
                 continue
             V = np.asarray(m["position"], float) + off
             F = np.asarray(m["index"], np.int64).reshape(-1, 3)
@@ -138,6 +141,23 @@ def main(out, fine):
     y = H[..., 0].astype(np.float64)
     sag = (noise((N, N), 2.5 / PX / 3, rng) - 0.5) * 0.012 + (noise((N, N), 6 / PX / 3, rng) - 0.5) * 0.012
     und = (noise((N, N), 1.2 / PX / 3, rng) - 0.5) * 0.002
+    # ruts: the wheel paths pressed down by heavy wheels, most where they stand and brake before a stop line, in dips a metre or two long
+    # that come and go along them, so that water stands in some
+    patch = np.clip(noise((N, N), 1.1 / PX / 3, rng) * 2.2 - 0.7, 0, 1)
+    rut = (0.0015 + 0.007 * stop) * np.exp(-((x - 0.78) / 0.24) ** 2) * patch * fade
+    sag -= np.where(drive, rut, 0)
+    # the road settled round its lids and boxes (covers.py): deepest at the frame, gone some 40 cm out
+    cf = Path(fine) / "covers.json"
+    for ring, depth in (json.loads(cf.read_text())["dips"] if cf.exists() else []):
+        P = shapely.Polygon(ring)
+        a0, b0, a1, b1 = P.bounds
+        i0, i1 = max(int((a0 - 0.6 - X0) / PX), 0), min(int((a1 + 0.6 - X0) / PX) + 1, N)
+        j0, j1 = max(int((b0 - 0.6 - Z0) / PX), 0), min(int((b1 + 0.6 - Z0) / PX) + 1, N)
+        if i1 <= i0 or j1 <= j0:
+            continue
+        gx, gz = np.meshgrid(X0 + (np.arange(i0, i1) + 0.5) * PX, Z0 + (np.arange(j0, j1) + 0.5) * PX)
+        d = shapely.distance(P, shapely.points(gx.ravel(), gz.ravel())).reshape(gx.shape)
+        sag[j0:j1, i0:i1] -= depth * np.exp(-(d / 0.25) ** 2)
     hollow = np.zeros((N, N), np.float32)
     BIG = 1e4
     for k, walls in ((1, (2, 3)), (3, (-1,))):
