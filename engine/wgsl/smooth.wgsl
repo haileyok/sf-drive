@@ -42,7 +42,7 @@ fn round(g: vec2u, i: u32, t: f32, sunToo: bool) -> Two {
   let sv = 1.0 / (sqrt(max(0.0, x0.w - me.w * me.w)) * 1.2 + 0.02); let flat = 1.0 / (env.up.w * t * f32(st) * 0.7 + 0.004); let tight_ = 48.0 * (1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)));
   var D = vec4f(me.rgb, 1.0); var M = vec4f(mm.rgb, 1.0); var V = vec2f(me.w, 1.0); const K = array<f32, 3>(0.0, -0.405465, -1.791759);      // logarithms of 1, 2/3, 1/6
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
-    if (x == 0 && y == 0) { continue; } let q = vec2i(g) + vec2i(x, y) * st; if (any(q < vec2i(0)) || any(q >= n)) { continue; } let z = textureLoad(guide, q, 0).xy; let tz = bitcast<f32>(z.x); if (tz > 9e5) { continue; }
+    if ((x == 0 && y == 0) || (S.step_ > 0u && abs(x) + abs(y) > 2)) { continue; } let q = vec2i(g) + vec2i(x, y) * st; if (any(q < vec2i(0)) || any(q >= n)) { continue; } let z = textureLoad(guide, q, 0).xy; let tz = bitcast<f32>(z.x); if (tz > 9e5) { continue; }
     let nz = dot(nn, from_oct(z.y)); if (nz < 0.6) { continue; } let r = way(vec2f(q)); let off = abs(dot(r * (tz * inverseSqrt(dot(r, r))) - p, ng)); let e = K[abs(x)] + K[abs(y)] - off * flat; if (e < -12.0) { continue; } let u = log(min(nz, 1.0));
     let c = textureLoad(matt, q, 0); let cm = textureLoad(mirror, q, 0); D += vec4f(c.rgb, 1.0) * exp(e + 48.0 * u - abs(lum(c.rgb) - l0) * sl); M += vec4f(cm.rgb, 1.0) * exp(e + tight_ * u - abs(lum(cm.rgb) - m0) * sm);
     if (sunToo) { V += vec2f(c.w, 1.0) * exp(e + 16.0 * u - abs(c.w - me.w) * sv); }
