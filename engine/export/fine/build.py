@@ -15,6 +15,7 @@ import shapely
 import tiles
 from tiles import load, Heights, RING_A, TILE
 from geo import footprint, polys, runs, triangulate
+import paint as pt
 import slabs as sl
 import sfm
 
@@ -39,6 +40,7 @@ def main(out, box=RING_A):
     out.mkdir(parents=True, exist_ok=True)
     G = {t: load(*t) for t in TILES}
     Wr = {t: load(*t, what="wear") for t in TILES}
+    marks = {t: load(*t, what="markings") for t in TILES}
     walk = [m for t in TILES for m in G[t] if m.name == "sidewalk"]
     road = [m for t in TILES for m in G[t] if m.material == "asphalt"]
     area = shapely.box(*box)
@@ -71,7 +73,7 @@ def main(out, box=RING_A):
         soil_V.append(np.column_stack([V2[:, 0], y, V2[:, 1]])); soil_N.append(np.tile([0, 1.0, 0], (len(V2), 1))); soil_F.append(F + n0); n0 += len(V2)
         for r, ext in [(b.exterior, True), *((q, False) for q in b.interiors)]:
             c = np.asarray(r.coords)[:-1]
-            if r.is_ccw != ext:                       # this time the wall faces into the bed
+            if r.is_ccw == ext:                       # this time the wall faces into the bed
                 c = c[::-1]
             side.append((c, surface(c) - sl.DEPTH, surface(c) - 0.045))
     M["bed soil"] = (np.concatenate(soil_V), np.concatenate(soil_N), np.concatenate(soil_F)) if soil_V else None
@@ -100,11 +102,50 @@ def main(out, box=RING_A):
                 m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
             keep.append(d)
-        for m in load(*t, what="markings"):
-            keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
+        for m in marks[t]:
+            if not m.material.startswith("paint_"):                # rails stay as they were, the paint is rebuilt whole below
+                keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
         sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
-    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk"}
-    sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2]) for k, v in M.items() if v is not None])
+    # paint: whole bars and lines, 2.5 mm thick on the road's triangles
+    x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
+    x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
+    B = pt.bands((x0, z0, x1, z1), pad=0)
+    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR))
+    ot = pt.others([m for t in TILES for m in marks[t]], B)
+    P = pt.meshes(pt.Road(road), {k: cw.get(k, []) + ot.get(k, []) for k in set(cw) | set(ot)})
+    print(f"paint: {len(B)} crosswalks, {sum(map(len, cw.values()))} bars and lines, {sum(map(len, ot.values()))} other shapes; "
+          + ", ".join(f"{k} {len(v[2])} t" for k, v in P.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    for k, v in P.items():
+        M[k] = v
+    # tar: roadwear's strips of sealed and open cracks, 1 mm over the road's own triangles, with their uv for the program
+    rd = pt.Road(road)
+    extra = []
+    tar = [m for t in TILES for m in Wr[t] if m.name == "tar"]
+    if tar:
+        d = pt.drape_tris(rd, np.concatenate([m.V[m.F][:, :, [0, 2]] for m in tar]), np.concatenate([m.uv[m.F] for m in tar]), 0.001)
+        if d is not None:
+            extra.append(dict(name="tar", material="tar", position=d[0], normal=d[1], index=d[2], uv=d[3].astype(np.float32)))
+    # utility cuts and patches: each its own slab of newer asphalt 4 mm proud of the road, its age (0 new .. 7 as old as the road) as a tint
+    cuts = []
+    for m in (m for t in TILES for m in Wr[t] if m.name == "patch"):
+        tone = np.floor(m.uv[:, 1] / 64)
+        for p in polys(footprint([m], up=0.0), 0.05):
+            inside = shapely.contains_xy(p.buffer(0.01), m.V[:, 0], m.V[:, 2])
+            cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
+    Vs, Ns, Fs, Cs, n0 = [], [], [], [], 0
+    for p, tone in cuts:
+        v, nn, f = pt.drape(rd, p, 0.004)
+        g = 0.62 + 0.38 * tone / 7 + rng.normal(0, 0.03)
+        c = np.array([*(np.clip([g, g, g * 1.01], 0, 1) ** (1 / 2.2) * 255), 255]).round().astype(np.uint8)
+        for a, b, ff in zip(v, nn, f):                # the pieces' indices already count from the polygon's first corner
+            Vs.append(a); Ns.append(b); Fs.append(ff + n0); Cs.append(np.tile(c, (len(a), 1)))
+        n0 += sum(len(a) for a in v)
+    if Vs:
+        extra.append(dict(name="patch", material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
+    print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {n0} v; {time.time() - t0:.1f} s", flush=True)
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", **{k: k for k in P}}
+    sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
+                                 for k, v in M.items() if v is not None] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 

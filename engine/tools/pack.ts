@@ -5,8 +5,8 @@
  * --slim: leaves out what nobody inside the block can see: shapes may move by so many pixels of a 1440 lines high picture, seen from the nearest place in the block, and what is
  * smaller than half of that goes.
  */
-import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, existsSync, statSync, linkSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
@@ -95,7 +95,7 @@ if (SLIM) {
 const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
 if (SLIM) {
   const cache = join(BASE, 'cache/slim'); mkdirSync(cache, { recursive: true }); const jobs: Job[] = [], keys: string[] = [];
-  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key)) return; jobs.push({ id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
+  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key) || p.n === 'people') return; jobs.push({ border: p.n === 'ground', id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
   jobs.sort((a, b) => a.tris - b.tris);
   await Promise.all(Array.from({ length: Number(process.env.SF_THREADS ?? 10) }, () => new Promise<void>((res, rej) => {
     const w = new Worker(new URL('./slim.worker.ts', import.meta.url)), next = () => { const j = jobs.pop(); if (j) w.postMessage(j); else { void w.terminate(); res(); } };
@@ -115,7 +115,7 @@ function takeMeshes(which: (key: string) => boolean) {
       const uv = m.uv !== undefined ? new Float32Array(p.read(m.uv, m.verts * 8)) : null, col = m.col !== undefined ? new Uint32Array(p.read(m.col, m.verts * 4)) : null, x = m.x !== undefined ? new Uint32Array(p.read(m.x, m.verts * 4)) : null;
       let idx = new Uint32Array(p.read(m.idx, m.tris * 12)), mm = m.mats !== undefined ? new Uint16Array(p.read(m.mats, m.tris * 2)) : null, verts = m.verts, take: Int32Array | null = null;
       if (SLIM) {
-        const before = idx.length, r = thin.get(key)!;
+        const before = idx.length, r = thin.get(key) ?? { idx, mm };
         const map = new Int32Array(m.verts).fill(-1); verts = 0; for (const v of r.idx) if (map[v] < 0) map[v] = verts++; take = new Int32Array(verts); for (let v = 0; v < m.verts; v++) if (map[v] >= 0) take[map[v]] = v;
         idx = r.idx; mm = r.mm; slimmed += (before - idx.length) / 3; newOf = map;
       }
@@ -195,6 +195,8 @@ save('recs.bin', rec); save('texrefs.bin', Uint32Array.from(texrefs.length ? tex
 const surfaces = join(import.meta.dirname, '../wgsl/surfaces');
 for (const f of families) if (f !== 'pbr' && !existsSync(join(surfaces, `${f}.wgsl`))) say(`no surface program for "${f}" yet: pbr takes its place`);
 writeFileSync(join(out, 'scene.json'), JSON.stringify({ scene, parts: names, tris: tr0, verts: v0, instances: place.length / 16, families, classes: CLASSES, layers: perClass, pictures: [...pics.values()].map(({ class: c, layer, use, from }) => ({ class: c, layer, use, from })), materials: matNames, meshes: names2, lights }));
-execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, PARTS, BASE], { stdio: 'inherit' }); say('pictures');
+// the parts go on changing while others work on them: the pictures of this scene stay with it, as links
+for (const t of pics.values()) for (const v of Object.values(t.from as Record<string, unknown>)) { const f = Array.isArray(v) ? v[0] as string : v; if (typeof f !== 'string') continue; const l = join(out, 'src', f); if (!existsSync(l)) { mkdirSync(dirname(l), { recursive: true }); linkSync(join(PARTS, f), l); } }
+execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, join(out, 'src'), BASE], { stdio: 'inherit' }); say('pictures');
 const to = join(BASE, 'scene', scene); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(out, to);
 say(`${to}: ${pics.size} pictures ${perClass.map((n, i) => `${n}x${CLASSES[i]}`).join(' ')}, ${mats.length / 32} materials, ${lights.length} lights, ${['verts', 'tris', 'nodes', 'btris'].reduce((s, f) => s + statSync(join(to, `${f}.bin`)).size, 0) / 1e6 | 0} MB`);

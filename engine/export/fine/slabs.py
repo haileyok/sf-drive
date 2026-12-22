@@ -77,6 +77,23 @@ def layout(region, a, b):
     return shapely.intersection(rects[keep], region)
 
 
+def tone(c, rng, dirt):
+    """A slab's tint (sRGB bytes) and dirt: each a little different, and now and then a few together that were poured again later (lighter,
+    cooler) or are older than the rest (darker, warmer), decided by 2.7 m cells of the plan so that they come in groups."""
+    h = (int(np.floor(c.x / 2.7)) * 73856093 ^ int(np.floor(c.y / 2.7)) * 19349663) & 0xffffff
+    g = (h * 2654435761 & 0xffffffff) / 2 ** 32
+    k = 1.0 + rng.normal(0, 0.025)
+    t = np.array([1.0, 1.0, 1.0])
+    if g < 0.07:
+        t = np.array([1.09, 1.10, 1.12])
+        dirt *= 0.3
+    elif g < 0.13:
+        t = np.array([0.90, 0.87, 0.82])
+        dirt = min(1.0, dirt + 0.25)
+    rgb = np.clip(t * k, 0, 1.25) / 1.25
+    return np.array([*np.clip(rgb ** (1 / 2.2) * 255, 0, 255), dirt * 255]).round().astype(np.uint8)
+
+
 def slabs(walk, kerb_lines, holes, trees, rng, surface):
     """walk: (Multi)Polygon of the sidewalk; kerb_lines: [(a, b)] runs of the kerb's foot; holes: [Polygon]; trees: (n, 2)."""
     hole = shapely.union_all(holes) if holes else shapely.Polygon()
@@ -101,15 +118,17 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
             if not len(F):
                 continue
             y = surface(V2)
+            dirt = rng.uniform(0.05, 0.4)
             if tk is not None:
                 d, _ = tk.query(V2)
                 if d.min() < LIFT and rng.random() < 0.7:
                     y = y + rng.uniform(0.006, 0.035) * np.clip(1 - d / LIFT, 0, 1) ** 1.5
-            tops.append((V2, y, F))
+                    dirt = min(1.0, dirt + 0.3)
+            tops.append((V2, y, F, tone(p.centroid, rng, dirt)))
             nslab += 1
             for r, ext in [(p.exterior, True), *((q, False) for q in p.interiors)]:
                 c = np.asarray(r.coords)[:-1]
-                if r.is_ccw == ext:                          # outer rings clockwise, holes anticlockwise: the right-hand normal faces out of the slab
+                if r.is_ccw != ext:                          # outer rings anticlockwise seen from above, holes clockwise: (dz, -dx) then faces out of the slab
                     c = c[::-1]
                 walls.append(c)
         joint = open_.difference(shapely.union_all(pieces))
@@ -134,19 +153,21 @@ def meshes(tops, walls, bottoms, surface):
         return V, N
     out = {}
     # tops
-    Vs, Ns, Fs, n = [], [], [], 0
-    top_y = {}
-    for V2, y, F in tops:
+    Vs, Ns, Fs, Cs, n = [], [], [], [], 0
+    top_y, top_c = {}, {}
+    for V2, y, F, c in tops:
         V, N = flat(V2, y, F)
-        Vs.append(V); Ns.append(N); Fs.append(F + n); n += len(V)
+        Vs.append(V); Ns.append(N); Fs.append(F + n); Cs.append(np.tile(c, (len(V), 1))); n += len(V)
         for p, h in zip(map(tuple, np.round(V2, 6)), y):
             top_y[p] = h
-    out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+            top_c[p] = c
+    out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # sides: from each slab's edge down to the joint
-    Vs, Ns, Fs, n = [], [], [], 0
+    Vs, Ns, Fs, Cs, n = [], [], [], [], 0
     for c in walls:
         d = np.roll(c, -1, 0) - c
         yt = np.array([top_y.get(tuple(q), np.nan) for q in np.round(c, 6)])
+        col = top_c.get(tuple(np.round(c[0], 6)), np.array([186, 186, 186, 60], np.uint8))
         yb = surface(c) - DEPTH
         yt = np.where(np.isfinite(yt), yt, yb + DEPTH)
         m = len(c)
@@ -160,8 +181,8 @@ def meshes(tops, walls, bottoms, surface):
         P = np.concatenate([V[k], V[k1], V[m + k1], V[m + k]])
         Nq = np.concatenate([nrm, nrm, nrm, nrm])
         F = np.concatenate([np.column_stack([k, k + m, k + 2 * m]), np.column_stack([k, k + 2 * m, k + 3 * m])])
-        Vs.append(P); Ns.append(Nq); Fs.append(F + n); n += len(P)
-    out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+        Vs.append(P); Ns.append(Nq); Fs.append(F + n); Cs.append(np.tile(col, (len(P), 1))); n += len(P)
+    out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # joints: 6 mm down, but at the walk's own edge where it meets the kerb, the lots and the ramps
     Vs, Ns, Fs, n = [], [], [], 0
     for V2, F, comp in bottoms:

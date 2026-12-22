@@ -11,7 +11,7 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use((q, r, next) => {
         const p = decodeURIComponent((q.url ?? "").split("?")[0]); const m = /^\/(scene|ship)\/(.+)$/.exec(p); if (!m || p.includes("..")) { next(); return; }
-        try { const f = join(base, m[1], m[2]), s = statSync(f); r.setHeader("content-length", s.size); if (p.endsWith(".br")) r.setHeader("content-encoding", "br"); r.setHeader("content-type", p.endsWith(".json") ? "application/json" : "application/octet-stream"); r.setHeader("cache-control", "no-cache"); if (q.method === "HEAD") r.end(); else createReadStream(f, { highWaterMark: 1 << 20 }).pipe(r); } catch { r.statusCode = 404; r.end(); }
+        try { const f = join(base, m[1], m[2]), s = statSync(f); r.setHeader("content-length", s.size); r.setHeader("content-type", p.endsWith(".json") ? "application/json" : "application/octet-stream"); r.setHeader("cache-control", "no-cache"); if (q.method === "HEAD") r.end(); else createReadStream(f, { highWaterMark: 1 << 20 }).pipe(r); } catch { r.statusCode = 404; r.end(); }
       });
     },
   }],

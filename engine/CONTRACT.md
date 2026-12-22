@@ -125,6 +125,29 @@ of `textures`, `normal_from(h, nxy, strength)`, `record(m, i) -> vec4u`, `hash1/
 `default_surface(h)`, `surface_pbr(h, m)`. No derivatives (`dpdx`), no samplers of your own, no discard: the program also runs for reflected rays.
 Relief that one could see from 1 m as a step in the outline (boards, sills, kerbs, letters, cobbles) is geometry. Finer than that is `height` and `detail`.
 
+## Things that move
+
+Rays need a search tree for every shape, and one over all places. So a moving thing is a rigid mesh of the part that gets a new place in every frame; what bends (people, dogs, flags)
+is a flip book: one mesh for each pose, shown one after the other (24 to 30 poses for a second of walking; they are only triangles, 3 to 8 thousand each).
+
+- In `part.json`: `"moving": ["taxi body", "taxi wheel", "w02 walk 0", ...]`: names of meshes that stand nowhere by themselves. They stay whole and keep a tree of their own.
+  `"data": "moves.json"`: a file of your own beside it, handed to your program.
+- `engine/src/moves/<part>.ts`: the program that moves them. No engine types but these, no libraries, runs in the page:
+
+```ts
+export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }   // m: 12 numbers, rows of a 3x4 matrix, scene coordinates
+export interface Mover {
+  slots: number;                                                     // the most places it fills at a time
+  step(time: number, dt: number, eye: [number, number, number], put: Put): void;   // called once a frame; a slot that isn't put is empty
+  lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void;    // head lamps and the like
+}
+export default function start(data: unknown, clock: () => number /* hour */): Mover
+```
+
+- A slot is one thing for as long as it can be seen: the picture's memory follows the slot from its last place to the new one. Don't swap things between slots.
+- All movers together: at most 512 places and 1 ms of script a frame **without a compiler** (some players' browsers interpret; that is about 20,000 simple steps). Simulate at 10 to 20 steps
+  a second and glide between; only what is near the eye needs detail.
+
 ## Checking your part without the card
 
 `node engine/tools/check.mjs <part>`: sizes, offsets, normals, values out of range, lights inside walls; writes `check.txt`. `node engine/tools/look.mjs <part> --at x,z --yaw … --hour …`:

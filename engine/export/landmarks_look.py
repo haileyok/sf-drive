@@ -1,12 +1,13 @@
 """Blender, CPU only: a picture of one dumped landmark (landmarks_dump.py) the way the part describes it, to check it without the graphics card.
 
   blender -b --factory-startup -P landmarks_look.py -- <dump>/<name>.json <out.png> --eye x,y,z --at x,y,z [--fov 60] [--hour 15] [--sun az,el]
-                                                       [--spp 48] [--size 800x500] [--ev stops]
+                                                       [--spp 48] [--size 800x500] [--ev stops] [--normals corners.npy]
 
 Model frame (metres, Z up, front -Y). Materials as the part has them: the sheet's colour times the tint, real glass (a clear sheet that reflects
 by Fresnel), thin blinds, lamps that glow by their hours with the lights of the dump (lumens / 683 = watts). By day a sky of Blender's own with
 the sun at `--sun` (degrees: direction round Z from +X, height); at night none. The film is scaled so that its 97th percentile is 0.8 (or by
-2^ev), then a soft shoulder: compare pictures by what is in them, not by their brightness.
+2^ev), then a soft shoulder: compare pictures by what is in them, not by their brightness. --normals: one normal per corner, in the model's
+frame (landmarks_prep.smooth on the dump), else flat faces.
 """
 import json
 import math
@@ -48,6 +49,9 @@ me.from_pydata(P.tolist(), [], np.arange(n).reshape(-1, 3).tolist())
 me.uv_layers.new(name="uv").data.foreach_set("uv", UV.ravel())
 ca = me.color_attributes.new("tint", "FLOAT_COLOR", "CORNER")
 ca.data.foreach_set("color", np.column_stack([C, np.ones(n)]).astype(np.float32).ravel())
+if "normals" in opt:
+    me.polygons.foreach_set("use_smooth", [True] * t)
+    me.normals_split_custom_set(np.load(opt["normals"]).astype(np.float32).reshape(-1, 3).tolist())
 
 
 def burns(x):

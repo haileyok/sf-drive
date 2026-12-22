@@ -16,13 +16,17 @@ fn lobes(s: Surface, nv: f32) -> Lobes {
   let fc = s.coat * fresnel(vec3f(0.04), nv).x; let ws = lum(all * l.comp) * (1.0 - fc); let wd = lum(l.dif) * (1.0 - fc); let wt = lum(s.through) * (1.0 - fc); let w = max(1e-6, ws + wd + wt + fc);
   l.pc = fc / w; l.ps = max(ws / w, 0.08); l.pd = wd / w; l.pt = wt / w; let k = 1.0 / (l.pc + l.ps + l.pd + l.pt); l.pc *= k; l.ps *= k; l.pd *= k; l.pt *= k; return l;
 }
+fn is_hair(s: Surface) -> bool { return dot(s.hair, s.hair) > 0.5; }
+/** Skin: near the edge of the light red is left longest (what comes out beside where it went in). */
+fn skin_edge(nl: f32, k: f32) -> vec3f { return mix(vec3f(nl), pow(vec3f(max(nl, 1e-4)), vec3f(0.66, 0.96, 1.1)), k); }
 struct Eval { f: vec3f, pdf: f32 }                                       // f includes the cosine
 fn eval(s: Surface, k: Lobes, v: vec3f, l: vec3f, sharp: bool) -> Eval {
+  if (is_hair(s)) { return Eval(hair_light(s.base, s.rough, s.hair, v, l), 0.25 / PI); }
   let nl = dot(s.n, l); let nv = max(dot(s.n, v), 1e-3); var e = Eval(vec3f(0.0), 0.0);
   if (nl <= 0.0) { if (k.pt > 0.0) { e.f = s.through * (-nl) / PI; e.pdf = k.pt * (-nl) / PI; } return e; }
   let h = normalize(v + l); let nh = dot(s.n, h); let vh = max(dot(v, h), 0.0); let F = fresnel(k.f0, vh); var under = 1.0;
   if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), vh).x; under = 1.0 - s.coat * fresnel(vec3f(0.04), nl).x; if (sharp) { let D = ggx_d(COAT_A2, nh); e.f += Fc * D * ggx_v(COAT_A2, nl, nv) * nl; e.pdf += k.pc * D * nh / max(4.0 * vh, 1e-6); } }
-  e.f += k.dif * matt(k.sigma, nl, nv, dot(l, v)) * nl * under; e.pdf += k.pd * nl / PI;
+  e.f += k.dif * matt(k.sigma, nl, nv, dot(l, v)) * skin_edge(nl, s.skin) * under; e.pdf += k.pd * nl / PI;
   if (sharp || k.a2 > 0.003) { let D = ggx_d(k.a2, nh); e.f += F * D * ggx_v(k.a2, nl, nv) * nl * k.comp * under; let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); e.pdf += k.ps * D * lam * vh / max(4.0 * vh * nv, 1e-6); }
   return e;
 }
@@ -67,7 +71,7 @@ fn which_tree(r: f32) -> vec2f {
 }
 /** Light from the lamps: eight drawn, one of them taken by what it would give, one ray to it. */
 fn lamps(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f) -> vec3f {
-  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let root = u32(tree.x) - 1u; let both = k.pt > 0.0; const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
+  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let root = u32(tree.x) - 1u; let both = k.pt > 0.0 || is_hair(s); const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
     let c = draw_lamp(root, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
     let f = eval(s, k, v, to.xyz, false).f * e; let w = lum(f) / c.y; if (!(w > 0.0)) { continue; }

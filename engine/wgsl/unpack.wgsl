@@ -20,10 +20,11 @@ fn byte(i: u32) -> u32 { return (from_[i >> 2u] >> ((i & 3u) * 8u)) & 255u; }
   let c = from_[n * 2u + i]; let uv = b1.xy + vec2f(f32(c & 0xffffu), f32(c >> 16u)) * b1.zw; let o = i * 8u;
   to[o] = bitcast<u32>(p.x); to[o + 1u] = bitcast<u32>(p.y); to[o + 2u] = bitcast<u32>(p.z); to[o + 3u] = from_[n * 3u + i]; to[o + 4u] = bitcast<u32>(uv.x); to[o + 5u] = bitcast<u32>(uv.y); to[o + 6u] = from_[n * 4u + i]; to[o + 7u] = from_[n * 5u + i];
 }
-// triangles: 2 words each, the corners counted from the block's lowest; blocks: that number
+// triangles: 4 words each: the first corner counted from the block's lowest, the others from the first, the material
+fn zag(v: u32) -> u32 { return (v >> 1u) ^ (0u - (v & 1u)); }
 @compute @workgroup_size(256) fn triangles(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) l: u32) {
-  let i = (w.x + w.y * 32768u) * 256u + l; if (i >= H.count) { return; } let n = H.count; let a = from_[i]; let b = from_[n + i]; let k = blocks[(i >> 8u) >> 2u][(i >> 8u) & 3u]; let o = i * 4u;
-  to[o] = k + (a & 0xffffu); to[o + 1u] = k + (a >> 16u); to[o + 2u] = k + (b & 0xffffu); to[o + 3u] = b >> 16u;
+  let i = (w.x + w.y * 32768u) * 256u + l; if (i >= H.count) { return; } let n = H.count; let a = from_[i] + blocks[(i >> 8u) >> 2u][(i >> 8u) & 3u]; let o = i * 4u;
+  to[o] = a; to[o + 1u] = a + zag(from_[n + i]); to[o + 2u] = a + zag(from_[n * 2u + i]); to[o + 3u] = from_[n * 3u + i];
 }
 // what the rays test: two edges and a corner, with flags, material and number
 @compute @workgroup_size(256) fn edges(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) l: u32) {

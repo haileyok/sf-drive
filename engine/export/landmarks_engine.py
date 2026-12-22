@@ -176,10 +176,12 @@ def window(self, w, u0, u1, z0, z1, d, uv, frame, tint, bars=(), rails=(), fw=.0
             w.slab(u0 + fw * .6, u1 - fw * .6, zb - .025, zb, d - .115, d - .085, paint(), "FTB")
 
 
-def engine_mode():
+def engine_mode(windows=True):
+    """the builder records each face's word; windows=True: classic windows get real glass (the hero builds the rooms behind them)"""
     CM.raw = _raw_word
-    CM.window = window
-    classic.rooms_mat = pane
+    if windows:
+        CM.window = window
+        classic.rooms_mat = pane
 
 
 # ------------------------------------------------------------------ insides

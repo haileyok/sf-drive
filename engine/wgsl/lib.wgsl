@@ -22,6 +22,7 @@ struct Env {
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
+  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -53,6 +54,8 @@ struct Hit {
 }
 struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
+  skin: f32,           // light goes in and comes out beside, redder: 0..1
+  hair: vec3f,         // the way a hair runs, unit length; 0: no hair
 }
 
 fn material(i: u32) -> Material {
@@ -125,6 +128,8 @@ fn noise2(p: vec2f) -> f32 {
 }
 fn fbm3(p0: vec3f) -> f32 { var p = p0; var a = 0.5; var s = 0.0; for (var i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + vec3f(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
+/** Is one of them no number, or endless? Asked of the bits, for a compiler may take `x != x` for never true. */
+fn bad(v: vec3f) -> bool { return any((bitcast<vec3u>(v) & vec3u(0x7f800000u)) == vec3u(0x7f800000u)); }
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn to_linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
@@ -151,7 +156,8 @@ fn burns(m: Material, x: u32) -> bool {
   if (a.x < 0.0) { return env.night > 0.35; } if (a.x == a.y) { return true; }
   if (a.x < a.y) { return env.hour >= a.x && env.hour < a.y; } return env.hour >= a.x || env.hour < a.y;
 }
-fn default_surface(h: Hit) -> Surface { return Surface(vec3f(0.5), h.ns, 0.8, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); }
+fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0)); }
+fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
 fn surface_pbr(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);
   s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;

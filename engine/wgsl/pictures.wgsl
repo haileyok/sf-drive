@@ -54,5 +54,5 @@ fn line(fine: bool) -> f32 {
     o = array<u32, 4>(0u, 0u, 0u, 0u); u0 = vec4u(E0); u1 = vec4u(E1); bits(32u, 0u, 6u); bits(turn, 6u, 2u); for (var c = 0u; c < 3u; c++) { bits(u0[c] >> 1u, 8u + c * 14u, 7u); bits(u1[c] >> 1u, 15u + c * 14u, 7u); }
     bits(u32(a0), 50u, 8u); bits(u32(a1), 58u, 8u); bits(I[0], 66u, 1u); bits(K[0], 97u, 1u); for (var i = 1u; i < 16u; i++) { bits(I[i], 65u + i * 2u, 2u); bits(K[i], 96u + i * 2u, 2u); } block = o;
   }
-  blocks[H.first + g.y * across + g.x] = vec4u(block[0], block[1], block[2], block[3]);
+  blocks[H.first + g.y * max(16u, across) + g.x] = vec4u(block[0], block[1], block[2], block[3]);
 }
