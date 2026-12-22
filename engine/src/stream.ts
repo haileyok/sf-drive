@@ -28,7 +28,7 @@ export class Stream {
 
   static async open(device: GPUDevice, base: string, json: SceneJson): Promise<Stream> {
     const s = new Stream(), file = async (f: string) => { const r = await fetch(`${base}/${f}`); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; }; s.base = base; s.device = device;
-    const [cells, things, mats, recs, refs] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer()))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
+    const [cells, things, mats, recs, refs, sight] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin", "sight.bin"].map((f) => file(f).then((r) => r.arrayBuffer()))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);
     // the way back into each thing's own space, once
     const T = s.things, count = T.length / 16; s.back = new Float32Array(count * 12);
@@ -69,7 +69,7 @@ export class Stream {
   private there(i: number, out: number[]): boolean { const c = this.j.cells[i]; if (c[5] === -1 || (c[5] >= 0 && this.state[c[5]] === HERE)) { if (c[5] >= 0) this.used[c[5]] = this.now; out.push(i); return true; } if (!c[8].length) return false; for (const k of c[8]) if (!this.there(k, out)) return false; return true; }
   /** What comes first: coarse cells one looks at (under BEFORE: the first picture waits for them), then coarse ones all round, so that turning finds something, then what is finer. */
   private ask(c: Cell, d: number): boolean {
-    const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2], sees = d < 24 || x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z);
+    const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2], sees = d < 24 || (x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z) && this.visible(c));
     const first = c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
@@ -85,12 +85,18 @@ export class Stream {
   async settle(eye: [number, number, number]) { this.changed = true; for (;;) { this.update(eye, 200e6); if (!this.changed && !this.building && !this.want.size && !this.asked && !this.got.length) { this.changed = true; this.last = 0; this.update(eye, 200e6); while (this.building) await new Promise((r) => setTimeout(r, 4)); if (!this.want.size && !this.asked) return; } await this.device.queue.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, 10)); } }
   /** Bytes still to come for a first, coarse picture round the eye, and for everything. */
   left(): { first: number; all: number } { let first = 0, all = 0; for (const [u, p] of this.want) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; } for (const [u, p] of this.way) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; } return { first, all }; }
+  /** from each of 10 x 8 squares of 32 m in the block, how much one sees of each of 64 x 64 squares of 64 m round the origin (tools/mark.mjs) */ private sight!: Uint8Array;
+  /** Can any of a cell be seen from here, with the houses in between? */
+  private visible(c: Cell): boolean {
+    const x = Math.floor(this.at[0] / 32) + 5, z = Math.floor(this.at[2] / 32) + 4; if (x < 0 || x > 9 || z < 0 || z > 7) return true; const o = (z * 10 + x) * 4096, k = (v: number) => Math.max(0, Math.min(63, v)), x1 = k(Math.ceil(c[3] / 64) + 31), z1 = k(Math.ceil(c[4] / 64) + 31);
+    for (let b = k(Math.floor(c[2] / 64) + 32); b <= z1; b++) for (let a = k(Math.floor(c[1] / 64) + 32); a <= x1; a++) if (this.sight[o + b * 64 + a] > 20) return true; return false;
+  }
   private way = new Map<number, number>(); private ahead = [0, 0];
 
   private send() {
-    if (!this.want.size || this.flying > 40e6 || this.asked > 96) return; const list = [...this.want].sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
+    if (!this.want.size || this.flying > 40e6 || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
     for (const [u, p] of list) { if (this.flying > 40e6) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
-    for (const [p, us] of packs) this.loaders[p % this.loaders.length].postMessage({ url: new URL(`${this.base}/packs/${p}.bin`, location.href).href, keep: this.j.packs[p] < 1.05e6, parts: us.map((unit) => { const q = this.j.units[unit]; return { unit, at: q[1], bytes: q[2], whole: (Math.ceil(q[3] / 256) * 8 + Math.ceil(q[4] / 256) + q[3] * 6 + q[4] * 4 + q[5] * 20) * 4 }; }) } satisfies Ask);
+    for (const [p, us] of packs) this.loaders[p % this.loaders.length].postMessage({ url: new URL(`${this.base}/packs/${p}.bin`, location.href).href, keep: this.j.packs[p] < 1.05e6, parts: us.map((unit) => { const q = this.j.units[unit]; return { unit, at: q[1], bytes: q[2], whole: (Math.ceil(q[3] / 256) * 8 + Math.ceil(q[4] / 256) + q[3] * 7 + q[4] * 4 + q[5] * 20) * 4 }; }) } satisfies Ask);
   }
   /** Puts what has come onto the card. */
   private take(most: number) {
@@ -98,7 +104,7 @@ export class Stream {
     while (this.got.length && sum < most) {
       const g = this.got.shift()!, u = g.unit, q = this.j.units[u], n = [q[3], q[4], q[5]]; this.asked--; this.flying -= q[2]; this.way.delete(u); const p = this.fit(n); if (!p) { this.state[u] = NOT; console.warn("no room on the card for a part of the city"); continue; } sum += g.data.byteLength;
       const raw = d.createBuffer({ size: g.data.byteLength, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true }); new Uint8Array(raw.getMappedRange()).set(new Uint8Array(g.data)); raw.unmap(); const how = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }); new Uint32Array(how.getMappedRange()).set([...n, S.at.mats, ...p, 0]); how.unmap(); done.push(raw, how);
-      const pass = enc.beginComputePass(); pass.setBindGroup(0, d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words].map((buffer, binding) => ({ binding, resource: { buffer } })) })); this.pipes.forEach((pipe, k) => { pass.setPipeline(pipe); pass.dispatchWorkgroups(Math.ceil((k === 0 ? n[0] : k === 2 ? n[2] * 4 : n[1]) / 256)); }); pass.end();
+      const pass = enc.beginComputePass(); pass.setBindGroup(0, d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words].map((buffer, binding) => ({ binding, resource: { buffer } })) })); this.pipes.forEach((pipe, k) => { pass.setPipeline(pipe); pass.dispatchWorkgroups(Math.ceil((k === 0 ? n[0] / 32 : k === 2 ? n[2] * 4 : n[1]) / 256)); }); pass.end();
       this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.tell?.(m.name, l, p[2], p[1], q.slice(6)); }
     }
     d.queue.submit([enc.finish()]); for (const b of done) b.destroy();
