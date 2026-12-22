@@ -10,14 +10,15 @@ import { moonAt, sunAt } from "./sun";
 
 export interface View {
   x: number; y: number; z: number; /** compass, degrees, clockwise from north */ yaw: number; /** up is positive */ pitch: number; /** height of the picture, degrees */ fov: number;
-  hour: number; /** cover 0..1 */ cloud: number; /** kind of weather: 0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast (between them they blend) */ kind?: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
+  hour: number; /** cover 0..1 */ cloud: number; /** kind of weather: 0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast (between them they blend); left out, only cirrus and a veil (up to cloud 0.6) */ kind?: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
 }
 export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
 
-const SKY: [number, number] = [2048, 1024];
+/** The sky map: 4096 across (0.088 degrees a texel), 1536 rows over the horizon and 256 under it (lib.wgsl's sky_uv). */
+const SKY: [number, number] = [4096, 1792];
 /** The sky map is drawn again in tiles while the clouds drift, a few a frame, into a third map; the shown one is the mix of the two drawn last. */
 const SKY_TILE = 128, SKY_TX = SKY[0] / SKY_TILE, SKY_TILES = SKY_TX * (SKY[1] / SKY_TILE);
-/** tiles a frame: 8 of 128, so the whole map in 16 frames */
+/** tiles a frame: 8 of 128, so the whole map (448 tiles) in 56 frames */
 export const SKY_TILES_A_FRAME = 8;
 const NOISE = [128, 64], WEATHER = 1024;
 
@@ -106,7 +107,7 @@ export class Renderer {
   /** Sets what is looked at; the picture starts anew if anything changed. */
   look(v: View) {
     this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
-    if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? 0) !== (v.kind ?? 0)) this.drawSky(v);
+    if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
@@ -119,7 +120,7 @@ export class Renderer {
   /** The sky's numbers for sky.wgsl: sun, moon, cloud, night, more (kind, seconds of drift, mist, hour), tile, mixer. */
   private skyNumbers(v: View, seconds: number) {
     const s = this.sun, m = moonAt(v.hour), k = this.night, u = this.skyU;
-    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? 0, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
+    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? -1, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
   }
   private skyTileInfo(first: number, size: number, f: number) { const t = new Uint32Array(this.skyU.buffer, 80, 4); t.set([first, SKY_TX, size, 0]); this.skyU[24] = f; }
 
@@ -128,7 +129,7 @@ export class Renderer {
     const d = this.device, s = sunAt(v.hour); this.sun = s; const o: [number, number, number] = [0, 0, 0]; this.model.sunTransmittance(RB + 0.05, s[1], o); this.sunLight = o.map((c) => c * 128000);
     this.night = Math.min(1, Math.max(0, (0.02 - s[1]) / 0.16)); const k = this.night;
     this.skyNumbers(v, this.skyClock); this.skyTileInfo(0, 0, 1); d.queue.writeBuffer(this.skyBuf, 0, this.skyU);
-    const enc = d.createCommandEncoder(), wkey = `${v.cloud} ${v.kind ?? 0}`;
+    const enc = d.createCommandEncoder(), wkey = `${v.cloud} ${v.kind ?? -1}`;
     if (wkey !== this.skyWeatherKey) { this.skyWeatherKey = wkey; const p = enc.beginComputePass(); p.setPipeline(this.skyWeather); p.setBindGroup(0, this.skyWeatherGroup); p.dispatchWorkgroups(WEATHER / 8, WEATHER / 8); p.end(); }
     const c = this.skyCur, p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[c]); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end();
     for (const t of [this.skyTex, this.skyMaps[(c + 1) % 3]]) enc.copyTextureToTexture({ texture: this.skyMaps[c] }, { texture: t }, SKY);

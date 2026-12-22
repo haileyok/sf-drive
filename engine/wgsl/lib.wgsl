@@ -155,8 +155,11 @@ fn to_linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
 fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -1.0 / (s + n.z); let b = n.x * n.y * a; return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n); }
 
-// the sky as a map: across by compass, up by the root of the height, so that the horizon has most of it
-fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
+// the sky as a map: across by compass; up, the sky over the horizon in the upper 6/7 of the rows, by the height to the power 1/1.5 (rows thicker
+// towards the horizon, where clouds lie flattened, and about as tall as a texel is wide at the top), the ground's side in the last 1/7 by the root
+const SKY_UP = 0.857142857;
+fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI);
+  return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, select(SKY_UP * (1.0 - pow(max(e, 0.0), 0.6666667)), SKY_UP + (1.0 - SKY_UP) * sqrt(-e), e < 0.0)); }
 // the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
 fn sky(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
