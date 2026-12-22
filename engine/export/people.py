@@ -633,8 +633,8 @@ def stage_her(ground, things, built, out):
     names = sorted(set(T.tolist()))
     meshes = [dict(name="the player", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")), uv=put(U.astype("<f4")), idx=put(F.astype("<u4")),
                    mats=put(np.array([names.index(x) for x in T], "<u2")),
-                   materials=[dict(name=x, kind=mats[x]["kind"], color=mats[x]["files"][0], detail=mats[x]["files"][1], rough=mats[x]["rough"], metal=mats[x]["metal"],
-                                   base=mats[x].get("base", [1, 1, 1])) for x in names], m=m)]
+                   materials=[dict(name=x, kind=mats[x]["kind"], **({"color": mats[x]["files"][0], "detail": mats[x]["files"][1]} if mats[x]["files"][0] else {}), rough=mats[x]["rough"], metal=mats[x]["metal"],
+                                   base=mats[x].get("base", [1, 1, 1]), **{k: mats[x][k] for k in ("family", "p", "flags") if k in mats[x]}) for x in names], m=m)]
     info = {}
     for form, (hv, hn, hu, hf, hx, info[form]) in people_her.hair(her):
         meshes.append(dict(name=f"the player's hair ({form})", form=form, verts=len(hv), tris=len(hf), pos=put(hv.astype("<f4")), nrm=put(hn.astype("<f4")),
