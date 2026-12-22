@@ -30,7 +30,7 @@ from classic import CM
 
 import landmarks_engine as LE
 
-HEROES = {"sentinel_building": "hero_sentinel", "transamerica": "hero_transamerica"}
+HEROES = {"sentinel_building": "hero_sentinel", "transamerica": "hero_transamerica", "california_555": "hero_555", "california_101": "hero_101"}
 
 
 def dump(S, build):
@@ -85,7 +85,8 @@ if mod.startswith("embarcadero_"):
         classic.reset()
         lkit.LM = CM
         D["name"], D["foot"] = S.name, footprint
-        dump(S, lambda B: E.block(B, D))
+        import hero_embarcadero
+        dump(S, lambda B: hero_embarcadero.block(B, D))
     E.run = run
     runpy.run_path(str(LM / f"{mod}.py"), run_name="__main__")
 else:
