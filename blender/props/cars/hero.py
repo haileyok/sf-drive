@@ -132,14 +132,18 @@ class Wheels:
         v, f, n = facing(*weld(*soft(*lathe([(0, .042), (.074, .042), (.079, .038), (.081, .0125), (.0945, .0125)], 48), 40)))
         self.sw("disc", "gunmetal", put(v), f, nor(n), col=(.40, .40, .41))
 
-    def hang(self, m, c):
-        """behind the disc, not turning: a pressed shield, the upright, arms and a damper"""
+    def hang(self, m, c, shield=True, arms=True):
+        """behind the disc, not turning: a pressed shield, the upright, arms and a damper. In the car one drives the shield goes with the
+        caliper (it steers and rides with the wheel), the arms and the damper stay with the body"""
         front = c[1] < 2
         up = np.array([1, 1, 1])
         put = lambda sw, v, f, n, col: self.sw("caliper", sw, v * m * up + c, f if m[0] > 0 else f[:, ::-1], n * m * up, col=col)
-        v, f = lathe([(.0, -.034), (.075, -.034), (.085, -.026), (.150, -.026), (.156, -.030), (.214, -.030), (.226, -.022)], 36)
-        v, f, n = facing(*weld(*soft(v, f, 30)))
-        put("dark", v, f, n, (2.2, 2.2, 2.2))
+        if shield:
+            v, f = lathe([(.0, -.034), (.075, -.034), (.085, -.026), (.150, -.026), (.156, -.030), (.214, -.030), (.226, -.022)], 36)
+            v, f, n = facing(*weld(*soft(v, f, 30)))
+            put("dark", v, f, n, (2.2, 2.2, 2.2))
+        if not arms:
+            return
         tube = lambda p, q, r_, k=8: weld(*soft(*sweep([p, q], [(r_ * np.cos(t), r_ * np.sin(t)) for t in np.linspace(0, TAU, k + 1)[:-1]], up=(0, 1, .2) if abs(q[2] - p[2]) > abs(q[0] - p[0]) else (0, 0, 1)), 50))
         iron = (.30, .30, .31)
         for y, z, dz, r_ in ((-.09, -.075, .03, .014), (.10, -.080, .02, .014), (-.05, .115, -.02, .011), (.11, .02, 0, .009) if front else (.12, .105, -.03, .011)):
@@ -338,7 +342,7 @@ class Outside:
             from shapely.geometry import Point
             dd = np.array(dd, float)
             self.layer(raw, "front", Point(x, z).buffer(.0112, 10).difference(Point(x, z).buffer(.0094, 10)), -.0016, dd, "sensor", "dark", r=0, err=.0002, fine=2)
-        self.letters("HALCYON", .7635, .0250, .0420)
+        # no name across the tail: the car carries no maker's badge or name
 
     def mirrors(self):
         """a housing in two colours with a strip that blinks, the glass set back in it, on a flat arm"""
@@ -675,15 +679,17 @@ class Cabin:
                 for _ in range(24):
                     p[:, 2] -= fn(p) * .8
                 self.ribbon("dash", p, np.tile([0, .25, .97], (len(p), 1)), .011, HIDE * .9)
-        # five round dials
+        # five round dials; the two big ones beside the middle (speed, revolutions) get needles of their own that the game turns (needle())
+        self.dials = []
         for i, (u, r) in enumerate(((-.137, .029), (-.076, .033), (0, .041), (.076, .033), (.137, .029))):
             t = np.linspace(0, TAU, 33)[:-1]
             o = np.array([wx - u, dy + .0150, dz + .030])  # the first one is the driver's left one
+            self.dials.append([*map(float, o), r])
             q = np.vstack([[0, 0, 0], np.column_stack([r * np.cos(t), 0 * t, r * np.sin(t)])]) + o
             j = np.arange(1, 33)
             v_, f_, n_ = facing(q, np.stack([0 * j, j, np.roll(j, -1)], 1), np.tile([0, 1., 0], (33, 1)), 1, 1)
             uv_ = np.vstack([[.5, .5], np.column_stack([.5 - .5 * np.cos(t), .5 + .5 * np.sin(t)])])
-            self.add("dial", PARTS, v_, f_, n_, self.tex.uv("dials", (i + .015 + uv_[:, 0] * .97) / 5, uv_[:, 1]))
+            self.add("dial", "dials", v_, f_, n_, np.column_stack([(i + .015 + uv_[:, 0] * .97) / 5, .015 + uv_[:, 1] * .97]))  # a picture of their own (tex.dials), without the needles of these two
             v_, f_ = lathe([(r + .001, 0), (r + .001, .008), (r - .0012, .008), (r - .0024, .0)], 32)
             v_ = np.column_stack([v_[:, 1], v_[:, 0], v_[:, 2]]) + o
             v_, f_, n_ = facing(*weld(*soft(v_, f_, 40)), 1, 1)
@@ -729,6 +735,29 @@ class Cabin:
             self.block("dash", ((k % 2 * 2 - 1) * .048, dy + .270 + .045 * (k // 2), z + .002), (.014, .016, .0025), .002, "gunmetal", (.42,) * 3, h=.0045)
         t = np.linspace(0, TAU, 25)[:-1]
         self.disk("dash", np.column_stack([-.010 + .041 * np.cos(t), dy + .485 + .041 * np.sin(t), np.full(24, .387)]), (0, 0, 1), "dark")
+
+    def needle(self, r):
+        """a needle for a dial of radius r, in the dial's own plane about its middle: pointing up (+z), its face towards the driver (+y);
+        a tapered blade with a short tail, on a black cap, standing 3 mm off the face"""
+        L, T, w0, w1 = r * .86, r * .20, .0011, .0026
+        q = np.array([(-w1, -T), (w1, -T), (w0 * 1.2, L * .96), (0, L), (-w0 * 1.2, L * .96)])
+        V, F = [], []
+        for y in (.0030, .0042):
+            V += [(x, y, z) for x, z in q]
+        V = np.array(V)
+        F = [(0, 1, 2), (0, 2, 4), (4, 2, 3)]
+        F = F + [(a + 5, c + 5, b + 5) for a, b, c in F] + [(i, (i + 1) % 5, (i + 1) % 5 + 5) for i in range(5)] + [(i, (i + 1) % 5 + 5, i + 5) for i in range(5)]
+        v, f, n = weld(*soft(V, np.array(F), 30))
+        P = v[f]
+        g = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        out = P.mean(1) - [0, .0036, L * .4]
+        flip = (g * out).sum(1) < 0
+        f[flip] = f[flip][:, ::-1]
+        self.sw("needle", "red", v, f, None, col=(1.25, .52, .20))
+        v, f = lathe([(0, .0060), (.0034, .0058), (.0046, .0048), (.0048, .0030)], 20)
+        v = np.column_stack([v[:, 1], v[:, 0], v[:, 2]])
+        v, f, n = facing(*weld(*soft(v, f, 40)), 1, 1)
+        self.sw("needle", "black", v, f, n, col=(.6, .6, .6))
 
     def helm_(self, c):
         """the steering wheel, built round its own middle and not tilted: the game turns it. y points at the driver"""

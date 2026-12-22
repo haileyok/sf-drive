@@ -270,6 +270,38 @@ def parts():
     return C, R, M, O, N
 
 
+def dial_strip(w, h, needles=(0, 1, 2, 3, 4)):
+    """five round dials side by side, drawn at twice the size: their faces, and the needles of those in `needles` (the coupe's game turns its own for the others)"""
+    from glyphs import text_shapes
+    im = Image.new("RGB", (w * 2, h * 2), (6, 6, 7))
+    d = ImageDraw.Draw(im)
+    for i, (n_, big, red) in enumerate(((8, 0, 0), (32, 1, 0), (9, 1, 7), (6, 0, 0), (8, 0, 0))):
+        X, Y, r = (i + .5) * h * 2, h, h * .94
+        d.ellipse([X - r, Y - r, X + r, Y + r], fill=(11, 11, 12), outline=(120, 120, 122), width=5)
+        m = 8 if n_ == 32 else n_
+        for j in range(m * 4 + 1):
+            a = np.radians(225 - 270 * j / (m * 4))
+            e, l, wd = np.array([np.cos(a), -np.sin(a)]), (.20 if j % 4 == 0 else .10) * r, 5 if j % 4 == 0 else 3
+            p, q = np.array([X, Y]) + e * r * .92, np.array([X, Y]) + e * (r * .92 - l)
+            d.line([*p, *q], fill=(226, 224, 216) if not red or j < red * 4 else (208, 34, 20), width=wd)
+            if j % 4 == 0 and big:
+                g, tw = text_shapes(str(j // 4 * (4 if n_ == 32 else 1)), 28, stroke=.17)
+                o = np.array([X, Y]) + e * r * .58
+                for t in getattr(g, "geoms", [g]):
+                    d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in t.exterior.coords], fill=(226, 224, 216))
+                    for z in t.interiors:
+                        d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in z.coords], fill=(11, 11, 12))
+        if i not in needles:
+            d.ellipse([X - r * .13, Y - r * .13, X + r * .13, Y + r * .13], fill=(30, 30, 32))
+            continue
+        a = np.radians((190, 214, 201, 150, 170)[i])
+        e, g_ = np.array([np.cos(a), -np.sin(a)]), np.array([np.sin(a), np.cos(a)])
+        o = np.array([X, Y])
+        d.polygon([tuple(o - e * r * .18 + g_ * 5), tuple(o + e * r * .80 + g_ * 2), tuple(o + e * r * .80 - g_ * 2), tuple(o - e * r * .18 - g_ * 5)], fill=(224, 60, 22))
+        d.ellipse([X - r * .13, Y - r * .13, X + r * .13, Y + r * .13], fill=(30, 30, 32))
+    return im
+
+
 def sporty(at, C, R, M, O, H, put):
     """what only the coupe has; drawn last, so that the rest of the sheet stays as it is"""
     from glyphs import text_shapes
@@ -309,29 +341,7 @@ def sporty(at, C, R, M, O, H, put):
     R[s], M[s], O[s] = R[s] * (1 - k) + .95 * k, M[s] * (1 - k), 1 - .8 * k
     H[s] = -3.0 * k + 1.2 * np.exp(-((hole - 1.25) / .15) ** 2) * 0
     s, w, h = at("dials")
-    im = Image.new("RGB", (w * 2, h * 2), (6, 6, 7))
-    d = ImageDraw.Draw(im)
-    for i, (n_, big, red) in enumerate(((8, 0, 0), (32, 1, 0), (9, 1, 7), (6, 0, 0), (8, 0, 0))):
-        X, Y, r = (i + .5) * h * 2, h, h * .94
-        d.ellipse([X - r, Y - r, X + r, Y + r], fill=(11, 11, 12), outline=(120, 120, 122), width=5)
-        m = 8 if n_ == 32 else n_
-        for j in range(m * 4 + 1):
-            a = np.radians(225 - 270 * j / (m * 4))
-            e, l, wd = np.array([np.cos(a), -np.sin(a)]), (.20 if j % 4 == 0 else .10) * r, 5 if j % 4 == 0 else 3
-            p, q = np.array([X, Y]) + e * r * .92, np.array([X, Y]) + e * (r * .92 - l)
-            d.line([*p, *q], fill=(226, 224, 216) if not red or j < red * 4 else (208, 34, 20), width=wd)
-            if j % 4 == 0 and big:
-                g, tw = text_shapes(str(j // 4 * (4 if n_ == 32 else 1)), 28, stroke=.17)
-                o = np.array([X, Y]) + e * r * .58
-                for t in getattr(g, "geoms", [g]):
-                    d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in t.exterior.coords], fill=(226, 224, 216))
-                    for z in t.interiors:
-                        d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in z.coords], fill=(11, 11, 12))
-        a = np.radians((190, 214, 201, 150, 170)[i])
-        e, g_ = np.array([np.cos(a), -np.sin(a)]), np.array([np.sin(a), np.cos(a)])
-        o = np.array([X, Y])
-        d.polygon([tuple(o - e * r * .18 + g_ * 5), tuple(o + e * r * .80 + g_ * 2), tuple(o + e * r * .80 - g_ * 2), tuple(o - e * r * .18 - g_ * 5)], fill=(224, 60, 22))
-        d.ellipse([X - r * .13, Y - r * .13, X + r * .13, Y + r * .13], fill=(30, 30, 32))
+    im = dial_strip(w, h)
     C[s], R[s] = np.asarray(im.resize((w, h), Image.LANCZOS), float) / 255, .22
     s, w, h = at("map")  # the screen in the middle of the dashboard
     im = Image.new("RGB", (w * 2, h * 2), (10, 13, 19))
@@ -422,6 +432,8 @@ def save(folder):
     film = paint()
     Image.fromarray(q(np.stack([1 - .70 * film, .022 + .55 * film, 0 * film], -1))).save(folder / "car_film_coat.png")  # R = coat, G = coat roughness
     Image.fromarray(q(np.stack([0 * film + 1, .36 + .45 * film, .38 * (1 - film)], -1))).save(folder / "car_film_orm.png")
+    w, h = AREA["dials"][2:]
+    dial_strip(w, h, (0, 3, 4)).resize((w * 2, h * 2), Image.LANCZOS).save(folder / "coupe_dials_c.png")  # the coupe's own, at twice the size of the sheet's
 
 
 if __name__ == "__main__":

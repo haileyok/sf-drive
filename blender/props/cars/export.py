@@ -27,6 +27,7 @@ MATERIALS = {
     "cab_light": dict(color="tex/car_parts_c.webp", roughness=.3, emissive="#97855f"),  # lit day and night: the box on a cab, the strips in a bus
     "car_cover": dict(color="tex/car_cover_c.webp", normal="tex/car_cover_n.webp", orm="tex/car_cover_orm.webp"),
     "sign_led": dict(color="#40200a", roughness=.5, emissive="#e07f1c"),
+    "dials": dict(color="tex/coupe_dials_c.webp", roughness=.22),  # the coupe's dials without the needles that turn
 }
 
 MATERIALS.update({n: MATERIALS["tail_light" if n[0] in "tb" else "head_light"] for n in ("head", "tail", "brake", "blink_l", "blink_r", "reverse")})
@@ -45,7 +46,9 @@ def materials(parts_):
 
 def textures(out):
     (out / "tex").mkdir(parents=True, exist_ok=True)
-    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm", "car_cover_c", "car_cover_n", "car_cover_orm"):
+    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm", "car_cover_c", "car_cover_n", "car_cover_orm", "coupe_dials_c"):
+        if not (TEX / f"{n}.png").exists():
+            continue
         im = Image.open(TEX / f"{n}.png").convert("RGB")
         im.save(out / "tex" / f"{n}.webp", **(dict(quality=90, use_sharp_yuv=True, method=6) if n.endswith("_n") else dict(quality=86 if "cover" in n else 90, method=6)))
         print(n, im.size, (out / "tex" / f"{n}.webp").stat().st_size)
@@ -92,7 +95,7 @@ if __name__ == "__main__":
         mid = sum(info["axles"]) / 2
         body = [(f"{key}.l{i}", fewer(part(f"{s}{e}.npz", mid, info["look"]["dirt"]), k, True)) for i, (e, k) in enumerate(LODS)]
         wheel = [(f"{key}.wheel.l{k}", part(f"{s}.wheel{f'.l{k}' if k else ''}.npz", 0)) for k in (0, 1)]
-        inside = [(f"{key}.{k}", [(f"{key}.{k}.l0", part(f"{s}.{k}.npz", 0 if k in ("steer", "door_l", "door_r") else mid))]) for k in ("steer", "driver", "door_l", "door_r") if Path(f"{s}.{k}.npz").exists()]  # turned or left out by the game
+        inside = [(f"{key}.{k}", [(f"{key}.{k}.l0", part(f"{s}.{k}.npz", mid if k == "driver" else 0))]) for k in ("steer", "driver", "door_l", "door_r", "brake_l", "brake_r", "needle1", "needle2") if Path(f"{s}.{k}.npz").exists()]  # turned or left out by the game
         size, gz = glb.write(a.out / f"{key}.far.glb", body[1:] + wheel[1:])  # what the streets are filled with first
         size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1] + [l for _, k in inside for l in k])  # fetched when one of them comes close
         r = lambda *q: [round(float(x), 4) for x in q]
@@ -103,6 +106,8 @@ if __name__ == "__main__":
             e["helm"] = r(-x, z, mid - y, np.radians(info["tilt"]))  # middle of the steering wheel, how far it leans
             if "doors" in info:
                 e["doors"] = [r(-x, z, mid - y) for x, y, z in info["doors"]]  # the hinges, left and right
+            if "dials" in info:
+                e["dials"] = [r(-x, z, mid - y, q) for x, y, z, q in info["dials"]]  # middles and radii of the five dials, the driver's left one first; they face the driver (-z)
         if b in WALK_IN or b == "coupe":
             e["share"] = .15 if b in WALK_IN else .35  # how often it drives by, unless traffic.ts says so itself
         glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb"), **{k: glb.entry(f"{key}.far.glb", l, near=f"{key}.near.glb") for k, l in inside}}, None, materials(body), drop=(key + ".",))
