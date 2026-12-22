@@ -121,8 +121,9 @@ const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
     let full = select(KEEN.w, KEEN.z, still) * min(1.0, 3.14159 / (select(km, ks, still))); let had = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still), full);
     k = gain / (had + gain); if (mx > 1.0 && !still) { k = max(k, 0.09 * min(1.0, gain * 2.0)); }
     // what is remembered has nothing to do with what is here now: something went away. Then this frame counts, even if it found nothing very near
-    let wx = vec2u(clamp(b.xy, vec2f(0.0), n - 1.0)); let left_ = seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w == 0u && seenWas[(wx.y * env.size.x + wx.x) * 3u + 1u].w != 0u;      // somebody stood here one frame ago
-    if (!still || moves) { k = max(k, smoothstep(1.6, 3.0, mx) * 0.8); } if (left_) { k = max(k, 0.9); } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(select(had, had * (1.0 - k), k > 0.3) + gain, 63.0) + 64.0 * g15));
+    // did somebody stand here one frame ago who has left? Near them a place took their colours too (the nearest of nine leads), so it is asked as widely: the middle and four corners
+    var left_ = false; if (seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w == 0u) { let a = vec2i(floor(b.xy)); for (var q = 0; q < 5; q++) { let o = select(vec2i(select(-1, 1, (q & 1) == 1), select(-1, 1, q > 1)), vec2i(0), q == 4); let w = vec2u(clamp(a + o, vec2i(0), vec2i(n) - 1)); left_ |= seenWas[(w.y * env.size.x + w.x) * 3u + 1u].w != 0u; } }
+    if (!still || moves) { k = max(k, smoothstep(1.6, 3.0, mx) * 0.8); } if (left_) { k = 1.0; } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(select(had, had * (1.0 - k), k > 0.3) + gain, 63.0) + 64.0 * g15));
   } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 0.3)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }
