@@ -707,7 +707,8 @@ const area = (c: number[]) => { let a = 0; for (let i = 0, j = c.length - 2; i <
 const inC = (c: number[], x: number, y: number) => { let o = false; for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) if (c[i + 1] > y !== c[j + 1] > y && x < ((c[j] - c[i]) * (y - c[i + 1])) / (c[j + 1] - c[i + 1]) + c[i]) o = !o; return o; };
 
 /** A word set in a font to fit w x h metres, centred on 0, 0: per letter its shapes, each an outline and the holes in it. tol: metres a simplified outline may stray. */
-function setText(F: Font, str: string, w: number, h: number, tol: number): { shapes: number[][][]; contours: { c: number[]; hole: boolean }[] } {
+type Contour = { c: number[]; hole: boolean; g?: number };
+function setText(F: Font, str: string, w: number, h: number, tol: number): { shapes: number[][][]; contours: Contour[] } {
   const raw: { x: number; c: number[][] }[] = [];
   let x = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const ch of str) {
@@ -717,17 +718,17 @@ function setText(F: Font, str: string, w: number, h: number, tol: number): { sha
     for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i] + x); x1 = Math.max(x1, c[i] + x); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); }
     x += g.adv;
   }
-  const shapes: number[][][] = [], contours: { c: number[]; hole: boolean }[] = [];
+  const shapes: number[][][] = [], contours: Contour[] = [];
   if (!raw.length) return { shapes, contours };
   const k = Math.min(w / (x1 - x0), h / (y1 - y0)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-  for (const g of raw) classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * k : (v + g.x - mx) * k)), tol)), shapes, contours);
+  raw.forEach((g, gi) => classify(g.c.map((c) => simplify(c.map((v, i) => (i % 2 ? (v - my) * k : (v + g.x - mx) * k)), tol)), shapes, contours, gi));
   return { shapes, contours };
 }
-/** The outlines of one letter sorted into shapes: a hole lies in an odd number of the letter's other outlines and belongs to the smallest outline round it. */
-function classify(all: number[][], shapes: number[][][], contours: { c: number[]; hole: boolean }[]) {
+/** The outlines of one letter (number g in its text) sorted into shapes: a hole lies in an odd number of the letter's other outlines and belongs to the smallest outline round it. */
+function classify(all: number[][], shapes: number[][][], contours: Contour[], g = 0) {
   const cs = all.filter((c) => c.length >= 6 && Math.abs(area(c)) > 1e-7);
   const hole = cs.map((c, i) => cs.filter((d, j) => j !== i && inC(d, c[0], c[1])).length % 2 === 1);
-  cs.forEach((c, i) => contours.push({ c, hole: hole[i] }));
+  cs.forEach((c, i) => contours.push({ c, hole: hole[i], g }));
   for (let i = 0; i < cs.length; i++) {
     if (hole[i]) continue;
     const shape = [cs[i]];
@@ -740,7 +741,7 @@ function classify(all: number[][], shapes: number[][][], contours: { c: number[]
 }
 /** One capital at k metres per em, centred across on its own width and up and down on the height of the capitals; its width in metres. */
 function capital(F: Font, ch: string, k: number, tol: number) {
-  const g = F.g[ch] ?? F.g["?"], shapes: number[][][] = [], contours: { c: number[]; hole: boolean }[] = [];
+  const g = F.g[ch] ?? F.g["?"], shapes: number[][][] = [], contours: Contour[] = [];
   if (!g?.c.length) return { shapes, contours, w: 0 };
   let x0 = Infinity, x1 = -Infinity;
   for (const c of g.c) for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); }
@@ -753,16 +754,64 @@ const capOf = (F: Font) => { const H = F.g.H; let y = 0; for (const c of H?.c ??
 
 /** Colours of light, by the tone in a board's mark as the generator has them (F_TONES, shader.ts): red, orange, warm white, pink, sky blue, blue, green, cool white; brightest channel 1. */
 const TONES = [[1, 0.07, 0.035], [1, 0.27, 0.04], [1, 0.72, 0.43], [1, 0.13, 0.36], [0.1, 0.72, 1], [0.1, 0.22, 1], [0.08, 1, 0.3], [0.92, 0.97, 1]];
+const TONE_LUM = TONES.map((c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
 const SIGN_HOURS = [17.5, 23.5];
+/** Neon in cd/m² by tone: white tubes 2000, deep reds and blues a little more, so that the boards behind don't burn out. */
+const NEON_EMIT = TONE_LUM.map((l) => 2000 + 500 * (1 - l));
+
+/**
+ * The letters of a text, for the lights that stand for them (a thin tube or a small face is found by a ray only by luck): by letter (g of its outlines) the outlines,
+ * their length, the box round them and the area of the face.
+ */
+function byLetter(contours: Contour[]) {
+  const L = new Map<number, { cs: number[][]; len: number; box: number[]; area: number }>();
+  for (const { c, hole, g = 0 } of contours) {
+    const e = L.get(g) ?? L.set(g, { cs: [], len: 0, box: [Infinity, Infinity, -Infinity, -Infinity], area: 0 }).get(g)!;
+    e.cs.push(c); e.area += Math.abs(area(c)) * (hole ? -1 : 1);
+    for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) {
+      e.len += Math.hypot(c[i] - c[j], c[i + 1] - c[j + 1]);
+      e.box = [Math.min(e.box[0], c[i]), Math.min(e.box[1], c[i + 1]), Math.max(e.box[2], c[i]), Math.max(e.box[3], c[i + 1])];
+    }
+  }
+  return [...L.values()].filter((e) => e.len > 0);
+}
+/** n points spread evenly by length along closed outlines (pairs), at the middle of each n-th. */
+function along(cs: number[][], len: number, n: number) {
+  const out: number[][] = [];
+  let s = 0, k = 0;
+  for (const c of cs) for (let i = 0; i < c.length; i += 2) {
+    const j = (i + 2) % c.length, l = Math.hypot(c[j] - c[i], c[j + 1] - c[i + 1]);
+    for (; k < n && ((k + 0.5) / n) * len <= s + l; k++) { const f = l > 0 ? (((k + 0.5) / n) * len - s) / l : 0; out.push([c[i] + (c[j] - c[i]) * f, c[i + 1] + (c[j + 1] - c[i + 1]) * f]); }
+    s += l;
+  }
+  return out;
+}
+let signLights = [0, 0, 0, 0];
+/**
+ * Point lights along neon: for a letter 2 or 3 along its strokes (1 for a dot), for a rim one every 40 cm. lmcm lumens per cm of tube in the tube's colour, at the hours of the
+ * tube; P gives a place from a point of the outline.
+ */
+function neonLights(cs: number[][], len: number, P: (a: number, b: number) => number[], tone: number, lmcm: number, rim: boolean) {
+  const n = rim ? Math.max(1, Math.round(len / 0.4)) : len < 0.15 ? 1 : len < 1.2 ? 2 : 3;
+  for (const [a, b] of along(cs, len, n)) part?.light({ kind: "point", pos: P(a, b).map(r3), radius: 0.02, lumens: Math.round((lmcm * 100 * len) / n), color: TONES[tone], when: "night", why: rim ? "neon round a sign" : "neon letter" });
+  signLights[0] += n;
+}
+/** A flat glowing face (a lit letter, a light box, the back of a halo letter) as a rect light: centre c, facing d, w along t, h up; luminance in cd/m² over area a, colour col. */
+function faceLight(c: number[], d: number[], t: number[], w: number, h: number, lum: number, a: number, col: number[], why: string, k: number) {
+  if (!(a > 0)) return;
+  const mx = Math.max(...col, 1e-3);
+  part?.light({ kind: "rect", pos: c.map(r3), dir: d.map(r3), right: t.map(r3), size: [r3(Math.max(0.01, w)), r3(Math.max(0.01, h))], lumens: Math.max(1, Math.round(Math.PI * lum * a)), color: col.map((v) => r3(v / mx)), when: SIGN_HOURS, why });
+  signLights[k]++;
+}
 const SM = {
   paint: () => mat("sign paint", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0 }),
   gold: () => mat("gold leaf", { family: "pbr", base: [0.85, 0.62, 0.3], rough: 0.22, metal: 1 }),
   ret: () => mat("letter returns", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.45, metal: 0 }),
-  face: (t: number) => mat(`lit letters ${t}`, { family: "pbr", base: [0.75, 0.75, 0.75], rough: 0.3, metal: 0, emit: TONES[t].map((v) => Math.round(v * 900)), when: SIGN_HOURS }),
-  neon: (t: number) => mat(`neon ${t}`, { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.08, metal: 0, emit: TONES[t].map((v) => Math.round(v * 6000)), when: "night" }),
-  halo: (t: number) => mat(`halo light ${t}`, { family: "pbr", base: [0.7, 0.7, 0.7], rough: 0.4, metal: 0, emit: TONES[t].map((v) => Math.round(v * 1500)), when: SIGN_HOURS }),
+  face: (t: number) => mat(`lit letters ${t}`, { family: "pbr", flags: ["lit"], base: [0.75, 0.75, 0.75], rough: 0.3, metal: 0, emit: TONES[t].map((v) => Math.round(v * 900)), when: SIGN_HOURS }),
+  neon: (t: number) => mat(`neon ${t}`, { family: "pbr", flags: ["lit", "nocast"], base: [0.8, 0.8, 0.8], rough: 0.08, metal: 0, emit: TONES[t].map((v) => Math.round(v * NEON_EMIT[t])), when: "night" }),
+  halo: (t: number) => mat(`halo light ${t}`, { family: "pbr", flags: ["lit"], base: [0.7, 0.7, 0.7], rough: 0.4, metal: 0, emit: TONES[t].map((v) => Math.round(v * 1500)), when: SIGN_HOURS }),
   steel: () => mat("brushed steel", { family: "pbr", base: [0.62, 0.6, 0.58], rough: 0.32, metal: 1 }),
-  box: (c: number[]) => { const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] || 1; return mat(`light box ${c.map((v) => v.toFixed(2)).join(" ")}`, { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.4, metal: 0, emit: c.map((v) => Math.round((v / l) * 300)), when: SIGN_HOURS }); },
+  box: (c: number[]) => { const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] || 1; return mat(`light box ${c.map((v) => v.toFixed(2)).join(" ")}`, { family: "pbr", flags: ["lit"], base: [0.8, 0.8, 0.8], rough: 0.4, metal: 0, emit: c.map((v) => Math.round((v / l) * 300)), when: SIGN_HOURS }); },
   lens: (t: number) => mat(`sign lamp lens ${t}`, { family: "pbr", flags: ["lit", "nocast"], base: [0.8, 0.8, 0.8], rough: 0.2, metal: 0, emit: TONES[t].map((v) => Math.round(v * 20000)), when: SIGN_HOURS }),
 };
 let signCount = [0, 0, 0, 0, 0, 0, 0], signTris = 0, signTrisBy = [0, 0, 0, 0, 0, 0, 0];
@@ -836,18 +885,23 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
       // a light box: its face glows in the board's colour, the name on it in dark film
       out.quad([Q(-W / 2, -H / 2, 0.001), Q(-W / 2, H / 2, 0.001), Q(W / 2, H / 2, 0.001), Q(W / 2, -H / 2, 0.001)], n, [0, 0, 0, 1, 1, 1, 1, 0], [...b.tint.slice(0, 3), 255], 0, SM.box(b.tint.map(lin)));
       face(0.003, n, lum > 0.4 ? [40, 36, 34, 255] : [236, 232, 224, 255], SM.paint());
+      faceLight(Q(0, 0, 0.002), n, t, W, H, 300, W * H, b.tint.slice(0, 3).map(lin), "light box", 3);
     } else if (kind === BOARD.letters) {
       // channel letters: faces of lit acrylic, returns of painted metal, 5 cm deep, 1.5 cm off the board
       face(0.065, n, [255, 255, 255, 255], SM.face(tone));
       if (fine) sides(0.015, 0.065, [46, 44, 42, 255], SM.ret());
+      for (const e of byLetter(contours)) faceLight(Q((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 0.066), n, t, e.box[2] - e.box[0], e.box[3] - e.box[1], 900 * TONE_LUM[tone], e.area, TONES[tone], "lit letter", 1);
     } else if (kind === BOARD.halo) {
       // letters of steel lit from behind: their backs glow onto the board
       face(0.07, n, [255, 255, 255, 255], SM.steel());
       if (fine) sides(0.03, 0.07, [255, 255, 255, 255], SM.steel());
       face(0.03, [-n[0], 0, -n[2]], [255, 255, 255, 255], SM.halo(tone));
+      for (const e of byLetter(contours)) faceLight(Q((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 0.028), [-n[0], 0, -n[2]], t, e.box[2] - e.box[0], e.box[3] - e.box[1], 1500 * TONE_LUM[tone], e.area, TONES[tone], "halo of a letter", 2);
     } else if (kind === BOARD.neon) {
       // neon tubes along the letters, 4 cm off the board
       tubes(0.04, fine ? 0.006 : 0.008, SM.neon(tone));
+      const lmcm = 8 + 4 * fh(b.name * 0.37 + C[0] * 0.11 + C[2] * 0.07);
+      for (const e of byLetter(contours)) neonLights(e.cs, e.len, (a, q) => Q(a, q, 0.04), tone, lmcm, false);
     } else {
       // painted by hand: gold leaf on dark boards now and then, else a paint that stands out from the board
       const gold = lum < 0.08 && fh(b.name * 1.7 + C[0]) < 0.45;
@@ -1114,7 +1168,7 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
   for (let q = 1; taken.has(word) && q < names.length; q++) word = names[(Math.floor(r(7) * names.length) + q * 7) % names.length];
   const chars = [...word], m0 = 0.16, top = topKind === 1 ? yt - Pw * 0.42 : topKind === 2 ? yt - 0.55 : yt - m0, bot = pointed ? yb + Pw * 0.5 : yb + m0;
   const pitch = (top - bot) / chars.length, maxW = Pw - 0.3, hL = Math.min(pitch * 0.78, maxW * 1.35), k0 = hL / capOf(F), tol = fine ? 0.003 : 0.006;
-  const cMid = S + Pw / 2;
+  const cMid = S + Pw / 2, lmcm = 8 + 4 * r(9);
   for (let i = 0; i < chars.length; i++) {
     if (chars[i] === " ") continue;
     let g = capital(F, chars[i], k0, tol);
@@ -1131,12 +1185,17 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
         for (let q = 0; q < fl.length; q += 2) o.vert(W(s * (T / 2 + 0.002), bc + fl[q + 1], cMid + rc * fl[q]), nn, fl[q], fl[q + 1], ink, 0);
         for (let q = 0; q < tt.length; q += 3) o.tri(v + tt[q], v + tt[q + 1], v + tt[q + 2], SM.paint());
       }
-      for (const { c } of g.contours) bladeTube(c.map((x, q) => (q % 2 ? bc + x : cMid + rc * x)), s * (T / 2 + 0.045), 0.0075, SM.neon(toneL), W, sp);
+      const cs = g.contours.map(({ c }) => c.map((x, q) => (q % 2 ? bc + x : cMid + rc * x)));
+      for (const c of cs) bladeTube(c, s * (T / 2 + 0.045), 0.0075, SM.neon(toneL), W, sp);
+      const len = cs.reduce((sum, c) => { for (let q = 0, j = c.length - 2; q < c.length; j = q, q += 2) sum += Math.hypot(c[q] - c[j], c[q + 1] - c[j + 1]); return sum; }, 0);
+      if (len > 0) neonLights(cs, len, (a, b) => W(s * (T / 2 + 0.045), b, a), toneL, lmcm, false);
     }
   }
   // neon round the edge of both faces
   const rim = outline(0.075);
-  for (const s of [-1, 1]) bladeTube(rim, s * (T / 2 + 0.04), 0.0075, SM.neon(toneB), W, sp);
+  let rimLen = 0;
+  for (let q = 0, j = rim.length - 2; q < rim.length; j = q, q += 2) rimLen += Math.hypot(rim[q] - rim[j], rim[q + 1] - rim[j + 1]);
+  for (const s of [-1, 1]) { bladeTube(rim, s * (T / 2 + 0.04), 0.0075, SM.neon(toneB), W, sp); neonLights([rim], rimLen, (a, b) => W(s * (T / 2 + 0.04), b, a), toneB, lmcm, true); }
   // bulbs down the outer edge
   const bt = topKind === 1 ? yt - Pw / 2 : topKind === 2 ? yt - 0.5 : yt - 0.1, bb = pointed ? yb + Pw * 0.5 : yb + 0.1, nb = Math.max(2, Math.floor((bt - bb) / 0.16));
   for (let q = 0; q <= nb; q++) {
@@ -1302,6 +1361,7 @@ console.log("window walls whose normal points the other way than their corners (
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
 console.log("sign boards (plain, lamps, box, letters, halo, neon, lenses):", signCount.join(", "), "triangles", signTris, signTrisBy.join(", "));
+console.log("lights for signs (neon points, lit letters, halos, light boxes):", signLights.join(", "));
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
