@@ -5,9 +5,10 @@ Concrete kerbs lean back 1 : 6 (as the plan's profile), have a rounded arris of 
 2.4 to 3.6 m, and chips knocked out of the arris every few metres. About a third carry the steel angle that old San Francisco kerbs have on
 their arris (7.6 cm down the face and over the top, a sharp corner). Their paint (red, yellow, white, green, blue) is roadwear.kerb_paint's,
 in the vertex colour: rgb the paint, a 255 painted, 0 bare. Heights come from the tiles' own road and kerb, so ramps and drives keep the low
-kerb the plan gave them.
+kerb the plan gave them. uv is the kerb's own: metres along the line and up the profile from the foot; `word` what is stencilled on the
+face there (stencils.py).
 
-  build(curb, road, walk_h, near) -> ({'kerb': (V, N, F, C), 'kerb steel': (...)}, plan covered)
+  build(curb, road, walk_h, near, letters) -> ({'kerb': {position, normal, index, color, uv, word}, 'kerb steel': {...}}, plan covered, stats)
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import numpy as np
 import shapely
 from scipy import ndimage
 
+import stencils
 from geo import footprint
 from tiles import Heights
 
@@ -134,10 +136,11 @@ class Line:
 
 
 def sweep(ln, y0, yt, yb, paint):
-    """Rings (nS, NP, 3), materials (nS - 1, NP - 1), colours (nS, 4), and where the smooth runs break (a list of section index pairs that
-    are grooves' walls, shaded flat)."""
+    """Rings (nS, NP, 3), materials (nS - 1, NP - 1), colours (nS, 4), where the smooth runs break (sections that are grooves' walls,
+    shaded flat), and each ring point's distance up the profile from the foot (nS, NP)."""
     nS = len(ln.S)
     rings = np.zeros((nS, NP, 3))
+    up = np.zeros((nS, NP))
     mats = np.zeros((nS, NP - 1), int)
     groove = np.zeros(nS, bool)
     for i, s in enumerate(ln.S):
@@ -162,21 +165,27 @@ def sweep(ln, y0, yt, yb, paint):
                     w[[0, 1, -2, -1]] = 0
                     P += np.outer(w * min(d * f, 0.5 * h), [0.7071, -0.7071])
         rings[i] = np.column_stack([ln.P[i, 0] + ln.N[i, 0] * P[:, 0], y0[i] + P[:, 1], ln.P[i, 1] + ln.N[i, 1] * P[:, 0]])
+        seg = np.hypot(*np.diff(P, axis=0).T)
+        up[i] = np.r_[-seg[0], 0.0, np.cumsum(seg[1:])]
     C = np.array([[*PAINT[p], 255] if p in PAINT else [255, 255, 255, 0] for p in paint], np.uint8)
-    return rings, np.minimum(mats[:-1], mats[1:]), C, groove
+    return rings, np.minimum(mats[:-1], mats[1:]), C, groove, up
 
 
-def grid_mesh(rings, C, Nh, Th, groove, i0, i1, smooth):
-    """Quads between sections i0..i1 as (V, N, F, C, segment of each triangle, section of each triangle); vertex normals averaged over the
-    run's quads within each smooth group of profile segments (skirt, the face round to the top, skirt), flat if not smooth (a groove's wall).
-    Normals point out of the kerb: towards the road and up, or along the line into a groove. Nh, Th: into the kerb, along the line (nS, 3)."""
+def grid_mesh(rings, C, Nh, Th, groove, i0, i1, smooth, UV, Wd):
+    """Quads between sections i0..i1 as (V, N, F, C, segment of each triangle, section of each triangle, uv, word); vertex normals averaged
+    over the run's quads within each smooth group of profile segments (skirt, the face round to the top, skirt), flat if not smooth (a groove's
+    wall). Normals point out of the kerb: towards the road and up, or along the line into a groove. Nh, Th: into the kerb, along the line
+    (nS, 3); UV (nS, NP, 2) and Wd (nS,): each ring point's uv and each section's word (a triangle takes its first corner's: the section where
+    its quad begins)."""
     R = rings[i0:i1 + 1]
+    Q = UV[i0:i1 + 1]
     n, m = R.shape[0], R.shape[1]
     groups = [(0, 1), (1, m - 2), (m - 2, m - 1)]           # segment ranges [a, b): points a..b
-    Vs, Ns, Fs, Cs, Ss, Rs, base = [], [], [], [], [], [], 0
+    Vs, Ns, Fs, Cs, Ss, Rs, Us, Ws, base = [], [], [], [], [], [], [], [], 0
     up = np.array([0.0, 1.0, 0.0])
     for a, b in groups:
         G = R[:, a:b + 1]                                    # (n, k, 3)
+        GU = Q[:, a:b + 1]
         k = G.shape[1]
         A, B_, Cc, D = G[:-1, :-1], G[1:, :-1], G[1:, 1:], G[:-1, 1:]
         qn = np.cross(Cc - A, B_ - D)
@@ -193,6 +202,7 @@ def grid_mesh(rings, C, Nh, Th, groove, i0, i1, smooth):
             vn[:-1, :-1] += qn; vn[1:, :-1] += qn; vn[1:, 1:] += qn; vn[:-1, 1:] += qn
             vn /= np.maximum(np.linalg.norm(vn, axis=-1, keepdims=True), 1e-12)
             V = G.reshape(-1, 3); N = vn.reshape(-1, 3)
+            uv = GU.reshape(-1, 2); wd = np.repeat(Wd[i0:i1 + 1], k)
             col = np.repeat(C[i0:i1 + 1], k, axis=0)
             ii, jj = np.meshgrid(np.arange(n - 1), np.arange(k - 1), indexing="ij")
             v00 = ii * k + jj; v10 = v00 + k; v11 = v10 + 1; v01 = v00 + 1
@@ -202,6 +212,8 @@ def grid_mesh(rings, C, Nh, Th, groove, i0, i1, smooth):
         else:
             q = np.stack([A, B_, Cc, D], 2).reshape(-1, 4, 3)
             V = q.reshape(-1, 3); N = np.repeat(qn.reshape(-1, 3), 4, axis=0)
+            uv = np.stack([GU[:-1, :-1], GU[1:, :-1], GU[1:, 1:], GU[:-1, 1:]], 2).reshape(-1, 2)
+            wd = np.repeat(np.repeat(Wd[i0:i1], k - 1), 4)
             ci = np.stack([np.arange(n - 1), np.arange(1, n), np.arange(1, n), np.arange(n - 1)], 1) + i0
             col = C[np.repeat(ci[:, None, :], k - 1, axis=1)].reshape(-1, 4)
             t = np.arange(len(q)) * 4
@@ -210,8 +222,8 @@ def grid_mesh(rings, C, Nh, Th, groove, i0, i1, smooth):
             ii = np.repeat(np.arange(n - 1), k - 1)
             seg = np.concatenate([jj, jj]) + a
             row = np.concatenate([ii, ii]) + i0
-        Vs.append(V); Ns.append(N); Fs.append(F + base); Cs.append(col); Ss.append(seg); Rs.append(row); base += len(V)
-    return np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs), np.concatenate(Ss), np.concatenate(Rs)
+        Vs.append(V); Ns.append(N); Fs.append(F + base); Cs.append(col); Ss.append(seg); Rs.append(row); Us.append(uv); Ws.append(wd); base += len(V)
+    return tuple(np.concatenate(a) for a in (Vs, Ns, Fs, Cs, Ss, Rs, Us, Ws))
 
 
 def cap(ring, normal):
@@ -247,10 +259,12 @@ def kerb_paint_fn():
         return lambda p: np.zeros(len(p), int)
 
 
-def build(curb, road, walk_h, near, least=0.3, gut=None):
-    """curb, road: the tiles' meshes; walk_h(points) -> heights of the walk; near: where kerbs are rebuilt; gut: the gutters (gutters.py),
-    which are told each line and say where its foot must stand lower and where it needs more sections for that.
-    -> ({material: (V, N, F, C)}, plan the new kerbs cover, stats)"""
+def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
+    """curb, road: the tiles' meshes; walk_h(points) -> heights of the walk; near: where kerbs are rebuilt; letters: where the picture of the
+    stencils' letters goes; gut: the gutters (gutters.py), which are told each line and say where its foot must stand lower and where it
+    needs more sections for that.
+    -> ({name: {position, normal, index, color, uv, word}}, plan the new kerbs cover, stats)"""
+    width = stencils.atlas(letters)
     K, R = footprint(curb, up=0.0), footprint(road)
     lines = shapely.line_merge(shapely.intersection(K.boundary, R.buffer(0.01)))
     lines = [g for g in shapely.get_parts(lines) if g.length > least and g.intersects(near)]
@@ -273,7 +287,7 @@ def build(curb, road, walk_h, near, least=0.3, gut=None):
     allP = np.concatenate([ln.P for ln in L])
     paint = kerb_paint_fn()(allP)
     out = {0: [], 1: []}
-    caps, plan, stat = [], [], dict(lines=len(L), steel=0, chips=0, joints=0, painted=0.0)
+    caps, plan, stat = [], [], dict(lines=len(L), steel=0, chips=0, joints=0, painted=0.0, words=0, numbers=0)
     k0 = 0
     for ln in L:
         n = len(ln.S)
@@ -307,7 +321,11 @@ def build(curb, road, walk_h, near, least=0.3, gut=None):
                 pc = pc[np.clip(np.searchsorted(ln.S, S + 1e-9, "right") - 1, 0, len(ln.S) - 1)]
                 ln.set(S)
             y0 = y0 - gut.depth(ln, ln.S)
-        rings, mats, C, groove = sweep(ln, y0, yt, yb, pc)
+        rings, mats, C, groove, up = sweep(ln, y0, yt, yb, pc)
+        Wd = stencils.place(ln, ln.S, pc, up[:, 3], width)      # the straight face ends where the arris begins
+        ids = {int(w) for w in Wd if w}
+        stat["words"] += sum(1 for w in ids if w >> 18 < 16); stat["numbers"] += sum(1 for w in ids if w >> 18 >= 16)
+        UV = np.stack([np.broadcast_to(ln.S[:, None], up.shape), up], -1)
         stat["steel"] += ln.steel; stat["chips"] += len(ln.chips); stat["joints"] += len(ln.joints); stat["painted"] += float((pc > 0).sum())
         # smooth runs of sections of one kind (full, or a groove's inset ones); between a full and an inset section a groove's wall, flat
         pieces, i = [], 0
@@ -324,17 +342,18 @@ def build(curb, road, walk_h, near, least=0.3, gut=None):
         for a, b, sm in pieces:
             Nh = np.column_stack([ln.N[:, 0], np.zeros(len(ln.S)), ln.N[:, 1]])
             Th = np.column_stack([ln.T[:, 0], np.zeros(len(ln.S)), ln.T[:, 1]])
-            V, N, F, Cv, seg, row = grid_mesh(rings, C, Nh, Th, groove, a, b, sm)
+            V, N, F, Cv, seg, row, uv, wd = grid_mesh(rings, C, Nh, Th, groove, a, b, sm, UV, Wd)
             mt = mats[row, seg]
             for q in (0, 1):
                 keep = mt == q
                 if keep.any():
-                    out[q].append((V, N, F[keep], Cv))
+                    out[q].append((V, N, F[keep], Cv, uv, wd))
         for i, sg in ((0, -1), (len(ln.S) - 1, 1)):
             if yt[i] - y0[i] > 0.03:
                 c = cap(rings[i], np.array([ln.T[i, 0], 0.0, ln.T[i, 1]]) * sg)
                 if c is not None:
-                    caps.append((*c, np.tile([255, 255, 255, 0] if pc[i] not in PAINT else [*PAINT[pc[i]], 255], (len(c[0]), 1))))
+                    cu = np.column_stack([np.full(len(c[0]), ln.S[i]), c[0][:, 1] - y0[i]])     # (an end has no face to write on: word 0)
+                    caps.append((*c, np.tile([255, 255, 255, 0] if pc[i] not in PAINT else [*PAINT[pc[i]], 255], (len(c[0]), 1)), cu, np.zeros(len(c[0]), np.uint32)))
         ring_plan = np.concatenate([ln.P, (ln.P + ln.N * W)[::-1]])
         plan.append(shapely.make_valid(shapely.Polygon(ring_plan)).buffer(0.004))
     res = {}
@@ -342,11 +361,13 @@ def build(curb, road, walk_h, near, least=0.3, gut=None):
         items = out[q] + (caps if q == 0 else [])
         if not items:
             continue
-        Vs, Ns, Fs, Cs, base = [], [], [], [], 0
-        for V, N, F, Cv in items:
+        Vs, Ns, Fs, Cs, Us, Ws, base = [], [], [], [], [], [], 0
+        for V, N, F, Cv, uv, wd in items:
             used = np.unique(F)
             remap = np.full(len(V), -1); remap[used] = np.arange(len(used))
-            Vs.append(V[used]); Ns.append(N[used]); Fs.append(remap[F] + base); Cs.append(np.asarray(Cv)[used]); base += len(used)
-        res[nm] = (np.concatenate(Vs), np.concatenate(Ns).astype(np.float32), np.concatenate(Fs), np.concatenate(Cs).astype(np.uint8))
+            Vs.append(V[used]); Ns.append(N[used]); Fs.append(remap[F] + base); Cs.append(np.asarray(Cv)[used]); Us.append(uv[used]); Ws.append(wd[used])
+            base += len(used)
+        res[nm] = dict(position=np.concatenate(Vs), normal=np.concatenate(Ns).astype(np.float32), index=np.concatenate(Fs),
+                       color=np.concatenate(Cs).astype(np.uint8), uv=np.concatenate(Us).astype(np.float32), word=np.concatenate(Ws).astype(np.float32))
     stat["painted"] = round(stat["painted"] / max(len(paint), 1), 3)
     return res, shapely.union_all(plan) if plan else shapely.Polygon(), stat
