@@ -66,8 +66,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 fn note() { let at = (u32(env.live.w) + 1u) * 8u; for (var i = 0u; i < tolds; i++) { atomicMax(&cells[at + told[i].x], told[i].y); } tolds = 0u; }
 /** Notes a ray for what a pane or lacquer mirrors, the `k`th of this pixel (at most two): how far off it begins, the surface there, its direction, what it counts and whether it begins in a room. */
 fn mirror_at(px: vec2u, k: u32) -> u32 { let n = env.size.x * env.size.y; return n * (5u + k) + px.y * env.size.x + px.x; }
-// Lists of rays to be sent, so that the card works through them without gaps: how many groups of 64 and how many in all stand behind the pictures' sizes in `cells` (src/live.ts copies the
-// first number to where the card reads how much to do), the entries behind everything else in `noisy`. List 0: mirrors (pixel * 2 + which), list 1: pixels that want a ray of their own or send one for four.
+// Lists of rays to be sent, so that the card works through them without gaps: how many groups of 64 and how many in all stand behind the pictures' sizes in `cells`, the entries behind everything else in `noisy`. List 0: mirrors (pixel * 2 + which), list 1: pixels that want a ray of their own or send one for four.
 fn enlist(list: u32, what: u32) {
   let c = (u32(env.live.w) + 1u) * 8u + 14336u + list * 4u; let i = atomicAdd(&cells[c + 1u], 1u); atomicMax(&cells[c], (i >> 6u) + 1u); let at = list_at(list, i); noisy[at >> 2u][at & 3u] = bitcast<f32>(what);
 }
@@ -211,13 +210,17 @@ fn of_four(q: vec2u) -> vec2u { let k = (hashu(q.x + q.y * 4099u) + u32(env.fram
   D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S * x.to_spec, stir / w);
 }
 
-/** Sends the rays of the second order, all from this one place, for what they need is long and would be compiled anew wherever it is called. By `how.x`:
+/** Counts how many groups `send` needs in all, behind the two lists' numbers. */
+fn sixteenths() -> vec2u { return (env.size.xy + 31u) / 32u; }
+@compute @workgroup_size(1) fn tally() { let c = (u32(env.live.w) + 1u) * 8u + 14336u; let s = sixteenths(); atomicStore(&cells[c + 8u], atomicLoad(&cells[c]) + atomicLoad(&cells[c + 4u]) + s.x * s.y); }
+/** Sends the rays of the second order, all from this one place, for what they need is long and would be compiled anew wherever it is called; and all at once, for at the end of every pass the card waits for its
+ *  slowest rays, and so it waits only once. By their group:
  *  0 what panes and lacquer mirror (up to two a pixel, noted by `see`) | 1 light from everywhere: a ray for each pixel that wants its own, and one for every four of the others |
- *  2 one of every sixteen places those rays met looks round itself and tells its cell what falls there */
-@group(2) @binding(3) var<uniform> how: vec4u;
-@compute @workgroup_size(8, 8) fn send(@builtin(global_invocation_id) g: vec3u, @builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
-  let what = how.x; var px: vec2u; var which = 0u; if (what < 2u) { var e = listed(what, wg.x * 64u + li); if (e == NONE) { return; } if (what == 0u) { which = e & 1u; e >>= 1u; } px = vec2u(e % env.size.x, e / env.size.x); }
-  if (what == 2u) { let k = hashu(u32(env.frame)) & 3u; px = (g.xy * 2u + vec2u(k & 1u, k >> 1u)) * 2u; if (any(px + 1u >= env.size.xy)) { return; } } if (any(px >= env.size.xy)) { return; }
+ *  2 one of every sixteen places those rays met in the last frame looks round itself and tells its cell what falls there */
+@compute @workgroup_size(8, 8) fn send(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let c = (u32(env.live.w) + 1u) * 8u + 14336u; var group = wg.x; var what = 0u; let n0 = atomicLoad(&cells[c]); if (group >= n0) { group -= n0; what = 1u; let n1 = atomicLoad(&cells[c + 4u]); if (group >= n1) { group -= n1; what = 2u; } }
+  var px: vec2u; var which = 0u; if (what < 2u) { var e = listed(what, group * 64u + li); if (e == NONE) { return; } if (what == 0u) { which = e & 1u; e >>= 1u; } px = vec2u(e % env.size.x, e / env.size.x); }
+  if (what == 2u) { let k = hashu(u32(env.frame)) & 3u; let s = sixteenths(); let g = vec2u(group % s.x, group / s.x) * 8u + vec2u(li & 7u, li >> 3u); px = (g * 2u + vec2u(k & 1u, k >> 1u)) * 2u; if (any(px + 1u >= env.size.xy)) { return; } } if (any(px >= env.size.xy)) { return; }
   let at = (px.y * env.size.x + px.x) * 3u; let four = px / 2u; let b = four * 2u; let whole = all(b + 1u < env.size.xy); sample_ = u32(env.frame); seed = hashu(px.x + px.y * 65537u); dim_ = 80u;
   var o: vec3f; var l: vec3f; var width = 0.1; var fan = 0.3; var weight = vec3f(1.0); var x: Spot; var r: Ray; var n = vec3f(0.0); var place = vec3f(0.0); var mine = false; var room = false;
   if (what == 0u) {
