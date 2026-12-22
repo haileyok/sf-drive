@@ -117,9 +117,35 @@ def main(out, box=RING_A):
           + ", ".join(f"{k} {len(v[2])} t" for k, v in P.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     for k, v in P.items():
         M[k] = v
+    # tar: roadwear's strips of sealed and open cracks, 1 mm over the road's own triangles, with their uv for the program
+    rd = pt.Road(road)
+    extra = []
+    tar = [m for t in TILES for m in Wr[t] if m.name == "tar"]
+    if tar:
+        d = pt.drape_tris(rd, np.concatenate([m.V[m.F][:, :, [0, 2]] for m in tar]), np.concatenate([m.uv[m.F] for m in tar]), 0.001)
+        if d is not None:
+            extra.append(dict(name="tar", material="tar", position=d[0], normal=d[1], index=d[2], uv=d[3].astype(np.float32)))
+    # utility cuts and patches: each its own slab of newer asphalt 4 mm proud of the road, its age (0 new .. 7 as old as the road) as a tint
+    cuts = []
+    for m in (m for t in TILES for m in Wr[t] if m.name == "patch"):
+        tone = np.floor(m.uv[:, 1] / 64)
+        for p in polys(footprint([m], up=0.0), 0.05):
+            inside = shapely.contains_xy(p.buffer(0.01), m.V[:, 0], m.V[:, 2])
+            cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
+    Vs, Ns, Fs, Cs, n0 = [], [], [], [], 0
+    for p, tone in cuts:
+        v, nn, f = pt.drape(rd, p, 0.004)
+        g = 0.62 + 0.38 * tone / 7 + rng.normal(0, 0.03)
+        c = np.array([*(np.clip([g, g, g * 1.01], 0, 1) ** (1 / 2.2) * 255), 255]).round().astype(np.uint8)
+        for a, b, ff in zip(v, nn, f):                # the pieces' indices already count from the polygon's first corner
+            Vs.append(a); Ns.append(b); Fs.append(ff + n0); Cs.append(np.tile(c, (len(a), 1)))
+        n0 += sum(len(a) for a in v)
+    if Vs:
+        extra.append(dict(name="patch", material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
+    print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {n0} v; {time.time() - t0:.1f} s", flush=True)
     mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
-                                 for k, v in M.items() if v is not None])
+                                 for k, v in M.items() if v is not None] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 

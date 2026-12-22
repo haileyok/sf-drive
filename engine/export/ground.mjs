@@ -46,6 +46,8 @@ const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 // large, how much darker it gets when wet; `plain` stays in the pbr family
 const KINDS = {
   asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.065], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  tar: { kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.065], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
+  patch: { kind: 1, scan: 'clean_asphalt', refl: 0.085, b: ['asphalt_02c', 0.09], c: 'aerial_asphalt_01', vary: 0.08, soak: 0.25 },
   walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
   kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
   lot: { kind: 0, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4 },
@@ -73,7 +75,7 @@ const BY_NAME = {
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
-  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk',
+  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
@@ -124,7 +126,8 @@ function merge(name, list, off) {
       pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
       nrm[o] = a; nrm[o + 1] = b; nrm[o + 2] = c;
       const u = (v0 + i) * 2;
-      if (Math.abs(b) >= 0.6) { uv[u] = x / s; uv[u + 1] = -z / s; }
+      if (KINDS[k].ownUv && m.attrs.uv) { uv[u] = m.attrs.uv.data[i * 2]; uv[u + 1] = m.attrs.uv.data[i * 2 + 1]; }
+      else if (Math.abs(b) >= 0.6) { uv[u] = x / s; uv[u + 1] = -z / s; }
       else if (Math.abs(a) > Math.abs(c)) { uv[u] = z / s; uv[u + 1] = -y / s; }
       else { uv[u] = x / s; uv[u + 1] = -y / s; }
     }

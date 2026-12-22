@@ -2,7 +2,7 @@
 // uv is in metres (flat: x and -z of the world, walls: along and down), so every scan is laid at its own size and turned as the program likes:
 // two or three scans at different sizes and angles, mixed by their heights under large noise, so that no repeat shows.
 // The pictures' detail has the height (0..1) in its alpha. The ground map of ring A (fine/map.py) adds tyre polish, oil, grime and hollows.
-//   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel
+//   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar strip (asphalt with a sealed or open crack on it)
 //   m.p[1]  metres of the material's own scan            m.p[2]  its gain (reflectance wanted / mean of the picture)
 //   m.p[3]  second scan: number of its colour in the part's textures (its detail is the next one), -1 for none
 //   m.p[4]  its metres                                    m.p[5]  its gain
@@ -10,7 +10,9 @@
 //   m.p[9]  how much the reflectance strays at large (share)
 //   m.p[10] the ground map's number in the textures, -1 for none
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
-// col: rgb tint (per slab, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1, paint: wear)
+// col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1, paint: wear)
+// A tar strip's uv is its own (roadwear.py): metres along, -1..1 across + 4 * code (0 sealed, 1 open crack, 2 broken to pieces, 3 and up the
+// sealed joint of a patch); its asphalt is laid by the world's plan as everywhere else.
 
 const GROUND_MAP0 = vec2f(670.0, 1975.0);
 const GROUND_MAP_SIZE = 320.0;
@@ -228,6 +230,82 @@ fn ground_steel(h: Hit, m: Material) -> Surface {
   return ground_wet(s, h, 0.1, -3.0);
 }
 
+// the same hit, but with uv as the plan lays it on flat ground (x and -z of the scene), its pixel's footprint and directions to match
+fn ground_plan_hit(h: Hit) -> Hit {
+  var g = h;
+  g.uv = vec2f(h.p.x, -h.p.z);
+  let c = max(dot(h.ng, h.v), 0.03); let along = h.v - h.ng * dot(h.v, h.ng); let la = length(along);
+  let A = select(basis(h.ng)[0], along / max(la, 1e-9), la > 1e-4) * h.px / c; let B = cross(h.ng, normalize(A)) * h.px;
+  g.ddx = vec2f(A.x, -A.z); g.ddy = vec2f(B.x, -B.z);
+  g.t = normalize(vec3f(1.0, 0.0, 0.0) - h.ns * h.ns.x);
+  g.b = normalize(vec3f(0.0, 0.0, -1.0) + h.ns * h.ns.z);
+  return g;
+}
+// (distance to the nearest border between cells, a number of the cell) of a Voronoi pattern
+fn ground_cells(q: vec2f) -> vec2f {
+  let i = floor(q); var d1 = 9.0; var d2 = 9.0; var id = 0.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let c = i + vec2f(f32(x), f32(y)); let o = c + hash2(vec3f(c, 3.0)); let d = length(q - o);
+      if (d < d1) { d2 = d1; d1 = d; id = hash1(vec3f(c, 5.0)); } else if (d < d2) { d2 = d; }
+    }
+  }
+  return vec2f((d2 - d1) * 0.5, id);
+}
+// share of a pixel `w` wide that a band of half width `hw` round 0 covers at distance d
+fn ground_cover(d: f32, hw: f32, w: f32) -> f32 { return clamp((hw - abs(d)) / max(w, 1e-6) + 0.5, 0.0, 1.0); }
+
+fn ground_tar(h: Hit, m: Material, mp: vec4f) -> Surface {
+  var s = ground_asphalt(ground_plan_hit(h), m, mp);
+  let wp = ground_world(h).xz;
+  var code = floor((h.uv.y + 2.0) * 0.25); let v = h.uv.y - 4.0 * code; let sl = h.uv.x;
+  if (code > 2.5) { code = 0.0; }
+  // metres per unit of v across the strip, and how much of v a pixel spans
+  let dv = length(vec2f(h.ddx.y, h.ddy.y)); let W = clamp(h.px / max(dv, 1e-6), 0.01, 1.0); let w = max(dv, 0.0012 / W);
+  let side = h.b;
+  let n = noise2(wp * 5.3 + 0.3);
+  if (code < 0.5) {
+    // rubber and bitumen poured from a wand: it swells and thins, runs into the stones at its rim, stands up a little; tyres rub it off the
+    // highest stones and dust greys it
+    let one = select(0.63, 0.17, v > 0.0);
+    let e = 0.66 + 0.55 * (noise2(vec2f(sl * 0.42, one)) - 0.5) + 0.0045 / W * (n - 0.5) * 2.0;
+    let k = ground_cover(v, e, w);
+    let x = min(abs(v) / max(e, 0.05), 1.0);
+    let old = smoothstep(0.35, 0.7, noise2(wp * 0.047 + 0.4));
+    let worn = smoothstep(0.44, 0.66, noise2(wp * 0.9 + 0.7) * 0.6 + 0.4 * n) * (0.25 + 0.5 * old);
+    let tar = mix(vec3f(0.0125, 0.0125, 0.0135), vec3f(0.036, 0.035, 0.034), old) * (0.8 + 0.4 * n);
+    s.base = mix(s.base, mix(tar, s.base, worn * 0.55), k);
+    s.n = normalize(mix(s.n, normalize(h.ns + side * sign(v) * x * x * x * 0.3), k * (1.0 - worn)));
+    s.rough = mix(s.rough, 0.45 + 0.14 * old + 0.2 * worn, k);
+  } else if (code < 1.5) {
+    // the road has torn: a jagged line a few millimetres wide, its rims broken away here and there
+    let c = clamp((noise2(vec2f(sl * 0.37, 0.23)) - 0.5) * 1.6 + (noise2(vec2f(sl * 2.3, 0.71)) - 0.5) * 1.1, -0.72, 0.72);
+    let d = (v - c) * W;
+    let hw = 0.0009 + 0.0062 * smoothstep(0.36, 0.72, noise2(vec2f(sl * 0.8, 0.47)) * 0.65 + 0.35 * n);
+    let k = ground_cover(d, hw, w * W);
+    let rim = (1.0 - smoothstep(hw, hw + 0.013, abs(d))) * smoothstep(0.35, 0.65, n + 0.12);
+    s.base = mix(s.base * (1.0 - 0.42 * rim), vec3f(0.012, 0.011, 0.010), k * 0.95);
+    s.n = normalize(s.n + side * sign(c - v) * rim * 0.22);
+    s.rough = mix(s.rough, 1.0, k);
+  } else {
+    // where wheels have bent a tired road too often it breaks into pieces a hand wide, the more the nearer the middle
+    let much = 1.0 - smoothstep(0.3, 0.98, abs(v) + (noise2(wp * 0.33 + 0.1) - 0.5) * 1.1);
+    if (much > 0.01) {
+      let q = wp / 0.155 + vec2f(noise2(wp * 0.83), noise2(wp * 0.83 + 0.51)) * 1.5 + vec2f(n, noise2(wp * 5.3 + 0.81)) * 0.34;
+      let b = ground_cells(q); let d = b.x * 0.155;
+      let more = smoothstep(0.35, 0.65, noise2(wp * 0.71 + 0.33)) * much; let hw = 0.0007 + 0.0038 * more;
+      let k = ground_cover(d, hw, w * W) * smoothstep(0.02, 0.3, much);
+      let rim = (1.0 - smoothstep(hw, hw + 0.006 + 0.016 * more, d)) * much;
+      s.base *= 1.0 + (b.y - 0.5) * 0.16 * much;
+      s.base = mix(s.base, vec3f(0.036, 0.033, 0.029), rim * (0.3 + 0.45 * more));
+      s.base = mix(s.base, vec3f(0.012, 0.011, 0.010), k * 0.92);
+      s.n = normalize(s.n + vec3f(b.y - 0.5, 0.0, fract(b.y * 31.7) - 0.5) * 0.09 * much);
+      s.rough = mix(s.rough, 1.0, k);
+    }
+  }
+  return s;
+}
+
 fn surface_ground(h: Hit, m: Material) -> Surface {
   let kind = u32(m.p[0] + 0.5);
   let mp = ground_map(h, m);
@@ -237,6 +315,7 @@ fn surface_ground(h: Hit, m: Material) -> Surface {
     case 3u: { return ground_paint(h, m, mp); }
     case 4u: { return ground_kerb(h, m, mp); }
     case 6u: { return ground_steel(h, m); }
+    case 7u: { return ground_tar(h, m, mp); }
     default: { return ground_plain(h, m, mp); }
   }
 }

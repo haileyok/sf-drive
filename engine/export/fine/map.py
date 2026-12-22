@@ -95,7 +95,7 @@ def main(out, fine):
             T = V[F]
             n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
             up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
-            kind = 1.0 if m["material"] == "asphalt" else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
+            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
             A = np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)
             tops.append((T[up][:, :, [0, 2]], A))
     print(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
