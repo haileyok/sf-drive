@@ -80,3 +80,34 @@ def loop(V, F, U, keep=None):
     a, b, c = F[:, 0], F[:, 1], F[:, 2]
     F2 = np.concatenate([np.c_[a, ab, ca], np.c_[ab, b, bc], np.c_[ca, bc, c], np.c_[ab, bc, ca]])
     return V2, F2, U2, src
+
+
+def slim(F, groups, target, V, keep=None, favour=None):
+    """fewer triangles that look the same from 1.5 m: quadric edge collapse (pymeshlab) in each group of triangles (a material) by itself, its border
+    and every seam of its uv kept (corners are split there already, so a seam is a border too), the corners that stay where they were, so that
+    their normal, uv and word stay theirs. groups: an id per triangle; target: triangles in all, shared out by each group's count (a group in
+    `keep` stays whole; one in `favour` keeps that many times its share, as far as it has triangles). Returns the triangles left (numbers of the same
+    corners) and their groups"""
+    import pymeshlab as ml
+    groups = np.asarray(groups); keep = set(keep or ()); ids = list(dict.fromkeys(groups.tolist()))
+    favour = favour or {}; count = {g: int((groups == g).sum()) for g in ids}
+    fixed = sum(count[g] for g in ids if g in keep); free = sum(count[g] * favour.get(g, 1.) for g in ids if g not in keep)
+    share = max(target - fixed, 0) / max(free, 1)
+    for _ in range(4):                                        # a favoured group that would keep more than it has stays whole, its rest shared out
+        whole = [g for g in ids if g not in keep and share * favour.get(g, 1.) >= 1]
+        free = sum(count[g] * favour.get(g, 1.) for g in ids if g not in keep and g not in whole)
+        share = max(target - fixed - sum(count[g] for g in whole), 0) / max(free, 1)
+    outF, outG = [], []
+    for g in ids:
+        f = F[groups == g]
+        if g in keep or share * favour.get(g, 1.) >= 1 or len(f) < 64:
+            outF.append(f); outG += [g] * len(f); continue
+        u, inv = np.unique(f, return_inverse=True); lf = inv.reshape(-1, 3)
+        code = np.stack([u & 255, (u >> 8) & 255, (u >> 16) & 255, np.full(len(u), 255)], 1) / 255.
+        ms = ml.MeshSet(verbose=False); ms.add_mesh(ml.Mesh(vertex_matrix=V[u].astype(np.float64), face_matrix=lf.astype(np.int32), v_color_matrix=code))
+        ms.meshing_decimation_quadric_edge_collapse(targetfacenum=max(int(len(f) * share * favour.get(g, 1.)), 16), qualitythr=.4, preserveboundary=True, boundaryweight=3.,
+                                                    preservenormal=True, preservetopology=True, optimalplacement=False, planarquadric=True, autoclean=False)
+        q = ms.current_mesh(); c = np.round(q.vertex_color_matrix() * 255).astype(np.int64); back = c[:, 0] | (c[:, 1] << 8) | (c[:, 2] << 16)
+        nf = back[q.face_matrix()]
+        outF.append(nf); outG += [g] * len(nf)
+    return np.vstack(outF), np.array(outG)

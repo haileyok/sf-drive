@@ -523,6 +523,11 @@ def plan(S):
 
 SPOTS = ((797.0, 2193.0), (823.0, 2155.0), (812.0, 2188.0))       # the first view, the café, the corner of the crossing
 NEAR_R = 15.0
+# light, while the engine's speed comes first: only the near people (the plan's crowd is not written), at most 8 with the café woman, each under
+# MOST triangles with head and hair (the body thinned to NEAR_BODY, the head's skin to NEAR_SKIN, cards of hair in what is left), clothes' pictures 1024
+LIGHT = True
+MOST, NEAR_BODY, NEAR_SKIN, CLOTH_PIC = 58000, 27000, 12000, 1024
+LIGHT_NEAR = ("m24", "w28", "m30", "w13+w29", "m12", "m22")          # the corner of the crossing, the first view, the café's window
 I24 = np.tile(np.c_[np.eye(3), np.zeros(3)], (24, 1, 1))
 # who stands within NEAR_R of the spots: made for the near view (blender/people/close.py: posed, their clothes simulated into the pose), so their
 # resting form is their pose. how: "street" faces away from the nearest house, "window" faces it from in front, "lean" has the back on its wall,
@@ -577,7 +582,8 @@ def wall_at(S, x, z):
 def near(S):
     """the near view: everybody of the plan within NEAR_R of a spot goes, and so does anybody who has a look of the near people (they come back
     with another look where they were); then the near people, placed as NEAR has them"""
-    names = [n for row in NEAR for n in row[0].split("+")]
+    rows = [row for row in NEAR if not LIGHT or row[0] in LIGHT_NEAR]
+    names = [n for row in rows for n in row[0].split("+")]
     close = lambda q: min(math.hypot(q["x"] - a, q["z"] - b) for a, b in SPOTS) < NEAR_R
     again, keep, cloud = [], [], []
     for q, c in zip(S.people, S.cloud):
@@ -591,7 +597,7 @@ def near(S):
     S.people, S.cloud = keep, cloud
     S.used = {q["look"] for q in S.people} | set(names)
     log = []
-    for row in NEAR:
+    for row in rows:
         who, x, z, how, turn = row
         if not all(near_ready(n) for n in who.split("+")):
             log.append((f"near {who}", x, z, False, "not made yet")); continue
@@ -697,7 +703,7 @@ def pictures(look, pal, out, key):
 def near_body(look, pal, out, key, name, scale):
     """pictures() of a near look, its skin in the family `skin` (detail a: how thick the tissue is, 20 mm), and the gain that takes its head's skin
     (people_near) to the colour of the body's skin where they meet"""
-    import people_near
+    import people_near, people_her
     c, d = pictures(look, pal, out, key)
     rgba = np.asarray(Image.open(out / c).convert("RGBA")).astype(np.float32) / 255
     col = linear_(rgba[..., :3])
@@ -721,6 +727,9 @@ def near_body(look, pal, out, key, name, scale):
     body = col[py, px].mean(0) if band.any() else col[part == 0].mean(0)
     face = people_near.neck_colour(name)
     gain = np.clip(body / np.maximum(face, 1e-4), .25, 2.5)
+    if LIGHT and size > CLOTH_PIC:                          # mostly clothes: 1024 is what 1.5 m shows of them
+        for f_, how in ((c, dict(quality=94, method=6, exact=True)), (d, dict(lossless=True, method=4, exact=True))):
+            people_her.capped(Image.open(out / f_), CLOTH_PIC).save(out / f_, **how)
     return c, d, gain, dict(body_neck=body.round(4).tolist(), head_neck=face.round(4).tolist(), gain=gain.round(3).tolist(), band=int(band.sum()))
 
 
@@ -746,17 +755,21 @@ def write(S, out, only_near=False):
         stage_her(S.ground, S.things, S.built, out)
         import people_cafe
         cafe = people_cafe.stage_cafe(S, out, write_person)
-    import people_near
+    import people_near, people_mesh
     for i, q in enumerate(S.people):
-        if only_near and q["role"] != "near":
+        if (only_near or LIGHT) and q["role"] != "near":
             continue
         look = S.cache(q["look"])
         v, n = look.skin(q["M"])
         v *= q["scale"]
-        mats = np.array([MATS[int(p)] for p in look.p[look.f[:, 0]]])
+        lf, lu = look.f, look.u
+        mats = np.array([MATS[int(p)] for p in look.p[lf[:, 0]]])
+        near = q["role"] == "near"
+        if near and LIGHT:                                   # the body thinned where it does not show, so that with its head and hair it stays under MOST
+            lf, mats = people_mesh.slim(lf, mats, NEAR_BODY, v, keep=["eyes"])
+            u_, inv = np.unique(lf, return_inverse=True); v, n, lu, lf = v[u_], n[u_], lu[u_], inv.reshape(-1, 3)
         names = sorted(set(mats))
         key = f"p{i:02d}_{q['look']}"
-        near = q["role"] == "near"
         base = q["look"].removesuffix("_c")
         if near:
             c, d, gain, q["skin"] = near_body(look, q["palette"], out, key, base, q["scale"])
@@ -766,14 +779,14 @@ def write(S, out, only_near=False):
         cs, sn = math.cos(h), math.sin(h)
         m = [cs, 0, sn, q["x"] - ORIGIN[0], 0, 1, 0, q["y"] - ORIGIN[1], -sn, 0, cs, q["z"] - ORIGIN[2]]
         fam = lambda x: dict(family="skin", p=people_near.SKIN_P, rough=1, metal=0) if near and x == "skin" else {}
-        meshes.append(dict(name=f"{q['role']}: {q['look']}", verts=len(v), tris=len(look.f), pos=put(v.astype("<f4")), nrm=put(n.astype("<f4")),
-                           uv=put(look.u.astype("<f4")), idx=put(look.f.astype("<u4")), mats=put(np.array([names.index(x) for x in mats], "<u2")),
+        meshes.append(dict(name=f"{q['role']}: {q['look']}", verts=len(v), tris=len(lf), pos=put(v.astype("<f4")), nrm=put(n.astype("<f4")),
+                           uv=put(lu.astype("<f4")), idx=put(lf.astype("<u4")), mats=put(np.array([names.index(x) for x in mats], "<u2")),
                            materials=[dict(name=f"{q['look']} {x}", kind=x, color=c, detail=d, **fam(x)) for x in names], m=[round(a, 6) for a in m]))
-        tri = len(look.f)
+        tri = len(lf)
         if near:
             # ICT's head, a mesh of its own with the same place and scale
             hc = np.array(q["palette"]["hair"], float) if "hair" in q["palette"] else None          # linear, as pictures() takes it
-            V, N, U, F, T, hm, info, X = people_near.head(base, out, gain, body=len(look.f), hair=hc)
+            V, N, U, F, T, hm, info, X = people_near.head(base, out, gain, body=len(lf), hair=hc, most=MOST if LIGHT else 90000, skin=NEAR_SKIN if LIGHT else None)
             V = V * q["scale"]
             hn = sorted(set(T.tolist()))
             meshes.append(dict(name=f"{q['role']}: {q['look']}'s head", verts=len(V), tris=len(F), pos=put(V.astype("<f4")), nrm=put(N.astype("<f4")),
@@ -789,9 +802,11 @@ def write(S, out, only_near=False):
     json.dump(dict(origin=ORIGIN.tolist(), her=HER, cafe=cafe, coupe=COUPE, people=keep), open(out / "scene.json", "w"), indent=1)
 
 
-def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=True, **more):
-    """one person staged by herself: <file>.json and <file>.bin (her body, her hair as strands in two forms), all in her own frame, placed by m"""
+def write_person(out, file, title, her, V, N, U, F, T, mats, m, hair=None, **more):
+    """one person staged by herself: <file>.json and <file>.bin (her body, her hair as strands in two forms, or none while people_her.LIGHT: her
+    cards are in the body's mesh then), all in her own frame, placed by m"""
     import people_her
+    hair = not people_her.LIGHT if hair is None else hair
     blob = open(out / f"{file}.bin", "wb")
     at = 0
 
