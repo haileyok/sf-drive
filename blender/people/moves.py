@@ -58,20 +58,20 @@ def cycles(c, least=.55, many=8, straight=9, half=False):
     for a, m, b, _, u in good:
         t = np.r_[np.linspace(a, m, n // 2, endpoint=False), np.linspace(m, b, n // 2 + 1)]; i = np.floor(t).astype(int); f = (t - i)[:, None]; j = np.minimum(i + 1, len(yaw) - 1); at = lambda q: q[i] * (1 - f) + q[j] * f; back = axis(Y, -at(yaw[:, None])[:, 0])
         def atq(q): A, B = q[i], q[j]; B = B * np.sign((A * B).sum(-1, keepdims=True)); r = A * (1 - f) + B * f; return qmul(back, r / np.linalg.norm(r, axis=-1, keepdims=True))
-        o = {k: atq(c.turns(k)) for k in c.i}; o.update({"@" + k: rot(back, (at(c[k]) - at(ref)) * [1, 0, 1]) + at(c[k]) * [0, 1, 0] for k in ("hips", "thighL", "thighR", "footL", "footR", "toeL", "toeR", "handL", "handR")}); o["secs"], o["speed"] = (b - a) * dt, u; out.append(o)
+        o = {k: atq(c.turns(k)) for k in c.i}; o.update({"@" + k: rot(back, (at(c[k]) - at(ref)) * [1, 0, 1]) + at(c[k]) * [0, 1, 0] for k in ("hips", "thighL", "thighR", "footL", "footR", "toeL", "toeR", "handL", "handR")}); o["secs"], o["speed"], o["first"] = (b - a) * dt, u, (m - a) * dt; out.append(o)
     if half: out += [mirrored(o) for o in out]
     # the ones most like the mean
     def mean(l):
         r = {}
         for k in l[0]:
-            if k in ("secs", "speed"): r[k] = float(np.mean([o[k] for o in l])); continue
+            if k in ("secs", "speed", "first"): r[k] = float(np.mean([o[k] for o in l])); continue
             q = np.stack([o[k] for o in l]); q = q * np.sign((q * q[:1]).sum(-1, keepdims=True)) if k[0] != "@" else q; q = q.mean(0); r[k] = q if k[0] == "@" else q / np.linalg.norm(q, axis=-1, keepdims=True)
         return r
     for _ in range(3):
         M = mean(out); far = [sum(np.abs(np.sign((o[k] * M[k]).sum(-1, keepdims=True)) * o[k] - M[k]).mean() for k in c.i) + np.abs(o["@footL"] - M["@footL"]).mean() * 3 for o in out]; out = [out[i] for i in np.argsort(far)[:max(many, len(out) * 2 // 3) if _ < 2 else many]]
     M = mean(out)
     for k in list(M):                                                             # closed: what is missing at the end is spread over the cycle
-        if k in ("secs", "speed"): continue
+        if k in ("secs", "speed", "first"): continue
         q = M[k]; w = np.linspace(-.5, .5, n + 1)[:, None]; d = q[0] * (np.sign((q[0] * q[-1]).sum()) if k[0] != "@" else 1) - q[-1]; q = q + d * (w + .0); q = q if k[0] == "@" else q / np.linalg.norm(q, axis=-1, keepdims=True); M[k] = q[:n]
     M["leg"], M["T"], M["i"] = c.leg, c.T, c.i; M["n"] = len(out); return M
 
@@ -81,6 +81,7 @@ def mirrored(o):
     q = {}; sw = lambda k: k[:-1] + {"L": "R", "R": "L"}[k[-1]] if k[-1] in "LR" else k
     for k, a in o.items():
         if k in ("secs", "speed"): q[k] = a; continue
+        if k == "first": q[k] = o["secs"] - a; continue
         a = a[:32]; a = np.roll(a, -16, 0); a = np.vstack([a, a[:1]]); q[sw(k)] = a * ([-1, 1, 1] if k[0] == "@" else [1, -1, -1, 1])
     return q
 
