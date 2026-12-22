@@ -64,7 +64,7 @@ async function loadPictures(device: GPUDevice, base: string, json: SceneJson & {
   const T = GPUTextureUsage, bench = await new Bench(device).start(), out = json.classes.map((size, c) => device.createTexture({ label: `pictures ${size}`, size: json.layers[c] ? [size, size, json.layers[c]] : [4, 4, 1], mipLevelCount: json.layers[c] ? Math.log2(size) + 1 : 1, format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: T.TEXTURE_BINDING | T.COPY_DST }));
   const bags = new Map<string, Promise<Blob>>(), blob = (f: string) => { let b = bags.get(f); if (!b) { b = fetch(`${base}/${f}`).then((r) => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.blob(); }); if (f.includes("bag_")) bags.set(f, b); } return b; };
   const todo = json.pics.slice().sort((a, b) => b.bytes - a.bytes); let i = 0, n = 0;
-  await Promise.all(Array.from({ length: 10 }, async () => { while (i < todo.length) { const p = todo[i++], b = await blob(p.file), image = await openPicture(b.slice(p.at, p.at + p.bytes, "image/avif")); bench.put(image, json.classes[p.class], p.use, out[p.class], p.layer); step(p.bytes); if (++n % 24 === 0) await device.queue.onSubmittedWorkDone(); } }));
+  await Promise.all(Array.from({ length: 10 }, async () => { while (i < todo.length) { const p = todo[i++], b = await blob(p.file), image = await openPicture(b.slice(p.at, p.at + p.bytes, "image/avif")); for (const job of bench.put(image, json.classes[p.class], p.use, out[p.class], p.layer)) job(); step(p.bytes); if (++n % 24 === 0) await device.queue.onSubmittedWorkDone(); } }));
   await device.queue.onSubmittedWorkDone(); bench.end(); return out;
 }
 

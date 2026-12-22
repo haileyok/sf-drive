@@ -1,6 +1,7 @@
 // Pictures arrive as ordinary files; here they get their smaller steps and are packed into BC7 blocks (mode 6: one line through all four channels; mode 5: one through three and
 // the fourth by itself, four ways), the closest wins. The same method as src/core/bc7.ts, for a compute shader.
-struct How { size: u32, use_: u32, gain: f32, first: u32 }                 // use_: 0 colour, 1 cut-out, 2 detail, 3 linear
+struct How { size: u32, use_: u32, gain: f32, first: u32, row: u32, a: u32, b: u32, c: u32 }     // row: the line of blocks this piece of the work begins with
+                 // use_: 0 colour, 1 cut-out, 2 detail, 3 linear
 @group(0) @binding(0) var<uniform> H: How;
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba8unorm, write>;
@@ -35,7 +36,8 @@ fn line(fine: bool) -> f32 {
   }
   return best;
 }
-@compute @workgroup_size(4, 4) fn pack(@builtin(global_invocation_id) g: vec3u) {
+@compute @workgroup_size(4, 4) fn pack(@builtin(global_invocation_id) g0: vec3u) {
+  let g = g0 + vec3u(0u, H.row, 0u);
   let across = max(1u, H.size / 4u); if (any(g.xy >= vec2u(across))) { return; } let last = vec2u(H.size - 1u); var P: array<vec4f, 16>;
   for (var i = 0u; i < 16u; i++) { var c = textureLoad(src, min(g.xy * 4u + vec2u(i & 3u, i >> 2u), last), 0); if (H.use_ == 1u) { c.a = min(1.0, c.a * H.gain); } P[i] = floor(c * 255.0 + 0.5); B[i] = P[i]; }
   var best = line(true); o = array<u32, 4>(0u, 0u, 0u, 0u); if (I[0] > 7u) { let t = E0; E0 = E1; E1 = t; for (var i = 0; i < 16; i++) { I[i] = 15u - I[i]; } }

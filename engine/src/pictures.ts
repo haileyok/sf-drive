@@ -18,20 +18,21 @@ export class Bench {
   async start() { const module = this.d.createShaderModule({ code: pictureCode }), layout = this.d.createPipelineLayout({ bindGroupLayouts: [this.lay] }); this.pipes = await Promise.all(["copy", "half_", "pack"].map((entryPoint) => this.d.createComputePipelineAsync({ layout, compute: { module, entryPoint } }))); return this; }
   private at(size: number) {
     let b = this.places.get(size); const d = this.d, T = GPUTextureUsage, B = GPUBufferUsage;
-    if (!b) { b = { raw: d.createTexture({ size: [size, size], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT }), work: d.createTexture({ size: [size, size], mipLevelCount: Math.log2(size) + 1, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }), packed: d.createBuffer({ size: size * size * 2, usage: B.STORAGE | B.COPY_SRC }), how: d.createBuffer({ size: 256 * 16, usage: B.UNIFORM | B.COPY_DST }) }; this.places.set(size, b); }
+    if (!b) { b = { raw: d.createTexture({ size: [size, size], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT }), work: d.createTexture({ size: [size, size], mipLevelCount: Math.log2(size) + 1, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }), packed: d.createBuffer({ size: size * size * 2, usage: B.STORAGE | B.COPY_SRC }), how: d.createBuffer({ size: 256 * 48, usage: B.UNIFORM | B.COPY_DST }) }; this.places.set(size, b); }
     return b;
   }
-  /** Puts an opened picture into one layer of a list of pictures. */
-  put(image: ImageBitmap, size: number, use: string, to: GPUTexture, layer: number) {
-    const d = this.d, { raw, work, packed, how } = this.at(size), [copy, half, pack] = this.pipes, steps = Math.log2(size) + 1, u = USES.indexOf(use), h = new Uint32Array(64 * 16), hf = new Float32Array(h.buffer), row = (b: number) => Math.max(256, b * 16), firsts: number[] = [];
-    d.queue.copyExternalImageToTexture({ source: image }, { texture: raw, premultipliedAlpha: false }, [size, size]); image.close(); let first = 0;
-    for (let m = 0; m < steps; m++) { const s = Math.max(1, size >> m), b = Math.max(1, s / 4); firsts.push(first); h.set([s, u, 0, first], m * 64); hf[m * 64 + 2] = u === 1 ? 1 + 0.12 * m : 1; first += (row(b) / 16) * b; first = Math.ceil(first / 16) * 16; }
-    d.queue.writeBuffer(how, 0, h); const e = d.createCommandEncoder(), pass = e.beginComputePass(), view = (m: number) => work.createView({ baseMipLevel: m, mipLevelCount: 1 });
-    const go = (pipe: GPUComputePipeline, m: number, src: GPUTextureView, dst: GPUTextureView, buf: GPUBuffer, n: number) => { pass.setPipeline(pipe); pass.setBindGroup(0, d.createBindGroup({ layout: this.lay, entries: [{ binding: 0, resource: { buffer: how, size: 16 } }, { binding: 1, resource: src }, { binding: 2, resource: dst }, { binding: 3, resource: { buffer: buf } }] }), [m * 256]); pass.dispatchWorkgroups(n, n); };
-    go(copy, 0, raw.createView(), view(0), this.spareBuf, Math.ceil(size / 8)); for (let m = 1; m < steps; m++) go(half, m, view(m - 1), view(m), this.spareBuf, Math.ceil(Math.max(1, size >> m) / 8));
-    for (let m = 0; m < steps; m++) go(pack, m, view(m), this.spare.createView(), packed, Math.ceil(Math.max(1, (size >> m) / 4) / 4)); pass.end();
-    for (let m = 0; m < steps; m++) { const b = Math.max(1, (size >> m) / 4); e.copyBufferToTexture({ buffer: packed, offset: firsts[m] * 16, bytesPerRow: row(b), rowsPerImage: b }, { texture: to, mipLevel: m, origin: [0, 0, layer] }, [b * 4, b * 4, 1]); }
-    d.queue.submit([e.finish()]);
+  /** Puts an opened picture into one layer of a list of pictures. What it gives back are the pieces of that work, each small enough to go beside a frame; done when all have run. */
+  put(image: ImageBitmap, size: number, use: string, to: GPUTexture, layer: number): (() => void)[] {
+    const d = this.d, { raw, work, packed, how } = this.at(size), [copy, half, pack] = this.pipes, steps = Math.log2(size) + 1, u = USES.indexOf(use), h = new Uint32Array(64 * 48), hf = new Float32Array(h.buffer), row = (b: number) => Math.max(256, b * 16), firsts: number[] = [], BAND = 32; let first = 0, n = 0;
+    const bands: { at: number; m: number; rows: number; blocks: number }[] = [], entry = (s: number, m: number, from: number, r: number) => { h.set([s, u, 0, from, r], n * 64); hf[n * 64 + 2] = u === 1 ? 1 + 0.12 * m : 1; return n++; }, plain: number[] = [];
+    for (let m = 0; m < steps; m++) { const s = Math.max(1, size >> m), b = Math.max(1, s / 4); firsts.push(first); plain.push(entry(s, m, first, 0)); for (let r = 0; r < b; r += b > 256 ? BAND * 4 : b) { const rows = Math.min(b > 256 ? BAND * 4 : b, b - r); bands.push({ at: r ? entry(s, m, first, r) : plain[m], m, rows, blocks: rows * b }); } first += (row(b) / 16) * b; first = Math.ceil(first / 16) * 16; }
+    const view = (m: number) => work.createView({ baseMipLevel: m, mipLevelCount: 1 }), run = (f: (go: (pipe: GPUComputePipeline, at: number, src: GPUTextureView, dst: GPUTextureView, buf: GPUBuffer, x: number, y: number) => void, e: GPUCommandEncoder, end: () => void) => void) => {
+      const e = d.createCommandEncoder(), pass = e.beginComputePass(); let open = true; f((pipe, at, src, dst, buf, x, y) => { pass.setPipeline(pipe); pass.setBindGroup(0, d.createBindGroup({ layout: this.lay, entries: [{ binding: 0, resource: { buffer: how, size: 32 } }, { binding: 1, resource: src }, { binding: 2, resource: dst }, { binding: 3, resource: { buffer: buf } }] }), [at * 256]); pass.dispatchWorkgroups(x, y); }, e, () => { pass.end(); open = false; }); if (open) pass.end(); d.queue.submit([e.finish()]);
+    };
+    const jobs: (() => void)[] = [() => { d.queue.copyExternalImageToTexture({ source: image }, { texture: raw, premultipliedAlpha: false }, [size, size]); image.close(); d.queue.writeBuffer(how, 0, h); run((go) => { go(copy, 0, raw.createView(), view(0), this.spareBuf, Math.ceil(size / 8), Math.ceil(size / 8)); for (let m = 1; m < steps; m++) { const k = Math.ceil(Math.max(1, size >> m) / 8); go(half, plain[m], view(m - 1), view(m), this.spareBuf, k, k); } }); }];
+    for (let i = 0; i < bands.length;) { const part: typeof bands = []; let sum = 0; while (i < bands.length && (!part.length || sum + bands[i].blocks <= 140000)) { sum += bands[i].blocks; part.push(bands[i++]); } jobs.push(() => run((go) => { for (const b of part) go(pack, b.at, view(b.m), this.spare.createView(), packed, Math.ceil(Math.max(1, (size >> b.m) / 4) / 4), Math.ceil(b.rows / 4)); })); }
+    jobs.push(() => run((_, e, end) => { end(); for (let m = 0; m < steps; m++) { const b = Math.max(1, (size >> m) / 4); e.copyBufferToTexture({ buffer: packed, offset: firsts[m] * 16, bytesPerRow: row(b), rowsPerImage: b }, { texture: to, mipLevel: m, origin: [0, 0, layer] }, [b * 4, b * 4, 1]); } }));
+    return jobs;
   }
   end() { for (const b of this.places.values()) { b.raw.destroy(); b.work.destroy(); b.packed.destroy(); b.how.destroy(); } this.places.clear(); }
 }
@@ -42,7 +43,7 @@ export interface Pic { class: number; layer: number; use: string; small: [string
 interface State { /** where it lies in the materials' words */ at: number[]; base: number; now: number; slot: number; want: number; seen: number; busy: boolean }
 
 export class Pictures {
-  textures: GPUTexture[] = []; bytes = 0; private bench: Bench; private st: State[] = []; private owner: Int32Array; private free: number[][] = []; private frames = 0; private read: GPUBuffer; private reading = false; private jobs = 0; private ready: { p: number; size: number; image: ImageBitmap }[] = []; private quiet = 0;
+  textures: GPUTexture[] = []; bytes = 0; private bench: Bench; private st: State[] = []; private owner: Int32Array; private free: number[][] = []; private frames = 0; private read: GPUBuffer; private reading = false; private jobs = 0; private ready: { p: number; size: number; image: ImageBitmap }[] = []; private quiet = 0; private work: (() => void)[] = [];
   constructor(private readonly d: GPUDevice, private readonly base: string, private readonly pics: Pic[], private readonly native: number[], private readonly words: GPUBuffer) {
     this.bench = new Bench(d); this.owner = new Int32Array(SLOTS).fill(-1); this.read = d.createBuffer({ size: SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
@@ -53,15 +54,15 @@ export class Pictures {
     this.textures = SIZES.map((size, c) => { const layers = c < 5 ? room[c] : c === 5 ? Math.min(2048, n) : Math.max(0, n - 2048), none = layers < 1; return d.createTexture({ label: `pictures ${size}`, size: none ? [4, 4, 1] : [size, size, layers], mipLevelCount: none ? 1 : Math.log2(size) + 1, format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: T.TEXTURE_BINDING | T.COPY_DST }); }); this.free = room.map((r) => Array.from({ length: r }, (_, i) => r - 1 - i));
     for (const l of lists) { for (let i = 0; i < l.data.length; i++) if (l.is(i)) { const p = byRef.get(l.data[i]); if (p === undefined) continue; this.st[p].at.push(l.at + i * 4); l.data[i] = this.st[p].base; } d.queue.writeBuffer(this.words, l.at, l.data as Uint32Array<ArrayBuffer>); }
     const bags = new Map<string, Promise<Blob>>(), bag = (f: string) => { let b = bags.get(f); if (!b) { b = fetch(`${this.base}/${f}`).then(async (r) => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.blob(); }); bags.set(f, b); } return b; }; let i = 0, k = 0;
-    await Promise.all(Array.from({ length: 12 }, async () => { while (i < n) { const me = i++, p = this.pics[me], b = await bag(p.small[0]), image = await openPicture(b.slice(p.small[1], p.small[1] + p.small[2], "image/avif")), r = this.st[me].base; this.bench.put(image, 128, p.use, this.textures[r >> 16], r & 0xffff); this.owner[(r >> 16) * 2048 + (r & 0xffff)] = me; step(p.small[2]); this.bytes += p.small[2]; if (++k % 64 === 0) await d.queue.onSubmittedWorkDone(); } }));
+    await Promise.all(Array.from({ length: 12 }, async () => { while (i < n) { const me = i++, p = this.pics[me], b = await bag(p.small[0]), image = await openPicture(b.slice(p.small[1], p.small[1] + p.small[2], "image/avif")), r = this.st[me].base; for (const job of this.bench.put(image, 128, p.use, this.textures[r >> 16], r & 0xffff)) job(); this.owner[(r >> 16) * 2048 + (r & 0xffff)] = me; step(p.small[2]); this.bytes += p.small[2]; if (++k % 64 === 0) await d.queue.onSubmittedWorkDone(); } }));
   }
   private point(p: number, ref: number) { const w = new Uint32Array([ref]); for (const a of this.st[p].at) this.d.queue.writeBuffer(this.words, a, w); }
 
   /** After every frame: `needs` holds, from byte `at` on, the size every slot was wanted in. */
   update(needs: GPUBuffer, at: number) {
-    // what has come goes onto the card, one a frame, for packing a big one takes a while
-    const r = this.ready.shift();
-    if (r) { const s = this.st[r.p], c = SIZES.indexOf(r.size), l = this.room(c); if (l < 0) { r.image.close(); s.busy = false; s.want = 0; } else { this.bench.put(r.image, r.size, this.pics[r.p].use, this.textures[c], l); const old = s.slot; s.slot = c * 2048 + l; s.now = c; s.busy = false; this.owner[s.slot] = r.p; this.point(r.p, (c << 16) | l); if (old >= 0) { this.owner[old] = -1; this.free[old >> 11].push(old & 2047); } this.quiet = 0; } }
+    // what has come goes onto the card piece by piece, a little in every frame
+    if (this.work.length) this.work.shift()!();
+    else { const r = this.ready.shift(); if (r) { const s = this.st[r.p], c = SIZES.indexOf(r.size), l = this.room(c); if (l < 0) { r.image.close(); s.busy = false; s.want = 0; } else { this.work = this.bench.put(r.image, r.size, this.pics[r.p].use, this.textures[c], l); this.work.push(() => { const old = s.slot; s.slot = c * 2048 + l; s.now = c; s.busy = false; this.owner[s.slot] = r.p; this.point(r.p, (c << 16) | l); if (old >= 0) { this.owner[old] = -1; this.free[old >> 11].push(old & 2047); } }); if (r.size < 1024) while (this.work.length) this.work.shift()!(); this.quiet = 0; } } }
     if (++this.frames % 6 || this.reading) return; this.reading = true; const e = this.d.createCommandEncoder(); e.copyBufferToBuffer(needs, at, this.read, 0, SLOTS * 4); e.clearBuffer(needs, at, SLOTS * 4); this.d.queue.submit([e.finish()]);
     void this.read.mapAsync(GPUMapMode.READ).then(() => { this.look(new Uint32Array(this.read.getMappedRange())); this.read.unmap(); this.reading = false; });
   }
@@ -74,7 +75,7 @@ export class Pictures {
   }
   /** pictures that should be sharper */ left = 0;
   /** Nothing on its way, and nothing asked for in the last few looks. */
-  get calm() { return !this.jobs && !this.ready.length && !this.left && this.quiet > 12; }
+  get calm() { return !this.jobs && !this.ready.length && !this.work.length && !this.left && this.quiet > 12; }
   /** A free layer; if there is none, what nobody has looked at for longest goes back to its small picture. */
   private room(c: number): number {
     const f = this.free[c].pop(); if (f !== undefined) return f; let old = -1; for (let l = 0; l < 2048; l++) { const p = this.owner[c * 2048 + l]; if (p >= 0 && (old < 0 || this.st[p].seen < this.st[old].seen)) old = p; } if (old < 0 || this.frames - this.st[old].seen < 60) return -1;

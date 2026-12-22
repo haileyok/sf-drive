@@ -148,6 +148,21 @@ export default function start(data: unknown, clock: () => number /* hour */): Mo
 - All movers together: at most 512 places and 1 ms of script a frame **without a compiler** (some players' browsers interpret; that is about 20,000 simple steps). Simulate at 10 to 20 steps
   a second and glide between; only what is near the eye needs detail.
 
+## Levels of detail
+
+You write everything once, as good as it looks from as near as one can stand. `engine/tools/cells.ts` makes the coarser levels: cells of 32 m near by, up to 2 km far off, each level made
+for a distance (0, 16, 40, 80, 160, 400, 1200 m) and allowed to be off by one to two pixels there. What stands in many places (an instance's mesh used more than twice) keeps levels of its own;
+from 40 m on small things are built into their cell. What this asks of you:
+
+- **Leaves** need "leaves", "leaf", "twig", "frond", "fern", "grass" or "needle" in their material's name and one of the flags `thin` or `cutout`. Then they thin out with distance and those that stay grow;
+  without it a crown goes bald. Each leaf hangs together by its own corners.
+- **Ground** (materials `ground/asphalt`, `walk`, `lot`, `terrain`, `kerb`, `grass`, `gutter`, `yard`, `deck`, `concrete`) keeps its borders up to 160 m, so neighbouring materials don't gape.
+- `Hit.x` may mix along edges where shapes merge from 40 m on, except for `timed` materials. So don't let a wrong word there look broken from afar.
+- Far versions of your own are only worth it for what moves (fewer slots).
+- Car paint keeps every triangle up to 40 m, since it mirrors the street.
+
+Pictures are there in 128 px from the start; the card asks for them in the size it needs. So a large picture costs nobody anything until somebody stands before it.
+
 ## Checking your part without the card
 
 `node engine/tools/check.mjs <part>`: sizes, offsets, normals, values out of range, lights inside walls; writes `check.txt`. `node engine/tools/look.mjs <part> --at x,z --yaw … --hour …`:
