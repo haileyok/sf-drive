@@ -69,7 +69,8 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   let sd = sqrt(vr / vw) / sqrt(max(1.0, min(x0.z, 32.0) * 0.5)); let fresh = clamp(1.0 - x0.z / 6.0, 0.0, 1.0);
   // a new place that found nothing by bad luck must not take itself for the measure: there the neighbours' mean is it
   var m1 = m0; if (fresh > 0.0) { var c = 0.0; var k = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y) * st, vec2i(0), vec2i(n) - 1)); let j = (q.y * n.x + q.x) * 3u; if (abs(bitcast<f32>(seen[j].x) - t) < 0.03 * t) { c += lum(a[j + 1u].rgb); k += 1.0; } } } m1 = mix(m0, max(m0, c / max(k, 1.0)), fresh); }
-  let l1 = mix(l0, max(l0, x0.x), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + 1e-4); let sm = 1.0 / (m1 * mix(0.25, 1.2, fresh) + sd * 2.0 + 1e-4);
+  let dark = 0.2 / max(bitcast<f32>(S.last), 1e-9);                         // what is hardly lighter than black in the picture is no edge for a new place
+  let l1 = mix(l0, max(l0, x0.x), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + 1e-4 + dark * fresh); let sm = 1.0 / (m1 * mix(0.25, 1.2, fresh) + sd * 2.0 + 1e-4 + 2.0 * dark * fresh);
   let svar = sqrt(max(0.0, x0.w - me.w * me.w)); let sv = 1.0 / (svar * 1.2 + 0.02); let px = env.up.w * t * f32(st);
   var D = vec4f(me.rgb, 0.0); var Mi = mm; var w = 1.0; var wm = 1.0; var V = me.w; var wv = 1.0; let tight = 1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)); const K = array<f32, 3>(0.375, 0.25, 0.0625);
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
@@ -88,7 +89,8 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   let s1 = seen[i + 1u]; let b = unpack4x8unorm(s.w); let base = b.rgb * b.rgb; let q = unpack4x8unorm(s1.x); let f0 = q.rgb * q.rgb; let tt = unpack4x8unorm(s1.y); let T = tt.rgb * tt.rgb; let nn = from_oct(s.y); let v = -ray(vec2f(g.xy)); let nv = max(dot(nn, v), 1e-3); let L = env.sun.xyz; let nl = dot(nn, L);
   let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let D = a[i]; let M = a[i + 1u]; let view = u32(env.live.z);
   var c = D.rgb / PI * base * (1.0 - all) + M.rgb * all * comp; var sun = vec3f(0.0);
-  let hair = (s1.z & 2u) != 0u; let skin = f32((s1.z >> 8u) & 255u) / 255.0;
+  let hair = (s1.z & 2u) != 0u; if (hair) { c = M.rgb; }                 // hair has no one mirror colour, so its light comes as it is
+  let skin = f32((s1.z >> 8u) & 255u) / 255.0;
   if (hair) { sun = hair_light(f0, b.w, nn, v, L); }
   else if (nl > 0.0) { let h = normalize(v + L); let a1 = max(b.w * b.w, 0.004); let a2 = a1 * a1; let nh = dot(nn, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
     let lv = dot(L, v); let sg = b.w * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let matt = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; sun = base * (1.0 - all) * matt * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl; }

@@ -1,16 +1,71 @@
 /**
- * The height of the ground part's surface (engine/parts/ground, GROUND's meshes: near ones, else far, and ring A's slabs and beds), so that what stands on it stands on what is drawn, not on the 2 m height grid.
- *   const ground = groundAt([x0, z0, x1, z1]);   // world metres; reads the finer meshes of the tiles under the box
- *   ground(x, z) -> world y of the highest surface there, or null
- *   ground(x, z, near) -> the surface closest to `near` (for things on a kerb, under a bridge)
+ * The height of the ground, so that what stands on it stands on what is drawn, not on the 2 m height grid.
+ *   const ground = groundAt([x0, z0, x1, z1]);   // world metres
+ *   ground(x, z) -> world y of the ground there, or null (in a building)
+ *   ground(x, z, near) -> the surface closest to `near` (for things on a kerb, under a bridge; only where the old part answers)
+ * In the city's tiles (parts/ground@i_j, CONTRACT.md) from their heights for whoever walks (ground.bin: 25 cm cells, the highest flat ground in
+ * each, bridges' decks left out, and what kind it is): between the four nearest cells of the same kind as the one the point lies in, so that a
+ * kerb's top doesn't lift the road beside it. Elsewhere from the meshes of engine/parts/ground (near ones, else far, and ring A's slabs and
+ * beds), as before.
  */
-import { readFileSync, openSync, readSync, closeSync, existsSync } from 'node:fs';
+import { readFileSync, openSync, readSync, closeSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PARTS, ORIGIN } from './part.mjs';
 
 const CELL = 2;
 
+/** The heights of the city's tiles under a box: [{x0, z0, step, n, h: Float32Array, k: Uint8Array}] from parts/ground@i_j/ground.bin. */
+function tileHeights(box, parts = PARTS) {
+  const out = [];
+  for (const d of existsSync(parts) ? readdirSync(parts) : []) {
+    if (!/^ground@-?\d+_-?\d+$/.test(d) || !existsSync(join(parts, d, 'part.json'))) continue;
+    const g = JSON.parse(readFileSync(join(parts, d, 'part.json'), 'utf8')).ground;
+    if (!g || !existsSync(join(parts, d, g.file))) continue;
+    const size = g.step * g.n;
+    if (g.x0 + size < box[0] || g.x0 > box[2] || g.z0 + size < box[1] || g.z0 > box[3]) continue;
+    const b = readFileSync(join(parts, d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
+  }
+  return out;
+}
+
+/** A tile's height at (x, z): bilinear between the four nearest cells of the kind of the cell (x, z) lies in, else that cell's own, else the
+ *  nearest of the eight round it; null where there is no ground (buildings). */
+function tileAt(t, x, z) {
+  const n = t.n, fx = (x - t.x0) / t.step - 0.5, fz = (z - t.z0) / t.step - 0.5;
+  const ci = Math.min(n - 1, Math.max(0, Math.floor(fx + 0.5))), cj = Math.min(n - 1, Math.max(0, Math.floor(fz + 0.5)));
+  const kind = t.k[cj * n + ci];
+  const i0 = Math.floor(fx), j0 = Math.floor(fz), u = fx - i0, v = fz - j0;
+  let s = 0, w = 0;
+  for (const [di, dj, wt] of [[0, 0, (1 - u) * (1 - v)], [1, 0, u * (1 - v)], [0, 1, (1 - u) * v], [1, 1, u * v]]) {
+    const i = Math.min(n - 1, Math.max(0, i0 + di)), j = Math.min(n - 1, Math.max(0, j0 + dj)), y = t.h[j * n + i];
+    if (t.k[j * n + i] !== kind || !Number.isFinite(y) || kind === 255) continue;
+    s += wt * y; w += wt;
+  }
+  if (w > 1e-6) return s / w;
+  for (let r = 1; r <= 1; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+    const i = ci + di, j = cj + dj;
+    if (i < 0 || j < 0 || i >= n || j >= n) continue;
+    const y = t.h[j * n + i];
+    if (Number.isFinite(y)) return y;
+  }
+  return null;
+}
+
 export function groundAt(box, dir = join(PARTS, 'ground')) {
+  const tiles = tileHeights(box);
+  let old = null;
+  if (!tiles.length) return meshGround(box, dir);
+  return (x, z, near) => {
+    const t = tiles.find((q) => x >= q.x0 && x < q.x0 + q.size && z >= q.z0 && z < q.z0 + q.size);
+    if (t) return tileAt(t, x, z);
+    if (old === null) old = meshGround(box, dir);
+    return old(x, z, near);
+  };
+}
+
+/** The old way: the triangles of engine/parts/ground's meshes under the box. */
+function meshGround(box, dir) {
   if (!existsSync(join(dir, 'part.json'))) return () => null;
   const j = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')), fd = openSync(join(dir, j.bin ?? 'part.bin'), 'r');
   const read = (at, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, at); return new T(b.buffer, b.byteOffset, n); };

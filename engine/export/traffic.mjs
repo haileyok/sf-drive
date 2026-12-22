@@ -4,9 +4,10 @@
  * Meshes that stand nowhere by themselves (`moving`): for each body one mesh with all its materials (paint as car_paint, lamps as car_lamp, whose
  * instance word says which burn) at 40 to 60 thousand triangles, one wheel; for each signal group within reach its lit lenses, one mesh per colour,
  * in scene coordinates, a few millimetres in front of the unlit lenses that part props draws. moves.json: what engine/src/moves/traffic.ts needs:
- * lanes and turns within 250 m (src/world/traffic/network.ts, built here once), the ground under them, signal plans, bus stops, bodies.
+ * lanes and turns over the city's nine tiles (world x 446 to 1214, z 1751 to 2519; src/world/traffic/network.ts, built here once), the ground
+ * under them, signal plans, bus stops, bodies. The cars are spawned round the eye as before (traffic.ts), 80 at most.
  *   node engine/export/traffic.mjs [--part traffic]
- * Reads part props' heads.json (the heads as drawn there) and part ground (heights): run after both.
+ * Reads the heads.json of parts props@i_j (the heads as drawn there; part props where there are no tiles) and part ground (heights): run after both.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -23,8 +24,9 @@ const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7'
 /** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
 const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
 const NAME = arg('part', 'traffic');
-/** The block's middle and how far round it cars drive, metres. */
-const CENTRE = [830, 2135], REACH = 250;
+/** The block's middle, and the square round it where cars drive: the nine tiles of CONTRACT.md (props.mjs NINE), metres. */
+const CENTRE = [830, 2135], HALF = 384, REACH = HALF;
+const inNine = (x, z) => x >= CENTRE[0] - HALF && x < CENTRE[0] + HALF && z >= CENTRE[1] - HALF && z < CENTRE[1] + HALF;
 /** Bodies: 9 cars, a cab, a van, a bus; how many triangles their near form keeps; how often each is seen (the bus only on its lines). */
 const BODIES = [
   ['car.v0', 'car'], ['car.v1', 'car'], ['car.v2', 'car'], ['car.v3', 'car'], ['car.v4', 'car'], ['car.v5', 'car'], ['car.v8', 'car'], ['car.v9', 'car'], ['car.v10', 'car'],
@@ -219,7 +221,7 @@ const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
 const sig = JSON.parse(readFileSync(join(R7, 'data/signals.json'), 'utf8'));
 const laid = existsSync(join(R7, 'data/turns.json')) ? JSON.parse(readFileSync(join(R7, 'data/turns.json'), 'utf8')) : {};
 const halts = existsSync(join(R7, 'data/halts.json')) ? JSON.parse(readFileSync(join(R7, 'data/halts.json'), 'utf8')) : {};
-const inside = (p) => Math.hypot(p[0] - CENTRE[0], p[1] - CENTRE[1]) < REACH;
+const inside = (p) => inNine(p[0], p[1]);
 const edges = graph.edges.filter((e) => e.points.some(inside));
 const ids = new Set(edges.flatMap((e) => [e.a, e.b]));
 const plans = sig.intersections ?? sig.plans ?? [];
@@ -285,11 +287,14 @@ const paths = net.paths.map((p) => {
 const CLEAR = 11;
 const groupPlan = new Map();                                              // group -> { plan, phases it is green in }
 for (const p of plans) p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const id = String(a); (groupPlan.get(id) ?? groupPlan.set(id, { plan: p, phases: [] }).get(id)).phases.push(i); } });
-const headsFile = join(PARTS, 'props', 'heads.json');
-const heads = existsSync(headsFile) ? JSON.parse(readFileSync(headsFile, 'utf8')).heads : [];
-if (!heads.length) console.log(`no heads in ${headsFile}: run props.mjs first; no lit lenses`);
+const headFiles = [];
+for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const f = join(PARTS, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) headFiles.push(f); }
+if (!headFiles.length && existsSync(join(PARTS, 'props', 'heads.json'))) headFiles.push(join(PARTS, 'props', 'heads.json'));
+const heads = headFiles.flatMap((f) => JSON.parse(readFileSync(f, 'utf8')).heads);
+if (!heads.length) console.log(`no heads.json in ${PARTS}/props@i_j: run props.mjs first; no lit lenses`);
+else console.log(`heads: ${heads.length} from ${headFiles.length} parts`);
 // the heads whose lenses this part lights: props.mjs `moved()` leaves them dark (the same test)
-const near = heads.filter((h) => groupPlan.has(h.group) && Math.hypot(h.x - CENTRE[0], h.z - CENTRE[1]) < REACH);
+const near = heads.filter((h) => groupPlan.has(h.group) && inNine(h.x, h.z));
 const used = new Set(net.lanes.flatMap((p) => [p.lane.group, p.lane.left]).filter(Boolean).map(String));
 for (const h of near) used.add(h.group);
 const planList = plans.filter((p) => p.phases.some((ph) => ph.approaches.some((a) => used.has(String(a)))))

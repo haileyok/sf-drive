@@ -12,7 +12,7 @@ export interface View {
   x: number; y: number; z: number; /** compass, degrees, clockwise from north */ yaw: number; /** up is positive */ pitch: number; /** height of the picture, degrees */ fov: number;
   hour: number; /** cover 0..1 */ cloud: number; /** kind of weather: 0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast (between them they blend); left out, only cirrus and a veil (up to cloud 0.6) */ kind?: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
 }
-export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
+export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.15, kind: 2, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
 
 /** The sky map: 4096 across (0.088 degrees a texel), 1536 rows over the horizon and 256 under it (lib.wgsl's sky_uv). */
 const SKY: [number, number] = [4096, 1792];
@@ -52,7 +52,13 @@ export class Renderer {
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
   private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number], open: new Float32Array(0) as Float32Array<ArrayBuffer> }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
   private postN = 0; private postBufs: GPUBuffer[] = [];
-  constructor(readonly device: GPUDevice, readonly scene: Scene) {}
+  scene!: Scene;
+  constructor(readonly device: GPUDevice, readonly families: string[]) {
+    const d = device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
+    const l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))] });
+    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: {} }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] });
+    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
+  }
 
   async start(say: (s: string) => void) {
     const d = this.device; say("sky");
@@ -68,12 +74,8 @@ export class Renderer {
     this.envBuf = d.createBuffer({ size: this.env.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     const C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
-    const l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))] });
-    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: {} }, { binding: 16, visibility: C, sampler: {} }] });
-    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
     say("programs");
-    const layout = d.createPipelineLayout({ bindGroupLayouts: [l0, l1, l2] });
-    [this.skyPipe, this.skyNoise, this.skyWeather, this.skyBlend, this.path] = await Promise.all([pipeline(d, "sky", skyCode, "main"), pipeline(d, "sky noise", skyCode, "noise"), pipeline(d, "weather", skyCode, "weather"), pipeline(d, "sky blend", skyCode, "blend"), pipeline(d, "paths", shared(this.scene.json.families) + "\n" + pathCode, "main", layout)]);
+    [this.skyPipe, this.skyNoise, this.skyWeather, this.skyBlend] = await Promise.all([pipeline(d, "sky", skyCode, "main"), pipeline(d, "sky noise", skyCode, "noise"), pipeline(d, "weather", skyCode, "weather"), pipeline(d, "sky blend", skyCode, "blend")]);
     const U = { binding: 0, resource: { buffer: this.skyBuf } };
     this.skyDraw = this.skyMaps.map((m) => d.createBindGroup({ layout: this.skyPipe.getBindGroupLayout(0), entries: [U, { binding: 1, resource: { buffer: this.tables } }, { binding: 2, resource: m.createView() }, { binding: 3, resource: shape.createView() }, { binding: 4, resource: detail.createView() }, { binding: 5, resource: rep }, { binding: 6, resource: weather.createView() }] }));
     this.skyMix = [0, 1, 2].map((k) => d.createBindGroup({ layout: this.skyBlend.getBindGroupLayout(0), entries: [U, { binding: 2, resource: this.skyTex.createView() }, { binding: 10, resource: this.skyMaps[k].createView() }, { binding: 11, resource: this.skyMaps[(k + 1) % 3].createView() }] }));
@@ -82,17 +84,25 @@ export class Renderer {
     { const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.skyNoise); p.setBindGroup(0, this.skyNoiseGroup); p.dispatchWorkgroups(NOISE[0] / 4, NOISE[0] / 4, NOISE[0] / 4); p.end(); d.queue.submit([enc.finish()]); }
     this.postLayout = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "read-only-storage"), buf(2, "storage"), { binding: 3, visibility: C, texture: {} }, { binding: 4, visibility: C, texture: {} }, { binding: 5, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 6, visibility: C, sampler: {} }, { binding: 7, visibility: C, storageTexture: { format: "rgba8unorm" } }] });
     const pl = d.createPipelineLayout({ bindGroupLayouts: [this.postLayout] });
-    for (const e of ["measure", "expose", "down", "up", "finish"]) this.post[e] = await pipeline(d, e, postCode, e, pl);
-    const s = this.scene, res = (b: GPUBuffer) => ({ buffer: b });
-    this.g0 = d.createBindGroup({ layout: l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
-    const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
-    const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
-    this.g1 = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyTex.createView() }, { binding: 16, resource: round }] });
+    await Promise.all(["measure", "expose", "down", "up", "finish"].map(async (e) => { this.post[e] = await pipeline(d, e, postCode, e, pl); }));
     const tiny = (format: GPUTextureFormat) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
     this.blank = tiny("rgba16float"); this.blank2 = tiny("rgba16float"); this.spare = tiny("rgba8unorm");
     this.meter = d.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   }
   private l2!: GPUBindGroupLayout;
+  /** The city has come: what the programs read is bound to them. */
+  place(s: Scene) {
+    this.scene = s; this.begin[0] = s.top;
+    const d = this.device, res = (b: GPUBuffer) => ({ buffer: b });
+    this.g0 = d.createBindGroup({ layout: this.l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
+    const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
+    const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
+    const chance = d.createTexture({ label: "chance", size: [256, 256], format: "rg8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), dice = new Uint8Array(65536), two = new Uint8Array(131072); { let x = 0x9e3779b9; for (let i = 0; i < 65536; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; dice[i] = x >>> 24; } for (let y = 0; y < 256; y++) for (let k = 0; k < 256; k++) { two[(y * 256 + k) * 2] = dice[y * 256 + k]; two[(y * 256 + k) * 2 + 1] = dice[((y + 17) & 255) * 256 + ((k + 37) & 255)]; } }
+    d.queue.writeTexture({ texture: chance }, two, { bytesPerRow: 512 }, [256, 256]);
+    this.g1 = d.createBindGroup({ layout: this.l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyTex.createView() }, { binding: 16, resource: round }, { binding: 17, resource: chance.createView() }] });
+  }
+  /** The slow renderer that shows how good it can look; compiled when somebody asks for it. */
+  async reference() { this.path ??= await pipeline(this.device, "paths", shared(this.families) + "\n" + pathCode, "main", this.device.createPipelineLayout({ bindGroupLayouts: [this.l0, this.l1, this.l2] })); }
 
   resize(w: number, h: number) {
     if (w === this.width && h === this.height) return; const d = this.device; this.width = w; this.height = h; this.lines = h; this.sum?.destroy(); this.aux?.destroy(); this.hdr?.destroy(); this.done?.destroy(); for (const t of [...this.blur, ...this.rise]) t.destroy();
@@ -108,6 +118,8 @@ export class Renderer {
   look(v: View) {
     this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
+    // the lamps of this hour round here; looked up again after some steps
+    if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) { this.lamps = placeLights(this.device, this.scene, v.hour, this.night, [v.x, v.z]); this.lampAt = [v.x, v.z, v.hour]; this.lampHour = ++this.lampTimes; }
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
@@ -136,7 +148,6 @@ export class Renderer {
     d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0;
     const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
     this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
-    if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
   /** While one plays: lets the clouds drift. Each frame a few tiles of the next map are drawn (for a moment one round of tiles ahead), and the
@@ -154,7 +165,8 @@ export class Renderer {
     this.skyTile += n; if (this.skyTile >= SKY_TILES) { this.skyTile = 0; this.skyCur = (c + 1) % 3; this.skyTimes = [t1, t2, t2]; }
   }
 
-  get hourOfLamps() { return this.lampHour; }
+  /** another number whenever the list of lamps is another */
+  get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;
   private airAt = [NaN, 0, 0]; private airHour = NaN;
   /** The lamps round the eye whose glow in the air one sees; looked up again after a few steps. */
   private lampsInAir(v: View) {

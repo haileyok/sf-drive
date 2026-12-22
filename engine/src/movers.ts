@@ -1,10 +1,11 @@
 /** Things that move: asks the programs in src/moves for this frame's places and has the card put them there (wgsl/place.wgsl). */
 import placeCode from "../wgsl/place.wgsl?raw";
+import { fetchPacked } from "./packed";
 import { pipeline, type Renderer } from "./renderer";
 import { MOST_LIGHTS, MOVING_LIGHTS } from "./scene";
 
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
-export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void }
+export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number]; /** nearer than so many metres the light lies evenly over the cone */ near?: number }) => void): void }
 type Start = (data: unknown, clock: () => number) => Mover;
 const programs = import.meta.glob("./moves/*.ts", { import: "default" }) as Record<string, () => Promise<Start>>;
 
@@ -25,17 +26,17 @@ export class Movers {
     let first = 0;
     for (const name of json.movers) {
       const p = programs[`./moves/${name}.ts`]; if (!p) { console.warn(`nothing moves "${name}": src/moves/${name}.ts is missing`); continue; }
-      const file = await fetch(`${base}/moves_${name}.json`), m = (await p())(file.ok ? await file.json() : null, clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
+      const m = (await p())(await fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null), clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
       const mine = new Map<string, number>(); for (const [k, n] of this.meshes) if (k.startsWith(`${name}/`)) mine.set(k.slice(name.length + 1), n); this.list.push({ m, first, meshes: mine }); first += m.slots;
     }
     if (!this.list.length) return; this.any = true;
     const buf = (label: string, size: number, usage: number) => d.createBuffer({ label, size, usage }), how = buf("how", 32, GPUBufferUsage.UNIFORM | D), meshes = buf("moving meshes", at.byteLength, S | D); this.now = buf("places", SLOTS * 64, S | D);
     d.queue.writeBuffer(meshes, 0, at); if (s.stream) s.stream.watch((name, l, node, tri, box) => { const i = this.meshes.get(name); if (i === undefined || l >= LEVELS) return; set(i, l, node, tri, box); d.queue.writeBuffer(meshes, (i * LEVELS + l) * 48, at, (i * LEVELS + l) * 12, 12); });
-    d.queue.writeBuffer(how, 0, new Uint32Array([first, s.at.inst + json.instances * 8, s.at.tlas + s.tops * 4, json.instances, s.tops, 0, 0, 0])); r.begin = [s.tops, json.instances, 0, MOST_LIGHTS - MOVING_LIGHTS];
+    d.queue.writeBuffer(how, 0, new Uint32Array([first, s.at.inst + json.instances * 8, s.moves, json.instances, s.top, s.at.tlas, 0, 0])); r.begin = [s.top, json.instances, 0, MOST_LIGHTS - MOVING_LIGHTS];
     const code = placeCode, C = GPUShaderStage.COMPUTE, type = (t: GPUBufferBindingType, binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type: t } });
-    const layout = d.createBindGroupLayout({ entries: [type("uniform", 0), type("read-only-storage", 1), type("storage", 2), type("read-only-storage", 3), type("storage", 4), type("storage", 5), type("storage", 6)] }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
+    const layout = d.createBindGroupLayout({ entries: [type("uniform", 0), type("read-only-storage", 1), type("storage", 2), type("read-only-storage", 3), type("storage", 4), type("storage", 5), type("storage", 6), type("storage", 7)] }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
     [this.put, this.tree] = await Promise.all(["put", "tree"].map((e) => pipeline(d, e, code, e, pl)));
-    this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S)].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S), s.nodes].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   }
   private ready!: Uint8Array;
   private lamps = new Float32Array(MOVING_LIGHTS * 16);
@@ -50,7 +51,7 @@ export class Movers {
     const d = this.r.device, L = this.lamps; let n = 0;
     for (const { m } of this.list) m.lights?.((l) => {
       if (n >= MOVING_LIGHTS) return; const c = l.color, sum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], a = Math.cos((l.angle[0] * Math.PI) / 180), b = Math.cos((l.angle[1] * Math.PI) / 180), k = l.lumens / (2 * Math.PI * (1 - (a + b) / 2)) / sum, o = n++ * 16, q = Math.hypot(l.dir[0], l.dir[1], l.dir[2]) || 1;
-      L[o] = l.pos[0]; L[o + 1] = l.pos[1]; L[o + 2] = l.pos[2]; L[o + 3] = 1; L[o + 4] = l.dir[0] / q; L[o + 5] = l.dir[1] / q; L[o + 6] = l.dir[2] / q; L[o + 7] = 0.05; L[o + 8] = c[0] * k; L[o + 9] = c[1] * k; L[o + 10] = c[2] * k; L[o + 11] = a; L[o + 15] = b;
+      L[o] = l.pos[0]; L[o + 1] = l.pos[1]; L[o + 2] = l.pos[2]; L[o + 3] = 1; L[o + 4] = l.dir[0] / q; L[o + 5] = l.dir[1] / q; L[o + 6] = l.dir[2] / q; L[o + 7] = 0.05; L[o + 8] = c[0] * k; L[o + 9] = c[1] * k; L[o + 10] = c[2] * k; L[o + 11] = a; L[o + 12] = l.near ?? 0; L[o + 13] = 0; L[o + 14] = 0; L[o + 15] = b;
     });
     this.r.begin[2] = n; if (n) d.queue.writeBuffer(this.r.scene.words, (this.r.scene.at.lights + (MOST_LIGHTS - MOVING_LIGHTS) * 4) * 16, L, 0, n * 16);
     d.queue.writeBuffer(this.now, 0, data); const e = d.createCommandEncoder(), p = e.beginComputePass(); p.setBindGroup(0, this.group); p.setPipeline(this.put); p.dispatchWorkgroups(SLOTS / 64); p.setPipeline(this.tree); p.dispatchWorkgroups(1); p.end(); d.queue.submit([e.finish()]);

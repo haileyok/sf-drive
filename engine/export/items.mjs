@@ -11,7 +11,7 @@ let bin = readFileSync(join(dir, S.bin));
 if (bin.byteOffset % 16) bin = Buffer.from(bin);            // typed arrays want their start aligned
 const view = (T, off, n) => new T(bin.buffer, bin.byteOffset + off, n);
 
-const part = new Part('items');
+const part = new Part(S.part ?? 'items');
 // pictures: the surfaces by their layer number, the labels by their own names
 const as = (file) => (file.includes('/tex/lab/') ? `lab_${basename(file)}` : `items_${basename(file)}`);
 for (const m of S.materials) {

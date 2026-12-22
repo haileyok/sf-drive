@@ -8,6 +8,7 @@
  * and glides between the last two: the body, the two front wheels (they steer), the rear wheels as one (rolling). The nearest cars within 70 m get a driver from a few places of their own.
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl).
  */
+import { road, MOST_CARS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 export interface Mover {
   slots: number;
@@ -63,7 +64,7 @@ function yOn(p: Path, s: number, k: number): number {
 
 // ---------------------------------------------------------------- cars
 
-interface Body { mesh: string; wheel: string; rear: string; whole: string | null; driver: number[] | null; length: number; base: number; share: number; radius: number; bus: boolean; hubs: number[][]; lamp: number[] }
+interface Body { mesh: string; wheel: string; rear: string; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; bus: boolean; hubs: number[][]; lamp: number[] }
 interface Car {
   slot: number; live: boolean; id: number; body: Body; path: Path; s: number; v: number; a: number; length: number; base: number;
   next: Path | null; go: boolean; since: number; stood: number; stuck: number; prev: Path | null; tail: Path[]; tailLeft: number[];
@@ -172,7 +173,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
 
   // ---- bodies and their looks
   const people = data.drivers?.length ? data.drivers : ['driver'];
-  const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, whole: b.whole ?? null, driver: b.driver, length: b.length, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
+  const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, whole: b.whole ?? null, driver: b.driver, length: b.length, width: b.width ?? 1.8, mid: b.front - b.length / 2, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
     lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12] }));
   let paintSum = 0;
   for (const [, w] of data.paints) paintSum += w;
@@ -335,6 +336,28 @@ export default function start(raw: unknown, clock: () => number): Mover {
     const g = u - c.s - c.length / 2 - 0.4;
     if (g < gap && g > -1.5) { gap = Math.max(0.3, g); lead = Math.max(0, o2.v * w); }
   };
+  /**
+   * The coupe one drives (road.ts) in the way: somewhere on this car's way ahead (its path, then the next), as it stands now or as it will be in a second,
+   * within a reach that grows with speed. Followed like a car ahead at its speed along this one's heading: behind it a car brakes, before a coupe that
+   * crosses it stops, and at a junction it waits until the coupe is through.
+   */
+  const guest = (c: Car): void => {
+    const me = road.me, dx = me.x - c.x, dz = me.z - c.z;
+    if (dx * dx + dz * dz > 50 * 50) return;
+    const reach = 6 + c.v * 2.4, w = c.body.width / 2 + 0.5, p = c.path, n = p.turn ? p.turn.to : c.next;
+    for (let u = 0; u <= reach; u += 1.25) {
+      const s = c.s + c.length / 2 + u;
+      if (s <= p.len) at(p, s, q); else if (n) at(n, Math.min(n.len, s - p.len), q); else return;
+      for (let k = 0; k < 2; k++) {
+        const mx = me.x + me.vx * k, mz = me.z + me.vz * k, ex = q.x - mx, ez = q.z - mz;
+        const al = ex * me.hx + ez * me.hz, ac = ex * me.hz - ez * me.hx;
+        if (Math.abs(al) > me.hl + w || Math.abs(ac) > me.hw + w) continue;
+        const g = Math.max(0.3, u - 0.6), along = me.vx * c.hx + me.vz * c.hz;
+        if (g < gap) { gap = g; lead = k === 0 && along > 0 ? along : 0; }
+        return;
+      }
+    }
+  };
   const beyond = (c: Car, rest: number): void => {
     const t = c.next!, a = t.on;
     if (a.length) { const k = a[a.length - 1], g = rest + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } return; }
@@ -383,6 +406,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     // whoever is ahead on the own way is followed, whatever lane it is on
     const i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o2 = pool[n]; if (o2 !== c && o2.path !== p) follow(c, o2); }
+    if (road.me.on) guest(c);
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
     let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
     if (halt < 1e8) stop = Math.min(stop, Math.max(0.01, halt));
@@ -492,6 +516,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     if (far > 0 && (d < near || d > far)) return false;
     if (far > 0 && (ex - o.x) * o.dx + (ez - o.z) * o.dz < 0.2 * d && rnd() < 0.7) return false;   // mostly cars that come this way
     for (const k of lane.on) if (Math.abs(k.s - s) < 13) return false;
+    if (road.me.on && (o.x - road.me.x) ** 2 + (o.z - road.me.z) ** 2 < 10 * 10) return false;   // not on top of the coupe
     add(c, lane, s, draw(lane));
     return true;
   };
@@ -551,6 +576,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; lamps = hour > 16.9 || hour < 7.2; want = crowd(hour); }
       // cars: one step behind, between their last two
       const R = t - TICK, flash = (time * 1.6) % 1;
+      let shown = 0;
       for (let i = 0; i < N; i++) {
         const c = pool[i];
         if (!c.live) continue;
@@ -595,6 +621,12 @@ export default function start(raw: unknown, clock: () => number): Mover {
           D[0] = M[0]; D[1] = M[1]; D[2] = M[2]; D[4] = M[4]; D[5] = M[5]; D[6] = M[6]; D[8] = M[8]; D[9] = M[9]; D[10] = M[10];
           D[3] = at[0] * M[0] + at[1] * M[1] + at[2] * M[2] + M[3]; D[7] = at[0] * M[4] + at[1] * M[5] + at[2] * M[6] + M[7]; D[11] = at[0] * M[8] + at[1] * M[9] + at[2] * M[10] + M[11];
         }
+        // for the coupe to run into: where it is drawn
+        if (road.me.on && shown < MOST_CARS && (M[3] - road.me.x) * (M[3] - road.me.x) + (M[11] - road.me.z) * (M[11] - road.me.z) < 60 * 60) {
+          const o = shown++ * 8, C = road.cars, hl = Math.sqrt(M[2] * M[2] + M[10] * M[10]) || 1, fx = M[2] / hl, fz = M[10] / hl;
+          C[o] = M[3] + fx * b.mid; C[o + 1] = M[11] + fz * b.mid; C[o + 2] = b.length / 2; C[o + 3] = b.width / 2;
+          C[o + 4] = fz; C[o + 5] = fx; C[o + 6] = c.hx * c.v; C[o + 7] = c.hz * c.v;
+        }
         const lit = lamps && hour > 16.9 + c.dusk || lamps && hour < 7.2 - c.dusk, blinkOn = c.blink !== 0 && (flash + c.beat) % 1 < 0.5;
         const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && c.blink < 0 ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
         if (c.near || !b.whole) {
@@ -604,6 +636,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
           put(slot + 3, b.rear, c.m[3], word);
         } else put(slot, b.whole, M, word);
       }
+      road.count = shown;
       // drivers: a car keeps its place while it is near; a newcomer gets a free one, or the one of the farthest if it is much nearer. A place given up this frame stays empty for it.
       for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && (!c.live || c.d2 > SEATED * 1.2)) { c.seat = -1; seats[j] = null; freed[j] = frame; } }
       for (let i = 0; i < N; i++) {

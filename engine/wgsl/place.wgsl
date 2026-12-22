@@ -1,6 +1,6 @@
-// Gives moving things their places for this frame: the matrix there and back, a small tree of twos over them, and for the picture's memory the way from now to one frame ago.
+// Gives moving things their places for this frame: the matrix there and back, a small tree over them, and for the picture's memory the way from now to one frame ago.
 struct Slot { m: array<vec4f, 3>, what: vec4u }                        // what: number of the mesh + 1 (0: empty), x, tint, -
-struct How { slots: u32, inst: u32, tree: u32, firstInst: u32, firstNode: u32, a: u32, b: u32, c: u32 }      // inst, tree: where in `words` they lie; the firsts: their numbers as rays count them
+struct How { slots: u32, inst: u32, table: u32, firstInst: u32, top: u32, words_: u32, b: u32, c: u32 }      // inst: where in `words` the things lie; table: the first of our places in the tree's list of things; top: node above all
 @group(0) @binding(0) var<uniform> H: How;
 @group(0) @binding(1) var<storage, read> now: array<Slot>;
 @group(0) @binding(2) var<storage, read_write> was: array<Slot>;
@@ -8,6 +8,7 @@ struct How { slots: u32, inst: u32, tree: u32, firstInst: u32, firstNode: u32, a
 @group(0) @binding(4) var<storage, read_write> words: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> back: array<vec4f>;      // three rows for each slot: from where a point is now to where it was
 @group(0) @binding(6) var<storage, read_write> box: array<vec4f>;       // two for each slot (w of the first: its key), then two for each node of the tree
+@group(0) @binding(7) var<storage, read_write> nodes: array<vec4u>;
 const N = 512u;                                                         // slots, a power of two
 fn inverse3(a: vec3f, b: vec3f, c: vec3f) -> array<vec3f, 3> { let x = cross(b, c); let y = cross(c, a); let z = cross(a, b); let d = 1.0 / dot(a, x); return array<vec3f, 3>(vec3f(x.x, y.x, z.x) * d, vec3f(x.y, y.y, z.y) * d, vec3f(x.z, y.z, z.z) * d); }
 fn part1(v0: u32) -> u32 { var v = v0 & 1023u; v = (v | (v << 16u)) & 0x030000ffu; v = (v | (v << 8u)) & 0x0300f00fu; v = (v | (v << 4u)) & 0x030c30c3u; return (v | (v << 2u)) & 0x09249249u; }
@@ -32,15 +33,25 @@ fn key(i: u32) -> u32 { return select(0x3fffffffu, bitcast<u32>(box[i * 2u].w), 
 @compute @workgroup_size(256) fn tree(@builtin(local_invocation_index) l: u32) {
   for (var i = l; i < N; i += 256u) { let mine = key(i); var n = 0u; for (var j = 0u; j < N; j++) { let other = key(j); n += select(0u, 1u, other < mine || (other == mine && j < i)); } order[n] = i; }
   workgroupBarrier(); let T = N * 2u;
-  // a full tree: the children of k are 2k + 1 and 2k + 2, the leaves are the last 512
-  for (var i = l; i < N; i += 256u) { let s = order[i]; let k = T + (N - 1u + i) * 2u; let ok = s < H.slots; box[k] = select(vec4f(1e18, 2e18, 3e18, 0.0), box[s * 2u], ok); box[k + 1u] = select(vec4f(1e18, 2e18, 3e18, 0.0), box[s * 2u + 1u], ok); }
-  storageBarrier();
-  for (var n = N / 2u; n >= 1u; n >>= 1u) {
-    for (var i = l; i < n; i += 256u) { let k = n - 1u + i; let a = T + (2u * k + 1u) * 2u; let none = box[a + 2u].x > 9e17; box[T + k * 2u] = select(min(box[a], box[a + 2u]), box[a], none); box[T + k * 2u + 1u] = select(max(box[a + 1u], box[a + 3u]), box[a + 1u], none); }
-    storageBarrier();
+  // a full tree with eight branches: 64 nodes over eight things each, 8 over those, one over all; each named by its place, so an empty one is only left out
+  if (l < 64u) { join(l + 9u, 0u, l * 8u, true); } storageBarrier();
+  if (l < 8u) { join(l + 1u, l * 8u + 9u, 0u, false); } storageBarrier();
+  if (l == 0u) {
+    join(0u, 1u, 0u, false); for (var i = 0u; i < N; i++) { let at = H.words_ * 4u + H.table + i; words[at >> 2u][at & 3u] = H.firstInst + order[i]; }
+    // above both what stands still and what moves
+    let a = H.top * 5u; nodes[a] = vec4u(bitcast<vec3u>(vec3f(-65536.0)), 136u | (136u << 8u) | (136u << 16u) | (3u << 24u)); nodes[a + 1u] = vec4u(1u, 0u, 56u | (57u << 8u), 0u); nodes[a + 2u] = vec4u(0u); nodes[a + 3u] = vec4u(0u, 0u, 0xffffu, 0u); nodes[a + 4u] = vec4u(0xffffu, 0u, 0xffffu, 0u);
   }
-  for (var k = l; k < N - 1u; k += 256u) { let c = 2u * k + 1u; let a = T + c * 2u; let o = H.tree + (k + 1u) * 4u; words[o] = vec4u(bitcast<vec3u>(box[a].xyz), child(c)); words[o + 1u] = vec4u(bitcast<vec3u>(box[a + 1u].xyz), child(c + 1u)); words[o + 2u] = vec4u(bitcast<vec3u>(box[a + 2u].xyz), 0u); words[o + 3u] = vec4u(bitcast<vec3u>(box[a + 3u].xyz), 0u); }
-  // above both: on the left what stands still, on the right what moves
-  if (l == 0u) { let o = H.tree; words[o] = vec4u(bitcast<vec3u>(vec3f(-1e5)), 0u); words[o + 1u] = vec4u(bitcast<vec3u>(vec3f(1e5)), H.firstNode + 1u); words[o + 2u] = vec4u(bitcast<vec3u>(box[T].xyz), 0u); words[o + 3u] = vec4u(bitcast<vec3u>(box[T + 1u].xyz), 0u); }
 }
-fn child(k: u32) -> u32 { if (k >= N - 1u) { return 0x80000000u | (H.firstInst + order[k - (N - 1u)]); } return H.firstNode + 1u + k; }
+/** Makes node `k` of what moves (0: over all, 1..8, 9..72) from its eight branches: things from `first` on in the order, or nodes from `below` on. */
+fn join(k: u32, below: u32, first: u32, things: bool) {
+  var lo = vec3f(1e30); var hi = vec3f(-1e30); var a: array<vec3f, 8>; var b: array<vec3f, 8>; var some: array<bool, 8>;
+  for (var i = 0u; i < 8u; i++) {
+    var p: vec4f; var q: vec4f; if (things) { let s = order[first + i]; some[i] = s < H.slots; let o = select(0u, s, some[i]); p = box[o * 2u]; q = box[o * 2u + 1u]; } else { let o = N * 2u + (below + i) * 2u; p = box[o]; q = box[o + 1u]; some[i] = true; }
+    some[i] = some[i] && p.x < 9e17; if (!some[i]) { continue; } a[i] = p.xyz; b[i] = q.xyz; lo = min(lo, a[i]); hi = max(hi, b[i]);
+  }
+  let any_ = lo.x <= hi.x; let o = N * 2u + k * 2u; box[o] = select(vec4f(1e18, 2e18, 3e18, 0.0), vec4f(lo, 0.0), any_); box[o + 1u] = box[o]; if (any_) { box[o + 1u] = vec4f(hi, 0.0); } else { lo = vec3f(0.0); hi = vec3f(0.0); }
+  let e = ceil(log2(max(hi - lo, vec3f(1e-3)) / 254.0)); let g = exp2(e); var w: array<u32, 14>;
+  for (var i = 0u; i < 8u; i++) { if (!some[i]) { continue; } let x = i >> 2u; let sh = (i & 3u) * 8u; w[x] |= (32u | select(24u + i, i, things)) << sh; let l8 = vec3u(clamp(floor((a[i] - lo) / g), vec3f(0.0), vec3f(255.0))); let h8 = vec3u(clamp(ceil((b[i] - lo) / g), vec3f(0.0), vec3f(255.0))); for (var c = 0u; c < 3u; c++) { w[2u + c * 2u + x] |= l8[c] << sh; w[8u + c * 2u + x] |= h8[c] << sh; } }
+  let n = (H.top + select(k + 2u, 2u, k == 0u)) * 5u; let q = vec3u(vec3i(e) + 127); let to = select(below + 2u, 0u, things);
+  nodes[n] = vec4u(bitcast<vec3u>(lo), q.x | (q.y << 8u) | (q.z << 16u) | select(0xff000000u, 0u, things)); nodes[n + 1u] = vec4u(to, H.table + first, w[0], w[1]); nodes[n + 2u] = vec4u(w[2], w[3], w[4], w[5]); nodes[n + 3u] = vec4u(w[6], w[7], w[8], w[9]); nodes[n + 4u] = vec4u(w[10], w[11], w[12], w[13]);
+}

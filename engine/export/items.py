@@ -8,10 +8,14 @@ the labels cut out of the sheets at their full size, one picture each.
   ring A (in the block or 25 m around it): the finest form (lod 0)        ring B (to 120 m): lod 1
   ring C (to 400 m): lod 2, nothing under half a metre unless it shines   beyond: nothing (no item is part of the skyline)
 
+By tiles (--tile i,j: engine/CONTRACT.md, "Tiles of the city"): part items@i_j holds what has its origin in the 256 m square of tile (i, j), all in
+the finest form as ring A, but for what stands on roofs (lod 1: nobody stands near it); part items@far (--tile far) what lies outside the 3 x 3 tiles,
+as ring B to 120 m from them and ring C to 400 m.
+
 What GROUND sets into the ground of ring A (lids, grates, boxes) is left out there; it stays in the other rings.
 No baked occlusion: the fourth byte of `itint` is dropped. Lamps become lights with lumens, colour and hours; their lenses are `lit`.
 
-  venv/bin/python -I engine/export/items.py [--placed DIR] [--dressed DIR] [--out DIR]
+  venv/bin/python -I engine/export/items.py [--placed DIR] [--dressed DIR] [--out DIR] [--tile i,j|far]
   node engine/export/items.mjs [stage DIR]
 """
 import argparse
@@ -31,6 +35,13 @@ SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 BLOCK = (700.0, 960.0, 2010.0, 2260.0)
 RINGS = (25.0, 120.0, 400.0)
+TILE = 256.0
+AREA = (446.0, 1214.0, 1751.0, 2519.0)      # the 3 x 3 tiles: x0, x1, z0, z1
+ON_ROOFS = {"roof", "aerial"}               # groups of the catalogue that stand on roofs: lod 1 in a tile
+TILE_TRIS = 4_000_000                       # unique triangles a tile may have
+HIGH = 4.5                                  # in a tile: what stands so many metres above the ground nearest it (roofs, upper floors) gets lod 1
+WORDS = {"house number", "sign"}             # groups whose looks say different things
+SAME_SIZE = .08                             # a look left out of a tile is drawn as another of its kind only if their boxes differ by less (metres, each way)
 GROUND_OWNS = set()      # what GROUND would build itself in ring A: nothing now (it gives the ground a dip and a collar round the lids instead)
 # lids set into the ground: in ring A lowered by their own thickness less 1 mm, so that their tops stand 1 mm proud and the ground hides their sides (agreed with GROUND)
 SET_IN = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights"}
@@ -107,10 +118,19 @@ def merged(lamps):
     return out
 
 
-def ring(x, z):
-    dx = np.maximum(np.maximum(BLOCK[0] - x, x - BLOCK[1]), 0)
-    dz = np.maximum(np.maximum(BLOCK[2] - z, z - BLOCK[3]), 0)
+def ring(x, z, box=BLOCK):
+    dx = np.maximum(np.maximum(box[0] - x, x - box[1]), 0)
+    dz = np.maximum(np.maximum(box[2] - z, z - box[3]), 0)
     return np.searchsorted(RINGS, np.hypot(dx, dz), side="left")      # 0 = A, 1 = B, 2 = C, 3 = beyond
+
+
+def tile_of(x, z):
+    """the tile (i, j) whose square holds x, z (engine/CONTRACT.md: tile (i, j) has its middle at 830 + 256 i, 2135 + 256 j)"""
+    return int(math.floor((x - ORIGIN[0] + TILE / 2) / TILE)), int(math.floor((z - ORIGIN[2] + TILE / 2) / TILE))
+
+
+def in_area(x, z):
+    return AREA[0] <= x < AREA[1] and AREA[2] <= z < AREA[3]
 
 
 def lin(c):
@@ -326,6 +346,71 @@ class Export:
         ys = [z[f"{look}.0.{part}.position"][:, 1] for part in ("item", "item_cut", "glow") if f"{look}.0.{part}.position" in z and len(z[f"{look}.0.{part}.position"])]
         return float(max(y.max() for y in ys) - min(y.min() for y in ys)) if ys else 0.0
 
+    def size_of(self, kind, look, lod=0):
+        """(triangles, box size x y z) of a form"""
+        z = self.form(kind)
+        T, ps = 0, []
+        for part in ("item", "item_cut", "glow"):
+            pre = f"{look}.{lod}.{part}."
+            if pre + "index" in z and len(z[pre + "index"]):
+                T += len(z[pre + "index"])
+                ps.append(z[pre + "position"])
+        if not ps:
+            return 0, None
+        P = np.concatenate(ps).astype(np.float64)
+        return T, P.max(0) - P.min(0)
+
+    def budget(self, uses):
+        """uses: {(kind, look, lod): instances} of a tile. Keeps the most used look of each kind and lod, then more looks as long as the tile stays under
+        TILE_TRIS, the most used first (by sqrt(uses) / rank / triangles). A look left out is drawn as a kept look of its kind that fits in its box
+        (each way no more than SAME_SIZE larger, and not under 60 % of it along the ground), the nearest in size; a look that none fits stays, and the
+        choice is made again with it. -> ({(kind, look, lod): look}, triangles with all looks, triangles kept)"""
+        info = {k: self.size_of(*k) for k in uses}
+        total = sum(info[k][0] for k in uses)
+        if total <= TILE_TRIS:
+            return {}, total, total
+        by = {}
+        for (kind, look, lod), n in uses.items():
+            by.setdefault((kind, lod), []).append((n, look))
+        for L in by.values():
+            L.sort(key=lambda x: (-x[0], x[1]))
+
+        def fits(q, k):
+            a, b = info[q][1], info[k][1]
+            return a is not None and b is not None and bool(np.all(a <= b + SAME_SIZE)) and a[0] >= .6 * b[0] and a[2] >= .6 * b[2]
+
+        must = {(kind, L[0][1], lod) for (kind, lod), L in by.items()}
+        must |= {k for k in uses if self.cat[k[0]]["group"] in WORDS or k[0] in SET_IN}    # numbers and signs say something; GROUND fits its collars to the lids' looks
+        for _ in range(8):
+            keep = set(must)
+            tot = sum(info[k][0] for k in keep)
+            extra = []
+            for (kind, lod), L in by.items():
+                for r, (n, look) in enumerate(L[1:], 1):
+                    if (kind, look, lod) not in keep:
+                        extra.append((math.sqrt(n) / (r + 1) / max(info[(kind, look, lod)][0], 1), kind, look, lod))
+            extra.sort(key=lambda e: (-e[0], e[1], e[2]))
+            for sc, kind, look, lod in extra:
+                t = info[(kind, look, lod)][0]
+                if tot + t <= TILE_TRIS:
+                    keep.add((kind, look, lod))
+                    tot += t
+            remap, stuck = {}, set()
+            for k in uses:
+                if k in keep:
+                    continue
+                ok = [q for q in keep if q[0] == k[0] and q[2] == k[2] and fits(q, k)]
+                if ok:
+                    remap[k] = min(ok, key=lambda q: (float(np.max(np.abs(info[q][1] - info[k][1]))), q[1]))[1]
+                else:
+                    stuck.add(k)
+            if not stuck:
+                break
+            must |= stuck
+        for k in stuck:
+            tot += info[k][0]
+        return remap, total, tot
+
     def mesh(self, kind, look, lod):
         key = (kind, look, lod)
         if key in self.mesh_of:
@@ -463,8 +548,16 @@ class Export:
         placed = Path(self.args.placed)
         dressed = Path(self.args.dressed) if self.args.dressed else None
         rows, took = [], 0
-        lo = np.floor((np.array([BLOCK[0], BLOCK[2]]) - RINGS[-1]) / 256).astype(int)
-        hi = np.floor((np.array([BLOCK[1], BLOCK[3]]) + RINGS[-1]) / 256).astype(int)
+        tile = self.args.tile
+        if tile is None:
+            box, grow = BLOCK, RINGS[-1]
+        elif tile == "far":
+            box, grow = AREA, RINGS[-1]
+        else:
+            ti, tj = (int(v) for v in tile.split(","))
+            box, grow = (ORIGIN[0] + TILE * (ti - .5), ORIGIN[0] + TILE * (ti + .5), ORIGIN[2] + TILE * (tj - .5), ORIGIN[2] + TILE * (tj + .5)), 0.0
+        lo = np.floor((np.array([box[0], box[2]]) - grow) / 256).astype(int)
+        hi = np.floor((np.array([box[1], box[3]]) + grow) / 256).astype(int)
         for i in range(lo[0], hi[0] + 1):
             for j in range(lo[1], hi[1] + 1):
                 f = placed / f"{i}_{j}.json"
@@ -480,15 +573,42 @@ class Export:
                                [q for q in ((E["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in E["rows"]) if math.hypot(q[1] - ORIGIN[0], q[3] - ORIGIN[2]) < R]
                         took += 1
                     rows += mine
-        rg = ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]))
+        if tile is None:
+            rg = ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]))
+        elif tile == "far":                      # outside the tiles: ring B and C round them
+            rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
+        else:                                    # in the tile: ring A, whose origin is in it
+            rg = np.array([0 if tile_of(r[1], r[3]) == (ti, tj) else 3 for r in rows], int)
         st = self.st
         seen = Counter()
-        for (kind, X, Y, Z, r), g in zip(rows, rg):
+        lods, remap = {}, {}
+        if tile not in (None, "far"):
+            # the ground of the tile (GROUND's ground.bin: 1024 x 1024 cells of 25 cm from the tile's corner, rows along z; none under houses)
+            gb = SF / f"engine/parts/ground@{ti}_{tj}/ground.bin"
+            G = None
+            if gb.exists():
+                from scipy.ndimage import distance_transform_edt
+                G = np.fromfile(gb, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
+                ii = distance_transform_edt(np.isnan(G), return_distances=False, return_indices=True)
+                G = G[ii[0], ii[1]]
+            uses = Counter()
+            for n_, ((kind, X, Y, Z, r), g) in enumerate(zip(rows, rg)):
+                if g > 2 or kind not in self.cat:
+                    continue
+                high = G is not None and Y - G[min(1023, max(0, int((Z - box[2]) * 4))), min(1023, max(0, int((X - box[0]) * 4)))] > HIGH
+                lods[n_] = 1 if self.cat[kind]["group"] in ON_ROOFS or high else 0
+                self.n["lod 1: on roofs or high up"] += lods[n_]
+                uses[(kind, int(r[1]), lods[n_])] += 1
+            remap, before_, after_ = self.budget(uses)
+            self.n["looks drawn as another of their kind"] = len(remap)
+            print(f"tile {ti},{tj}: {before_ / 1e6:.2f} M unique triangles with all looks, {after_ / 1e6:.2f} M kept; {len(remap)} looks drawn as another of the same size")
+        for n_, ((kind, X, Y, Z, r), g) in enumerate(zip(rows, rg)):
             if g > 2:
                 continue
             if kind not in self.cat:
                 self.n["unknown kind"] += 1
                 continue
+            lod = lods.get(n_, g)
             if g == 0 and kind in GROUND_OWNS:
                 self.n["ground's, in ring A"] += 1
                 continue
@@ -497,8 +617,8 @@ class Export:
             if g == 2 and max(C["size"]) * k < FAR_SMALL and not C["lit"]:
                 self.n["small, in ring C"] += 1
                 continue
-            look = int(r[1])
-            mi = self.mesh(kind, look, g)
+            look = remap.get((kind, int(r[1]), lod), int(r[1]))
+            mi = self.mesh(kind, look, lod)
             if mi is None:
                 self.n["no form"] += 1
                 continue
@@ -519,9 +639,9 @@ class Export:
             seen[(g, kind)] += 1
             when, how = LAMP.get(kind, LAMP_DEFAULT)[2:]
             shop = len(r) > 9 and r[9]
-            if shop and (kind, look, g, "in") not in self.lamps_of:
-                self.lamps_of[(kind, look, g, "in")] = merged(self.lamps_of[(kind, look, g)])
-            for p, d, rad, lum, col in self.lamps_of[(kind, look, g, "in") if shop else (kind, look, g)]:
+            if shop and (kind, look, lod, "in") not in self.lamps_of:
+                self.lamps_of[(kind, look, lod, "in")] = merged(self.lamps_of[(kind, look, lod)])
+            for p, d, rad, lum, col in self.lamps_of[(kind, look, lod, "in") if shop else (kind, look, lod)]:
                 if g == 2 and lum < SPLIT_FAR:
                     continue
                 D = M[:, :3] @ d
@@ -537,10 +657,13 @@ class Export:
         st.bin.close()
         tris = sum(m["tris"] for m in st.meshes)
         drawn = sum(st.meshes[i["mesh"]]["tris"] for i in st.instances)
-        info = dict(placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
+        name = "items" if tile is None else f"items@{'far' if tile == 'far' else f'{ti}_{tj}'}"
+        if tile not in (None, "far") and tris > TILE_TRIS:
+            print(f"over the budget of a tile: {tris / 1e6:.2f} M unique triangles of {TILE_TRIS / 1e6:.1f} M")
+        info = dict(part=name, placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
                     materials=len(st.materials), labels=len(self.labels.cut), bin_mb=round(st.at / 1e6),
                     kinds={R: sorted({k for (g, k) in seen if "ABC"[g] == R}) for R in "ABC"})
-        (st.out / "stage.json").write_text(json.dumps(dict(part="items", bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
+        (st.out / "stage.json").write_text(json.dumps(dict(part=name, bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
                                                            textures=[dict(file=str(self.surf_dir / "0_h.webp"), use="height")], lights=st.lights, info=info)))
         print(json.dumps({k: v for k, v in info.items() if k != "kinds"}, indent=1))
         print("kinds in ring A:", len(info["kinds"]["A"]), " B:", len(info["kinds"]["B"]), " C:", len(info["kinds"]["C"]))
@@ -555,6 +678,7 @@ def main():
     a.add_argument("--lib", default=str(SF / "work/items/stage18"))
     a.add_argument("--surf", default=str(SF / "work/items/engine/surf2k"))
     a.add_argument("--out", default=str(SF / "work/items/engine/stage"))
+    a.add_argument("--tile", help="i,j: part items@i_j, what has its origin in that tile, all as ring A; far: part items@far, what lies outside the 3 x 3 tiles")
     Export(a.parse_args()).run()
 
 

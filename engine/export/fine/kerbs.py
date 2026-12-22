@@ -8,7 +8,8 @@ in the vertex colour: rgb the paint, a 255 painted, 0 bare. Heights come from th
 kerb the plan gave them. uv is the kerb's own: metres along the line and up the profile from the foot; `word` what is stencilled on the
 face there (stencils.py).
 
-  build(curb, road, walk_h, near, letters) -> ({'kerb': {position, normal, index, color, uv, word}, 'kerb steel': {...}}, plan covered, stats)
+  build(curb, road, walk_h, near, letters) -> ({'kerb': {position, normal, index, color, uv, word}, 'kerb steel': {...}}, plan covered, stats,
+                                              [{foot, y_foot, y_top, paint}] every line's foot (x, z) with its heights, for the others)
 """
 from __future__ import annotations
 
@@ -287,7 +288,7 @@ def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
     allP = np.concatenate([ln.P for ln in L])
     paint = kerb_paint_fn()(allP)
     out = {0: [], 1: []}
-    caps, plan, stat = [], [], dict(lines=len(L), steel=0, chips=0, joints=0, painted=0.0, words=0, numbers=0)
+    caps, plan, stat, told = [], [], dict(lines=len(L), steel=0, chips=0, joints=0, painted=0.0, words=0, numbers=0), []
     k0 = 0
     for ln in L:
         n = len(ln.S)
@@ -322,6 +323,7 @@ def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
                 ln.set(S)
             y0 = y0 - gut.depth(ln, ln.S)
         rings, mats, C, groove, up = sweep(ln, y0, yt, yb, pc)
+        told.append(dict(foot=np.round(ln.P, 3).tolist(), y_foot=np.round(y0, 3).tolist(), y_top=np.round(yt, 3).tolist(), paint=[int(v) for v in pc]))
         Wd = stencils.place(ln, ln.S, pc, up[:, 3], width)      # the straight face ends where the arris begins
         ids = {int(w) for w in Wd if w}
         stat["words"] += sum(1 for w in ids if w >> 18 < 16); stat["numbers"] += sum(1 for w in ids if w >> 18 >= 16)
@@ -370,4 +372,4 @@ def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
         res[nm] = dict(position=np.concatenate(Vs), normal=np.concatenate(Ns).astype(np.float32), index=np.concatenate(Fs),
                        color=np.concatenate(Cs).astype(np.uint8), uv=np.concatenate(Us).astype(np.float32), word=np.concatenate(Ws).astype(np.float32))
     stat["painted"] = round(stat["painted"] / max(len(paint), 1), 3)
-    return res, shapely.union_all(plan) if plan else shapely.Polygon(), stat
+    return res, shapely.union_all(plan) if plan else shapely.Polygon(), stat, told

@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'; import { spawn } from 'node:child_p
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ? d : process.argv[i + 1]; }; if (!process.env.GPU_JOB) { console.error('use tools/gpu.sh'); process.exit(2); }
 const { chromium } = createRequire(join(import.meta.dirname, '../../package.json'))('playwright-core'), [w, h] = arg('size', '1920x1080').split('x'), fps = Number(arg('fps', 30)), sub = Number(arg('sub', 2)), only = arg('only', '');
 const CUTS = [
+  { name: 'table', s: 7, a: { x: 827.4, z: 2149.2, h: 1.45, yaw: 303, pitch: -3, fov: 42, hour: 13.2, wet: 0 }, b: { x: 826.5, z: 2150.2, h: 1.38, yaw: 297, pitch: -2 } },
+  { name: 'her', s: 7, a: { x: 863.4, z: 2191.6, h: 1.6, yaw: 338, pitch: 0, fov: 30, hour: 16, wet: 0 }, b: { x: 864.6, z: 2192.4, h: 1.6, yaw: 330, pitch: 0 } },
   { name: 'crossing', s: 9, a: { x: 797.4, z: 2192.8, h: 1.7, yaw: 137, pitch: 3, fov: 47, hour: 17, cloud: 0.5, wet: 0 }, b: { x: 799.2, z: 2191, h: 1.7, yaw: 131, pitch: 3 } },
   { name: 'cafe', s: 8, a: { x: 819.6, z: 2159.4, h: 1.65, yaw: 137, pitch: 1, fov: 46, hour: 18.7, wet: 0 }, b: { x: 826.4, z: 2152.2, h: 1.6, yaw: 137, pitch: 1 } },
   { name: 'broadway', s: 8, a: { x: 806, z: 2170, h: 1.7, yaw: 56, pitch: 3, fov: 55, hour: 19.35, wet: 0.2 }, b: { x: 806.8, z: 2171.2, h: 1.7, yaw: 64, pitch: 3 } },

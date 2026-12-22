@@ -1,5 +1,5 @@
-/** Part `trees`, second half: writes what engine/export/trees.py made ready (stage.json, stage.bin, rows.json, pictures) as a part of the scene.
- *    node engine/export/trees.mjs [stage folder]        SF_PARTS=<folder> writes elsewhere
+/** Part `trees@i_j`, second half: writes what engine/export/trees.py made ready (stage.json, stage.bin, rows.json, pictures) as a part of the scene.
+ *    node engine/export/trees.mjs <stage folder of the tile>        SF_PARTS=<folder> writes elsewhere
  * Each tree stands on GROUND's surface at its foot (its bed in ring A) and is turned so that the look's +x, where it is pruned high over the road,
  * points over the kerb: the direction in which the ground steps down by more than 7 cm within 3.5 m of the trunk. */
 import { readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ let bin = readFileSync(join(dir, S.bin));
 if (bin.byteOffset % 16) bin = Buffer.from(bin);
 const view = (T, off, n) => new T(bin.buffer, bin.byteOffset + off, n);
 
-const part = new Part('trees');
+const part = new Part(S.part ?? 'trees');
 const pic = (file) => part.picture(file, `trees_${basename(file)}`);
 for (const m of S.materials) {
   for (const k of ['color', 'height']) if (typeof m[k] === 'string') m[k] = pic(m[k]);
@@ -32,7 +32,7 @@ for (const m of S.meshes) {
 }
 
 const xs = rows.map((r) => r.x), zs = rows.map((r) => r.z);
-const ground = groundAt([Math.min(...xs) - 10, Math.min(...zs) - 10, Math.max(...xs) + 10, Math.max(...zs) + 10]);
+const ground = groundAt([Math.min(...xs) - 10, Math.min(...zs) - 10, Math.max(...xs) + 10, Math.max(...zs) + 10]);    // GROUND's surface (its tiles' heights where it has them)
 /** the way to the kerb: [dx, dz] or null */
 function kerb(x, z, y0) {
   const drops = [];
@@ -53,14 +53,15 @@ function kerb(x, z, y0) {
   const l = Math.hypot(sx, sz);
   return l > 1e-6 ? [sx / l, sz / l] : null;
 }
-const tally = { kerb: 0, 'no kerb found': 0, 'on the ground part': 0, 'off it': 0 };
+const tally = { kerb: 0, 'no kerb found': 0, park: 0, 'on the ground part': 0, 'off it': 0 };
 let drawn = 0;
 for (const r of rows) {
-  const g = ground(r.x, r.z, r.y);
-  const y = g !== null && Math.abs(g - r.y) < 0.6 ? g : r.y;
-  tally[g !== null && Math.abs(g - r.y) < 0.6 ? 'on the ground part' : 'off it']++;
-  let k = kerb(r.x, r.z, y);
-  tally[k ? 'kerb' : 'no kerb found']++;
+  const g = r.y === null ? ground(r.x, r.z) : ground(r.x, r.z, r.y);
+  const on = g !== null && (r.y === null || Math.abs(g - r.y) < 0.6);   // a park tree has no height of its own: it takes the ground's
+  const y = on ? g : r.y ?? 0;
+  tally[on ? 'on the ground part' : 'off it']++;
+  let k = r.park ? null : kerb(r.x, r.z, y);
+  tally[k ? 'kerb' : r.park ? 'park' : 'no kerb found']++;
   if (!k) k = [Math.cos(r.heading), -Math.sin(r.heading)];
   const s = r.scale, [kx, kz] = k;
   // the look's x to the kerb, y up, z = x turned a quarter to the left (the frame is left-handed): rows of a 3x4 matrix

@@ -1,0 +1,224 @@
+import type { Grid } from "./drive";
+
+/**
+ * What the coupe (drive.ts) bumps into: building outlines, poles, trees, parked cars, hydrants, benches as shapes seen from above, each with the heights between which it
+ * stands, and the cars of the traffic as boxes that move. Made by engine/export/coupe_solid.mjs, read from the coupe's data (`solid`, base64). Scene coordinates.
+ *
+ * Binary, little-endian, 32-bit words:
+ *   header  "SOL1", circles, boxes, polygons, corners, x0, z0, cell, nx, nz              (counts u32, x0 z0 cell f32, nx nz u32)
+ *   circles x, z, r, lo, hi                                                              (f32 x 5 each)
+ *   boxes   x, z, half along, half across, cos, sin of the heading, lo, hi              (f32 x 8: "along" is the box's own z, heading clockwise from north)
+ *   polys   first corner, corners, lo, hi                                                (u32, u32, f32, f32), the outline either way round
+ *   corners x, z                                                                         (f32 x 2)
+ *   cells   nx * nz + 1 offsets into the list that follows, then the list: shape << 2 | kind (0 circle, 1 box, 2 polygon)
+ */
+
+/** One touch: where (px, pz), which way the car is pushed out (nx, nz, a unit vector), how deep, and how fast the other thing moves there (vx, vz). */
+export interface Touch { px: number; pz: number; nx: number; nz: number; depth: number; vx: number; vz: number }
+
+const MOST_TOUCHES = 8, MOST_CARS = 128;
+/** points of the car's outline tested against buildings, as (along, across) in halves: the corners, the middles of the ends, three more along each side */
+const SAMPLES = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0.5, 1, 0.5, -1, 0, 1, 0, -1, -0.5, 1, -0.5, -1];
+
+export class Solid {
+  readonly circles: Float32Array; readonly boxes: Float32Array; readonly polys: Uint32Array; readonly polyH: Float32Array; readonly corners: Float32Array;
+  readonly x0: number; readonly z0: number; readonly cell: number; readonly nx: number; readonly nz: number;
+  private readonly start: Uint32Array; private readonly list: Uint32Array;
+  /** shapes seen in this query, so that one in several cells counts once */
+  private readonly stamp: Uint32Array; private now = 0;
+  /** the cars of the traffic near the coupe as boxes, set by them (traffic.ts) in every step: x, z, half along, half across, cos, sin, vx, vz */
+  readonly cars = new Float32Array(MOST_CARS * 8); carCount = 0;
+  /** what the last query found */
+  readonly touches: Touch[] = Array.from({ length: MOST_TOUCHES }, () => ({ px: 0, pz: 0, nx: 0, nz: 0, depth: 0, vx: 0, vz: 0 })); count = 0;
+
+  constructor(data: ArrayBuffer | Uint8Array | string | null) {
+    const bytes = typeof data === "string" ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : data instanceof Uint8Array ? data : data ? new Uint8Array(data) : new Uint8Array(0);
+    if (bytes.length < 40 || bytes[0] !== 83 || bytes[1] !== 79 || bytes[2] !== 76 || bytes[3] !== 49) {
+      // nothing to bump into: an empty map of one cell
+      this.circles = new Float32Array(0); this.boxes = new Float32Array(0); this.polys = new Uint32Array(0); this.polyH = new Float32Array(0); this.corners = new Float32Array(0);
+      this.x0 = this.z0 = -1e6; this.cell = 2e6; this.nx = this.nz = 1; this.start = new Uint32Array(2); this.list = new Uint32Array(0); this.stamp = new Uint32Array(0); return;
+    }
+    const buf = bytes.byteOffset % 4 ? bytes.slice().buffer : bytes.buffer, o = bytes.byteOffset % 4 ? 0 : bytes.byteOffset;
+    const u = new Uint32Array(buf, o, 10), f = new Float32Array(buf, o, 10);
+    const nc = u[1], nb = u[2], np = u[3], nv = u[4];
+    this.x0 = f[5]; this.z0 = f[6]; this.cell = f[7]; this.nx = u[8]; this.nz = u[9];
+    let at = o + 40;
+    this.circles = new Float32Array(buf, at, nc * 5); at += nc * 20;
+    this.boxes = new Float32Array(buf, at, nb * 8); at += nb * 32;
+    this.polys = new Uint32Array(buf, at, np * 4); this.polyH = new Float32Array(buf, at, np * 4); at += np * 16;
+    this.corners = new Float32Array(buf, at, nv * 2); at += nv * 8;
+    const cells = this.nx * this.nz;
+    this.start = new Uint32Array(buf, at, cells + 1); at += (cells + 1) * 4;
+    this.list = new Uint32Array(buf, at, this.start[cells]);
+    this.stamp = new Uint32Array(nc + nb + np);
+  }
+
+  /** Is the point inside a building's outline (that stands higher than y)? For the camera's arm. */
+  inside(x: number, z: number, y = -1e9): boolean {
+    const i = Math.floor((x - this.x0) / this.cell), k = Math.floor((z - this.z0) / this.cell);
+    if (i < 0 || k < 0 || i >= this.nx || k >= this.nz) return false;
+    const c = k * this.nx + i, L = this.list;
+    for (let j = this.start[c]; j < this.start[c + 1]; j++) {
+      const e = L[j], s = e >> 2;
+      if ((e & 3) !== 2) continue;
+      const P = this.polys, base = s * 4;
+      if (this.polyH[base + 3] < y) continue;
+      if (inPoly(this.corners, P[base], P[base + 1], x, z)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * What a box (the car seen from above: middle cx, cz, heading's sin and cos, half length and width) between heights lo and hi touches: `touches[0 .. count)`,
+   * the deepest first. Buildings, things that stand, and the cars of the traffic. (For what is not done in every step; the step sets the q fields and calls ask().)
+   */
+  query(cx: number, cz: number, s: number, c: number, hl: number, hw: number, lo: number, hi: number): number {
+    this.qx = cx; this.qz = cz; this.qs = s; this.qc = c; this.qhl = hl; this.qhw = hw; this.qlo = lo; this.qhi = hi;
+    return this.ask();
+  }
+
+  /** the box that ask() tests, as query() takes it; numbers go by fields, never as arguments, so that a step makes nothing new on the heap */
+  qx = 0; qz = 0; qs = 0; qc = 1; qhl = 0; qhw = 0; qlo = 0; qhi = 0;
+  /** query() on the q fields */
+  ask(): number {
+    this.count = 0;
+    const cx = this.qx, cz = this.qz, lo = this.qlo, hi = this.qhi, reach = this.qhl + this.qhw + 1;
+    const i0 = Math.max(0, Math.floor((cx - reach - this.x0) / this.cell)), i1 = Math.min(this.nx - 1, Math.floor((cx + reach - this.x0) / this.cell));
+    const k0 = Math.max(0, Math.floor((cz - reach - this.z0) / this.cell)), k1 = Math.min(this.nz - 1, Math.floor((cz + reach - this.z0) / this.cell));
+    const nc = this.circles.length / 5, nb = this.boxes.length / 8;
+    this.now = (this.now + 1) >>> 0; if (this.now === 0) { this.stamp.fill(0); this.now = 1; }
+    for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
+      const cell = k * this.nx + i;
+      for (let j = this.start[cell]; j < this.start[cell + 1]; j++) {
+        const e = this.list[j], kind = e & 3, n = e >> 2, id = kind === 0 ? n : kind === 1 ? nc + n : nc + nb + n;
+        if (this.stamp[id] === this.now) continue;
+        this.stamp[id] = this.now;
+        if (kind === 0) { const C = this.circles, b = n * 5; if (C[b + 4] < lo || C[b + 3] > hi) continue; this.circle(b); }
+        else if (kind === 1) { const B = this.boxes, b = n * 8; if (B[b + 7] < lo || B[b + 6] > hi) continue; this.box(B, b, 0); }
+        else { const b = n * 4; if (this.polyH[b + 3] < lo || this.polyH[b + 2] > hi) continue; this.poly(this.polys[b], this.polys[b + 1]); }
+      }
+    }
+    const K = this.cars, rq = this.qhl + this.qhw;
+    for (let j = 0; j < this.carCount; j++) {
+      const b = j * 8, dx = K[b] - cx, dz = K[b + 1] - cz, r = rq + K[b + 2] + K[b + 3];
+      if (dx * dx + dz * dz > r * r) continue;
+      this.box(K, b, 1);
+    }
+    return this.count;
+  }
+
+  /** a touch to add (add() reads these) */
+  private apx = 0; private apz = 0; private anx = 0; private anz = 0; private adepth = 0; private avx = 0; private avz = 0;
+  private add(): void {
+    const depth = this.adepth;
+    if (!(depth > 0)) return;
+    const T = this.touches;
+    let at = this.count;
+    if (at === MOST_TOUCHES) { if (depth <= T[at - 1].depth) return; at--; } else this.count++;
+    while (at > 0 && T[at - 1].depth < depth) { const a = T[at], b = T[at - 1]; a.px = b.px; a.pz = b.pz; a.nx = b.nx; a.nz = b.nz; a.depth = b.depth; a.vx = b.vx; a.vz = b.vz; at--; }
+    const t = T[at]; t.px = this.apx; t.pz = this.apz; t.nx = this.anx; t.nz = this.anz; t.depth = depth; t.vx = this.avx; t.vz = this.avz;
+  }
+
+  /** a round thing (circles from b): the car's point nearest to its middle */
+  private circle(b: number): void {
+    const C = this.circles, x = C[b], z = C[b + 1], r = C[b + 2], s = this.qs, c = this.qc, hl = this.qhl, hw = this.qhw;
+    const dx = x - this.qx, dz = z - this.qz, a = dx * s + dz * c, w = dx * c - dz * s;          // along and across the car (across: to its right)
+    if (Math.abs(a) > hl + r || Math.abs(w) > hw + r) return;
+    const qa = a < -hl ? -hl : a > hl ? hl : a, qb = w < -hw ? -hw : w > hw ? hw : w;
+    if (qa !== a || qb !== w) {
+      const ea = a - qa, eb = w - qb, d = Math.sqrt(ea * ea + eb * eb);
+      if (d >= r || d < 1e-9) return;
+      const nx = -(ea * s + eb * c) / d, nz = -(ea * c - eb * s) / d;              // from the thing towards the car
+      { this.apx = x + nx * r; this.apz = z + nz * r; this.anx = nx; this.anz = nz; this.adepth = r - d; this.avx = 0; this.avz = 0; this.add(); }
+      return;
+    }
+    // its middle is inside the car: out along the nearest side
+    const da = hl - Math.abs(a), db = hw - Math.abs(w);
+    if (da < db) { const g = a > 0 ? -1 : 1; { this.apx = x; this.apz = z; this.anx = g * s; this.anz = g * c; this.adepth = da + r; this.avx = 0; this.avz = 0; this.add(); } }
+    else { const g = w > 0 ? -1 : 1; { this.apx = x; this.apz = z; this.anx = g * c; this.anz = -g * s; this.adepth = db + r; this.avx = 0; this.avz = 0; this.add(); } }
+  }
+
+  /** a box (a bench, a parked car: A = boxes; another car of the traffic, moving: A = cars) from b: pushed out along the axis where they overlap least, at the corner that is deepest in the other */
+  private box(A: Float32Array, b: number, moving: number): void {
+    const cx = this.qx, cz = this.qz, s = this.qs, c = this.qc, hl = this.qhl, hw = this.qhw;
+    const x = A[b], z = A[b + 1], ol = A[b + 2], ow = A[b + 3], oc = A[b + 4], os = A[b + 5];
+    const dx = x - cx, dz = z - cz;
+    let best = 1e9, nx = 0, nz = 0;
+    for (let k = 0; k < 4; k++) {
+      const ax = k === 0 ? s : k === 1 ? c : k === 2 ? os : oc, az = k === 0 ? c : k === 1 ? -s : k === 2 ? oc : -os;
+      const mine = hl * Math.abs(s * ax + c * az) + hw * Math.abs(c * ax - s * az), other = ol * Math.abs(os * ax + oc * az) + ow * Math.abs(oc * ax - os * az);
+      const d = dx * ax + dz * az, deep = mine + other - Math.abs(d);
+      if (deep <= 0) return;
+      if (deep < best) { best = deep; const g = d > 0 ? -1 : 1; nx = ax * g; nz = az * g; }
+    }
+    let px = cx + dx / 2, pz = cz + dz / 2, far = -1e9;
+    for (let side = 0; side < 2; side++) for (let f = -1; f <= 1; f += 2) for (let r = -1; r <= 1; r += 2) {
+      const bx = side ? x : cx, bz = side ? z : cz, bs = side ? os : s, bc = side ? oc : c, bl = side ? ol : hl, bw = side ? ow : hw;
+      const qx = bx + bs * f * bl + bc * r * bw, qz = bz + bc * f * bl - bs * r * bw;
+      const tx = side ? cx : x, tz = side ? cz : z, ts = side ? s : os, tc = side ? c : oc, tl = side ? hl : ol, tw = side ? hw : ow;
+      const ex = qx - tx, ez = qz - tz, inside = Math.min(tl - Math.abs(ex * ts + ez * tc), tw - Math.abs(ex * tc - ez * ts));
+      if (inside > far) { far = inside; px = qx; pz = qz; }
+    }
+    this.apx = px; this.apz = pz; this.anx = nx; this.anz = nz; this.adepth = best; this.avx = moving ? A[b + 6] : 0; this.avz = moving ? A[b + 7] : 0;
+    this.add();
+  }
+
+  /** a building: the car's corners and the middles of its sides that are inside, and the building's corners that are inside the car */
+  private poly(first: number, n: number): void {
+    const V = this.corners, cx = this.qx, cz = this.qz, s = this.qs, c = this.qc, hl = this.qhl, hw = this.qhw;
+    // the deepest point, or the middle of those as deep as it within 2 cm (a nose square on a wall is pushed at its middle, not at one corner)
+    let best = 0, bx = 0, bz = 0, bnx = 0, bnz = 0, sx = 0, sz = 0, many = 0;
+    for (let k = 0; k < SAMPLES.length; k += 2) {
+      const f = SAMPLES[k], r = SAMPLES[k + 1];
+      const qx = cx + s * f * hl + c * r * hw, qz = cz + c * f * hl - s * r * hw;
+      // inside the outline? (crossing number)
+      let inside = false;
+      for (let j = 0, m = n - 1; j < n; m = j++) {
+        const a = (first + j) * 2, b = (first + m) * 2, zj = V[a + 1], zk = V[b + 1];
+        if (zj > qz !== zk > qz && qx < ((V[b] - V[a]) * (qz - zj)) / (zk - zj) + V[a]) inside = !inside;
+      }
+      if (!inside) continue;
+      // the nearest point of the outline: out that way
+      let d2 = 1e18, ox = 0, oz = 0;
+      for (let j = 0; j < n; j++) {
+        const a = (first + j) * 2, b = (first + ((j + 1) % n)) * 2, ax = V[a], az = V[a + 1], ex = V[b] - ax, ez = V[b + 1] - az, l2 = ex * ex + ez * ez;
+        let t = l2 > 0 ? ((qx - ax) * ex + (qz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = ax + ex * t, pz = az + ez * t, e2 = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+        if (e2 < d2) { d2 = e2; ox = px; oz = pz; }
+      }
+      const d = Math.sqrt(d2);
+      if (d > best + 0.02) { sx = 0; sz = 0; many = 0; }
+      if (d > best - 0.02) { sx += qx; sz += qz; many++; }
+      if (d > best && d > 1e-6) { best = d; bx = qx; bz = qz; bnx = (ox - qx) / d; bnz = (oz - qz) / d; }
+    }
+    if (best > 0) { this.apx = many > 1 ? sx / many : bx; this.apz = many > 1 ? sz / many : bz; this.anx = bnx; this.anz = bnz; this.adepth = best; this.avx = 0; this.avz = 0; this.add(); }
+    // a corner of the building in the car's side: pushed away from it along the nearest side of the car
+    for (let j = 0; j < n; j++) {
+      const a = (first + j) * 2, dx = V[a] - cx, dz = V[a + 1] - cz, al = dx * s + dz * c, ac = dx * c - dz * s;
+      if (Math.abs(al) >= hl || Math.abs(ac) >= hw) continue;
+      const da = hl - Math.abs(al), db = hw - Math.abs(ac);
+      if (da < db) { const g = al > 0 ? -1 : 1; { this.apx = V[a]; this.apz = V[a + 1]; this.anx = g * s; this.anz = g * c; this.adepth = da; this.avx = 0; this.avz = 0; this.add(); } }
+      else { const g = ac > 0 ? -1 : 1; { this.apx = V[a]; this.apz = V[a + 1]; this.anx = g * c; this.anz = -g * s; this.adepth = db; this.avx = 0; this.avz = 0; this.add(); } }
+    }
+  }
+}
+
+function inPoly(V: Float32Array, first: number, n: number, x: number, z: number): boolean {
+  let inside = false;
+  for (let j = 0, k = n - 1; j < n; k = j++) {
+    const a = (first + j) * 2, b = (first + k) * 2, zj = V[a + 1], zk = V[b + 1];
+    if (zj > z !== zk > z && x < ((V[b] - V[a]) * (z - zj)) / (zk - zj) + V[a]) inside = !inside;
+  }
+  return inside;
+}
+
+/** The drawn ground as a grid of heights (engine/export/coupe_solid.mjs samples part ground's own surface): mm above base, 65535 where it has none, base64. */
+export interface Heights { x0: number; z0: number; step: number; nx: number; nz: number; base: number; data: string }
+
+/** Heights as drive.ts reads them (Ground's grids), or null if there are none. */
+export function grid(h: Heights | null | undefined): Grid | null {
+  if (!h || !h.data) return null;
+  const raw = Uint8Array.from(atob(h.data), (c) => c.charCodeAt(0)), H = new Uint16Array(raw.buffer, 0, raw.length >> 1);
+  if (H.length < h.nx * h.nz) return null;
+  return { x0: h.x0, z0: h.z0, step: h.step, nx: h.nx, nz: h.nz, base: h.base, scale: 0.001, h: H, none: 65535 };
+}

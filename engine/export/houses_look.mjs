@@ -2,14 +2,14 @@
  * Checks part `houses` and draws a rough picture of it on the CPU (z-buffer, flat colours, one sun), to see shapes before the engine does.
  *   node engine/export/houses_look.mjs [x,z] [yaw] [eye height above ground] [out.png] [width]
  * Colours: tint times base, glass left out so that the rooms show. Not a judge of looks: of where things are.
- * Env: SF_PARTS (as part.mjs), EYE_Y (eye's ground level), DEBUG=1 (rooms red, sash blue, dark walls magenta), PICK=x,y (what is at that pixel).
+ * Env: SF_PARTS (as part.mjs), HOUSES_PART (the part's name, houses or houses@i_j), EYE_Y (eye's ground level), DEBUG=1 (rooms red, sash blue, dark walls magenta), PICK=x,y (what is at that pixel).
  */
 import { readFileSync, openSync, readSync, closeSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 
-const DIR = join(process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), 'houses'), ORIGIN = [830, 0, 2135];
+const DIR = join(process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), process.env.HOUSES_PART ?? 'houses'), ORIGIN = [830, 0, 2135];
 const [xz = '797,2193', yawS = '135', hS = '1.7', OUT = join(DIR, 'look.png'), WS = '1280'] = process.argv.slice(2);
 const j = JSON.parse(readFileSync(join(DIR, 'part.json'), 'utf8')), fd = openSync(join(DIR, 'part.bin'), 'r');
 const read = (off, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, off); return new T(b.buffer, b.byteOffset, n); };

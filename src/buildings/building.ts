@@ -151,6 +151,9 @@ const PLATE: Mat = { layer: L.trim, r: 62, g: 58, b: 55, wear: 0.7 };
  */
 export interface BareWall { F: Frame; bottom: number; top: (u: number) => number; pitched: boolean; lo: number; ground: number; ends: [boolean, boolean]; m: Mat; shift: number; seed: number; b: Building; floors: number[]; holes: number[][] }
 export const bare: { on: ((o: BareWall) => void) | null } = { on: null };
+/** Tie-rod plates (anchors), told to houses.ts for the rust that runs down under each: the wall's frame, where the plate's middle is, its half size, the wall's skin and how its picture lies. */
+export interface Anchor { F: Frame; u: number; v: number; half: number; m: Mat; shift: number; seed: number }
+export const plates: { on: ((o: Anchor) => void) | null } = { on: null };
 
 /** Floor lines up to the top of a part that is taller than the first, whose floors the levels are. */
 function storeys(lv: Levels, top: number): number[] {
@@ -183,6 +186,7 @@ function fields(x: Ctx, F: Frame, bottom: number, top: number, floors: number[],
 /** Plates on the ends of the rods that hold the floors of a brick house to its walls, as the city wants it since the earthquakes. */
 function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], key: number): void {
   const { s, r } = x, sort = r(2210), n = Math.max(1, Math.round((F.len - 0.8) / (1.7 + 0.7 * r(2211)))), step = F.len / n;
+  const wall: Mat = { layer: s.layer, r: s.r, g: s.g, b: s.b, wear: s.wear };
   s.use(r(2212) < 0.45 ? PLATE : { ...x.c.side, layer: L.trim, r: x.c.side.r * 0.8, g: x.c.side.g * 0.78, b: x.c.side.b * 0.75, wear: 0.7 });
   if (x.c.side.layer !== L.brickpaint) s.use(PLATE);
   for (const f of floors) {
@@ -192,6 +196,7 @@ function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[]
       const u = (i + 0.5) * step + 0.12 * (r(2220 + key + i) - 0.5);
       if (sort < 0.4) s.box(F, u - 0.09, u + 0.09, v - 0.09, v + 0.09, 0, 0.012);
       boss(s, F, u, v, sort < 0.4 ? 0.012 : 0, sort < 0.4 ? [0.026, 0, 0.026, 0.024, 0, 0.026] : [0.125, 0, 0.12, 0.012, 0.028, 0.016, 0.026, 0.04, 0, 0.042], sort < 0.4 ? 6 : sort < 0.72 ? 4 : 10);
+      plates.on?.({ F, u, v, half: sort < 0.4 ? 0.09 : sort < 0.72 ? 0.125 : 0.125, m: wall, shift: s.shift, seed: s.seed });
     }
   }
 }

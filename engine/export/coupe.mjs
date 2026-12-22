@@ -4,8 +4,9 @@
  * All of it moves, nothing stands: the body with its lamps (car_lamp, lit by the instance word) and a glass dome on each projector, one wheel (the left
  * ones turned round), a brake caliper for each side, the steering wheel, the two doors, the needles of the speed and rev dials, the driver.
  * moves.json (moves_coupe.json in the scene): the model's layout as measured here (hubs, steering wheel, hinges, dials, lamps, size), where it waits,
- * and the collision map (engine/export/coupe_solid.mjs writes it: base64 in here).
- *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>]
+ * the collision map and the drawn ground as heights (engine/export/coupe_solid.mjs writes both: `solid` base64, `ground` every 0.5 m round the block, `coarse`
+ * every 2 m out to ring C, as engine/src/solid.ts's Heights).
+ *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>] [--ground <ground.json>]
  * The model: blender/props/cars (body "sport", hero.py), built with build.py sport --drive and written by export.py --drive --textures.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -18,7 +19,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const NAME = arg('part', 'coupe');
 const WORK = join(homedir(), 'scratch-ref/sf-drive/work/props/coupe');
 const FROM = arg('from', process.env.SF_COUPE ?? join(WORK, 'out'));
-const SOLID = arg('solid', join(WORK, 'solid.bin'));
+const SOLID = arg('solid', join(WORK, 'solid.bin')), GROUND = arg('ground', join(WORK, 'ground.json'));
 const KEY = 'car.v11';
 /** Where it waits: the old game's coupe (part people's stage coupe.json), world x, z and heading (radians clockwise from north). */
 const START = { x: 863.57, z: 2194.25, yaw: -1.728 };
@@ -35,7 +36,15 @@ const MESHES = {
 const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 
+/** At night, while the lamps are on (car_lamp.wgsl role 8), cd/m2: the dials' figures (their picture glows), the needles, the screen's map. */
+const DIALS = [16, 15.5, 14.5], NEEDLE = [24, 7, 1.5], SCREEN = [36, 36, 38];
+/** Where the atlas (blender/props/cars/tex.py, 2048 square) has the swatches and areas that become materials of their own, as uv (v down). */
+const SWATCH = (i) => [((i % 8) * 60 + 30) / 2048, (1290 + Math.floor(i / 8) * 60 + 30) / 2048];
+const MIRROR_UV = SWATCH(15), RED_UV = SWATCH(14), MAP_UV = [1320 / 2048, 1784 / 2048, 1720 / 2048, 1904 / 2048];
+
 function override(slot, m) {
+  // the dials: their picture glows at night, figures bright and face dark; lit, so that they don't count as a light of the street
+  if (slot === 'dials') return { ...m, family: 'car_lamp', flags: [...(m.flags ?? []).filter((f) => f !== 'lit'), 'lit'], emissive: m.color, emit: DIALS, p: [8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
   // clear coat over a metallic red that is the material's own (p[4]), so that the instance word's colour bits are free for the reversing lamps
   if (slot === 'paint') return { ...m, family: 'car_paint', rough: 1, metal: 1, base: [(PAINT >> 16) & 255, (PAINT >> 8) & 255, PAINT & 255].map((c) => r4(lin(c / 255))), p: [0, 1, 1, 0.3, 1, 0, 0, 0, 0, 0, 0, 0] };
   const l = LAMPS[slot];
@@ -56,9 +65,34 @@ if (!e) throw new Error(`${FROM}: no ${KEY} (export.py <builds> <out> sport --dr
 const part = new Part(NAME);
 const lens = part.material({ name: 'coupe projector lens', flags: ['glass'], base: [0.92, 0.92, 0.92], rough: 0.02, metal: 0 });
 let domes = 0;
+/** The glass of the door mirrors and of the one inside: true mirrors (silver behind glass, as smooth as glass), traced sharp; in the atlas they were one swatch
+ *  among others, whose roughness the smaller steps of the picture blur. */
+const mirror = part.material({ name: 'coupe mirror', base: [0.8, 0.81, 0.82], rough: 0.02, metal: 1 });
+let mirrors = 0, needles = 0, screens = 0, needle = -1, screen = -1;
+const near = (uv, a, c) => Math.abs(uv[a * 2] - c[0]) < 0.004 && Math.abs(uv[a * 2 + 1] - c[1]) < 0.004;
+/** Materials of their own for some triangles of car_parts: the mirrors' glass; the needles (red) and the screen (the map) that glow at night. */
+function ownMaterials(name, geo, mats) {
+  const { uv, idx, m16, pos } = geo;
+  if (!uv) return;
+  const parts = mats.findIndex((m) => m.name === 'car_parts');
+  if (parts < 0) return;
+  for (let t = 0; t < m16.length; t++) {
+    if (m16[t] !== parts) continue;
+    const a = idx[t * 3];
+    if (near(uv, a, MIRROR_UV) && (/door_[lr]/.test(name) || (name === `${KEY}.l0` && pos[a * 3 + 2] < 1))) { m16[t] = mirror; mirrors++; }   // not the head lamps' bowls
+    else if (/needle/.test(name) && near(uv, a, RED_UV)) {
+      if (needle < 0) needle = part.material({ ...mats[parts], name: 'coupe needle', family: 'car_lamp', flags: ['lit'], emit: NEEDLE, p: [8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+      m16[t] = needle; needles++;
+    } else if (name === `${KEY}.l0` && uv[a * 2] > MAP_UV[0] && uv[a * 2] < MAP_UV[2] && uv[a * 2 + 1] > MAP_UV[1] && uv[a * 2 + 1] < MAP_UV[3]) {
+      if (screen < 0) screen = part.material({ ...mats[parts], name: 'coupe screen', family: 'car_lamp', flags: ['lit'], emissive: mats[parts].color, emit: SCREEN, p: [8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+      m16[t] = screen; screens++;
+    }
+  }
+}
 /** Each head lamp's projector gets its lens: a glass dome 2 mm before the disc it sits on (the model has the disc only: 26 mm across, at the middle
  *  of each lamp, facing ahead), in the body's mesh. */
 function withLenses(name, geo, mats) {
+  ownMaterials(name, geo, mats);
   if (name !== `${KEY}.l0`) return geo;
   const { pos, nrm, uv, col, idx, m16 } = geo, add = [];
   for (let t = 0; t < m16.length; t++) {
@@ -93,16 +127,18 @@ for (const [node, name] of Object.entries(MESHES)) {
 const layout = {
   hubs: e.wheels, radius: e.radius, helm: e.helm, doors: e.doors, dials: e.dials,
   lamps: [0.655, 0.645, r4(e.max[2] - 0.30)],
+  foot: [r4(-e.helm[0]), 0.49, 0.44],                                     // under the dash before each seat, 2 cm below its lower edge
   size: [r4(e.size[0] / 2), r4(e.max[1]), r4(e.size[2] / 2)], centre: r4((e.max[2] + e.min[2]) / 2),
   meshes: Object.fromEntries([['body', 'coupe body'], ['wheel', 'coupe wheel'], ['brakeL', 'coupe brake l'], ['brakeR', 'coupe brake r'], ['steer', 'coupe steer'], ['doorL', 'coupe door l'], ['doorR', 'coupe door r'], ['speed', 'coupe needle speed'], ['revs', 'coupe needle revs'], ['driver', 'coupe driver']]),
 };
 const solid = existsSync(SOLID) ? readFileSync(SOLID).toString('base64') : null;
+const { ground = null, coarse = null } = existsSync(GROUND) ? JSON.parse(readFileSync(GROUND, 'utf8')) : {};
 const data = {
   why: 'part coupe: engine/src/moves/coupe.ts and engine/src/drive.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
-  layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid,
+  layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid, ground, coarse,
 };
 writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
 part.json.moving = moving;
 part.json.data = 'moves.json';
 part.done();
-console.log(`coupe: ${moving.length} moving meshes, ${got.tris} triangles (${moving.map((n) => `${n} ${part.json.meshes.find((m) => m.name === n).tris}`).join(', ')}); projector lenses ${domes} triangles; slots ${[...got.materials.keys()].join(' ')}; solid ${solid ? `${(solid.length / 1024).toFixed(0)} kB` : 'none'}`);
+console.log(`coupe: ${moving.length} moving meshes, ${got.tris} triangles (${moving.map((n) => `${n} ${part.json.meshes.find((m) => m.name === n).tris}`).join(', ')}); projector lenses ${domes} triangles; mirror glass ${mirrors}, glowing needles ${needles} and screen ${screens} triangles; slots ${[...got.materials.keys()].join(' ')}; solid ${solid ? `${(solid.length / 1024).toFixed(0)} kB` : 'none'}; ground ${ground ? `${ground.nx} x ${ground.nz} and ${coarse.nx} x ${coarse.nz}` : 'none'}`);
