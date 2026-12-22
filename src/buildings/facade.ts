@@ -32,6 +32,8 @@ export interface Opening {
   porch: boolean;
 }
 export const probe: { on: ((o: Opening) => void) | null } = { on: null };
+/** Every fire escape, for tools that ask where its lowest deck hangs (dev/escapes.ts): from u0 to u1 on F, the underside of the deck at y, d metres out. */
+export const escapes: { on: ((F: Frame, u0: number, u1: number, y: number, d: number) => void) | null } = { on: null };
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -260,6 +262,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   };
   const units = f.main && f.grounded ? (z.unit ? Math.max(1, Math.round(len / z.unit)) : 1) : 0;
   const entries: Entry[] = [], garages: { u0: number; u1: number; v0: number; v1: number; kind: number }[] = [];
+  // garages given up for a real tree, meter or lamp in front: middle and width
+  const dropped: [number, number][] = [];
   const shops = f.grounded && w.shop && f0 - f.gmin > 2.75;
   const free = (a: number, e: number): [number, number] => {
     // widest stretch without a bay between a and e
@@ -307,7 +311,9 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         for (const [q0, q1] of spans) {
           const gw = 2.45 + 0.25 * r(44), m = z.unit ? (st === "midcentury" && q1 - q0 > gw * 2 + 0.6 ? 2 : 1) : Math.min(2, Math.floor((q1 - q0) / (gw + 0.6)));
           for (let j = 0; j < m; j++) {
-            const bc = bays.find((y) => (y.u0 + y.u1) / 2 > q0 + gw / 2 && (y.u0 + y.u1) / 2 < q1 - gw / 2), cc = m > 1 ? q0 + ((q1 - q0) * (j + 0.5)) / m : bc ? (bc.u0 + bc.u1) / 2 : (q0 + q1) / 2;
+            const bc = bays.find((y) => (y.u0 + y.u1) / 2 > q0 + gw / 2 && (y.u0 + y.u1) / 2 < q1 - gw / 2), c0 = m > 1 ? q0 + ((q1 - q0) * (j + 0.5)) / m : bc ? (bc.u0 + bc.u1) / 2 : (q0 + q1) / 2;
+            const cc = driveAt(b, F, c0, gw, q0 + gw / 2, q1 - gw / 2, w.d, garages);
+            if (cc === null) { dropped.push([c0, gw]); continue; }
             const g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
             if (!canGarage(cc) || f0 - v < 2.2 || isShut(b, F, cc)) continue;
             garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
@@ -323,8 +329,11 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     const low = f.gnd(0) < f.gnd(len) ? 0 : 1, cars = r(f.key + 95) < z.garage + 0.12 ? (len > 13 && r(f.key + 96) < 0.55 ? 2 : 1) : 0;
     let at = 0.9;
     for (let i = 0; i < cars; i++) {
-      const gw = 2.45 + 0.2 * r(44), cc = low ? len - at - gw / 2 : at + gw / 2, g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
-      at += gw + 0.7;
+      // a real tree or lamp in the drive: a little farther along, or none
+      const gw = 2.45 + 0.2 * r(44), c0 = low ? len - at - gw / 2 : at + gw / 2, cc = driveAt(b, F, c0, gw, low ? Math.max(gw / 2 + 0.3, c0 - 3) : c0, low ? c0 : Math.min(len - gw / 2 - 0.3, c0 + 3), w.d, garages);
+      if (cc === null) { at += gw + 0.7; continue; }
+      const g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
+      at = (low ? len - cc : cc) + gw / 2 + 0.7;
       if (!canGarage(cc) || f0 - v < 2.2 || isShut(b, F, cc)) continue;
       garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
     }
@@ -359,6 +368,19 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         }
       });
     } else {
+      // where a garage would stand behind a real tree there never was one: a room at street level, a pair of windows, often barred
+      for (const [m, gw] of dropped) {
+        const g = Math.max(f.gnd(m - gw / 2), f.gnd(m + gw / 2)), H = f0 - g, ww = clamp(z.w, 0.75, 1.0), two = gw > 2 * ww + 0.45;
+        const v0 = H > 2.6 ? g + 1.05 : g + 0.6, v1 = Math.min(f0 - 0.35, v0 + (H > 2.6 ? 1.4 : 0.85));
+        if (v1 - v0 < 0.5) continue;
+        const room = f.key * 3 + Math.round(m * 7) + 60000 + f.salt, bars = r(f.key + 130) < 0.55;
+        for (const [j, u] of (two ? [m - ww - 0.08, m + 0.08] : [m - ww / 2]).entries()) {
+          const o: Op = { u0: u, u1: u + ww, v0, v1, kind: z.kind, trim: z.trim === "vic" ? "edw" : z.trim, rev: 0.08, key: f.key + 700 + Math.round(m * 7) + j, use: USE.home, room, nth: j };
+          if (ops.some((p) => p.u0 < o.u1 + 0.3 && p.u1 > o.u0 - 0.3) || (bayFrom < 0 && bays.some((y) => y.u0 < o.u1 && y.u1 > o.u0))) continue;
+          ops.push(o);
+          if (bars && k.hi) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(f.key + 131) * 3));
+        }
+      }
       // small windows of the garage or basement
       const sorted = [...ops].sort((p, o) => p.u0 - o.u0);
       let at = 0;
@@ -478,13 +500,20 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     }
   }
   // ---- fire escape
-  if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8) {
+  if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8 && b.escape !== 0) {
     const gaps: [number, number][] = [];
     let at = 0.2;
     for (const y of bays) { gaps.push([at, y.u0 - 0.1]); at = y.u1 + 0.1; }
     gaps.push([at, len - 0.2]);
     const g = gaps.filter((p) => p[1] - p[0] > 2.0).sort((p, o) => Math.abs((p[0] + p[1]) / 2 - len / 2) - Math.abs((o[0] + o[1]) / 2 - len / 2))[0];
-    if (g) { const m = (g[0] + g[1]) / 2, h = Math.min(1.7, (g[1] - g[0]) / 2); fireEscape(k, F, m - h, m + h, floors, f0 - f.gmin > 2.4 ? 0 : 1, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+    if (g) {
+      // the lowest deck hangs 2.4 m clear of the highest ground under it, not of the lowest along the wall: on a hill that is a storey or two higher
+      const m = (g[0] + g[1]) / 2, h = Math.min(1.7, (g[1] - g[0]) / 2);
+      let top = -Infinity;
+      for (let u = m - h; u <= m + h + 1e-6; u += h / 4) top = Math.max(top, f.gnd(u));
+      const first = floors.findIndex((y, i) => i < n && y - 0.11 - top >= 2.4);
+      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+    }
   }
 }
 
@@ -1067,6 +1096,23 @@ function pipeMat(wall: Mat, trim: Mat, like: boolean): Mat {
 /** A garage that no drive could reach (pipeline/buildings_doors.py). */
 const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
 
+/**
+ * Where near `c`, between `lo` and `hi`, a garage door `gw` wide has a drive straight out to the kerb (`reach`) in which no real tree, meter, sign post, lamp, pole or hydrant stands
+ * (`keep`, pipeline/buildings_drives.py), as wide as the door and the thing's half-size and 5 cm, and that keeps clear of the garages already there: `c` itself if it has one, null if nowhere.
+ */
+function driveAt(b: Ctx["b"], F: Frame, c: number, gw: number, lo: number, hi: number, reach: number | undefined, taken: { u0: number; u1: number }[]): number | null {
+  const K = b.keep;
+  if (!K?.length) return c;
+  // the kerb of the edge is measured at its middle and may lie a little farther out at the door; the other side of the street is farther still
+  const out = Math.min(reach ?? 15, 15) + 2;
+  const free = (x: number) =>
+    !taken.some((g) => x + gw / 2 > g.u0 - 0.3 && x - gw / 2 < g.u1 + 0.3) &&
+    !K.some(([X, Z, h]) => { const dx = X - F.ox, dz = Z - F.oz, u = dx * F.tx + dz * F.tz, w = dx * F.tz - dz * F.tx; return w > -0.1 && w < out && u > x - gw / 2 - h - 0.05 && u < x + gw / 2 + h + 0.05; });
+  if (free(c)) return c;
+  for (let s = 0.1; s <= hi - lo + 1e-6; s += 0.1) for (const x of [c - s, c + s]) if (x >= lo - 1e-6 && x <= hi + 1e-6 && free(x)) return x;
+  return null;
+}
+
 function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
   const { s, b, c, r } = x, { F, w } = f, len = F.len, f0 = floors[0], st = b.style;
   gridWall(x, k, F, floors, n, top, Math.max(f0, f.bottom), true, 0);
@@ -1090,7 +1136,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       const hd = Math.min(g + 4.2, topV);
       hole(Math.min(g0, g1) - 0.6, hd);
       lobbyDoor(x, k, f, u0, u1, g, hd);
-    } else if ((parking || (st === "warehouse" && !retail && r(f.key + i) < 0.4)) && !isShut(b, F, (u0 + u1) / 2)) {
+    } else if ((parking || (st === "warehouse" && !retail && r(f.key + i) < 0.4)) && !isShut(b, F, (u0 + u1) / 2) && driveAt(b, F, (u0 + u1) / 2, Math.min(u1 - u0, 3.8), 0, 0, w.d, []) !== null) {
       const rw = Math.min(u1 - u0, 3.8), uc = (u0 + u1) / 2, v1 = Math.min(g + 3.3, topV);
       ops.push({ u0: uc - rw / 2, u1: uc + rw / 2, v0: g, v1, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
       probe.on?.({ kind: "garage", F, u0: uc - rw / 2, u1: uc + rw / 2, y: g, out: 0, foot: g, bottom: g, kerb: f.w.d, steps: false, porch: false });
