@@ -92,8 +92,8 @@ export class Stream {
    *  nearest, whatever its level; what one doesn't see from here later. */
   private ask(c: Cell, d: number, seen = false): boolean {
     const sees = seen || this.sees(c, d);
-    // rough and near: 10..22 | the far city one looks at, which is light: 100..150, behind one: 440..490 | the rest by distance, coarse before fine
-    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 340) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
+    // rough and near: 10..22, behind one: 23..35 | the far city one looks at, which is light: 100..150, behind one: 440..490 | the rest by distance, coarse before fine
+    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 + (sees || d < 40 ? 0 : 13) : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 340) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
