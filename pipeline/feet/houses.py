@@ -12,6 +12,7 @@ from streets_data import masks
 from streets_walls import surface
 Image.MAX_IMAGE_PIXELS = None
 TREE, POST = lambda k: k.startswith(("tree_", "palm_")), ("sign_post", "lamp_", "utility_pole", "muni_pole", "bus_stop_pole")
+TRUNK = .12                                                              # a tree moves only when its trunk is in a wall or its bark touches one: one that stands free in a garden stays
 HANGS = ("sign", "street_blade", "bus_stop_flag", "lamp_wood_arm")      # rows of their own at the pole that carries them (the wooden arm on its utility pole)
 NAMED = ("signal_", "subway_", "flagpole", "street_toilet", "stadium_")
 files = {f.stem: json.loads(f.read_text()) for f in sorted((OUT / "props").glob("*_*.json"))}
@@ -45,7 +46,7 @@ def room(q, y, far):
 
 
 ring = np.concatenate([[(r * np.sin(a), r * np.cos(a)) for a in np.linspace(0, 2 * np.pi, 32, endpoint=False)] for r in np.arange(.1, 10.01, .1)]); reach = np.hypot(*ring.T)
-near = np.unique(walls.query(shapely.points(P[:, :2]), predicate="dwithin", distance=.45)[0]); near = near[[room(P[i:i + 1, :2], P[i, 2], .45)[0] < (.28 if TREE(kind[i]) else .02) for i in near]]
+near = np.unique(walls.query(shapely.points(P[:, :2]), predicate="dwithin", distance=.45)[0]); near = near[[room(P[i:i + 1, :2], P[i, 2], .45)[0] < (TRUNK if TREE(kind[i]) else .02) for i in near]]
 out = np.array([(a, b) for a in np.arange(-4, 4.01, .25) for b in np.arange(-4, 4.01, .25)]); out = out[np.hypot(*out.T) < 4]
 
 
