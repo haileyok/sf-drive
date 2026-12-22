@@ -141,7 +141,50 @@ fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -
 
 // the sky as a map: across by compass, up by the root of the height, so that the horizon has most of it
 fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
-fn sky(d: vec3f) -> vec3f { return textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0).rgb; }
+// the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
+fn sky(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + stars(d) * m.a; }
+// the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
+fn sky_seen(d: vec3f) -> vec3f { let m = textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
+
+// ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)
+// Stars: one place in each cell of a cube round the sky, about 6000 down to magnitude 6 (N(<m) ~ 10^(0.45 m)), each a point of light of
+// 2.54e-6 * 10^(-0.4 m) lux (Allen, "Astrophysical quantities") spread over about one pixel; they turn about the pole, 37.8 degrees up in the north.
+fn star_hash(c: vec3i) -> u32 { var x = (bitcast<u32>(c.x) * 0x8da6b343u) ^ (bitcast<u32>(c.y) * 0xd8163841u) ^ (bitcast<u32>(c.z) * 0xcb1ab31fu); x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+fn star_01(x: u32) -> f32 { return f32(x) * 2.3283064e-10; }
+fn stars(d: vec3f) -> vec3f {
+  if (env.night < 0.5 || d.y < -0.01) { return vec3f(0.0); }
+  let lat = 0.6597; let ax = vec3f(0.0, sin(lat), cos(lat)); let th = (env.hour / 24.0) * 2.0 * PI * 1.0027;   // the sky turns once a sidereal day
+  let q = d * cos(th) + cross(ax, d) * sin(th) + ax * dot(ax, d) * (1.0 - cos(th));
+  let a = abs(q); var f = 0; var uv = vec2f(0.0); var m = a.x;
+  if (a.x >= a.y && a.x >= a.z) { f = select(1, 0, q.x > 0.0); uv = q.yz / a.x; } else if (a.y >= a.z) { f = select(3, 2, q.y > 0.0); uv = q.xz / a.y; m = a.y; } else { f = select(5, 4, q.z > 0.0); uv = q.xy / a.z; m = a.z; }
+  let N = 160.0; let cell = floor((uv * 0.5 + 0.5) * N); let h = star_hash(vec3i(vec2i(cell), f)); let u = star_01(h);
+  if (u > 0.04) { return vec3f(0.0); }
+  let mag = max(6.0 + log(u / 0.04) / (0.45 * log(10.0)), -1.5);
+  let c = (cell + 0.15 + 0.7 * vec2f(star_01(star_hash(vec3i(vec2i(cell), f + 6))), star_01(star_hash(vec3i(vec2i(cell), f + 12))))) / N * 2.0 - 1.0;
+  var p = vec3f(0.0); if (f < 2) { p = vec3f(select(-1.0, 1.0, f == 0), c.x, c.y); } else if (f < 4) { p = vec3f(c.x, select(-1.0, 1.0, f == 2), c.y); } else { p = vec3f(c.x, c.y, select(-1.0, 1.0, f == 4)); }
+  let r = length(cross(normalize(p), q));                                    // angle to the star, radians
+  let sg = max(env.up.w * 0.6, 1.5e-4); let air = exp(-0.28 / max(d.y, 0.035));   // about a pixel wide; dimmer low down, through more air
+  let tw = 1.0 + 0.35 * sin(env.time * (9.0 + 7.0 * u * 25.0) + u * 400.0) * (1.0 - smoothstep(0.05, 0.4, d.y));   // twinkling near the horizon
+  let lux = 2.54e-6 * pow(10.0, -0.4 * mag) * air * tw * (env.night - 0.5) * 2.0;
+  let col = mix(vec3f(0.78, 0.88, 1.18), vec3f(1.15, 0.92, 0.7), star_01(star_hash(vec3i(vec2i(cell), f + 18))));
+  return col * lux / (2.0 * PI * sg * sg) * exp(-0.5 * r * r / (sg * sg));
+}
+// The moon: as engine/src/sun.ts places it (moonAt), a disc of 0.26 degrees radius lit from the sun's side (Lommel-Seeliger), with darker seas.
+const MOON_AGE = 10.5;
+fn sun_at_hour(hour: f32, day: f32) -> vec3f {
+  let lat = 37.8 * PI / 180.0; let dec = -23.44 * PI / 180.0 * cos(2.0 * PI * (day + 10.0) / 365.0); let w = (hour - 13.15) / 24.0 * 2.0 * PI;
+  return normalize(vec3f(-cos(dec) * sin(w), sin(lat) * sin(dec) + cos(lat) * cos(dec) * cos(w), cos(lat) * sin(dec) - sin(lat) * cos(dec) * cos(w)));
+}
+fn moon_face(d: vec3f) -> vec3f {
+  let E = 2.0 * PI * MOON_AGE / 29.53; let md = sun_at_hour(env.hour - E / (2.0 * PI) * 24.0, 262.0 + E / (2.0 * PI) * 365.25);
+  let R = 0.00454; let c = dot(d, md); if (c < cos(R * 1.5) || md.y < -0.02) { return vec3f(0.0); }
+  let u = (d - md * c) / R; let u2 = dot(u, u); let edge = 1.0 - smoothstep(1.0 - env.up.w / R, 1.0 + env.up.w / R, sqrt(u2));
+  if (edge <= 0.0) { return vec3f(0.0); }
+  let n = u - md * sqrt(max(1.0 - u2, 0.0)); let mu0 = max(dot(n, env.sun.xyz), 0.0); let mu = max(dot(n, -md), 0.05);
+  let sea = 0.75 + 0.25 * smoothstep(-0.3, 0.4, sin(n.x * 5.0 + 1.3) * cos(n.y * 4.0 - 0.7) + 0.5 * sin(n.z * 7.0 + n.x * 3.0));   // the darker seas
+  let air = exp(-0.12 / max(d.y, 0.03) * vec3f(0.6, 0.85, 1.5));            // yellower low down
+  return (vec3f(5200.0) * mu0 / (mu0 + mu) * sea + vec3f(0.4)) * air * edge;   // about 2500 cd/m2 across a full moon; earthshine on the dark part
+}
 
 /** What the air between here and there sends to the eye from the lamps around: every lamp has its glow, without a ray (nobody asks what stands between). */
 fn glow_of_air(o: vec3f, d: vec3f, t: f32) -> vec3f {

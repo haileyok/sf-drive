@@ -6,15 +6,20 @@ import { AtmosphereModel, RB } from "../../src/core/atmosphere";
 import tablesUrl from "../../src/core/atmosphere.bin?url";
 import { shared } from "./programs";
 import { AIR, placeLights, type Scene } from "./scene";
-import { sunAt } from "./sun";
+import { moonAt, sunAt } from "./sun";
 
 export interface View {
   x: number; y: number; z: number; /** compass, degrees, clockwise from north */ yaw: number; /** up is positive */ pitch: number; /** height of the picture, degrees */ fov: number;
-  hour: number; cloud: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
+  hour: number; /** cover 0..1 */ cloud: number; /** kind of weather: 0 fair-weather cumulus, 1 stratocumulus deck, 2 high cirrus and altocumulus, 3 overcast (between them they blend) */ kind?: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
 }
 export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
 
 const SKY: [number, number] = [2048, 1024];
+/** The sky map is drawn again in tiles while the clouds drift, a few a frame, into a third map; the shown one is the mix of the two drawn last. */
+const SKY_TILE = 128, SKY_TX = SKY[0] / SKY_TILE, SKY_TILES = SKY_TX * (SKY[1] / SKY_TILE);
+/** tiles a frame: 8 of 128, so the whole map in 16 frames */
+export const SKY_TILES_A_FRAME = 8;
+const NOISE = [128, 64], WEATHER = 1024;
 
 export async function openCard(): Promise<{ device: GPUDevice; adapter: GPUAdapter }> {
   if (!navigator.gpu) throw new Error("This browser has no WebGPU. The engine needs Chrome.");
@@ -38,7 +43,8 @@ export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
   env = new Float32Array(88); envU = new Uint32Array(this.env.buffer);
-  envBuf!: GPUBuffer; private skyTex!: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private tables!: GPUBuffer; private path!: GPUComputePipeline;
+  envBuf!: GPUBuffer; private skyTex!: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private skyMaps: GPUTexture[] = []; private skyNoise!: GPUComputePipeline; private skyWeather!: GPUComputePipeline; private skyBlend!: GPUComputePipeline;
+  private skyDraw: GPUBindGroup[] = []; private skyMix: GPUBindGroup[] = []; private skyWeatherGroup!: GPUBindGroup; private skyNoiseGroup!: GPUBindGroup; private skyU = new Float32Array(28); private skyCur = 0; private skyTile = 0; private skyTimes = [0, 0, 0]; private skyClock = 0; private skyDt = 1 / 60; private skyWeatherKey = ""; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
   /** node at which rays begin, number of the first moving instance, how many lamps move, number of the first of them */ begin: [number, number, number, number] = [0, 0xffffffff, 0, 0];
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
@@ -52,8 +58,12 @@ export class Renderer {
     this.model = new AtmosphereModel(1, new Float32Array(await (await fetch(tablesUrl)).arrayBuffer()));
     const t = new Float32Array((256 * 64 + 32 * 32) * 4); t.set(this.model.transmittance); t.set(this.model.multi, 256 * 64 * 4);
     this.tables = d.createBuffer({ size: t.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); d.queue.writeBuffer(this.tables, 0, t);
-    this.skyTex = d.createTexture({ label: "sky", size: SKY, format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-    this.skyBuf = d.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.skyTex = d.createTexture({ label: "sky", size: SKY, format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.skyBuf = d.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    for (let k = 0; k < 3; k++) this.skyMaps.push(d.createTexture({ label: `sky ${k}`, size: SKY, format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }));
+    const cube = (n: number) => d.createTexture({ label: "cloud noise", size: [n, n, n], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const shape = cube(NOISE[0]), detail = cube(NOISE[1]), weather = d.createTexture({ label: "weather", size: [WEATHER, WEATHER], format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const rep = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
     this.envBuf = d.createBuffer({ size: this.env.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     const C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
@@ -62,7 +72,13 @@ export class Renderer {
     const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
     say("programs");
     const layout = d.createPipelineLayout({ bindGroupLayouts: [l0, l1, l2] });
-    [this.skyPipe, this.path] = await Promise.all([pipeline(d, "sky", skyCode, "main"), pipeline(d, "paths", shared(this.scene.json.families) + "\n" + pathCode, "main", layout)]);
+    [this.skyPipe, this.skyNoise, this.skyWeather, this.skyBlend, this.path] = await Promise.all([pipeline(d, "sky", skyCode, "main"), pipeline(d, "sky noise", skyCode, "noise"), pipeline(d, "weather", skyCode, "weather"), pipeline(d, "sky blend", skyCode, "blend"), pipeline(d, "paths", shared(this.scene.json.families) + "\n" + pathCode, "main", layout)]);
+    const U = { binding: 0, resource: { buffer: this.skyBuf } };
+    this.skyDraw = this.skyMaps.map((m) => d.createBindGroup({ layout: this.skyPipe.getBindGroupLayout(0), entries: [U, { binding: 1, resource: { buffer: this.tables } }, { binding: 2, resource: m.createView() }, { binding: 3, resource: shape.createView() }, { binding: 4, resource: detail.createView() }, { binding: 5, resource: rep }, { binding: 6, resource: weather.createView() }] }));
+    this.skyMix = [0, 1, 2].map((k) => d.createBindGroup({ layout: this.skyBlend.getBindGroupLayout(0), entries: [U, { binding: 2, resource: this.skyTex.createView() }, { binding: 10, resource: this.skyMaps[k].createView() }, { binding: 11, resource: this.skyMaps[(k + 1) % 3].createView() }] }));
+    this.skyNoiseGroup = d.createBindGroup({ layout: this.skyNoise.getBindGroupLayout(0), entries: [{ binding: 7, resource: shape.createView() }, { binding: 8, resource: detail.createView() }] });
+    this.skyWeatherGroup = d.createBindGroup({ layout: this.skyWeather.getBindGroupLayout(0), entries: [U, { binding: 9, resource: weather.createView() }] });
+    { const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.skyNoise); p.setBindGroup(0, this.skyNoiseGroup); p.dispatchWorkgroups(NOISE[0] / 4, NOISE[0] / 4, NOISE[0] / 4); p.end(); d.queue.submit([enc.finish()]); }
     this.postLayout = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "read-only-storage"), buf(2, "storage"), { binding: 3, visibility: C, texture: {} }, { binding: 4, visibility: C, texture: {} }, { binding: 5, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 6, visibility: C, sampler: {} }, { binding: 7, visibility: C, storageTexture: { format: "rgba8unorm" } }] });
     const pl = d.createPipelineLayout({ bindGroupLayouts: [this.postLayout] });
     for (const e of ["measure", "expose", "down", "up", "finish"]) this.post[e] = await pipeline(d, e, postCode, e, pl);
@@ -89,7 +105,7 @@ export class Renderer {
   /** Sets what is looked at; the picture starts anew if anything changed. */
   look(v: View) {
     this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
-    if (first || before.hour !== v.hour || before.cloud !== v.cloud) this.drawSky(v);
+    if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? 0) !== (v.kind ?? 0)) this.drawSky(v);
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
@@ -99,14 +115,41 @@ export class Renderer {
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];
 
+  /** The sky's numbers for sky.wgsl: sun, moon, cloud, night, more (kind, seconds of drift, mist, hour), tile, mixer. */
+  private skyNumbers(v: View, seconds: number) {
+    const s = this.sun, m = moonAt(v.hour), k = this.night, u = this.skyU;
+    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? 0, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
+  }
+  private skyTileInfo(first: number, size: number, f: number) { const t = new Uint32Array(this.skyU.buffer, 80, 4); t.set([first, SKY_TX, size, 0]); this.skyU[24] = f; }
+
+  /** Draws the whole sky anew (the weather map first if cover or kind changed): when the hour, the cloud or the mist are set. */
   private drawSky(v: View) {
     const d = this.device, s = sunAt(v.hour); this.sun = s; const o: [number, number, number] = [0, 0, 0]; this.model.sunTransmittance(RB + 0.05, s[1], o); this.sunLight = o.map((c) => c * 128000);
     this.night = Math.min(1, Math.max(0, (0.02 - s[1]) / 0.16)); const k = this.night;
-    d.queue.writeBuffer(this.skyBuf, 0, new Float32Array([...s, 0, 0, 1, 0, 0, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0]));
-    const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, d.createBindGroup({ layout: this.skyPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.skyBuf } }, { binding: 1, resource: { buffer: this.tables } }, { binding: 2, resource: this.skyTex.createView() }] })); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end(); d.queue.submit([enc.finish()]);
+    this.skyNumbers(v, this.skyClock); this.skyTileInfo(0, 0, 1); d.queue.writeBuffer(this.skyBuf, 0, this.skyU);
+    const enc = d.createCommandEncoder(), wkey = `${v.cloud} ${v.kind ?? 0}`;
+    if (wkey !== this.skyWeatherKey) { this.skyWeatherKey = wkey; const p = enc.beginComputePass(); p.setPipeline(this.skyWeather); p.setBindGroup(0, this.skyWeatherGroup); p.dispatchWorkgroups(WEATHER / 8, WEATHER / 8); p.end(); }
+    const c = this.skyCur, p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[c]); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end();
+    for (const t of [this.skyTex, this.skyMaps[(c + 1) % 3]]) enc.copyTextureToTexture({ texture: this.skyMaps[c] }, { texture: t }, SKY);
+    d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0;
     const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
     this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
     if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
+  }
+
+  /** While one plays: lets the clouds drift. Each frame a few tiles of the next map are drawn (for a moment one round of tiles ahead), and the
+   * shown map is the mix of the two drawn last, so that the clouds move smoothly. Not called while a reference picture adds up. */
+  skyTick(dt: number) {
+    if (!this.skyMaps.length || !this.last) return;
+    const d = this.device, v = this.view; this.skyClock += dt; this.skyDt += (Math.min(dt, 0.1) - this.skyDt) * 0.1;
+    if (this.skyTile === 0) this.skyTimes[2] = this.skyTimes[1] + Math.max(this.skyDt, 1 / 240) * (SKY_TILES / SKY_TILES_A_FRAME);
+    // what is shown lags one round behind the clock: it goes from the older map to the newer while the next is drawn
+    const [t0, t1, t2] = this.skyTimes, n = Math.min(SKY_TILES_A_FRAME, SKY_TILES - this.skyTile), f = t1 > t0 ? (this.skyClock - (t2 - t1) - t0) / (t1 - t0) : 1;
+    this.skyNumbers(v, t2); this.skyTileInfo(this.skyTile, SKY_TILE, f); d.queue.writeBuffer(this.skyBuf, 0, this.skyU);
+    const c = this.skyCur, enc = d.createCommandEncoder(), p = enc.beginComputePass();
+    p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[(c + 2) % 3]); p.dispatchWorkgroups(SKY_TILE / 8, SKY_TILE / 8, n);
+    p.setPipeline(this.skyBlend); p.setBindGroup(0, this.skyMix[c]); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end(); d.queue.submit([enc.finish()]);
+    this.skyTile += n; if (this.skyTile >= SKY_TILES) { this.skyTile = 0; this.skyCur = (c + 1) % 3; this.skyTimes = [t1, t2, t2]; }
   }
 
   get hourOfLamps() { return this.lampHour; }
