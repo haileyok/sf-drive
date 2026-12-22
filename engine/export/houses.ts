@@ -172,6 +172,11 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
       continue;
     }
     const m = l >= FURNITURE ? M.furniture() : l >= METAL ? M.metal() : l < LAYERS.length ? layerMat(l) : M.metal();
+    // boards for walls, not for the narrow returns of reveals and boxes
+    if (sidingNow && (l === LAP || l === DROP)) {
+      const a = g.index[t], b = g.index[t + 1], c2 = g.index[t + 2], h = (i: number, k: number) => Math.hypot(P[i * 3] - P[k * 3], P[i * 3 + 2] - P[k * 3 + 2]);
+      if (Math.max(h(a, b), h(b, c2), h(a, c2)) >= 0.25) sidingNow.push(out.idx.n / 3);
+    }
     const vs = [0, 0, 0];
     for (let k = 0; k < 3; k++) {
       const v = g.index[t + k];
@@ -188,6 +193,160 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
     }
     out.tri(vs[0], vs[1], vs[2], m);
   }
+}
+
+/**
+ * Siding as boards (ring A): the triangles of lap and drop walls (gathered in sidingNow while a house is made) are cut into the rows of boards their picture shows (14 and
+ * 9 to a picture of 1.6 m, so the drawn joints fall on the real ones) and stood out of the wall, on the house's street fronts. Clapboard (lap): each board 19 mm proud at
+ * its foot, 5 mm at its head, the butt of the next one over it facing down. Drop siding: nearly flat (19 to 12 mm), the step of its channel at each joint. Where a wall stops
+ * (an opening, a corner, its top) the boards' ends are closed. Picture, tint and wear as the wall they replace.
+ */
+const LAP = LAYERS.findIndex((l) => l.name === "lap"), DROP = LAYERS.findIndex((l) => l.name === "drop");
+const SIDING: Record<number, { n: number; T: number; t0: number }> = { [LAP]: { n: 14, T: 0.019, t0: 0.005 }, [DROP]: { n: 9, T: 0.019, t0: 0.012 } };
+let sidingNow: number[] | null = null;
+const sidingStats = { walls: 0, tris: 0, kept: 0, back: 0, why: { upright: 0, plane: 0, flat: 0, aslant: 0, uv: 0 } };
+function boardUp(out: Mesh, f0: number, list: number[], foot: Foot) {
+  if (!list.length) return;
+  const P = out.pos.a, I = out.idx.a, Mt = out.mats.a, UV = out.uv.a, C = out.col.a, X = out.x.a, N = out.nrm.a, f1 = out.idx.n / 3;
+  const lapM = layerMat(LAP), dropM = layerMat(DROP), q = (v: number) => Math.round(v * 500);
+  const pk = (a: number) => `${q(P[a * 3])},${q(P[a * 3 + 1])},${q(P[a * 3 + 2])}`;
+  const key = (a: number, b: number) => { const A = pk(a), B = pk(b); return A < B ? A + "|" + B : B + "|" + A; };
+  const edges = new Map<string, number>();
+  for (const f of list) for (let k = 0; k < 3; k++) { const e = key(I[f * 3 + k], I[f * 3 + (k + 1) % 3]); edges.set(e, (edges.get(e) ?? 0) + 1); }
+  // the two triangles of a quad, one after the other, make one polygon: half the boards' triangles
+  const polys: { f: number[]; v: number[] }[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i], A = [I[f * 3], I[f * 3 + 1], I[f * 3 + 2]];
+    const g = list[i + 1];
+    if (g === f + 1 && Mt[g] === Mt[f]) {
+      const B = [I[g * 3], I[g * 3 + 1], I[g * 3 + 2]], ka = A.map(pk), kb = B.map(pk), shared = kb.filter((k) => ka.includes(k));
+      if (shared.length === 2) {
+        const d = B[kb.findIndex((k) => !ka.includes(k))];
+        // between the two shared corners, in A's order round
+        for (let k = 0; k < 3; k++) {
+          const k2 = (k + 1) % 3;
+          if (shared.includes(ka[k]) && shared.includes(ka[k2])) { polys.push({ f: [f, g], v: [...A.slice(0, k + 1), d, ...A.slice(k + 1)] }); break; }
+        }
+        if (polys.length && polys[polys.length - 1].f[0] === f) { i++; continue; }
+      }
+    }
+    polys.push({ f: [f], v: A });
+  }
+  const gone = new Set<number>();
+  for (const { f: fs, v: vi } of polys) {
+    const m = Mt[fs[0]], S = SIDING[m === lapM ? LAP : m === dropM ? DROP : -1];
+    if (!S) continue;
+    const p = vi.map((v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]);
+    const e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+    let g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const gl = Math.hypot(g[0], g[1], g[2]);
+    if (gl < 1e-6 || Math.abs(g[1]) / gl > 0.02) { sidingStats.why.upright++; sidingStats.kept++; continue; }
+    g = g.map((v) => v / gl);
+    if (g[0] * N[vi[0] * 3] + g[2] * N[vi[0] * 3 + 2] < 0) g = g.map((v) => -v);
+    const n = [g[0], 0, g[2]], nl = Math.hypot(n[0], n[2]); n[0] /= nl; n[2] /= nl;
+    const t = [-n[2], 0, n[0]], O = p[0];
+    const sy = p.map((a) => [(a[0] - O[0]) * t[0] + (a[2] - O[2]) * t[2], a[1]]);
+    if (sy.some((a, k) => Math.abs((p[k][0] - O[0]) * n[0] + (p[k][2] - O[2]) * n[2]) > 0.003)) { sidingStats.why.plane++; sidingStats.kept++; continue; }
+    // only on the house's street fronts: elsewhere few look, and the triangles go further there
+    const cx = p.reduce((a, b) => a + b[0], 0) / p.length, cz = p.reduce((a, b) => a + b[2], 0) / p.length;
+    if (foot.kindAt(cx, cz) !== "street") { sidingStats.back++; continue; }
+    // uv as an affine function of (s, y), from the first three corners
+    const uv = vi.map((v) => [UV[v * 2], UV[v * 2 + 1]]);
+    const ds1 = sy[1][0] - sy[0][0], dy1 = sy[1][1] - sy[0][1], ds2 = sy[2][0] - sy[0][0], dy2 = sy[2][1] - sy[0][1], det = ds1 * dy2 - ds2 * dy1;
+    if (Math.abs(det) < 1e-8) { sidingStats.why.flat++; sidingStats.kept++; continue; }
+    const aff = (k: number) => { const d1 = uv[1][k] - uv[0][k], d2 = uv[2][k] - uv[0][k]; const as = (d1 * dy2 - d2 * dy1) / det, ay = (ds1 * d2 - ds2 * d1) / det; return [as, ay, uv[0][k] - as * sy[0][0] - ay * sy[0][1]]; };
+    const au = aff(0), av = aff(1);
+    if (Math.abs(av[1]) < 1e-6 || Math.abs(av[0]) > 0.05 * Math.abs(av[1])) { sidingStats.why.aslant++; sidingStats.kept++; continue; }
+    if (sy.some((a, k) => Math.abs(au[0] * a[0] + au[1] * a[1] + au[2] - uv[k][0]) > 2e-3 || Math.abs(av[0] * a[0] + av[1] * a[1] + av[2] - uv[k][1]) > 2e-3)) { sidingStats.why.uv++; sidingStats.kept++; continue; }
+    const smid = sy.reduce((a, b) => a + b[0], 0) / sy.length, ymid = sy.reduce((a, b) => a + b[1], 0) / sy.length, yOfV = (v: number) => (v - av[2] - av[0] * smid) / av[1];
+    const ys = sy.map((a) => a[1]), ymin = Math.min(...ys), ymax = Math.max(...ys);
+    const vA = av[0] * smid + av[1] * ymin + av[2], vB = av[0] * smid + av[1] * ymax + av[2];
+    const k0 = Math.floor(Math.min(vA, vB) * S.n), k1 = Math.ceil(Math.max(vA, vB) * S.n);
+    const col = [C[vi[0] * 4], C[vi[0] * 4 + 1], C[vi[0] * 4 + 2], C[vi[0] * 4 + 3]], x = X[vi[0]];
+    const world = (s: number, y: number, w: number) => [O[0] + t[0] * s + n[0] * w, y, O[2] + t[2] * s + n[2] * w];
+    const vert = (s: number, y: number, w: number, nn: number[]) => { out.vert(world(s, y, w), nn, au[0] * s + au[1] * y + au[2], av[0] * s + av[1] * y + av[2], col, x); return out.verts - 1; };
+    /** Two triangles of a quad, wound to face nn. */
+    const quad4 = (c: number[][], nn: number[]) => {
+      const W = c.map((a) => world(a[0], a[1], a[2])), a = c.map((cc) => vert(cc[0], cc[1], cc[2], nn));
+      const u1 = [W[1][0] - W[0][0], W[1][1] - W[0][1], W[1][2] - W[0][2]], u2 = [W[2][0] - W[0][0], W[2][1] - W[0][1], W[2][2] - W[0][2]];
+      const fz = (u1[1] * u2[2] - u1[2] * u2[1]) * nn[0] + (u1[2] * u2[0] - u1[0] * u2[2]) * nn[1] + (u1[0] * u2[1] - u1[1] * u2[0]) * nn[2];
+      if (fz > 0) { out.tri(a[0], a[1], a[2], m); out.tri(a[0], a[2], a[3], m); } else { out.tri(a[0], a[2], a[1], m); out.tri(a[0], a[3], a[2], m); }
+      sidingStats.tris += 2;
+    };
+    /** The polygon cut to ya <= y <= yb. */
+    const clip = (ya: number, yb: number) => {
+      let poly = sy.map((a) => [a[0], a[1]]);
+      for (const [lim, up] of [[ya, true], [yb, false]] as const) {
+        const o: number[][] = [];
+        for (let i = 0; i < poly.length; i++) {
+          const A = poly[i], B = poly[(i + 1) % poly.length], ina = up ? A[1] >= lim : A[1] <= lim, inb = up ? B[1] >= lim : B[1] <= lim;
+          if (ina) o.push(A);
+          if (ina !== inb) { const r = (lim - A[1]) / (B[1] - A[1]); o.push([A[0] + (B[0] - A[0]) * r, lim]); }
+        }
+        poly = o;
+        if (poly.length < 3) return [];
+      }
+      return poly;
+    };
+    /** Triangles facing nn (a fan over a convex polygon), wound to face it. */
+    const fan = (pts: number[][], w: (y: number) => number, nn: number[]) => {
+      const a = pts.map((pp) => vert(pp[0], pp[1], w(pp[1]), nn)), W = pts.map((pp) => world(pp[0], pp[1], w(pp[1])));
+      for (let i = 1; i + 1 < a.length; i++) {
+        const u1 = [W[i][0] - W[0][0], W[i][1] - W[0][1], W[i][2] - W[0][2]], u2 = [W[i + 1][0] - W[0][0], W[i + 1][1] - W[0][1], W[i + 1][2] - W[0][2]];
+        const fz = (u1[1] * u2[2] - u1[2] * u2[1]) * nn[0] + (u1[2] * u2[0] - u1[0] * u2[2]) * nn[1] + (u1[0] * u2[1] - u1[1] * u2[0]) * nn[2];
+        if (Math.abs(fz) < 1e-12) continue;
+        if (fz > 0) out.tri(a[0], a[i], a[i + 1], m); else out.tri(a[0], a[i + 1], a[i], m);
+        sidingStats.tris++;
+      }
+    };
+    const border = vi.map((_, k) => k).filter((k) => edges.get(key(vi[k], vi[(k + 1) % vi.length])) === 1);
+    for (let k = k0; k < k1; k++) {
+      const ya = yOfV(k / S.n), yb = yOfV((k + 1) / S.n), bLo = Math.min(ya, yb), bHi = Math.max(ya, yb);
+      const ca = Math.max(bLo, ymin), cb = Math.min(bHi, ymax);
+      if (cb - ca < 1e-5) continue;
+      // the face: proud T at the board's foot, t0 at its head
+      const w = (y: number) => S.T + (S.t0 - S.T) * (y - bLo) / (bHi - bLo), slope = (S.T - S.t0) / (bHi - bLo);
+      const nn = [n[0], slope, n[2]], l = Math.hypot(nn[0], nn[1], nn[2]);
+      const face = clip(ca, cb);
+      if (face.length >= 3) fan(face, w, nn.map((v) => v / l));
+      // the ends of the boards where the wall stops
+      for (const bk of border) {
+        const A = sy[bk], B = sy[(bk + 1) % sy.length];
+        let a0 = A, a1 = B;
+        if (Math.abs(B[1] - A[1]) < 1e-6) { if (A[1] < ca - 1e-6 || A[1] > cb + 1e-6) continue; }
+        else {
+          const y0 = Math.max(Math.min(A[1], B[1]), ca), y1 = Math.min(Math.max(A[1], B[1]), cb);
+          if (y1 - y0 < 1e-5) continue;
+          const at = (y: number) => [A[0] + (B[0] - A[0]) * (y - A[1]) / (B[1] - A[1]), y];
+          a0 = at(y0); a1 = at(y1);
+        }
+        // outwards in the wall's plane: away from the middle of the polygon
+        let es = -(a1[1] - a0[1]), ey = a1[0] - a0[0];
+        if ((smid - a0[0]) * es + (ymid - a0[1]) * ey > 0) { es = -es; ey = -ey; }
+        const el = Math.hypot(es, ey) || 1;
+        quad4([[a0[0], a0[1], 0], [a1[0], a1[1], 0], [a1[0], a1[1], w(a1[1])], [a0[0], a0[1], w(a0[1])]], [t[0] * es / el, ey / el, t[2] * es / el]);
+      }
+      // the butt over the board below: facing down, from its head to this board's foot
+      if (bLo > ymin + 1e-4 && bLo < ymax - 1e-4) {
+        const seg = clip(bLo - 1e-6, bLo + 1e-6);
+        if (seg.length >= 2) {
+          const s0 = Math.min(...seg.map((a) => a[0])), s1 = Math.max(...seg.map((a) => a[0]));
+          if (s1 - s0 > 1e-4) quad4([[s0, bLo, S.t0], [s1, bLo, S.t0], [s1, bLo, S.T], [s0, bLo, S.T]], [0, -1, 0]);
+        }
+      }
+    }
+    for (const f of fs) gone.add(f);
+  }
+  sidingStats.walls += gone.size;
+  // the walls the boards replace go: the triangles after f0 close up
+  const f2 = out.idx.n / 3, I2 = out.idx.a, M2 = out.mats.a;
+  let w = f0;
+  for (let f = f0; f < f2; f++) {
+    if (f < f1 && gone.has(f)) continue;
+    if (w !== f) { I2[w * 3] = I2[f * 3]; I2[w * 3 + 1] = I2[f * 3 + 1]; I2[w * 3 + 2] = I2[f * 3 + 2]; M2[w] = M2[f]; }
+    w++;
+  }
+  out.idx.n = w * 3; out.mats.n = w;
 }
 
 /**
@@ -283,6 +442,8 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     // the wall around them, in bands. Under a window (not in shop fronts) the wall is marked for the streaks that rain washes off its sill: bit 31 of x, and the height of the
     // sill's underside above the pavement in place of the height byte (wall.wgsl)
     const ys = [...new Set([V0, V1, ...ops.flatMap((o) => [o[2], o[3]])])].sort((p, q) => p - q), xs = [...new Set([U0, U1, ...ops.flatMap((o) => [o[0], o[1]])])].sort((p, q) => p - q);
+    /** A piece of wall that boards may replace (siding, ring A). */
+    const sided = (f: () => void) => { const t0 = out.idx.n / 3; f(); if (sidingNow && !curtain && (layer === LAP || layer === DROP)) for (let q = t0; q < out.idx.n / 3; q++) sidingNow.push(q); };
     const drips = !shop && !curtain && fine, under = (xm: number, yt: number) => {
       let best = -1;
       if (drips) for (let q = 0; q < ops.length; q++) { const o = ops[q]; if (xm > o[0] && xm < o[1] && o[2] >= yt - 1e-4 && o[2] - yt < 3.5 && (best < 0 || o[2] < ops[best][2])) best = q; }
@@ -298,10 +459,10 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       let run = -1, owner = -1;
       for (let i = 0; i + 1 < xs.length; i++) {
         const xm = (xs[i] + xs[i + 1]) / 2, hole = ops.some((o) => xm > o[0] && xm < o[1] && ym > o[2] && ym < o[3]), q = hole ? -1 : under(xm, ys[j + 1]);
-        if (run >= 0 && (hole || q !== owner)) { flat(xs[run], xs[i], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[i]) / 2), size); run = -1; }
+        if (run >= 0 && (hole || q !== owner)) { sided(() => flat(xs[run], xs[i], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[i]) / 2), size)); run = -1; }
         if (!hole && run < 0) { run = i; owner = q; }
       }
-      if (run >= 0) flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size);
+      if (run >= 0) sided(() => flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size));
     }
     for (const [x0, x1, y0, y1, hh] of ops) {
       const R = rev > 0 ? rev : shop ? 0.02 : 0.05;
@@ -508,7 +669,7 @@ class Foot {
   rings: number[][];
   holes: number[][][];
   ys: number[][];
-  constructor(b: Building | null, ox: number, oz: number) {
+  constructor(readonly b: Building | null, ox: number, oz: number) {
     const mv = (r: number[]) => r.map((v, k) => v + (k % 2 ? oz - ORIGIN[2] : ox - ORIGIN[0]));
     this.rings = b ? b.parts.map((p) => mv(p.ring)) : []; this.holes = b ? b.parts.map((p) => (p.holes ?? []).map(mv)) : []; this.ys = b ? b.parts.map((p) => [p.y0, p.y1]) : [];
   }
@@ -517,6 +678,14 @@ class Foot {
   inside(x: number, z: number) { return this.rings.some((r, i) => inRing(r, x, z) && !this.holes[i].some((h) => inRing(h, x, z))); }
   /** Inside, or in a crack between two parts of the house up to 3 cm wide (their shared walls do not meet exactly): inside 3 cm to both sides along x or along z. */
   solid(x: number, z: number, d = 0.03) { return this.inside(x, z) || (this.inside(x - d, z) && this.inside(x + d, z)) || (this.inside(x, z - d) && this.inside(x, z + d)); }
+  /** The kind of the outline's edge nearest to (x, z): street, side, rear or party (the tiles' edges of each part, in the order of the rings). */
+  kindAt(x: number, z: number) {
+    const k = this.nearest(x, z).k;
+    let i = 0;
+    // nearest's edge k runs from the corner before k to corner k; the tiles' edge e from corner e to e + 1
+    for (const p of this.b?.parts ?? []) { const n = p.ring.length / 2; if (k < i + n) return p.edges?.[(k - i - 1 + n) % n]?.k ?? ""; i += n; }
+    return "";
+  }
   nearest(x: number, z: number, skip = -1): Edge {
     let best = Infinity, e: Edge = { o: [x, z], t: [1, 0, 0], n: [0, 0, -1], k: -1 }, k = 0;
     for (const r of this.rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2, k++) {
@@ -1620,7 +1789,7 @@ const byFar: Record<string, number> = {};
 for (const { tile, json, i, ring, d, north } of want) {
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
-  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = [];
+  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
@@ -1638,6 +1807,7 @@ for (const { tile, json, i, ring, d, north } of want) {
     if (!g.name.startsWith("facade ") && g.name !== "facade") glassTris[ring] += (out.idx.n - w0) / 3;
   }
   bayRooms(out, foot, probe);
+  if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
   grounded(out, f0);
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
@@ -1686,6 +1856,7 @@ console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.str
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
+console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
 if (part) {
