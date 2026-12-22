@@ -20,6 +20,9 @@ export interface Levels {
   base: number;
 }
 
+/** Where joinery is made, if not everywhere: around x, z as far as reach; or between lo and hi along a level direction dx, dy (0), dz (facade.ts `beyond`). */
+export type Eye = readonly [x: number, z: number, reach: number] | readonly [dx: number, dy: number, dz: number, lo: number, hi: number];
+
 export interface Ctx {
   s: Sink;
   b: Building;
@@ -34,7 +37,7 @@ export interface Ctx {
   /** next to the camera: joinery as geometry */
   fine?: boolean;
   /** x, z, distance: fronts and shops farther from there than that have none */
-  eye?: readonly [number, number, number];
+  eye?: Eye;
   /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
   low: number;
   /** and how high they are more than a picture on the wall */
@@ -418,7 +421,7 @@ function buildPart(x: Ctx, part: Part): void {
 }
 
 /** `less`: how many times lower the storeys end that have relief, for those that would be too large otherwise. */
-export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false, less = 1, eye?: readonly [number, number, number]): void {
+export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false, less = 1, eye?: Eye): void {
   const lod = level === 3 ? 2 : level;
   const r = (k: number) => rnd(b.seed, k);
   s.seed = Math.floor(r(0) * 255);
