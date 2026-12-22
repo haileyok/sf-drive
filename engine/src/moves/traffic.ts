@@ -348,8 +348,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
    * within a reach that grows with speed. Followed like a car ahead at its speed along this one's heading: behind it a car brakes, before a coupe that
    * crosses it stops, and at a junction it waits until the coupe is through.
    */
-  const guest = (c: Car): void => {
-    const me = road.me, dx = me.x - c.x, dz = me.z - c.z;
+  const guest = (c: Car, me: typeof road.me): void => {
+    const dx = me.x - c.x, dz = me.z - c.z;
     if (dx * dx + dz * dz > 50 * 50) return;
     const reach = 6 + c.v * 2.4, w = c.body.width / 2 + 0.5, p = c.path, n = p.turn ? p.turn.to : c.next;
     for (let u = 0; u <= reach; u += 1.25) {
@@ -413,7 +413,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
     // whoever is ahead on the own way is followed, whatever lane it is on
     const i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o2 = pool[n]; if (o2 !== c && o2.path !== p) follow(c, o2); }
-    if (road.me.on) guest(c);
+    if (road.me.on) guest(c, road.me);
+    if (road.her.on) guest(c, road.her);
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
     let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
     if (halt < 1e8) stop = Math.min(stop, Math.max(0.01, halt));
@@ -629,7 +630,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
           D[3] = at[0] * M[0] + at[1] * M[1] + at[2] * M[2] + M[3]; D[7] = at[0] * M[4] + at[1] * M[5] + at[2] * M[6] + M[7]; D[11] = at[0] * M[8] + at[1] * M[9] + at[2] * M[10] + M[11];
         }
         // for the coupe to run into: where it is drawn
-        if (road.me.on && shown < MOST_CARS && (M[3] - road.me.x) * (M[3] - road.me.x) + (M[11] - road.me.z) * (M[11] - road.me.z) < 60 * 60) {
+        if (shown < MOST_CARS && (road.me.on && (M[3] - road.me.x) * (M[3] - road.me.x) + (M[11] - road.me.z) * (M[11] - road.me.z) < 60 * 60 || road.her.on && (M[3] - road.her.x) * (M[3] - road.her.x) + (M[11] - road.her.z) * (M[11] - road.her.z) < 40 * 40)) {
           const o = shown++ * 8, C = road.cars, hl = Math.sqrt(M[2] * M[2] + M[10] * M[10]) || 1, fx = M[2] / hl, fz = M[10] / hl;
           C[o] = M[3] + fx * b.mid; C[o + 1] = M[11] + fz * b.mid; C[o + 2] = b.length / 2; C[o + 3] = b.width / 2;
           C[o + 4] = fz; C[o + 5] = fx; C[o + 6] = c.hx * c.v; C[o + 7] = c.hz * c.v;
