@@ -63,6 +63,8 @@ export interface Building {
   escape?: 0;
   /** A large house comes in slabs (index.ts `pieces`): a direction dx, dy, dz, then where (x, y, z)·d is cut, ascending (dev/slabs.ts, pipeline/buildings_slabs.py). */
   slabs?: number[];
+  /** A roof on posts over a filling station: which of the three companies (items: gas_pump, price_sign) it is, for the band round its edge (pipeline/buildings_roofs.py). */
+  fuel?: number;
   /** Boards or shingles outside, whatever the style says (houseboats). */
   wood?: 1;
   /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */
