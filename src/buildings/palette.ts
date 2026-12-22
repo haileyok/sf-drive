@@ -61,7 +61,7 @@ const CHINA_TRIM = list("a3261c 8e1f17 1f5a3a 2d6b4a c9a24b f4f1ea b8322a 245c45
 /** Jackson Square: the brick of the 1850s and 60s bare or painted cream, grey, ochre, oxblood; iron and trim dark green, black, cream, oxblood. */
 const JACKSON_PAINT = list("e4dccb d6cfc2 b9b4aa c9a66e 7a3a2e 5f6a64 efe8d8 a58a6a");
 const JACKSON_TRIM = list("2f463a 263a30 242628 3a3d3f e4ddcc d8d2c4 581f1f 6e2c28");
-/** The cottages at the foot of Telegraph Hill: boards painted in the pale colours of the hill, white trim. */
+/** The cottages at the foot of Telegraph Hill: three in four of its low Victorians, Edwardians and cottages in boards painted in the pale colours of the hill, white trim (its flats stay stucco). */
 const HILL_BODY = list("f1ece0 e6dcc6 d9e2e0 c9d6d0 efe3c8 dfe6ea e8d8cc d4d8c4 f4f2ec c7d3da e9e0b8 d8c9b8");
 
 export interface Scheme {
@@ -269,7 +269,7 @@ export function scheme(b: Building): Scheme {
   } else if (b.district === "fidi" && (tall || st === "commercial_old")) {
     base = mat(L.granite, pick(GRANITE, dq(1)), 0.2);
     wearOf = 0.08 + 0.12 * dq(2);
-  } else if (b.district === "hill" && b.stories <= 3 && (st === "victorian" || st === "edwardian" || st === "marina" || st === "midcentury" || st === "apartment_old")) {
+  } else if (b.district === "hill" && b.stories <= 3 && (st === "victorian" || st === "edwardian" || st === "marina") && dq(7) < 0.75) {
     const c: RGB = col && col.length >= 3 ? [body.r, body.g, body.b] : pick(HILL_BODY, dq(1)), lay = dq(2) < 0.45 ? L.lap : dq(2) < 0.7 ? L.drop : L.shake;
     body = mat(lay, lay === L.shake && dq(3) < 0.5 && !col ? [150, 120, 92] : c, wear);
     body2 = dq(4) < 0.3 ? mat(L.shake, c, wear) : body;
