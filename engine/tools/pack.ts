@@ -9,7 +9,8 @@ import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, 
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { MeshoptSimplifier as Simplify } from 'meshoptimizer/simplifier';
+import { Worker } from 'node:worker_threads';
+import type { Job } from './slim.worker.ts';
 
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine');
 const PARTS = process.env.SF_PARTS ?? join(BASE, 'parts');
@@ -82,7 +83,6 @@ const near = (b: number[]) => Math.max(2.2, Math.hypot(Math.max(0, b[0] - BLOCK[
 const reachOf = new Map<string, number>(); let gone = 0, slimmed = 0;
 const placed = (m: number[], b: number[]) => { const w = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (let j = 0; j < 8; j++) { const X = b[j & 1 ? 3 : 0], Y = b[j & 2 ? 4 : 1], Z = b[j & 4 ? 5 : 2]; for (let g = 0; g < 3; g++) { const v = m[g * 4] * X + m[g * 4 + 1] * Y + m[g * 4 + 2] * Z + m[g * 4 + 3]; w[g] = Math.min(w[g], v); w[g + 3] = Math.max(w[g + 3], v); } } return w; };
 if (SLIM) {
-  await Simplify.ready;
   for (const p of parts) {
     const boxes = p.json.meshes.map((m, k) => { if (!used.has(`${p.n}:${k}`)) return null; const a = new Float32Array(p.read(m.pos, m.verts * 12)), b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (let i = 0; i < a.length; i += 3) for (let c = 0; c < 3; c++) { if (a[i + c] < b[c]) b[c] = a[i + c]; if (a[i + c] > b[c + 3]) b[c + 3] = a[i + c]; } return b; });
     p.json.instances = p.json.instances.filter((i) => {
@@ -92,13 +92,16 @@ if (SLIM) {
   }
   used.clear(); for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`);
 }
-/** Fewer triangles, none of them further off than `tol` metres. Works on what one material and one kind of word covers at a time. */
-function slim(tol: number, pos: Float32Array, nrm: (i: number, o: Float32Array, at: number) => void, uv: Float32Array | null, x: Uint32Array | null, idx: Uint32Array, mm: Uint16Array | null): { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null } {
-  const n = pos.length / 3, at = new Float32Array(n * 5); for (let i = 0; i < n; i++) { nrm(i, at, i * 5); if (uv) { at[i * 5 + 3] = uv[i * 2]; at[i * 5 + 4] = uv[i * 2 + 1]; } }
-  const groups = new Map<number, number[]>(); for (let t = 0; t < idx.length / 3; t++) { const k = (mm ? mm[t] : 0) * 65536 + (x ? x[idx[t * 3]] & 0xffff : 0); let g = groups.get(k); if (!g) groups.set(k, (g = [])); g.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); }
-  const oi: Uint32Array[] = [], om: number[] = [];
-  for (const [k, g] of groups) { const a = Uint32Array.from(g), r = a.length < 24 ? a : Simplify.simplifyWithAttributes(a, pos, 3, at, 5, [tol * 0.7, tol * 0.7, tol * 0.7, 0.01, 0.01], null, 0, tol, ['ErrorAbsolute', 'Prune', 'Permissive'])[0]; oi.push(r); if (mm) for (let i = 0; i < r.length / 3; i++) om.push(Math.floor(k / 65536)); }
-  const all = new Uint32Array(oi.reduce((s, a) => s + a.length, 0)); let q = 0; for (const a of oi) { all.set(a, q); q += a.length; } return { idx: all, mm: mm ? Uint16Array.from(om) : null };
+const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
+if (SLIM) {
+  const cache = join(BASE, 'cache/slim'); mkdirSync(cache, { recursive: true }); const jobs: Job[] = [], keys: string[] = [];
+  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key)) return; jobs.push({ id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
+  jobs.sort((a, b) => a.tris - b.tris);
+  await Promise.all(Array.from({ length: Number(process.env.SF_THREADS ?? 10) }, () => new Promise<void>((res, rej) => {
+    const w = new Worker(new URL('./slim.worker.ts', import.meta.url)), next = () => { const j = jobs.pop(); if (j) w.postMessage(j); else { void w.terminate(); res(); } };
+    w.on('message', (r: { id: number; idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }) => { thin.set(keys[r.id], r); next(); }); w.on('error', rej); next();
+  })));
+  say(`${keys.length} meshes made as fine as one can see, ${gone} things that nobody could see left out`);
 }
 const where = new Map<string, { first: number; count: number }>(); let newOf = new Int32Array(0); let v0 = 0, tr0 = 0, turned = 0, flat = 0;
 
@@ -111,8 +114,7 @@ function takeMeshes(which: (key: string) => boolean) {
       const uv = m.uv !== undefined ? new Float32Array(p.read(m.uv, m.verts * 8)) : null, col = m.col !== undefined ? new Uint32Array(p.read(m.col, m.verts * 4)) : null, x = m.x !== undefined ? new Uint32Array(p.read(m.x, m.verts * 4)) : null;
       let idx = new Uint32Array(p.read(m.idx, m.tris * 12)), mm = m.mats !== undefined ? new Uint16Array(p.read(m.mats, m.tris * 2)) : null, verts = m.verts, take: Int32Array | null = null;
       if (SLIM) {
-        const e = [0, 0, 0], unoct = (w: number) => { let a = ((w << 16) >> 16) / 32767, b = (w >> 16) / 32767; const z = 1 - Math.abs(a) - Math.abs(b); if (z < 0) { const c = (1 - Math.abs(b)) * (a >= 0 ? 1 : -1); b = (1 - Math.abs(a)) * (b >= 0 ? 1 : -1); a = c; } const l = Math.hypot(a, b, z); e[0] = a / l; e[1] = b / l; e[2] = z / l; };
-        const before = idx.length, r = slim((reachOf.get(key) ?? 2.2) * SLIM, pos, (i, o, at) => { if (o16) { unoct(nu[i]); o.set(e, at); } else { o[at] = nf[i * 3]; o[at + 1] = nf[i * 3 + 1]; o[at + 2] = nf[i * 3 + 2]; } }, uv, x, idx, mm);
+        const before = idx.length, r = thin.get(key)!;
         const map = new Int32Array(m.verts).fill(-1); verts = 0; for (const v of r.idx) if (map[v] < 0) map[v] = verts++; take = new Int32Array(verts); for (let v = 0; v < m.verts; v++) if (map[v] >= 0) take[map[v]] = v;
         idx = r.idx; mm = r.mm; slimmed += (before - idx.length) / 3; newOf = map;
       }
@@ -160,7 +162,7 @@ for (const p of parts) {
 // --- triangles: first all that stands still, as one mesh
 takeMeshes((k) => still.has(k)); const nStill = tr0;
 takeMeshes((k) => !still.has(k));
-say(`read; ${turned} triangles turned round by their normals, ${flat} without area dropped${SLIM ? `; slim: ${(slimmed / 1e6).toFixed(2)} M triangles and ${gone} things that nobody could see left out, ${(tr0 / 1e6).toFixed(2)} M stay` : ''}`);
+say(`read; ${turned} triangles turned round by their normals, ${flat} without area dropped${SLIM ? `; slim: ${(slimmed / 1e6).toFixed(2)} M triangles less, ${(tr0 / 1e6).toFixed(2)} M stay` : ''}`);
 
 // --- which mesh stands where; the trees come from the helper
 const out = join(BASE, 'scene', `${scene}.new`); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
