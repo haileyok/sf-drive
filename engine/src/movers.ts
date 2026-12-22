@@ -11,7 +11,7 @@ const programs = import.meta.glob("./moves/*.ts", { import: "default" }) as Reco
 export const SLOTS = 512;
 export class Movers {
   /** the way back for the picture's memory */ back!: GPUBuffer; any = false;
-  private list: { m: Mover; first: number }[] = []; private data = new Float32Array(SLOTS * 16); private u = new Uint32Array(this.data.buffer); private meshes = new Map<string, number>(); private now!: GPUBuffer; private group!: GPUBindGroup; private put!: GPUComputePipeline; private tree!: GPUComputePipeline; private time = 0;
+  private list: { m: Mover; first: number; meshes: Map<string, number> }[] = []; private data = new Float32Array(SLOTS * 16); private u = new Uint32Array(this.data.buffer); private meshes = new Map<string, number>(); private now!: GPUBuffer; private group!: GPUBindGroup; private put!: GPUComputePipeline; private tree!: GPUComputePipeline; private time = 0;
   constructor(private readonly r: Renderer) {}
 
   async start(base: string, clock: () => number) {
@@ -23,7 +23,7 @@ export class Movers {
     for (const name of json.movers) {
       const p = programs[`./moves/${name}.ts`]; if (!p) { console.warn(`nothing moves "${name}": src/moves/${name}.ts is missing`); continue; }
       const file = await fetch(`${base}/moves_${name}.json`), m = (await p())(file.ok ? await file.json() : null, clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
-      this.list.push({ m, first }); this.names.push(name); first += m.slots;
+      const mine = new Map<string, number>(); for (const [k, n] of this.meshes) if (k.startsWith(`${name}/`)) mine.set(k.slice(name.length + 1), n); this.list.push({ m, first, meshes: mine }); first += m.slots;
     }
     if (!this.list.length) return; this.any = true;
     const buf = (label: string, size: number, usage: number) => d.createBuffer({ label, size, usage }), how = buf("how", 32, GPUBufferUsage.UNIFORM | D), meshes = buf("moving meshes", at.byteLength, S | D); this.now = buf("places", SLOTS * 64, S | D);
@@ -33,14 +33,15 @@ export class Movers {
     [this.put, this.tree] = await Promise.all(["put", "tree"].map((e) => pipeline(d, e, code, e, pl)));
     this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S)].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   }
-  private names: string[] = []; private lamps = new Float32Array(MOVING_LIGHTS * 16);
+  private lamps = new Float32Array(MOVING_LIGHTS * 16);
 
   /** One step in time; to be called before the frame is drawn. */
   step(dt: number, eye: [number, number, number]) {
     if (!this.any) return; this.time += dt; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
-    this.list.forEach(({ m, first }, k) => m.step(this.time, dt, eye, (slot, mesh, a, x = 0, tint = 0xffffffff) => {
-      const n = this.meshes.get(`${this.names[k]}/${mesh}`); if (n === undefined || slot >= m.slots) return; const o = (first + slot) * 16; for (let i = 0; i < 12; i++) data[o + i] = a[i]; u[o + 12] = n + 1; u[o + 13] = x; u[o + 14] = tint;
-    }));
+    for (const { m, first, meshes } of this.list) m.step(this.time, dt, eye, (slot, mesh, a, x = 0, tint = 0xffffffff) => {
+      const n = meshes.get(mesh); if (n === undefined || slot >= m.slots) return; const o = (first + slot) * 16;
+      data[o] = a[0]; data[o + 1] = a[1]; data[o + 2] = a[2]; data[o + 3] = a[3]; data[o + 4] = a[4]; data[o + 5] = a[5]; data[o + 6] = a[6]; data[o + 7] = a[7]; data[o + 8] = a[8]; data[o + 9] = a[9]; data[o + 10] = a[10]; data[o + 11] = a[11]; u[o + 12] = n + 1; u[o + 13] = x; u[o + 14] = tint;
+    });
     const d = this.r.device, L = this.lamps; let n = 0;
     for (const { m } of this.list) m.lights?.((l) => {
       if (n >= MOVING_LIGHTS) return; const c = l.color, sum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], a = Math.cos((l.angle[0] * Math.PI) / 180), b = Math.cos((l.angle[1] * Math.PI) / 180), k = l.lumens / (2 * Math.PI * (1 - (a + b) / 2)) / sum, o = n++ * 16, q = Math.hypot(l.dir[0], l.dir[1], l.dir[2]) || 1;
