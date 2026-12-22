@@ -5,6 +5,14 @@
  *   node engine/export/props.mjs [--time 26.6] [--rings 2] [--no-stage]
  * At the default time the signals at Broadway & Columbus give Columbus green, and a few cars are staged for the first view (STAGED).
  *
+ * The city's tiles (CONTRACT.md "Tiles of the city"): SF_TILE=i,j makes part `props@i_j`, everything whose origin lies in that tile at ring A's
+ * finish (finest forms, dressed poles, turned wheels, racks and stickers), without trees and palms (part trees@i_j has them); SF_TILE=far makes
+ * `props@far`, what lies within 400 m round the nine tiles as ring C had it (middle forms, only what stands higher than 2.5 m, trees too). Looks
+ * and paints are chosen over all nine tiles in the same order in every run, so that a thing looks the same whichever tile is made, and a mesh
+ * that several tiles use has the same name and content in each. Parked cars that stand in a drive lane's way (their middle nearer than 2.3 m
+ * to the lane's line) are left out there.
+ *   SF_TILE=0,-1 node engine/export/props.mjs
+ *
  * Which form where: ring A (the block and 25 m round it) the finest; ring B (to 120 m) the near form, unless that one leaves out a material the finest has
  * (a tree's trunk), then the finest; ring C (to 400 m) the middle form, and only what stands higher than 2.5 m.
  * Looks are chosen as src/world/props.ts does (the same hash of the place, not the same look within 45 m), trees by height, cars get the paint of the map.
@@ -24,14 +32,26 @@ const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7'
 /** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
 const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
-const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
+const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), BASE_NAME = arg('part', 'props');
 /** Part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens near the block. --standing: as before part traffic, cars standing in their lanes and lenses lit as at TIME. */
 const MOVING = !process.argv.includes('--standing');
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400];
 
 /** metres from the block */
 const away = (x, z) => Math.hypot(Math.max(BLOCK[0] - x, 0, x - BLOCK[2]), Math.max(BLOCK[1] - z, 0, z - BLOCK[3]));
-const ringOf = (x, z) => { const d = away(x, z); return d <= REACH[0] ? 0 : d <= REACH[1] ? 1 : d <= REACH[2] ? 2 : 3; };
+const ringOf0 = (x, z) => { const d = away(x, z); return d <= REACH[0] ? 0 : d <= REACH[1] ? 1 : d <= REACH[2] ? 2 : 3; };
+
+/** The city's tiles: unset, the rings round the block as before; 'i,j' one tile; 'far' round the nine. */
+const MODE = process.env.SF_TILE, FAR = MODE === 'far', CELL = MODE && !FAR ? MODE.split(',').map(Number) : null;
+if (MODE && !FAR && (CELL.length !== 2 || !CELL.every(Number.isInteger))) throw new Error(`SF_TILE=${MODE}: i,j or far`);
+const ORG = [830, 2135], SIDE = 256, NINE = [ORG[0] - 1.5 * SIDE, ORG[1] - 1.5 * SIDE, ORG[0] + 1.5 * SIDE, ORG[1] + 1.5 * SIDE];
+const inBox = (b, x, z) => x >= b[0] && x < b[2] && z >= b[1] && z < b[3];
+const TILE_BOX = CELL && [ORG[0] + SIDE * CELL[0] - SIDE / 2, ORG[1] + SIDE * CELL[1] - SIDE / 2, ORG[0] + SIDE * CELL[0] + SIDE / 2, ORG[1] + SIDE * CELL[1] + SIDE / 2];
+const fromNine = (x, z) => Math.hypot(Math.max(NINE[0] - x, 0, x - NINE[2]), Math.max(NINE[1] - z, 0, z - NINE[3]));
+/** The ring a place is drawn in: in the tiles' modes ring A in the nine tiles, ring C within 400 m round them (far), 3 (nothing) beyond. */
+const ringOf = !MODE ? ringOf0 : (x, z) => (inBox(NINE, x, z) ? 0 : fromNine(x, z) <= REACH[2] ? 2 : 3);
+/** whether this run draws what stands at (x, z) (all of the nine tiles are chosen in every run, only this run's are drawn) */
+const mine = !MODE ? () => true : FAR ? (x, z) => !inBox(NINE, x, z) : (x, z) => inBox(TILE_BOX, x, z);
 
 // pipeline/streets_lamps.py LENS and COLOR: lenses in the model's frame, colour class, kilolumens per lens
 const LENS = {
@@ -58,6 +78,7 @@ if (existsSync(join(CARS, 'manifest.json'))) {
   for (const [k, n] of Object.entries(c.looks ?? {})) if (/^parked_car\.v\d+$/.test(k)) man.looks[k] = n;
   Object.assign(man.materials, c.materials);
 }
+const NAME = !MODE ? BASE_NAME : FAR ? `${BASE_NAME}@far` : `${BASE_NAME}@${CELL[0]}_${CELL[1]}`;
 const part = new Part(NAME);
 const count = new Map(), fell = new Map(), leafStats = {}, drivers = [];
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
@@ -171,7 +192,8 @@ async function mesh(file, node, tag = '', override, cut, reshape) {
   const k = `${file}>${node}>${tag}${cut ? '>cut' : ''}${reshape ? '>fine' : ''}`;
   if (!meshes.has(k)) {
     const both = (slot, m, g) => (override ? override(slot, always(slot, m), g) : always(slot, m));
-    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node), cut: cut && (() => cut), reshape });
+    // a lit lamp's glow is as bright as its own glowing area makes it: its materials are its own, not those of the first look of its kind (same name, same content in every tile)
+    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag: / lit$/.test(tag) ? `${tag} ${node}` : tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node), cut: cut && (() => cut), reshape });
     meshes.set(k, r.meshes.get(node));
     pieces.set(k, r.meshes);
   }
@@ -210,7 +232,7 @@ async function dressCar(file, node, key, M, word, h) {
     const pool = STICKERS.filter((q) => q.kind === kind), st = pool[Math.floor(r(bits + 3) * pool.length) % pool.length];
     let m = null;
     for (const y of [0.55, 0.5, 0.62, 0.45, 0.7, 0.8]) {
-      m = await extra(`${st.file}@${x},${y}`, file, node, (sh) => decalMesh(part, sh, st.w, st.h, x, y, stickerOf(st), `${node} ${kind}`));
+      m = await extra(`${st.file}@${x},${y}`, file, node, (sh) => decalMesh(part, sh, st.w, st.h, x, y, stickerOf(st), `${node} ${kind} ${st.file.replace(/^.*\/|\.png$/g, '')} ${y}`));   // one name for one content, over all tiles
       if (m !== null) break;
     }
     if (m !== null) { part.instance(m, M, { x: word }); bump(count, `parked cars with a ${kind}`); }
@@ -273,7 +295,9 @@ async function lamp(kind, key, file, node, M) {
 
 // ---------------------------------------------------------------- tiles
 
-const T = [Math.floor((BLOCK[0] - REACH[2]) / TILE), Math.floor((BLOCK[1] - REACH[2]) / TILE), Math.floor((BLOCK[2] + REACH[2]) / TILE), Math.floor((BLOCK[3] + REACH[2]) / TILE)];
+/** the round's props tiles to read: round the block out to ring C, or the nine tiles and 400 m round them */
+const AREA = MODE ? [NINE[0] - REACH[2], NINE[1] - REACH[2], NINE[2] + REACH[2], NINE[3] + REACH[2]] : [BLOCK[0] - REACH[2], BLOCK[1] - REACH[2], BLOCK[2] + REACH[2], BLOCK[3] + REACH[2]];
+const T = AREA.map((v) => Math.floor(v / TILE));
 const rows = [];
 for (let j = T[1]; j <= T[3]; j++)
   for (let i = T[0]; i <= T[2]; i++) {
@@ -290,43 +314,99 @@ const bladeName = (n) => ({ text: String(n[6] ?? ''), block: Number(n[7] ?? 0), 
 const bladeFile = (b) => join(CACHE, 'blades', `${b.text.replace(/[^A-Z0-9]+/gi, '_')}_${b.block}_${b.big ? 'big' : 'post'}.png`);
 {
   const jobs = new Map();
-  for (const { kind, n, x, z } of rows) if (kind === 'street_blade' && ringOf(x, z) <= RINGS) { const b = bladeName(n); if (b.text) jobs.set(bladeFile(b), { ...b, out: bladeFile(b) }); }
+  for (const { kind, n, x, z } of rows) if (kind === 'street_blade' && ringOf(x, z) <= RINGS && mine(x, z)) { const b = bladeName(n); if (b.text) jobs.set(bladeFile(b), { ...b, out: bladeFile(b) }); }
   if (jobs.size) execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_blades.py')], { input: JSON.stringify([...jobs.values()]) });
 }
 
 let tris = 0;
 // what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
-const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
+const GROUND_BOX = CELL ? [TILE_BOX[0] - 30, TILE_BOX[1] - 30, TILE_BOX[2] + 30, TILE_BOX[3] + 30] : FAR ? [AREA[0] - 20, AREA[1] - 20, AREA[2] + 20, AREA[3] + 20]
+  : [BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20];
+const ground = groundAt(GROUND_BOX);
 const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
 /** Places other parts fill: [x, z, kinds, metres, why] (a car whose middle is nearer than that would touch the coupe). */
 const fineNodes = new Set();
 const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
 /** Street trees that part `trees` (engine/export/trees.mjs, ITEMS) plants in rings A and B, from the same rows and by the same rings: left out here.
- *  --own-trees keeps them (a scene without part trees). */
+ *  --own-trees keeps them (a scene without part trees). In the nine tiles every tree and palm is theirs. */
 const TREES_PART = new Set(['tree_ficus', 'tree_pittosporum', 'tree_olive', 'tree_young', 'tree_cherry', 'tree_elm', 'tree_brisbane', 'tree_magnolia', 'tree_plane', 'tree_ginkgo', 'tree_plum', 'tree_metrosideros']);
 const OWN_TREES = process.argv.includes('--own-trees');
-for (const { kind, n, x, z } of rows) {
-  const ring = ringOf(x, z);
+const theirs = (kind, x, z, ring) => !OWN_TREES && (MODE ? inBox(NINE, x, z) && /^(tree|palm)_/.test(kind) : ring <= 1 && TREES_PART.has(kind));
+
+/**
+ * Drive lanes (the round's road graph, as network.ts lays them): a parked car whose middle comes nearer than 2.3 m to a lane's line, alongside it (less
+ * than half a metre between it and a car driving there), stands where the traffic drives (the kerb lane of a street whose lanes fill it at rush hour): left out. In the tiles' modes only.
+ */
+const LANE_ROOM = 2.3, laneSegs = new Map();
+if (MODE) {
+  const graph0 = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
+  for (const e of graph0.edges) {
+    if (e.level !== 0 || !e.points.some(([x, z]) => fromNine(x, z) < 60)) continue;
+    const whole = e.points.reduce((t, q, i) => (i ? t + Math.hypot(q[0] - e.points[i - 1][0], q[1] - e.points[i - 1][1]) : 0), 0);
+    for (const l of e.lanes) {
+      if (l.kind !== 'drive') continue;
+      const L = strip(e, 0, whole, l.offset);
+      for (let k = 1; k < L.length; k++) {
+        const [ax, az] = L[k - 1], [bx, bz] = L[k];
+        for (let gx = Math.floor(Math.min(ax, bx) / 16) - 1; gx <= Math.floor(Math.max(ax, bx) / 16) + 1; gx++)
+          for (let gz = Math.floor(Math.min(az, bz) / 16) - 1; gz <= Math.floor(Math.max(az, bz) / 16) + 1; gz++) { const key = gx * 100003 + gz; (laneSegs.get(key) ?? laneSegs.set(key, []).get(key)).push([ax, az, bx, bz]); }
+      }
+    }
+  }
+}
+/** the nearest drive lane's line beside a parked car at (x, z) heading h (alongside: its line within 30 degrees of the car's), metres; Infinity if none */
+function laneBeside(x, z, h) {
+  const fx = Math.sin(h), fz = Math.cos(h);
+  let best = Infinity;
+  for (const [ax, az, bx, bz] of laneSegs.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16)) ?? []) {
+    const ex = bx - ax, ez = bz - az, l = Math.hypot(ex, ez);
+    if (l < 1e-6 || Math.abs((ex * fx + ez * fz) / l) < 0.87) continue;
+    const t = ((x - ax) * ex + (z - az) * ez) / (l * l);
+    if (t < -0.1 || t > 1.1) continue;
+    best = Math.min(best, Math.abs((x - ax) * ez - (z - az) * ex) / l);
+  }
+  return best;
+}
+
+// The looks: chosen for every row in the same order in every run (what was chosen near by counts), and only then drawn where this run draws.
+const chosen = [];
+for (const row of rows) {
+  const { kind, n, x, z } = row, ring = ringOf(x, z);
   if (ring > RINGS) continue;
-  if (!OWN_TREES && ring <= 1 && TREES_PART.has(kind)) { bump(count, `${kind} ${'ABC'[ring]}: part trees`); continue; }
+  if (theirs(kind, x, z, ring)) { if (mine(x, z)) bump(count, `${kind} ${'ABC'[ring]}: part trees`); continue; }
   const out = LEAVE_OUT.find(([lx, lz, k, r]) => k.test(kind) && Math.hypot(x - lx, z - lz) < r);
-  if (out) { bump(count, `left out for ${out[4]}`); continue; }
-  const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
+  if (out) { if (mine(x, z)) bump(count, `left out for ${out[4]}`); continue; }
+  if (MODE && kind === 'parked_car' && laneBeside(x, z, n[3]) < LANE_ROOM) { if (mine(x, z)) bump(count, 'parked cars left out of a drive lane'); continue; }
+  const tall = /^(tree|palm)_/.test(kind);
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
   let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
-  if (!key) { bump(fell, kind); continue; }
+  if (!key) { if (mine(x, z)) bump(fell, kind); continue; }
   if (!used.has(key) && usedOf(kind) >= capOf(kind)) { // one of those there, of the same body if there is one
     const all = [...used].filter((k) => k.startsWith(`${kind}.`)), same = all.filter((k) => body(k) === body(key)), pool = same.length ? same : all;
     key = pool[placeHash(x, z) % pool.length];
   }
   remember(key, x, z);
   used.add(key);
+  let tint = null;
+  if (kind === 'parked_car') {
+    // near the block more colour than the city's mostly white, black and grey: half of them from the colours one also sees
+    let h = placeHash(x, z);
+    h = Math.imul(h ^ (h >>> 16), 2246822519) >>> 0;
+    const want = ring === 0 && (h & 255) < 140 ? COLOURFUL[(h >>> 8) % COLOURFUL.length] : n[6] ?? 0xeceae5;
+    tint = paintFor(key, want, x, z);
+    cars.push({ key, x, z, tint });
+  }
+  if (mine(x, z)) chosen.push({ ...row, ring, key, scale: t?.scale, tint });
+}
+
+for (const { kind, n, x, z, ring, key, scale, tint } of chosen) {
+  const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
   const e = man.kinds[key];
   if (ring === 2 && e.max[1] < 2.5) continue;
   const [file, node] = await form(key, ring);
   let sx = 1, name = null;
   if (kind === 'street_blade') { name = bladeName(n); sx = bladeLength(name.text, name.big); } // the model is 1 m long
-  const M = matrix(x, onGround(x, n[1], z), z, n[3], t?.scale ?? n[4], car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
+  const M = matrix(x, onGround(x, n[1], z), z, n[3], scale ?? n[4], car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
   const lit = isLamp || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), key, file, node, M) : null;
   const named = name?.text ? { tag: `blade ${name.text} ${name.block}${name.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(name)), base: [1, 1, 1] } : mat) } : null;
   const wheels = kind === 'parked_car' && ring === 0 && node.endsWith('.l0') ? frontWheels(key) : null;
@@ -337,12 +417,8 @@ for (const { kind, n, x, z } of rows) {
   if (m === undefined) { bump(fell, `${key} (empty)`); continue; }
   const more = {};
   if (kind === 'parked_car') {
-    // near the block more colour than the city's mostly white, black and grey: half of them from the colours one also sees
     let h = placeHash(x, z);
     h = Math.imul(h ^ (h >>> 16), 2246822519) >>> 0;
-    const want = ring === 0 && (h & 255) < 140 ? COLOURFUL[(h >>> 8) % COLOURFUL.length] : n[6] ?? 0xeceae5;
-    const tint = paintFor(key, want, x, z);
-    cars.push({ key, x, z, tint });
     more.x = carWord(tint, 0.15 + ((h >>> 20) & 255) / 255 * 0.8);
     if (wheels) {
       // front wheels as San Francisco wants them on a hill: downhill into the kerb, uphill away from it; on the flat a little either way, or straight
@@ -364,7 +440,7 @@ for (const { kind, n, x, z } of rows) {
 // ---------------------------------------------------------------- the trees round Coit Tower, beyond the round's lists: the crowns of the 2023 lidar (LANDMARKS)
 
 const CROWNS = process.env.SF_CROWNS ?? join(homedir(), 'scratch-ref/sf-drive/work/landmarks/pts/coit_crowns.json');
-if (RINGS >= 2 && existsSync(CROWNS)) {
+if (RINGS >= 2 && (!MODE || FAR) && existsSync(CROWNS)) {   // in the nine tiles part trees has them
   // kept clear: the base, the terraces in front of it, and the floodlights 15.5 and 21 m out at 6-10 m, at 22.5 + 45 k degrees from the front
   const TOWER = [883.04, 2678.62], BASE = 85.6, FRONT = (346 * Math.PI) / 180, fx = Math.sin(FRONT), fz = Math.cos(FRONT), lamps = [];
   for (let k = 0; k < 8; k++) { const b = FRONT + ((22.5 + 45 * k) * Math.PI) / 180; for (const d of [15.5, 21]) for (const up of [6, 8, 10]) lamps.push([TOWER[0] + Math.sin(b) * d, TOWER[1] + Math.cos(b) * d, BASE + up]); }
@@ -435,7 +511,7 @@ function state(id) {
   return { light: 'red', left: 0 };
 }
 /** Unless --standing, part traffic lights the lenses of the heads within its reach that follow a plan (engine/export/traffic.mjs: the same test). */
-const moved = (h) => MOVING && groups.has(String(h.group)) && Math.hypot(h.x - 830, h.z - 2135) < 250;
+const moved = (h) => MOVING && groups.has(String(h.group)) && (MODE ? inBox(NINE, h.x, h.z) : Math.hypot(h.x - 830, h.z - 2135) < 250);
 const lightOf = (h) => {
   const s = state(h.group);
   if (h.kind === 'signal_head_ped') return s.light !== 'green' ? 'ped_hand' : s.left > 11 ? 'ped_walk' : 'ped_hand'; // the flashing hand, caught lit
@@ -444,7 +520,7 @@ const lightOf = (h) => {
 const heads = [];
 for (const h of sig.heads) {
   const ring = ringOf(h.x, h.z);
-  if (ring > Math.min(RINGS, 1)) continue; // a lit lens is seen far, but a head is 30 cm: B is enough
+  if (ring > Math.min(RINGS, 1) || !mine(h.x, h.z)) continue; // a lit lens is seen far, but a head is 30 cm: B is enough
   const key = look(`${h.kind}.v${h.variant ?? 0}`, h.x, h.z) ?? resolve(h.kind, h.variant ?? 0);
   if (!key) { bump(fell, h.kind); continue; }
   const [file, node] = await form(key, ring), on = moved(h) ? '' : lightOf(h);
