@@ -30,7 +30,7 @@ async function main() {
   const size = () => { const w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * devicePixelRatio) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * devicePixelRatio); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);
   const v: View = { ...usual, x: num("x", 797) - ORIGIN[0], z: num("z", 2193) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", 135), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
-  const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667);
+  const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1);
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
   /** height of the ground, scene coordinates */
@@ -81,9 +81,11 @@ async function main() {
   const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
   /** what a frame costs the card, as it measures itself or, where it can't, as long as one waits for it */
   const cost = () => live.times.all ?? (live.frame > 20 ? waited / Math.max(1, busy + 1) : 0);
+  /** fewer pixels, and with them fewer rays for the light from everywhere */
+  const thrifty = () => { if (!q.has("thrift")) live.thrift = live.share > 0.57 ? 1 : live.share > 0.37 ? 2 : 4; }; thrifty();
   const suit = () => {
     const t = cost(); if (fixed || reference || !t || ++since < (t > target * 2 ? 25 : 90)) return; const now = live.share; if (t < target * 1.2 && t > target * 0.65) { since = 0; return; }
-    const next = Math.max(0.25, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; }
+    const next = Math.max(0.25, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; } thrifty();
   };
   // F: into the coupe and out of it
   let note = ""; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };

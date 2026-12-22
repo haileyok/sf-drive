@@ -12,7 +12,7 @@ export const CELLS = 1 << 21, LISTS = CELLS * 32 + SLOTS * 4;
 const halton = (i: number, b: number) => { let f = 1, r = 0; for (let k = i; k > 0; k = Math.floor(k / b)) { f /= b; r += f * (k % b); } return r; };
 
 export class Live {
-  w = 0; h = 0; frame = 0; /** leaves out parts of the work, to see what they cost */ cut = 0; /** share of the finished picture's width and height that is traced */ share = 0.667;
+  w = 0; h = 0; frame = 0; /** leaves out parts of the work, to see what they cost */ cut = 0; /** share of the finished picture's width and height that is traced */ share = 0.667; /** 1: light from everywhere is looked for by one ray for four pixels in every frame, 2 or 4: in every second or fourth */ thrift = 1;
   /** milliseconds of the card per step, when measured */ times: Record<string, number> = {};
   private see!: GPUComputePipeline; private lit!: GPUComputePipeline; private send!: GPUComputePipeline; private tally!: GPUComputePipeline; private todo!: GPUBuffer; private share_!: GPUComputePipeline; private clean: Record<string, GPUComputePipeline> = {}; private lClean!: GPUBindGroupLayout; private l2!: GPUBindGroupLayout;
   private seen!: GPUBuffer; private lampHour = NaN; private hist: GPUBuffer[] = []; private tmp: GPUBuffer[] = []; private noisy!: GPUBuffer; /** the world's memory of light, and behind it in what sizes pictures were needed */ cells!: GPUBuffer; private none: GPUBuffer[] = []; private colour!: GPUTexture; private kept: GPUTexture[] = [];
@@ -45,7 +45,7 @@ export class Live {
   /** Draws one frame and leaves its light where the reference would, ready for `develop`. */
   draw(time = false) {
     const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % 32), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
-    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[51] = this.frame + 1;
+    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[50] = this.thrift; mine[51] = this.frame + 1;
     mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height), this.lampHour === r.hourOfLamps ? 0 : 1, cur * this.w * this.h * 3], 68); this.lampHour = r.hourOfLamps; mu.set(r.begin, 80); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;
     const pass = (label: string) => { const i = this.names.length; this.names.push(label); return enc.beginComputePass({ label, ...(time && this.query && i < 16 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}) }); };
