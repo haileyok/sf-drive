@@ -45,7 +45,13 @@ fn lamp_light(l: Lamp, at: vec3f, u: vec2f, to: ptr<function, vec4f>) -> vec3f {
   else { let z = 1.0 - 2.0 * u.x; let r = sqrt(max(0.0, 1.0 - z * z)); let f = 2.0 * PI * u.y; q += vec3f(r * cos(f), r * sin(f), z) * l.radius; }
   let v = q - at; let d2 = max(dot(v, v), 1e-4); let d = sqrt(d2); let w = v / d; *to = vec4f(w, d);
   if (l.kind > 1.5) { return l.c * max(0.0, dot(-w, l.d)) * 4.0 * l.hw * l.hh / d2; }
-  var k = 1.0 / d2; if (l.kind > 0.5) { k *= smoothstep(l.cout, l.cin, dot(-w, l.d)); }
+  var k = 1.0 / d2;
+  if (l.kind > 0.5) {
+    let c = dot(-w, l.d); var cone = smoothstep(l.cout, l.cin, c);
+    // a head lamp is no point: nearer than `hw` metres its light lies more evenly over the cone, the same in all
+    if (l.hw > 0.0) { let flat = select(0.0, (1.0 - 0.5 * (l.cin + l.cout)) / max(1.0 - l.cout, 1e-4), c > l.cout); cone = mix(flat, cone, smoothstep(0.0, l.hw, d)); }
+    k *= cone;
+  }
   return l.c * k;
 }
 /** Draws one lamp of all by its strength and distance, walking down their tree. x: its number, y: the chance it had. */
