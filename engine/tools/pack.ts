@@ -97,9 +97,9 @@ if (SLIM) {
 const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
 if (SLIM) {
   const cache = join(BASE, 'cache/slim'); mkdirSync(cache, { recursive: true }); const jobs: Job[] = [], keys: string[] = [];
-  // lacquer mirrors the street: every dent of a millimetre shows, so its shapes stay as they are
+  // lacquer mirrors the street: every dent of a millimetre shows, so its shapes stay as they are; cars stay whole altogether, for their lamps have depth
   const mirrors = new Map(parts.map((p) => [p.n, p.json.materials.flatMap((m, i) => (m.family === 'car_paint' || (m.family ?? 'pbr') === 'pbr' && (m.p?.[1] ?? 0) > 0.5 ? [i] : []))]));
-  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key) || p.n === 'people') return; jobs.push({ keep: mirrors.get(p.n)!, border: p.n === 'ground', id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
+  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key) || p.n === 'people' || /^(parked_)?car\./.test(m.name)) return; jobs.push({ keep: mirrors.get(p.n)!, border: p.n === 'ground', id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
   jobs.sort((a, b) => a.tris - b.tris);
   await Promise.all(Array.from({ length: Number(process.env.SF_THREADS ?? 10) }, () => new Promise<void>((res, rej) => {
     const w = new Worker(new URL('./slim.worker.ts', import.meta.url)), next = () => { const j = jobs.pop(); if (j) w.postMessage(j); else { void w.terminate(); res(); } };

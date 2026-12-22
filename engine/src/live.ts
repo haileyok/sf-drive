@@ -2,18 +2,19 @@
 import liveCode from "../wgsl/live.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
+import { SLOTS } from "./pictures";
 import { shared } from "./programs";
 import type { Movers } from "./movers";
 import { pipeline, type Renderer } from "./renderer";
 
-const CELLS = 1 << 21;
+export const CELLS = 1 << 21;
 const halton = (i: number, b: number) => { let f = 1, r = 0; for (let k = i; k > 0; k = Math.floor(k / b)) { f /= b; r += f * (k % b); } return r; };
 
 export class Live {
   w = 0; h = 0; frame = 0; /** leaves out parts of the work, to see what they cost */ cut = 0; /** share of the finished picture's width and height that is traced */ share = 0.667;
   /** milliseconds of the card per step, when measured */ times: Record<string, number> = {};
   private see!: GPUComputePipeline; private lit!: GPUComputePipeline; private learn!: GPUComputePipeline; private bounce!: GPUComputePipeline; private share_!: GPUComputePipeline; private clean: Record<string, GPUComputePipeline> = {}; private lClean!: GPUBindGroupLayout; private l2!: GPUBindGroupLayout;
-  private seen!: GPUBuffer; private lampHour = NaN; private hist: GPUBuffer[] = []; private tmp: GPUBuffer[] = []; private noisy!: GPUBuffer; private cells!: GPUBuffer; private none: GPUBuffer[] = []; private colour!: GPUTexture; private kept: GPUTexture[] = [];
+  private seen!: GPUBuffer; private lampHour = NaN; private hist: GPUBuffer[] = []; private tmp: GPUBuffer[] = []; private noisy!: GPUBuffer; /** the world's memory of light, and behind it in what sizes pictures were needed */ cells!: GPUBuffer; private none: GPUBuffer[] = []; private colour!: GPUTexture; private kept: GPUTexture[] = [];
   private steps: GPUBuffer[] = []; private anew = 1; private shift = [0, 0]; private was = new Float32Array(16); private smp!: GPUSampler; private key = "";
   private query: GPUQuerySet | null = null; private qBuf!: GPUBuffer; private qRead!: GPUBuffer; private reading = false; private names: string[] = [];
   constructor(private readonly r: Renderer, private readonly movers: Movers) {}
@@ -25,7 +26,7 @@ export class Live {
     [this.see, this.lit, this.bounce, this.share_, this.learn] = await Promise.all(["see", "lit", "bounce", "share", "learn_"].map((e) => pipeline(d, e, code, e, layout)));
     this.lClean = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "read-only-storage"), buf(5, "read-only-storage"), buf(6, "storage"), { binding: 7, visibility: C, texture: {} }, { binding: 8, visibility: C, texture: {} }, { binding: 9, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: C, sampler: {} }, buf(11, "storage"), buf(12, "read-only-storage")] });
     const cl = d.createPipelineLayout({ bindGroupLayouts: [this.lClean] }); for (const e of ["settle", "smooth_", "compose", "gather"]) this.clean[e] = await pipeline(d, e, cleanCode + hairCode, e, cl);
-    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
+    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.none = [0, 1, 2, 3, 4, 5].map(() => d.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE }));
     if (d.features.has("timestamp-query")) { this.query = d.createQuerySet({ type: "timestamp", count: 32 }); this.qBuf = d.createBuffer({ size: 256, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); this.qRead = d.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
   }
@@ -56,7 +57,7 @@ export class Live {
     const [A, B] = this.tmp; step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); step("smooth_", "smooth", A, this.hist[cur], 0); step("smooth_", "smooth", this.hist[cur], A, 1); step("smooth_", "smooth", A, B, 2); step("smooth_", "smooth", B, A, 3); step("smooth_", "smooth", A, B, 4);
     step("compose", "compose", r.part === 7 ? this.noisy : B, N[2], 0, { to: this.colour }); step("gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));
     if (time && this.query && !this.reading) { enc.resolveQuerySet(this.query, 0, this.names.length * 2, this.qBuf, 0); enc.copyBufferToBuffer(this.qBuf, 0, this.qRead, 0, 256); }
-    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0;
+    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; r.scene.pictures?.update(this.cells, CELLS * 32);
     if (time && this.query && !this.reading) { this.reading = true; const names = this.names; void this.qRead.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(this.qRead.getMappedRange()), t: Record<string, number> = {}; names.forEach((m, i) => { t[m] = (t[m] ?? 0) + Number(q[i * 2 + 1] - q[i * 2]) / 1e6; }); t.all = Number(q[names.length * 2 - 1] - q[0]) / 1e6; for (const m in t) this.times[m] = this.times[m] === undefined ? t[m] : this.times[m] * 0.9 + t[m] * 0.1; this.qRead.unmap(); this.reading = false; }); }
   }
 }
