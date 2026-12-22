@@ -6,7 +6,8 @@ import { MOST_LIGHTS, MOVING_LIGHTS } from "./scene";
 
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number]; /** nearer than so many metres the light lies evenly over the cone */ near?: number }) => void): void }
-type Start = (data: unknown, clock: () => number) => Mover;
+/** data: moves_<name>.json; files: where further files of it lie, that name without ".json" */
+type Start = (data: unknown, clock: () => number, files: string) => Mover;
 const programs = import.meta.glob("./moves/*.ts", { import: "default" }) as Record<string, () => Promise<Start>>;
 
 export const SLOTS = 512, LEVELS = 3;
@@ -26,7 +27,7 @@ export class Movers {
     let first = 0;
     for (const name of json.movers) {
       const p = programs[`./moves/${name}.ts`]; if (!p) { console.warn(`nothing moves "${name}": src/moves/${name}.ts is missing`); continue; }
-      const m = (await p())(await fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null), clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
+      const m = (await p())(await fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null), clock, `${base}/moves_${name}`); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
       const mine = new Map<string, number>(); for (const [k, n] of this.meshes) if (k.startsWith(`${name}/`)) mine.set(k.slice(name.length + 1), n); this.list.push({ m, first, meshes: mine }); first += m.slots;
     }
     if (!this.list.length) return; this.any = true;

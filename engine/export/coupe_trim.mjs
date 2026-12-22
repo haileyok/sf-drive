@@ -60,6 +60,6 @@ for (const m of j.meshes) {
 for (const i of j.instances) part.json.instances.push(i);
 for (const k of Object.keys(j)) if (!(k in part.json)) part.json[k] = j[k];
 part.json.trimmed = { hidden: before - after, by: 'engine/export/coupe_trim.mjs', from: md5 };
-if (j.data && existsSync(join(FROM, j.data))) copyFileSync(join(FROM, j.data), join(part.dir, j.data));
+for (const f of [j.data, ...(j.files ?? [])]) if (f && existsSync(join(FROM, f))) copyFileSync(join(FROM, f), join(part.dir, f));
 part.done();
 console.log(`${NAME}: ${before} -> ${after} triangles (${said.join(', ')})`);
