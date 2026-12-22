@@ -325,7 +325,7 @@ SPECIES |= {
     # Canary Island date palm: the Embarcadero, Dolores Street. Thick trunk in diamonds, a round head of a hundred stiff fronds
     "palm_canary": dict(
         palm="feather", H=11, trans=dict(k=.26, tint=(1.0, 1.0, .5)),
-        bark=dict(make="diamonds", wide=1.24, high=1.2, scars=(6, 14), size=(1024, 1024), colors=("#8b7c6a", "#33291f", "#a89a86")),
+        bark=dict(make="diamonds", wide=1.24, high=1.2, scars=(6, 22), size=(1024, 1024), colors=("#7d7062", "#2e261e", "#9c9080")),
         sheet=dict(w=.92, h=4.2, seed=2, boot="#756250", boot2="#8c7a62", fruit="#a8702c", date="#8a5a26", len=.52, pairs=150, rr=.030, bare=.09, thorns=16, spread=(.010, .10, .16), shade=.6, rough=.48, leaf=_strip("#55703a", "#6d8450", "#8a9a5c", .046), dead=_strip("#8f744c", "#a08860", "#7d6645", .040), cells=FEATHER)),
     # Mexican fan palm, with some of its fat Californian cousin: tall thin trunk, small head, often a skirt of dead leaves
     "palm_fan": dict(
@@ -338,7 +338,7 @@ SPECIES |= {
         bark=dict(src="palm_tree_bark", real=(1.3, 1.3), wide=1.0, high=1.15, size=(1024, 1024), color="#938b7e", tint=.7, contrast=1.05, sat=.8, bump=1.2),
         sheet=dict(w=1.0, h=3.4, seed=6, boot="#7a6a50", boot2="#93836a", fruit="#ab8440", date="#b0702c", len=.58, pairs=120, rr=.022, bare=.16, ajit=13, fan=(74, 58, 26), lprof=(.45, .75, .95, 1, .82, .55, .40), spread=(.012, .12, .16), shade=.55, rough=.45, leaf=_strip("#4f7436", "#688850", "#8fa062", .034), dead=_strip("#927a50", "#a38c62", "#806a48", .030), cells=FEATHER)),
 }
-_c = dict(palm="feather", r=.36, flen=4.2, fronds=96, seg=13, wings=((12, 1.0), (46, .9)), droop=.16, foot=1.35, neck=1.0, crownr=1.42, shaft=2.4, stubs=140, stubz=2.1, stubw=.095, stubl=1.0, bump=.022, ring=.14, sides=24, fruit=5, spreadz=.75, ext=.42,
+_c = dict(palm="feather", boots=True, scars=(6, 22), booto=.034, bootf=.11, fresh=.45, r=.36, flen=4.2, fronds=96, seg=13, wings=((12, 1.0), (46, .9)), droop=.16, foot=1.35, neck=1.0, crownr=1.42, shaft=2.4, stubs=140, stubz=2.1, bump=.022, ring=.14, sides=24, fruit=5, spreadz=.75, ext=.42,
           elev=([0, .15, .45, .8, 1], [84, 68, 42, 10, -16]), bend=([0, .15, .5, 1], [18, 46, 66, 58]), lean=(.12, .05))
 SPECIES["palm_canary"]["looks"] = palms(
     _c, 16011,
@@ -348,11 +348,11 @@ SPECIES["palm_canary"]["looks"] = palms(
     ("nobody cut it: brown fronds hang down", 11.6, dict(dead=26, deadz=.7, fronds=100, stubs=0, crownr=1.7, fruit=6)),
     ("young, fronds down to the lawn", 6.2, dict(r=.44, flen=3.9, fronds=84, foot=1.15, fruit=0, stubs=70, stubz=.8, shaft=.9, elev=([0, .15, .5, 1], [84, 66, 38, 2]))),
     ("cut hard, only upright fronds left", 12.6, dict(fronds=52, elev=([0, .2, .6, 1], [84, 72, 54, 30]), stubs=170, stubz=2.6, shaft=2.8, crownr=1.55, fruit=0)),
-    ("thick, much fruit", 9.5, dict(r=.46, flen=4.4, fronds=112, fruit=10, stubs=150, stubw=.11, lean=(.05, -.2))),
+    ("thick, much fruit", 9.5, dict(r=.46, flen=4.4, fronds=112, fruit=10, stubs=150, lean=(.05, -.2))),
     ("very old and tall, ragged", 16.8, dict(r=.30, flen=3.8, fronds=70, dead=9, bow=(-.35, .15), lean=(.5, -.2), fruit=2, stubs=90, stubz=1.6)),
     ("very young, no trunk yet", 4.4, dict(r=.30, flen=3.1, fronds=56, foot=1.1, fruit=0, stubs=36, stubz=.35, shaft=.4, seg=11, elev=([0, .2, .6, 1], [84, 66, 40, 8]))),
     ("leans, thin head, a few dead fronds", 10.2, dict(r=.33, fronds=58, dead=7, lean=(1.3, .3), bow=(-.25, 0), stubs=60, fruit=3)))
-_f = dict(palm="fan", r=.17, flen=.92, pet=1.15, fronds=44, foot=1.9, neck=.88, crownr=1.45, shaft=.8, stubs=60, stubz=.7, stubw=.05, stubt=.03, stubl=1.1, stubup=(48, 66), bump=.012, ring=.24, sides=20, fruit=3, fruitl=1.2, spreadz=.45, ext=.5,
+_f = dict(palm="fan", boots=True, split_base=True, booto=.026, bootf=.065, boott=.022, bootw=1.15, bootl=1.5, bootn=.9, bootc=.42, r=.17, flen=.92, pet=1.15, fronds=44, foot=1.9, neck=.88, crownr=1.45, shaft=.8, stubs=60, stubz=.7, bump=.012, ring=.24, sides=20, fruit=3, fruitl=1.2, spreadz=.45, ext=.5,
           cup=.36, limp=.30, elev=([0, .15, .5, .85, 1], [84, 64, 34, 2, -24]), bend=([0, .2, 1], [10, 24, 44]), dead=8, deadz=.5, lean=(.15, .05), bow=(.10, .02))
 SPECIES["palm_fan"]["looks"] = palms(
     _f, 17011,
@@ -360,12 +360,12 @@ SPECIES["palm_fan"]["looks"] = palms(
     ("tall and slender", 19.0, dict(r=.155, fronds=38, bow=(.45, -.1), lean=(.5, .1), dead=5)),
     ("very tall, bent, tiny head", 23.6, dict(r=.16, fronds=32, bow=(-.7, .25), lean=(1.1, -.2), foot=2.2, dead=4, flen=.85)),
     ("fat trunk, skirt of three metres", 12.0, dict(r=.36, flen=1.05, pet=1.25, fronds=52, skirt=3.0, skirtn=15, foot=1.3, crownr=1.1, stubs=0, dead=14, fruit=4)),
-    ("old leaf bases criss-cross down the trunk", 9.2, dict(r=.19, stubs=230, stubz=6.2, foot=1.4, stubl=1.25, fronds=46, stubup=(52, 60))),
+    ("old leaf bases criss-cross down the trunk", 9.2, dict(r=.19, stubs=150, stubz=2.6, foot=1.4, fronds=46)),
     ("young, wide head close to the ground", 6.4, dict(r=.20, flen=1.0, pet=1.3, fronds=40, stubs=110, stubz=3.0, foot=1.3, dead=10, fruit=0)),
     ("long shaggy skirt", 16.4, dict(r=.17, skirt=5.0, skirtn=10, dead=16, stubs=0, fronds=40, bow=(.2, .1))),
     ("just trimmed, a feather duster", 17.6, dict(r=.16, fronds=18, dead=0, fruit=0, stubs=46, elev=([0, .3, 1], [84, 66, 36]), bow=(.3, .2))),
     ("leans over the street", 11.0, dict(r=.18, lean=(1.7, .3), bow=(-.35, 0), skirt=1.2, skirtn=11, dead=12)),
-    ("small, shaggy, thick fibre", 4.8, dict(r=.13, flen=.62, pet=1.1, fronds=34, stubs=120, stubz=2.6, stubl=.8, foot=1.15, dead=9, fruit=0, shaft=.5)),
+    ("small, shaggy, thick fibre", 4.8, dict(r=.13, flen=.62, pet=1.1, fronds=34, stubs=120, stubz=2.6, foot=1.15, dead=9, fruit=0, shaft=.5)),
     ("twenty metres, half its skirt fallen off", 20.8, dict(r=.17, skirt=2.6, skirtn=8, dead=12, fronds=36, bow=(-.25, -.3), lean=(-.6, .2))))
 _q2 = dict(palm="feather", r=.145, flen=3.3, fronds=20, seg=14, wings=((-22, .95), (16, 1.0), (56, .85)), droop=.75, foot=1.45, neck=.95, crownr=1.35, shaft=1.1, stubs=10, stubz=.8, stubw=.08, stubt=.05, stubl=1.9, stubup=(58, 74), bump=0, ring=.5, sides=18,
            fruit=2, fruitl=.9, spreadz=.5, petr=.75, ext=.5, elev=([0, .15, .5, 1], [84, 72, 52, 12]), bend=([0, .2, .6, 1], [30, 74, 100, 92]), lean=(.1, .05), dead=1, wide1=1.2)

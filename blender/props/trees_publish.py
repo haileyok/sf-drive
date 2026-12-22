@@ -17,6 +17,7 @@ from pathlib import Path
 
 import glbpack
 import trees_outer
+import trees_seams
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVE = ROOT / "public/assets/props"
@@ -34,7 +35,7 @@ def put(job):
                                           trees_outer.holes(src / leaves["color"], leaves["cutoff"]) if leaves else None)
             elif re.search(r"\.v\d+\.glb$", f):                     # LOD0 of one look
                 data = trees_outer.split(data)
-        data = glbpack.pack(data)
+        data = trees_seams.mend(glbpack.pack(data))                  # no gap where the bark of two limbs meets
     return f, lay(data, to, f), len(data)
 
 

@@ -58,22 +58,23 @@ def diamond_bark(name, sp, d):
     u, v = (x + .5) / W * nx, (1 - (y + .5) / H) * ny
     n1 = _wrapped_noise((H, W), rng, 5)
     n2 = _wrapped_noise((H, W), rng, 9, 5, (.35, 2.6))             # fibres run across
-    u = u + .05 * n1
-    v = v + .07 * _wrapped_noise((H, W), rng, 4)
+    u = u + .07 * n1
+    v = v + .11 * _wrapped_noise((H, W), rng, 4) + .05 * n2
     a, b = u + v / 2, u - v / 2                                    # a diamond is one cell of this lattice: 1 wide, 2 rows high
     ia, ib = np.floor(a), np.floor(b)
     fa, fb = a - ia, b - ib
     e = np.minimum(np.minimum(fa, 1 - fa), np.minimum(fb, 1 - fb))
     ly = (fa - fb)                                                 # -1 bottom corner .. 1 top corner
     cell = np.random.default_rng(8).random((64, 64))[(ia.astype(int) % (nx)) + 8, (ib.astype(int) % (nx)) + 8]
-    face = K.smooth(e, .02, .13)
-    hgt = .020 * face * (1.0 + .55 * ly) + .0022 * n2 * face + .0015 * n1
+    n3 = _wrapped_noise((H, W), rng, 26, 4, (.5, 2.4))              # frayed: the rim is torn, not cut
+    face = K.smooth(e + .035 * n3, .0, .20)
+    hgt = .011 * face * (1.0 + .5 * ly) * (.7 + .6 * cell) + .0021 * n2 * (.4 + .6 * face) + .0016 * n1 + .0011 * n3
     scar = K.smooth(e, .16, .30) * K.smooth(-ly, -.35, .35)
-    hgt -= .005 * scar
+    hgt -= .003 * scar
     base, dark, pale = (L.srgb2lin(L.hexc(c)) for c in sp["colors"])
-    k = np.clip(face * (.62 + .22 * cell) + .16 * n2 * face + .10 * n1 + .12 * ly * face, 0, 1.3)[..., None]
+    k = np.clip(.12 + face * (.42 + .34 * cell) + .15 * n2 * (.5 + .5 * face) + .10 * n1 + .10 * ly * face + .10 * n3, 0, 1.3)[..., None]
     alb = dark * (1 - np.clip(k, 0, 1)) + base * np.clip(k, 0, 1)
-    p = np.clip((K.smooth(ly, .1, .8) * face * .5 + scar * .12) * (1 + .3 * n1), 0, 1)[..., None]
+    p = np.clip((K.smooth(ly, .1, .8) * face * .30 + scar * .10) * (1 + .5 * n1 + .4 * n2), 0, 1)[..., None]
     alb = alb * (1 - p) + pale * p
     return _save(name, alb, hgt, d, sp["wide"], sp["high"], 1.0)
 
@@ -416,6 +417,84 @@ def stub(soup, p, d, up, w, th, ln, cell, ao, phase, uvo, sway):
         soup.add(v, np.tile(n, (4, 1)) * .75 + unit(v - c) * .25, cell_uv(cell, x, y), col, idx)
 
 
+def boots(old, new, tk, sp, z0, z1, m, tile, pad, ao, rng, coarse=False):
+    """What is left of cut leaves, the way it sits on a trunk: every base clasps the trunk, broad and flat, and covers the feet of those above it, one turn of the golden angle
+    after the other. Low down they are weathered to the colour of the bark (`old`, its material) and lie close, the last ones under the head are longer, stand off and are
+    still brown (`new`, from the atlas). `split`: a fan palm's bases tear open at the foot, so that what stays is a criss-cross.
+    `coarse`: only the brown ones, two triangles each, at the very same places; the others are in the bark's picture."""
+    dz, split, tw = (z1 - z0) / m, sp.get("split_base", False), 2 * math.pi
+    nx, ny = sp.get("scars", (0, 0))
+    for i in range(m):
+        f = (i + .5) / m
+        z, az = z0 + (z1 - z0) * f, i * 2.39996 + rng.normal(0, .05)
+        a = math.sqrt(tw * tk.r(z) * dz)                             # each has so much of the trunk to itself
+        young = np.clip((f - sp.get("fresh", .62)) / (1 - sp.get("fresh", .62)), 0, 1)
+        w = a * sp.get("bootw", 1.25) * rng.uniform(.9, 1.1)
+        L = a * (sp.get("bootl", 1.35) + sp.get("bootn", .9) * young) * rng.uniform(.8, 1.15)
+        out = (sp.get("booto", .030) * rng.uniform(.6, 1.3) + sp.get("bootf", .075) * young ** 1.5 * rng.uniform(.7, 1.2))
+        th = sp.get("boott", .030) * rng.uniform(.8, 1.2)
+        tilt = rng.normal(0, .05)
+
+        def at(x, y, d):
+            """x across, y up from the foot, d off the trunk"""
+            y = y + tilt * x
+            r = tk.r(z + y)
+            q = az + x / max(r, .05)
+            return tk.at(z + y) + np.array([math.cos(q), math.sin(q), 0]) * (r + d)
+        # the front: foot, belly, cut; left edge, keel, right edge
+        k, cut = .5 + .12 * rng.random(), sp.get("bootc", .52) * rng.uniform(.9, 1.1)
+        rows = [(-.10 * L, .40 if split else .34, -.012, -.012 if split else .004), (k * L, .5, .001, .55 * out + .006), (L, .5 * cut, .60 * out + .002, out + .006)]
+        V = np.array([at(x * w, y, d) for y, h, e, c in rows for x, d in ((-h, e), (0, c), (h, e))])
+        ln = math.hypot(out, L * (1 - k))
+        back = [at(x * w * .5 * cut * .92, L + th * out / ln * .8, max(.6 * out - th * L * (1 - k) / ln, -.01)) for x in (-1, 1)]
+        F = [(0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (3, 4, 7), (3, 7, 6), (4, 5, 8), (4, 8, 7)]
+        N = np.zeros_like(V)
+        for t in F:
+            n = np.cross(V[t[1]] - V[t[0]], V[t[2]] - V[t[0]])
+            for j in t:
+                N[j] += n
+        o = np.array([math.cos(az), math.sin(az), 0])
+        N = unit(unit(N) + .25 * o)
+        light = ao(V) * np.array([.40, .30 if split else .45, .40, .62, .95, .62, .92, 1.0, .92])
+        sway = .22 * np.clip(V[:, 2] / tk.top, 0, 1) ** 1.8          # as the trunk's own
+        col = np.stack([sway, 0 * sway, 0 * sway, light], 1)
+        fresh = rng.random() < young * 1.6
+        gx, gy = np.tile([-1, 0, 1], 3) * np.repeat([r_[1] * 2 for r_ in rows], 3), np.repeat([0, k, 1.0], 3)
+        cu = (pad["x0"] + (pad["x1"] - pad["x0"]) * (.5 + rng.uniform(-.34, .34)), pad["y0"] + (pad["y1"] - pad["y0"]) * rng.uniform(.10, .50))
+        wd, hg = pad["x1"] - pad["x0"], pad["y1"] - pad["y0"]
+        inpad = lambda x, y: cell_uv(pad, np.clip(cu[0] + wd * x, pad["x0"] + .02 * wd, pad["x1"] - .02 * wd), np.clip(cu[1] + hg * y, pad["y0"] + .02 * hg, pad["y1"] - .02 * hg))
+        if fresh:
+            uv = inpad(gx * .06, gy * .17)
+        elif nx:                                                     # the bark's own diamonds: a base fills one of them
+            r0, c0 = int(rng.integers(0, ny)), int(rng.integers(0, nx))
+            uv = np.stack([(c0 + .5 + (r0 % 2) * .5 + gx * .44) / nx, (r0 + (gy * 2 - 1) * .92) / ny], 1)
+        else:                                                        # fibres run along it, not round the trunk
+            u0, v0 = rng.random(2)
+            uv = np.stack([u0 + (gy * L) / tile[0], v0 + gx * w * .5 / tile[1]], 1)
+        if coarse:
+            q = [0, 2, 8, 6]
+            if fresh:
+                new.add(V[q], N[q], uv[q], col[q], [(0, 1, 2), (0, 2, 3)])
+            continue
+        soup = new if fresh else old
+        soup.add(V, N, uv, col, F)
+        # the cut itself, and its two flanks down to the trunk
+        c = np.concatenate([V[6:9], back])
+        nc = unit(np.cross(c[2] - c[0], c[3] - c[0]))
+        nc = nc if nc[2] > 0 else -nc
+        cc = np.zeros((5, 4)); cc[:, 0], cc[:, 3] = sway[6:9].mean(), ao(c) * np.array([1, 1, 1, .7, .7])
+        T = [(0, 1, 3), (1, 4, 3), (1, 2, 4)]
+        fl = lambda T, P, n: [t if np.cross(P[t[1]] - P[t[0]], P[t[2]] - P[t[0]]) @ n > 0 else (t[0], t[2], t[1]) for t in T]
+        new.add(c, np.tile(nc, (5, 1)) * .8 + .2 * o, inpad(np.array([-.07, 0, .07, -.06, .06]), np.array([.40, .40, .40, .47, .47])), cc, fl(T, c, nc))
+        for e, b, g in ((3, 6, 0), (5, 8, 1)):
+            q = np.stack([V[e], V[b], back[g]])
+            n = unit(np.cross(q[1] - q[0], q[2] - q[0]))
+            s = unit(np.cross([0, 0, 1.0], o)) * (1 if g else -1)
+            n = n if n @ s > 0 else -n
+            qc = np.zeros((3, 4)); qc[:, 0], qc[:, 3] = sway[[e, b, b]], ao(q) * np.array([.5, .7, .5])
+            soup.add(q, np.tile(n, (3, 1)), uv[[e, b, b]] + np.array([[0, 0], [0, 0], [.02, 0]]), qc, fl([(0, 1, 2)], q, n))
+
+
 # ------------------------------------------------------------------ a whole palm
 
 def tree(sp, seed, sheet, tile, budget=0):
@@ -542,9 +621,12 @@ def tree(sp, seed, sheet, tile, budget=0):
                 frond(leaf, c, P[i], D[i], t[i], sc, [(x + s["jw"], sp.get("wide1", 1.12), sg) for sg in (-1, 1)], s["roll"], cc, crad, s["ph"], a, .25, sp.get("round", .45), .5, None)
         # what is left of old leaves: sawn stubs under the head, or boots all the way down
         r2 = np.random.default_rng(seed + 5)
+        m, z1 = sp.get("stubs", 0), zt - .05
+        if sp.get("boots") and m:
+            z0 = max(.25, z1 - sp.get("stubz", hd))
+            boots(wood, leaf, tk, sp, z0, z1, max(1, round(m * (z1 - z0) / sp.get("stubz", hd))), tile, one("pad"), aow, np.random.default_rng(seed + 6), lod > 0)
+            m = 0
         if lod == 0:
-            m = sp.get("stubs", 0)
-            z1 = zt - .05
             for i in range(m):
                 f = i / max(m - 1, 1)
                 z = z1 - sp.get("stubz", hd) * (1 - f)

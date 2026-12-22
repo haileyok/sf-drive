@@ -164,7 +164,7 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
                 mid = (a_ + b_) / 2 + [.13, s * .02, .03]
                 m.tube("cable", (1 - t) ** 2 * a_ + 2 * t * (1 - t) * mid + t ** 2 * b_, .0024, (4, 3, 3), sw="black")
         if g.random() < .8 or k.get("rack"):
-            if under is not None:
+            if under is not None and not b.get("stripped"):                # it hangs on the post of the saddle, which is gone
                 m.box("lamp", "red", tuple(under), (.012, .017, .020), .005)
             m.box("lamp", "lens", tuple(c + [.030, .045, .018]), (.022, .016, .016), .006)
     if k.get("fenders") and m.lod < 2:

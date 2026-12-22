@@ -21,7 +21,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { track } from "../../core/progress";
 import { casterLayers } from "../../core/shadowCull";
-import { fillArray, LayerTexture, loadArray } from "../../core/textures";
+import { type LayerTexture, refillAtOnce, room } from "../../core/textures";
 import { byChoice, view } from "../../core/view";
 import { CLOTHS, CROWD_FRAGMENT, LOOK_WIDE, PALETTES, WIDE } from "../people/crowdShade";
 
@@ -41,7 +41,7 @@ type Files = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** One look in riders.json. `bike`: which of the ten bicycles it sits on (contacts.json, blender/props/kerb/rider.py --fit); `clips`: names in the list of clips. */
 export interface BodyFile {
   name: string; bike: number; /** metres that its saddle is pulled out */ saddle?: number; /** 1024 for the finer form, 512 for the other */ pictures: Files; far: Files; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; /** kind of cloth, a name of the list in the file */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>;
-  clips: Record<"ride" | "stop" | "right" | "left", string>; forms: [Range, Range];
+  clips: Record<"ride" | "stop" | "right" | "left", string>; forms: [Range, Range]; /** its own rows of the clips, `first` of all; without it they are in the file of all */ moves?: { file: string; first: number; rows: number };
 }
 interface BodiesFile { moves: string; rows: number; clips: Record<string, Clip>; looks: BodyFile[]; /** pictures of threads, as in people.json */ cloth?: Record<string, { slope: string; rough: string }>; /** 2: hair and lashes of the finer form are drawn from both sides, as in people.json */ sides?: number }
 export interface Body { look: number; saddle: number; ride: Clip; stop: Clip; right: Clip; left: Clip; choices: number[] }
@@ -140,33 +140,47 @@ class BodiesPlugin extends MaterialPluginBase {
   override getCustomCode(type: string): Record<string, string> { return type === "vertex" ? CODE : CROWD_FRAGMENT; }
 }
 
-type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(n?: number): void; bindVertexArrayObject(v: WebGLVertexArrayObject, i: DataBuffer | null): void };
-interface Shape { _bind(e: Effect, i?: DataBuffer | null): void; _vertexArrayObjects: Record<string, WebGLVertexArrayObject> | null; getIndexBuffer(): DataBuffer | null }
+type Engine = AbstractEngine & {
+  _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(n?: number): void; bindVertexArrayObject(v: WebGLVertexArrayObject, i: DataBuffer | null): void;
+  recordVertexArrayObject(b: Record<string, VertexBuffer>, i: DataBuffer, e: Effect): WebGLVertexArrayObject; createIndexBuffer(i: Uint16Array): DataBuffer;
+};
+/** One form of a look on the card: its corners, its triangles, and how each shader finds them. */
+interface Shape { corners: RawTexture; tris: DataBuffer; count: number; bound: Map<Effect, WebGLVertexArrayObject> }
+/** A look and what of it has come: nothing, the coarse form with its small pictures, all of it. `body`: once somebody can wear it; `d`: how near the nearest one is who does; `wait`: not before this moment, ms, for it didn't come. */
+export interface Look { file: BodyFile; at: number; have: 0 | 1 | 2; shapes: [Shape | null, Shape | null]; moves: BaseTexture | null; body: Body | null; d: number; wait: number }
 /** Bodies with the same look and form, which stand one after the other in `who`. */
 interface Run { look: number; form: number; first: number; n: number; x: number; y: number; z: number; r: number }
 
 const get = async (url: string): Promise<Response> => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r; };
+/** Metres from which on a look is fetched: the coarse form, shown up to 42 m, and the fine one, shown up to 13 m. */
+const SOON = 80, CLOSE = 32;
 
 export class RiderBodies {
   readonly who = new Float32Array(BODIES * NUMBERS);
   n = 0;
-  /** for each bicycle those who ride it; empty until they have come */
-  readonly on: Body[][] = [];
+  /** for each bicycle the looks that ride it */
+  readonly on: Look[][] = [];
+  private readonly looks: Look[] = [];
   private readonly runs: Run[] = [];
   private many = 0;
   private readonly seen: Run[] = [];
-  /** for each look the first corner of its two forms, and the first index and how many */
-  private readonly forms: { corner: number; at: number; count: number }[][] = [];
   private shapes: Shapes;
   /** for the finer form and for the other */
   private pictures: [Pictures, Pictures];
   private weave: { cwWeave: BaseTexture };
   private readonly engine: Engine;
   private readonly shade: Effect;
-  private readonly bound = new Map<Effect, WebGLVertexArrayObject>();
   private mesh: Mesh;
   private known = false;
   private both = false;
+  private list: BodiesFile | null = null;
+  private dir = "";
+  private turn: () => Promise<void> = async () => {};
+  private busy = false;
+  /** the threads whose picture has come, and the clips of all, where the looks don't bring their own */
+  private readonly threads = new Set<string>();
+  private moves: Promise<BaseTexture> | null = null;
+  private zeros: Record<string, VertexBuffer> = {};
 
   /** Made while the loading screen is there, so that both programs are; the people come later (`load`). */
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator | null) {
@@ -180,7 +194,7 @@ export class RiderBodies {
     m.metallic = 0; m.roughness = 0.8; m.maxSimultaneousLights = 4;
     new BodiesPlugin(m, () => [this.shapes, this.pictures[0], this.weave]);
     this.shade = engine.createEffect(SHADE, [], ["see", "thin", "rbWho", "rbDraw"], Object.keys(this.shapes), "") as Effect;
-    this.mesh = this.build(new Uint16Array([0, 1, 2]), 3);
+    this.mesh = this.build();
     this.mesh.material = m;
     byChoice(this.mesh, { pick: () => this.pick(), draw: () => (view.pass === "picture" ? this.draw() : this.cast()), get drawn() { return 0; } });
     shadows?.addShadowCaster(this.mesh, false);
@@ -193,71 +207,117 @@ export class RiderBodies {
   };
 
   /** The shader takes its corners from a texture, but Babylon wants a place and a direction for each: zeros. */
-  private build(tris: Uint16Array, corners: number): Mesh {
-    const { scene, engine } = this, mesh = new Mesh("rider bodies", scene), box = new BoundingInfo(new Vector3(-2, 0, -2), new Vector3(2, 2, 2));
-    this.fill(mesh, tris, corners, box, engine);
+  private build(): Mesh {
+    const { scene } = this, mesh = new Mesh("rider bodies", scene), box = new BoundingInfo(new Vector3(-2, 0, -2), new Vector3(2, 2, 2)), g = Geometry.CreateGeometryForMesh(mesh);
+    g.useBoundingInfoFromGeometry = true;
+    (g as unknown as { _boundingInfo: BoundingInfo })._boundingInfo = box;
+    for (const b of Object.values((this.zeros = this.nothing(3)))) mesh.setVerticesBuffer(b, true, 3);
+    mesh.setIndices(new Uint16Array([0, 1, 2]), 3);
     mesh.setBoundingInfo(box);
     mesh.sideOrientation = Material.CounterClockWiseSideOrientation;     // as the pedestrians' triangles run
     mesh.isPickable = false; mesh.receiveShadows = true; mesh.alwaysSelectAsActiveMesh = true; mesh.doNotSyncBoundingInfo = true;
     casterLayers.set(mesh, [true, true, true, false]);
     return mesh;
   }
-  private fill(mesh: Mesh, tris: Uint16Array, corners: number, box: BoundingInfo, engine: Engine): void {
-    const g = Geometry.CreateGeometryForMesh(mesh), buf = new Buffer(engine, new Int8Array(corners * 4), false, 0, false, false, true);
-    g.useBoundingInfoFromGeometry = true;
-    (g as unknown as { _boundingInfo: BoundingInfo })._boundingInfo = box;
-    [VertexBuffer.PositionKind, VertexBuffer.NormalKind].forEach((kind, i) => mesh.setVerticesBuffer(new VertexBuffer(engine, buf, kind, false, false, 4, false, 0, 3, Constants.BYTE, true, true, 1, i === 0), true, corners));
+  private nothing(corners: number): Record<string, VertexBuffer> {
+    const { engine } = this, buf = new Buffer(engine, new Int8Array(corners * 4), false, 0, false, false, true);
+    const all = Object.fromEntries([VertexBuffer.PositionKind, VertexBuffer.NormalKind].map((kind, i) => [kind, new VertexBuffer(engine, buf, kind, false, false, 4, false, 0, 3, Constants.BYTE, true, true, 1, i === 0)]));
     (buf as unknown as { _data: null })._data = null;
-    mesh.setIndices(tris, corners);
+    return all;
   }
 
-  /** Everybody, one after the other, each when `turn` says so. */
+  /** Who there is. The people themselves come one at a time, each when somebody who looks like that is near (`wish`), a part whenever `turn` says so: ten of them are 11 MB. */
   async load(dir: string, turn: () => Promise<void>): Promise<void> {
-    const { moves, rows, clips, looks, cloth = {}, sides } = await track("props", get(dir + "riders.json").then((r) => r.json() as Promise<BodiesFile>)), C = Constants;
-    const rowsOf = new Uint16Array(await track<ArrayBuffer>("props", get(dir + moves).then((r) => r.arrayBuffer()))), files = new Map<string, ArrayBuffer>();
-    for (const { file } of looks.flatMap((l) => l.forms)) if (!files.has(file)) { await turn(); files.set(file, await track("props", get(dir + file).then((r) => r.arrayBuffer()))); }
-    const all = looks.flatMap((l) => l.forms), nc = all.reduce((n, f) => n + f.corners, 0), nt = all.reduce((n, f) => n + f.tris * 3, 0), h = Math.ceil(nc / WIDE), most = Math.max(...all.map((f) => f.corners));
-    const corners = new Uint32Array(h * WIDE * 4), tris = new Uint16Array(nt), table = new Float32Array(LOOK_WIDE * looks.length * 4);
-    const threads = Object.keys(cloth);
-    this.both = sides === 2;
-    let c = 0, t = 0;
+    const list = await track<BodiesFile>("props", get(dir + "riders.json").then((r) => r.json())), C = Constants, { looks, cloth = {} } = list;
+    const table = new Float32Array(LOOK_WIDE * looks.length * 4), threads = Object.keys(cloth);
+    this.list = list; this.dir = dir; this.turn = turn; this.both = list.sides === 2;
+    this.zeros = this.nothing(Math.max(...looks.flatMap((l) => l.forms.map((f) => f.corners))));
     looks.forEach((l, i) => {
-      this.forms.push(l.forms.map((f) => {
-        const file = files.get(f.file)!, many = new Uint32Array(file, 0, 1)[0];
-        corners.set(new Uint32Array(file, 8 + f.corner * 16, f.corners * 4), c * 4); tris.set(new Uint16Array(file, 8 + many * 16 + f.tri * 6, f.tris * 3), t);
-        const o = { corner: c, at: t, count: f.tris * 3 };
-        c += f.corners; t += f.tris * 3;
-        return o;
-      }));
       WOVEN.forEach((p, k) => { table[(i * LOOK_WIDE + CLOTHS) * 4 + k] = 1 + threads.indexOf(l.cloth?.[p] ?? ""); });
       PARTS.forEach((p, k) => (l.tint[p]?.length ? l.tint[p] : [[0.5, 0.5, 0.5]]).slice(0, 8).forEach((q, j) => table.set(q, (i * LOOK_WIDE + PALETTES + k * 8 + j) * 4)));
     });
-    const picture = async (name: string, size: number, set: "pictures" | "far", a: "colour" | "bump", b: "tint" | "hollow") => {
-      const p = new LayerTexture(this.scene, name);
-      p.wrapU = p.wrapV = Texture.CLAMP_ADDRESSMODE; p.anisotropicFilteringLevel = 8;
-      await fillArray(p, size, looks.map((l) => dir + l[set][a]), { alpha: looks.map((l) => dir + l[set][b]) }, turn);
-      return p as unknown as BaseTexture;
-    };
-    const set = async (size: number, of: "pictures" | "far"): Promise<Pictures> => ({ cwColour: await picture(`rider colour ${size}`, size, of, "colour", "tint"), cwBump: await picture(`rider bump ${size}`, size, of, "bump", "hollow") });
-    const far = await set(512, "far"), near = await set(1024, "pictures");
-    if (threads.length) {
-      const w = Object.values(cloth), t = await loadArray(this.scene, "rider cloth", 512, w.map((q) => dir + q.slope), w.map((q) => dir + q.rough));
-      this.weave.cwWeave.dispose();
-      this.weave = { cwWeave: t as unknown as BaseTexture };
-    }
-    await turn();
-    const old = [this.shapes, ...this.pictures].flatMap((o) => Object.values(o));
-    this.shapes = {
-      rbCorners: this.raw("rider corners", corners, WIDE, h, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), rbMoves: this.raw("rider moves", rowsOf, 72, rows, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT),
-      rbLooks: this.raw("rider looks", table, LOOK_WIDE, looks.length, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT) };
-    this.pictures = [near, far];
-    for (const o of old) o.dispose();
-    this.bound.clear();
-    this.fill(this.mesh, tris, most, this.mesh.getBoundingInfo(), this.engine);
-    looks.forEach((l, look) => {
-      const of = (k: keyof BodyFile["clips"]) => { const e = clips[l.clips[k]]; if (!e) throw new Error(`riders.json: ${l.name} has no clip ${k}`); return e; };
-      (this.on[l.bike] ??= []).push({ look, saddle: l.saddle ?? 0, ride: of("ride"), stop: of("stop"), right: of("right"), left: of("left"), choices: PARTS.map((p) => Math.min(8, l.tint[p]?.length || 1)) });
+    this.shapes.rbLooks.dispose();
+    this.shapes = { ...this.shapes, rbLooks: this.raw("rider looks", table, LOOK_WIDE, looks.length, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT) };
+    looks.forEach((file, at) => {
+      const l: Look = { file, at, have: 0, shapes: [null, null], moves: null, body: null, d: 1e9, wait: 0 };
+      this.looks.push(l);
+      (this.on[file.bike] ??= []).push(l);
     });
+  }
+
+  /** Somebody who looks like this is `d` metres away. Say it in every picture, after `clear`. */
+  wish(l: Look, d: number): void {
+    if (d < l.d) l.d = d;
+    if (!this.busy && l.have < 2 && d < SOON && this.next()) void this.serve();
+  }
+  /** What is wanted most: the coarse form of the nearest, before anybody's fine one. */
+  private next(): Look | null {
+    let best: Look | null = null, least = 1e9;
+    for (const l of this.looks) {
+      const w = l.have === 0 && l.d < SOON ? l.d - SOON : l.have === 1 && l.d < CLOSE ? l.d : 1e9;
+      if (w < least && performance.now() > l.wait) { best = l; least = w; }
+    }
+    return best;
+  }
+  private async serve(): Promise<void> {
+    this.busy = true;
+    for (let l = this.next(); l; l = this.next()) {
+      try { await (l.have ? this.refine(l) : this.bring(l)); l.have++; } catch (e) { l.wait = performance.now() + 2e4; console.warn("rider:", e); }
+    }
+    this.busy = false;
+  }
+
+  private rooms: [Record<"cwColour" | "cwBump", LayerTexture>, Record<"cwColour" | "cwBump", LayerTexture>] | null = null;
+  /** Empty layers for the pictures of all, once the first of them comes. */
+  private space(): NonNullable<typeof this.rooms> {
+    if (this.rooms) return this.rooms;
+    const n = this.looks.length, threads = Object.keys(this.list!.cloth ?? {}), old = [...this.pictures, this.weave].flatMap((o) => Object.values(o));
+    const own = (name: string, size: number): LayerTexture => { const t = room(this.scene, name, size, n); t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE; t.anisotropicFilteringLevel = 8; return t; };
+    const set = (size: number) => ({ cwColour: own(`rider colour ${size}`, size), cwBump: own(`rider bump ${size}`, size) });
+    this.rooms = [set(1024), set(512)];
+    this.pictures = this.rooms as unknown as [Pictures, Pictures];
+    if (threads.length) { const t = room(this.scene, "rider cloth", 512, threads.length); t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE; t.anisotropicFilteringLevel = 16; this.weave = { cwWeave: t as unknown as BaseTexture }; } else old.pop();
+    for (const o of old) o.dispose();
+    return this.rooms;
+  }
+  private async paint(l: Look, near: boolean): Promise<void> {
+    const { dir, turn } = this, to = this.space()[near ? 0 : 1], size = near ? 1024 : 512, p = near ? l.file.pictures : l.file.far;
+    await refillAtOnce(to.cwColour, size, l.at, dir + p.colour, dir + p.tint, turn);
+    await refillAtOnce(to.cwBump, size, l.at, dir + p.bump, dir + p.hollow, turn);
+  }
+  private readonly files = new Map<string, Promise<ArrayBuffer>>();
+  private file(name: string): Promise<ArrayBuffer> {
+    let f = this.files.get(name);
+    if (!f) { this.files.set(name, (f = get(this.dir + name).then((r) => r.arrayBuffer()))); f.catch(() => this.files.delete(name)); }
+    return f;
+  }
+  private async shape(l: Look, form: 0 | 1): Promise<void> {
+    const f = l.file.forms[form], file = await this.file(f.file), many = new Uint32Array(file, 0, 1)[0], C = Constants, h = Math.ceil(f.corners / WIDE), corners = new Uint32Array(h * WIDE * 4);
+    corners.set(new Uint32Array(file, 8 + f.corner * 16, f.corners * 4));
+    await this.turn();
+    const tris = this.engine.createIndexBuffer(new Uint16Array(file, 8 + many * 16 + f.tri * 6, f.tris * 3));
+    l.shapes[form] = { corners: this.raw("rider corners", corners, WIDE, h, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), tris, count: f.tris * 3, bound: new Map() };
+  }
+  /** The coarse form, its pictures, its threads and how it moves: then somebody can wear it. */
+  private async bring(l: Look): Promise<void> {
+    const { file } = l, { clips, cloth = {}, moves, rows } = this.list!, own = file.moves, C = Constants, threads = Object.keys(cloth);
+    const table = async (name: string, n: number): Promise<BaseTexture> => { const b = new Uint16Array(await this.file(name)); this.files.delete(name); await this.turn(); return this.raw("rider moves", b, 72, n, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT); };
+    if (!l.shapes[1]) await this.shape(l, 1);
+    await this.paint(l, false);
+    for (const t of new Set(Object.values(file.cloth ?? {}))) if (cloth[t] && !this.threads.has(t)) {
+      await refillAtOnce(this.weave.cwWeave as unknown as LayerTexture, 512, threads.indexOf(t), this.dir + cloth[t].slope, this.dir + cloth[t].rough, this.turn);
+      this.threads.add(t);
+    }
+    if (own) l.moves ??= await table(own.file, own.rows);
+    else { this.moves ??= table(moves, rows); this.moves.catch(() => { this.moves = null; }); l.moves = await this.moves; }
+    const of = (k: keyof BodyFile["clips"]): Clip => { const e = clips[file.clips[k]]; if (!e) throw new Error(`riders.json: ${file.name} has no clip ${k}`); return own ? { ...e, first: e.first - own.first } : e; };
+    l.body = { look: l.at, saddle: file.saddle ?? 0, ride: of("ride"), stop: of("stop"), right: of("right"), left: of("left"), choices: PARTS.map((p) => Math.min(8, file.tint[p]?.length || 1)) };
+  }
+  /** The fine form with its large pictures. */
+  private async refine(l: Look): Promise<void> {
+    await this.paint(l, true);
+    if (!l.shapes[0]) await this.shape(l, 0);
+    for (const f of l.file.forms) this.files.delete(f.file);
   }
 
   /** The next body of `who` has this look and form. */
@@ -271,7 +331,7 @@ export class RiderBodies {
     r.n++;
     this.n++;
   }
-  clear(): void { this.n = this.many = 0; }
+  clear(): void { this.n = this.many = 0; for (const l of this.looks) l.d = 1e9; }
   done(): void { const on = this.n > 0 || !this.known; if (this.mesh.isEnabled() !== on) this.mesh.setEnabled(on); }
 
   private pick(): boolean {
@@ -289,35 +349,32 @@ export class RiderBodies {
     const see = this.shadows!.getCascadeTransformMatrix(view.map), fx = this.shade;
     if (!see) return;
     this.engine.enableEffect(fx);
-    for (const [k, t] of Object.entries(this.shapes)) fx.setTexture(k, t);
+    fx.setTexture("rbLooks", this.shapes.rbLooks);
     fx.setMatrix("see", see);
     fx.setFloat("thin", 0.006);
     this.pass(fx, 1);
   }
-  /** `coarse`: no finer form than this; `pictures`: of each form, those of the first are on. */
+  /** `coarse`: no finer form than this; `pictures`: of each form, for the picture. */
   private pass(fx: Effect, coarse: number, pictures?: [Pictures, Pictures]): void {
     const e = this.engine, gl = e._gl, { seen } = this;
     if (!seen.length) return;
-    const shape = this.mesh.geometry as unknown as Shape;
-    let vao = this.bound.get(fx);
-    if (!vao) { shape._bind(fx); this.bound.set(fx, (vao = shape._vertexArrayObjects![fx.key])); }
-    e.bindVertexArrayObject(vao, shape.getIndexBuffer());                 // through Babylon, so that it knows what is bound
     fx.setFloatArray4("rbWho", this.who);
     e.applyStates();
-    let on = 0;
     for (const r of seen) {
-      const form = Math.max(coarse, r.form);
-      if (pictures && form !== on) for (const [k, t] of Object.entries(pictures[(on = form)])) fx.setTexture(k, t);
-      const { corner, at, count } = this.forms[r.look][form];
-      fx.setFloat3("rbDraw", r.first, corner, form);
+      const l = this.looks[r.look], form = l.have < 2 ? 1 : Math.max(coarse, r.form), s = l.shapes[form]!;
+      let vao = s.bound.get(fx);
+      if (!vao) s.bound.set(fx, (vao = e.recordVertexArrayObject(this.zeros, s.tris, fx)));
+      e.bindVertexArrayObject(vao, s.tris);                              // through Babylon, so that it knows what is bound
+      fx.setTexture("rbCorners", s.corners); fx.setTexture("rbMoves", l.moves);
+      if (pictures) for (const [k, t] of Object.entries(pictures[form])) fx.setTexture(k, t);
+      fx.setFloat3("rbDraw", r.first, 0, form);
       if (pictures) fx.setFloat4("cwDraw", 0, form + (e.frameId % 64) / 256, 0, 0);   // another grain in every picture
       const both = this.both && pictures && !form;
       if (both) gl.disable(gl.CULL_FACE);
-      gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2, r.n);
+      gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, r.n);
       if (both) gl.enable(gl.CULL_FACE);
-      this.scene._activeIndices.addCount(count * r.n, false);
+      this.scene._activeIndices.addCount(s.count * r.n, false);
     }
-    if (on) for (const [k, t] of Object.entries(pictures![0])) fx.setTexture(k, t);
     e._reportDrawCall(seen.length);
   }
 }
