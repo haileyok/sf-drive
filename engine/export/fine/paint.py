@@ -216,17 +216,29 @@ def drape(road, P, thick=THICK):
     return Vs, Ns, Fs
 
 
+def age(c):
+    """How worn the paint at plan point c is before tyres and feet (0 fresh .. 0.3): a slow field, so that a crosswalk or a stretch of line,
+    painted on one day, ages as one, and a little of each piece's own."""
+    x, z = c
+    f = 0.5 + 0.25 * (np.sin(x / 13.1 + 1.3) * np.sin(z / 17.7 + 0.4) + np.sin((x - z) / 23.3 + 2.1) * np.cos((x + z) / 9.7))
+    h = (np.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1.0
+    return float(np.clip(0.02 + 0.24 * f + 0.06 * (h - 0.5), 0.0, 0.3))
+
+
 def meshes(road, shapes):
-    """{material: (V, N, F)} of all painted polygons."""
+    """{material: (V, N, F, C)} of all painted polygons. C: rgb a tint (old paint a little greyer and yellower), a its wear (0..0.3)."""
     out = {}
     for mat, P in shapes.items():
-        Vs, Ns, Fs, n = [], [], [], 0
+        Vs, Ns, Fs, Cs, n = [], [], [], [], 0
         for p in P:
             v, nn, f = drape(road, p)
-            Vs += v; Ns += nn; Fs += [c + n for c in f]
-            n += sum(len(a) for a in v)
+            a = age(p.centroid.coords[0])
+            k = a / 0.3
+            c = np.round([255 * (1 - 0.05 * k), 255 * (1 - 0.07 * k), 255 * (1 - 0.14 * k), 255 * a]).astype(np.uint8)
+            Vs += v; Ns += nn; Fs += [q + n for q in f]; Cs += [np.tile(c, (len(q), 1)) for q in v]
+            n += sum(len(q) for q in v)
         if Vs:
-            out[mat] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+            out[mat] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     return out
 
 
