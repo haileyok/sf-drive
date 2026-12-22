@@ -4,12 +4,12 @@ import { openSync, readSync, closeSync, existsSync, readFileSync, writeFileSync,
 import { createHash } from 'node:crypto';
 import { MeshoptSimplifier as Simplify } from 'meshoptimizer/simplifier';
 
-export interface Job { id: number; bin: string; cache: string; tol: number; verts: number; tris: number; pos: number; nrm: number; oct: boolean; uv?: number; x?: number; idx: number; mats?: number }
+export interface Job { id: number; bin: string; cache: string; tol: number; verts: number; tris: number; pos: number; nrm: number; oct: boolean; uv?: number; x?: number; idx: number; mats?: number; border: boolean }
 await Simplify.ready;
 parentPort!.on('message', (j: Job) => {
   const fd = openSync(j.bin, 'r'), read = (at: number, n: number) => { const b = new Uint8Array(n); let d = 0; while (d < n) d += readSync(fd, b, d, Math.min(n - d, 1 << 28), at + d); return b; };
   const pos = read(j.pos, j.verts * 12), nrm = read(j.nrm, j.verts * (j.oct ? 4 : 12)), uv = j.uv === undefined ? null : read(j.uv, j.verts * 8), x = j.x === undefined ? null : read(j.x, j.verts * 4), idx = read(j.idx, j.tris * 12), mm = j.mats === undefined ? null : read(j.mats, j.tris * 2); closeSync(fd);
-  const h = createHash('sha1').update(`4 ${j.tol.toPrecision(3)}`); for (const a of [pos, nrm, uv, x, idx, mm]) if (a) h.update(a); const file = `${j.cache}/${h.digest('hex')}.slim`;
+  const h = createHash('sha1').update(`5 ${j.border} ${j.tol.toPrecision(3)}`); for (const a of [pos, nrm, uv, x, idx, mm]) if (a) h.update(a); const file = `${j.cache}/${h.digest('hex')}.slim`;
   let out: Uint32Array;
   if (existsSync(file)) { const b = readFileSync(file); out = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); }
   else {
@@ -19,11 +19,14 @@ parentPort!.on('message', (j: Job) => {
       else { at[i * 5] = N[i * 3]; at[i * 5 + 1] = N[i * 3 + 1]; at[i * 5 + 2] = N[i * 3 + 2]; }
       if (U) { at[i * 5 + 3] = U[i * 2]; at[i * 5 + 4] = U[i * 2 + 1]; }
     }
+    // a step in the picture counts as much as one in space: how many metres one unit of uv is, for each group
+    const metres = (a: Uint32Array) => { let w = 0, q = 0; if (!U) return 0; for (let i = 0; i < a.length; i += 3) { const [p, r, t] = [a[i], a[i + 1], a[i + 2]], x = P[r * 3] - P[p * 3], y = P[r * 3 + 1] - P[p * 3 + 1], z = P[r * 3 + 2] - P[p * 3 + 2], X = P[t * 3] - P[p * 3], Y = P[t * 3 + 1] - P[p * 3 + 1], Z = P[t * 3 + 2] - P[p * 3 + 2]; w += Math.hypot(y * Z - z * Y, z * X - x * Z, x * Y - y * X); q += Math.abs((U[r * 2] - U[p * 2]) * (U[t * 2 + 1] - U[p * 2 + 1]) - (U[r * 2 + 1] - U[p * 2 + 1]) * (U[t * 2] - U[p * 2])); } return q > 0 ? Math.sqrt(w / q) : 0; };
     // one material and one kind of word at a time, in pieces that lie together
     const groups = new Map<number, number[]>(); for (let t = 0; t < I.length / 3; t++) { const k = (M ? M[t] : 0) * 65536 + (X ? X[I[t * 3]] & 0xffff : 0); let g = groups.get(k); if (!g) groups.set(k, (g = [])); g.push(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]); }
     const parts: number[] = [];
     for (const [k, g] of groups) {
-      const a = Uint32Array.from(g), r = a.length < 24 ? a : Simplify.simplifyWithAttributes(a, P, 3, at, 5, [j.tol * 4, j.tol * 4, j.tol * 4, 0.01, 0.01], null, 0, j.tol, a.length < j.verts ? ['ErrorAbsolute', 'Prune', 'Permissive', 'Sparse'] : ['ErrorAbsolute', 'Prune', 'Permissive'])[0], m = Math.floor(k / 65536);
+      const a = Uint32Array.from(g), uw = metres(a) * 0.7, flags: ('ErrorAbsolute' | 'Prune' | 'Permissive' | 'Sparse' | 'LockBorder')[] = ['ErrorAbsolute', j.border ? 'LockBorder' : 'Prune']; if (!j.border) flags.push('Permissive'); if (a.length < j.verts) flags.push('Sparse');
+      const r = a.length < 24 ? a : Simplify.simplifyWithAttributes(a, P, 3, at, 5, [j.tol * 4, j.tol * 4, j.tol * 4, uw, uw], null, 0, j.tol, flags)[0], m = Math.floor(k / 65536);
       for (let i = 0; i < r.length; i += 3) parts.push(r[i], r[i + 1], r[i + 2], m);
     }
     out = Uint32Array.from(parts); const tmp = `${file}.${process.pid}.${j.id}`; writeFileSync(tmp, out); renameSync(tmp, file);

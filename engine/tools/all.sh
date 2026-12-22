@@ -4,7 +4,7 @@
 set -e
 N="${1:?name}"; P="${2:-1.5}"; HERE="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$HERE"
 CPU="taskset -c 0-11,24-35 nice -n 19 node --max-old-space-size=24000"; export SF_THREADS="${SF_THREADS:-20}" UV_THREADPOOL_SIZE=16
-$CPU engine/tools/pack.ts "$N-raw" ground houses landmarks items people props --slim "$P"
+$CPU engine/tools/pack.ts "$N-raw" ${PARTS_LIST:-ground houses landmarks items people props} --slim "$P"
 GPU_FIRST=1 GPU_WAIT=1200 tools/gpu.sh node engine/tools/mark.mjs "$N-raw" 800
 $CPU engine/tools/cull.ts "$N-raw" "$N" 4000000 99000000
 $CPU engine/tools/ship.ts "$N"

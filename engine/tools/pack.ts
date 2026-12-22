@@ -95,7 +95,7 @@ if (SLIM) {
 const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
 if (SLIM) {
   const cache = join(BASE, 'cache/slim'); mkdirSync(cache, { recursive: true }); const jobs: Job[] = [], keys: string[] = [];
-  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key)) return; jobs.push({ id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
+  for (const p of parts) p.json.meshes.forEach((m, k) => { const key = `${p.n}:${k}`; if (!used.has(key) || p.n === 'people') return; jobs.push({ border: p.n === 'ground', id: keys.length, bin: join(p.dir, p.json.bin), cache, tol: (reachOf.get(key) ?? 2.2) * SLIM, verts: m.verts, tris: m.tris, pos: m.pos, nrm: m.nrm, oct: m.nrmFormat === 'oct16', uv: m.uv, x: m.x, idx: m.idx, mats: m.mats }); keys.push(key); });
   jobs.sort((a, b) => a.tris - b.tris);
   await Promise.all(Array.from({ length: Number(process.env.SF_THREADS ?? 10) }, () => new Promise<void>((res, rej) => {
     const w = new Worker(new URL('./slim.worker.ts', import.meta.url)), next = () => { const j = jobs.pop(); if (j) w.postMessage(j); else { void w.terminate(); res(); } };
@@ -115,7 +115,7 @@ function takeMeshes(which: (key: string) => boolean) {
       const uv = m.uv !== undefined ? new Float32Array(p.read(m.uv, m.verts * 8)) : null, col = m.col !== undefined ? new Uint32Array(p.read(m.col, m.verts * 4)) : null, x = m.x !== undefined ? new Uint32Array(p.read(m.x, m.verts * 4)) : null;
       let idx = new Uint32Array(p.read(m.idx, m.tris * 12)), mm = m.mats !== undefined ? new Uint16Array(p.read(m.mats, m.tris * 2)) : null, verts = m.verts, take: Int32Array | null = null;
       if (SLIM) {
-        const before = idx.length, r = thin.get(key)!;
+        const before = idx.length, r = thin.get(key) ?? { idx, mm };
         const map = new Int32Array(m.verts).fill(-1); verts = 0; for (const v of r.idx) if (map[v] < 0) map[v] = verts++; take = new Int32Array(verts); for (let v = 0; v < m.verts; v++) if (map[v] >= 0) take[map[v]] = v;
         idx = r.idx; mm = r.mm; slimmed += (before - idx.length) / 3; newOf = map;
       }

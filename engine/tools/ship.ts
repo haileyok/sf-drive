@@ -32,17 +32,11 @@ for (let i = 0; i < same.length; i++) {
 say(`${(twins / 1e6).toFixed(2)} M corners were there twice`);
 const nt = B.length / 12, number = new Int32Array(V.length / 8).fill(-1), order: Uint32Array = new Uint32Array(V.length / 8); let nv = 0; const tri = new Uint32Array(nt * 4);
 for (let i = 0; i < nt; i++) { const o = B[i * 12 + 11] * 4; for (let c = 0; c < 3; c++) { const v = same[T[o + c]]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } tri[i * 4 + c] = number[v]; } tri[i * 4 + 3] = T[o + 3]; }
-// a triangle that lies in two leaves is written twice; its corners aren't. If a block reaches too far back, the corner is written anew
-const extra: number[] = [], base = new Uint32Array(Math.ceil(nt / 256 / 4) * 4);
-for (let k = 0; k * 256 < nt; k++) {
-  const a = k * 256, b = Math.min(nt, a + 256); let hi = 0; for (let i = a * 4; i < b * 4; i++) if ((i & 3) < 3 && tri[i] > hi) hi = tri[i];
-  const lo = Math.max(0, hi - 65535); base[k] = lo; let again = false; for (let i = a * 4; i < b * 4; i++) if ((i & 3) < 3 && tri[i] < lo) again = true;
-  if (!again) { let m = hi; for (let i = a * 4; i < b * 4; i++) if ((i & 3) < 3 && tri[i] < m) m = tri[i]; base[k] = m; continue; }
-  const mine = new Map<number, number>(); base[k] = nv + extra.length; for (let i = a * 4; i < b * 4; i++) if ((i & 3) < 3) { let q = mine.get(tri[i]); if (q === undefined) { q = nv + extra.length; extra.push(tri[i]); mine.set(tri[i], q); } tri[i] = q; }
-}
-const all = nv + extra.length, src = (i: number) => (i < nv ? order[i] : order[extra[i - nv]]);
-say(`${(nt / 1e6).toFixed(2)} M triangles, ${(all / 1e6).toFixed(2)} M corners (${(extra.length / 1e6).toFixed(2)} M written again)`);
-const t2 = new Uint32Array(nt * 2); for (let i = 0; i < nt; i++) { const k = base[i >> 8]; t2[i] = ((tri[i * 4] - k) | ((tri[i * 4 + 1] - k) << 16)) >>> 0; t2[nt + i] = ((tri[i * 4 + 2] - k) | (tri[i * 4 + 3] << 16)) >>> 0; }
+const all = nv, src = (i: number) => order[i], base = new Uint32Array(Math.ceil(nt / 256 / 4) * 4);
+say(`${(nt / 1e6).toFixed(2)} M triangles, ${(all / 1e6).toFixed(2)} M corners`);
+// the first corner counted from the block's lowest, the other two from the first (small numbers, either sign), the material
+const zig = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0, t2 = [0, 1, 2, 3].map(() => new Uint32Array(nt));
+for (let k = 0; k * 256 < nt; k++) { const a = k * 256, b = Math.min(nt, a + 256); let lo = 0xffffffff; for (let i = a; i < b; i++) if (tri[i * 4] < lo) lo = tri[i * 4]; base[k] = lo; for (let i = a; i < b; i++) { const o = i * 4; t2[0][i] = tri[o] - lo; t2[1][i] = zig(tri[o + 1] - tri[o]); t2[2][i] = zig(tri[o + 2] - tri[o]); t2[3][i] = tri[o + 3]; } }
 
 const c6 = new Uint32Array(all * 6), cb = new Uint32Array(Math.ceil(all / 256) * 8), cf = new Float32Array(cb.buffer), ci = new Int32Array(cb.buffer);
 for (let k = 0; k * 256 < all; k++) {
@@ -57,7 +51,7 @@ for (let k = 0; k * 256 < all; k++) {
   }
 }
 // what follows each other is alike: differences to the one before, block by block, would save more; brotli finds most of it
-for (let k = 0; k < 6; k++) put(`corners${k}`, c6.slice(all * k, all * (k + 1))); put('cornerblocks', cb); put('triangles', t2); put('triangleblocks', base);
+for (let k = 0; k < 6; k++) put(`corners${k}`, c6.slice(all * k, all * (k + 1))); put('cornerblocks', cb); t2.forEach((w, k) => put(`triangles${k}`, w)); put('triangleblocks', base);
 const N = load('nodes.bin'), nn = N.length / 20, turned = new Uint32Array(N.length); for (let i = 0; i < nn; i++) for (let w = 0; w < 20; w++) turned[w * nn + i] = N[i * 20 + w]; for (let k = 0; k < 4; k++) put(`nodes${k}`, turned.slice(nn * 5 * k, nn * 5 * (k + 1)));
 for (const f of ['inst', 'mats', 'recs', 'texrefs', 'tlas']) put(f, load(`${f}.bin`).slice()); copyFileSync(join(from, 'ground.bin'), join(tmp, 'ground.bin'));
 await Promise.all(jobs); say(Object.entries(sizes).map(([k, [a, b]]) => `${k} ${(a / 1e6).toFixed(1)} -> ${(b / 1e6).toFixed(1)} MB`).join(', '));
