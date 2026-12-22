@@ -13,7 +13,7 @@
  * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (solid map and the ground grids); --data <moves.json> takes the coupe's data from
  * elsewhere (a part not yet in the scene). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
  * 0.6 m, LAP_FREE=1 laps with nothing in the way, CRASH_DEBUG=1 prints each knock; TIME_GROUND=scene and TIME_SOLID=none time the step on the scene's ground or
- * without the solid map; SPREAD_DEBUG=1 prints where two cars of the traffic overlap.
+ * without the solid map, TIME_PROFILE=1 lists where what a step makes new comes from, TIME_MARK=1 where each warm-up drive ends (all in one place, or the runs differ); SPREAD_DEBUG=1 prints where two cars of the traffic overlap.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -194,7 +194,8 @@ if (want("spread")) {
       box[o] = M[3] + fx * d[2]; box[o + 1] = M[11] + fz * d[2]; box[o + 2] = d[0]; box[o + 3] = d[1]; box[o + 4] = fx; box[o + 5] = fz; on[i] = 1;
     };
     const runs: { name: string; eye: (t: number) => [number, number, number] }[] = [];
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) runs.push({ name: `${i},${j}`, eye: () => [i * 256, 20, j * 256] });
+    // the tiles whose middle the traffic reaches (ring A's alone reached 250 m: only the middle one and its four neighbours)
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (Math.max(Math.abs(i), Math.abs(j)) * 256 <= R) runs.push({ name: `${i},${j}`, eye: () => [i * 256, 20, j * 256] });
     runs.push({ name: "across", eye: (t) => { const L = 2 * R - 60, u = (t * 15) % (2 * L); return [-R + 30 + (u < L ? u : 2 * L - u), 20, -60]; } });          // there and back
     road.me.on = false;
     let ok = true, worstSep = 1e9, hits = 0, slowest = 0;
@@ -415,9 +416,21 @@ if (!only) {
   v8.setFlagsFromString("--expose-gc"); const gc = vm.runInNewContext("gc") as () => void;
   // the loop in a function of its own, so that it is compiled as the page's would be (at the top of a module it stays in the interpreter, which boxes its numbers)
   const drive = (n: number): void => { car.place(st.x, st.z, st.yaw); for (let k = 0; k < n; k++) { input.gas = k % 900 < 600 ? 0.7 : 0; input.brake = k % 900 < 600 ? 0 : 0.6; input.steer = Math.sin(k / 70) * 0.6; car.step(DT, input); } };
-  for (let k = 0; k < 4; k++) drive(N);                                  // till the compiler has seen every way through it and is done
+  for (let k = 0; k < 4; k++) { if (process.env.TIME_MARK) console.log(`---- warm-up drive ${k}`); drive(N); if (process.env.TIME_MARK) console.log(`     ended at ${car.pose.x}, ${car.pose.z}, ${car.pose.yaw}`); }                                  // till the compiler has seen every way through it and is done
   gc(); await new Promise((r) => setTimeout(r, 20)); seen.observe({ entryTypes: ["gc"] }); const young0 = v8.getHeapSpaceStatistics().find((x) => x.space_name === "new_space")!.space_used_size;
+  // TIME_PROFILE=1: where what is made new comes from (V8's sampling heap profiler over the measured drive)
+  const prof = process.env.TIME_PROFILE ? new (await import("node:inspector")).Session() : null;
+  if (process.env.TIME_MARK) console.log("---- measured drive");
+  if (prof) { prof.connect(); await new Promise((r) => prof.post("HeapProfiler.startSampling", { samplingInterval: 256, includeObjectsCollectedByMinorGC: true, includeObjectsCollectedByMajorGC: true }, r)); }
   drive(N);
+  if (prof) {
+    type Node = { callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number }; selfSize: number; children: Node[] };
+    const { profile } = await new Promise<{ profile: { head: Node } }>((r) => prof.post("HeapProfiler.stopSampling", (_e, res) => r(res as never)));
+    const sites = new Map<string, number>();
+    const walk = (n: Node, path: string): void => { const f = n.callFrame, here = `${f.functionName || "(anonymous)"} ${f.url.replace(/^.*\//, "")}:${f.lineNumber + 1}:${f.columnNumber + 1}`; if (n.selfSize) sites.set(`${here}  <- ${path}`, (sites.get(`${here}  <- ${path}`) ?? 0) + n.selfSize); for (const c of n.children) walk(c, here); };
+    walk(profile.head, "");
+    for (const [k, v] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`  ${(v / N).toFixed(1).padStart(8)} B a step  ${k}`);
+  }
   const grew = (v8.getHeapSpaceStatistics().find((x) => x.space_name === "new_space")!.space_used_size - young0) / N;   // what is made new lands there
   await new Promise((r) => setTimeout(r, 50)); seen.disconnect();
   const young = gcs.length;
