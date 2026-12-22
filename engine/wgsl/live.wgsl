@@ -44,7 +44,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     spread = vec2f(w0 + fan * t, fan); let f = closest(o, d, 1e30);
     if (f.tri == NONE) { r.L += T * sky(d); r.t = 1e4; return r; }
     t += f.t; let h = hit_of(f, o, d, w0 + fan * t); let m = material(h.mat); let s = surface(h, m);
-    if ((m.flags & GLASS) != 0u) { let c = max(dot(h.ng, h.v), 0.0); let q = 0.04 + 0.96 * pow(1.0 - c, 5.0); let R = 2.0 * q / (1.0 + q); if (sharp) { r.L += T * R * sky(reflect(d, h.ng)) * 0.7; } T *= s.through * (1.0 - R); o = away(h.p, -h.ng); indoors = !indoors; continue; }
+    if ((m.flags & GLASS) != 0u) { if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; } let c = max(dot(h.ng, h.v), 0.0); let q = 0.04 + 0.96 * pow(1.0 - c, 5.0); let R = 2.0 * q / (1.0 + q); if (sharp) { r.L += T * R * sky(reflect(d, h.ng)) * 0.7; } T *= s.through * (1.0 - R); o = away(h.p, -h.ng); indoors = !indoors; continue; }
     r.t = t; r.p = h.p; r.n = h.ng; r.some = true; let col = mix(s.base, s.base * 0.9, s.metal); r.base = col;
     if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; }
     var E = vec3f(0.0); let ns = select(h.ng, s.n, sharp); let c = dot(ns, env.sun.xyz);
@@ -63,15 +63,15 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
     if (f.tri == NONE) { var e = sky(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add + T * e, 0.0)); return; }
     t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3);
     if ((m.flags & GLASS) != 0u) {
-      let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
+      add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
       if (!mirrored) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } add += T * R * come(away(h.p, h.ng), l, fan * t, fan, true).L; mirrored = true; }
       T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; indoors = inside; continue;
     }
     let air = exp(-t * env.haze.w); add += T * env.haze.rgb * (1.0 - air); T *= air; add += T * s.emit; var under = 1.0; var coat = s.coat;
     if (s.coat > 0.0) { let Fc = s.coat * fresnel(vec3f(0.04), nv).x; let l = reflect(d, s.n); if (dot(l, h.ng) > 0.0) { add += T * Fc * come(away(h.p, h.ng), l, fan * t, fan, true).L; } under = 1.0 - Fc; }
-    let k = mix(vec3f(s.f0), s.base, s.metal); let thin = lum(s.through) / max(lum(s.base), 0.02);
-    seen[at] = vec4u(bitcast<u32>(t), to_oct(s.n), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
-    seen[at + 1u] = vec4u(pack4x8unorm(vec4f(sqrt(k), coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside), 0u);
+    let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
+    seen[at] = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
+    seen[at + 1u] = vec4u(pack4x8unorm(vec4f(sqrt(k), coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u), 0u);
     if (bad(add)) { add = vec3f(0.0); } seen[at + 2u] = bitcast<vec4u>(vec4f(add, under)); return;
   }
   seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add, 0.0));
@@ -79,15 +79,16 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 
 struct Parts { matt: f32, mirror: vec3f }                                 // both with the cosine; matt without the surface's colour
 fn parts(s: Surface, k: Lobes, v: vec3f, l: vec3f, thin: f32) -> Parts {
+  if (is_hair(s)) { return Parts(0.0, hair_light(s.base, s.rough, s.hair, v, l)); }
   let nl = dot(s.n, l); let nv = max(dot(s.n, v), 1e-3); if (nl <= 0.0) { return Parts(thin * -nl / PI, vec3f(0.0)); }
   let h = normalize(v + l); return Parts(matt(k.sigma, nl, nv, dot(l, v)) * nl, fresnel(k.f0, max(dot(v, h), 0.0)) * ggx_d(k.a2, dot(s.n, h)) * ggx_v(k.a2, nl, nv) * nl * k.comp);
 }
 /** The lamp that gives most, by chance; with one ray to it. `D`, `S`: matt and mirrored light. */
 fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D: ptr<function, vec3f>, S: ptr<function, vec3f>) {
   if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; }                                // nobody sees a lamp's light in the sun
-  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; } let root = u32(tree.x) - 1u; const M = 8u; var ws = 0.0; var bd = vec3f(0.0); var bs = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
+  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; } let root = u32(tree.x) - 1u; const M = 8u; let both = thin > 0.0 || is_hair(s); var ws = 0.0; var bd = vec3f(0.0); var bs = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
-    let c = draw_lamp(root, at, ng, thin > 0.0, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && thin <= 0.0) { continue; }
+    let c = draw_lamp(root, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
     let f = parts(s, k, v, to.xyz, thin); let l = lum(e * (s.base * f.matt + f.mirror)); let w = l / c.y; if (!(w > 0.0)) { continue; } ws += w; let q = w / ws; if (pick < q) { bd = e * f.matt / l; bs = e * f.mirror / l; bt = to; bw = w; pick /= q; } else { pick = (pick - q) / (1.0 - q); }
   }
   if (!(bw > 0.0)) { return; } passed = vec3f(1.0); spread = vec2f(0.01, 0.005); if (shadow(away(at, select(-ng, ng, dot(ng, bt.xyz) > 0.0)), bt.xyz, bt.w - 0.02).tri != NONE) { return; }
@@ -98,19 +99,21 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
   if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; let s0 = seen[at]; let t = bitcast<f32>(s0.x);
   if (t > 9e5) { noisy[at] = vec4f(0.0); noisy[at + 1u] = vec4f(0.0); return; }
   sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 40u; let d = eye_ray(g.xy); let p = env.eye.xyz + d * t; let ng = from_oct(s0.z); let s1 = seen[at + 1u]; let a = unpack4x8unorm(s0.w); let f0 = unpack4x8unorm(s1.x); let thin = unpack4x8unorm(s1.y).w;
-  var s = Surface(a.rgb * a.rgb, from_oct(s0.y), a.w, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); let v = -d; let nv = max(dot(s.n, v), 1e-3); var k: Lobes; let ar = max(s.rough * s.rough, 0.002); k.a2 = ar * ar; k.f0 = f0.rgb * f0.rgb; let ab = env_ab(s.rough, nv); k.comp = 1.0 + k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); k.sigma = s.rough * 0.5;
-  indoors = s1.z != 0u; let o = away(p, ng); var D = vec3f(0.0); var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * t;
+  var s = surface_of(a.rgb * a.rgb, from_oct(s0.y), a.w); let hair = (s1.z & 2u) != 0u; if (hair) { s.hair = s.n; s.n = ng; } let v = -d; let nv = max(dot(s.n, v), 1e-3); var k: Lobes; let ar = max(s.rough * s.rough, 0.002); k.a2 = ar * ar; k.f0 = f0.rgb * f0.rgb; let ab = env_ab(s.rough, nv); k.comp = 1.0 + k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); k.sigma = s.rough * 0.5;
+  indoors = (s1.z & 1u) != 0u; let o = away(p, ng); var D = vec3f(0.0); var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * t;
   let ls = sun_way(rnd2()); let toward = dot(ng, ls) > 0.0;
   let cut = u32(env.time);
-  if ((cut & 1u) == 0u && env.sunLight.y > 1e-6 && ((toward && dot(s.n, ls) > 0.0) || thin > 0.0)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(p, -ng), o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
+  if ((cut & 1u) == 0u && env.sunLight.y > 1e-6 && ((toward && dot(s.n, ls) > 0.0) || thin > 0.0 || hair)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(p, -ng), o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
   lamp_parts(p, ng, s, k, v, thin, &D, &S);
   // one ray for all the rest: by the cosine, or towards the mirrored side for smoother things; both kinds of light learn from it
   let B = basis(s.n); let pick = rnd1(); let q = rnd2(); let pm = clamp(select(0.35, 0.5, s.rough < 0.35) * select(1.0, 1.6, lum(k.f0) > 0.2), 0.0, 0.9) * select(1.0, 0.0, s.rough > 0.85); var l: vec3f; var back = false;
   if (pick < pm) { l = reflect(-v, B * ggx_normal(v * B, sqrt(k.a2), q)); } else { l = B * cosine(q); if (thin > 0.0 && fract(pick * 97.0) < thin * 0.5) { l = -l; back = true; } }
+  if (hair) { let z = 1.0 - 2.0 * q.x; let r = sqrt(max(0.0, 1.0 - z * z)); l = vec3f(r * cos(q.y * 2.0 * PI), r * sin(q.y * 2.0 * PI), z); back = dot(l, ng) <= 0.0; }
   let nl = dot(s.n, l); var dist = 1e4; var probe = vec4f(0.0); var hit = 0.0;
   if ((cut & 2u) == 0u && (dot(ng, l) > 0.0) != back) {
     var pdf = (1.0 - pm) * abs(nl) / PI; if (thin > 0.0) { pdf *= select(1.0 - thin * 0.5, thin * 0.5, back); }
     if (!back && nl > 0.0) { let h = normalize(v + l); let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); pdf += pm * ggx_d(k.a2, dot(s.n, h)) * lam / max(4.0 * nv, 1e-6); }
+    if (hair) { pdf = 0.25 / PI; }
     let r = come(select(o, away(p, -ng), back), l, W, 0.03 + s.rough * 0.25, false); let L = r.L * min(1.0, env.clamp_ / max(lum(r.L), 1e-9)); dist = r.t; let f = parts(s, k, v, l, thin); if (pdf > 1e-6) { D += L * f.matt / pdf; S += L * f.mirror / pdf; }
     if (r.some) { probe = vec4f(r.p, bitcast<f32>((to_oct(r.n) & 0xfffffffeu) | select(0u, 1u, indoors))); hit = 1.0; }
   }
@@ -126,4 +129,4 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
   let was = indoors; let r = come(away(q.xyz, n), basis(n) * cosine(rnd2()), 0.1, 0.3, false); var E = r.L * PI; indoors = was; var D = vec3f(0.0); var S = vec3f(0.0); var f: Lobes; f.a2 = 1.0; f.comp = vec3f(1.0); lamp_parts(q.xyz, n, default_surface_n(n), f, n, 0.0, &D, &S);
   learn(q.xyz, n, rnd2(), min(E + D * PI, vec3f(env.clamp_ * 3.0)));
 }
-fn default_surface_n(n: vec3f) -> Surface { return Surface(vec3f(1.0), n, 1.0, 0.0, 0.0, 0.0, vec3f(0.0), vec3f(0.0)); }
+fn default_surface_n(n: vec3f) -> Surface { return surface_of(vec3f(1.0), n, 1.0); }

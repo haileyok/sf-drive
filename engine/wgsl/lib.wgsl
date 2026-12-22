@@ -54,6 +54,8 @@ struct Hit {
 }
 struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
+  skin: f32,           // light goes in and comes out beside, redder: 0..1
+  hair: vec3f,         // the way a hair runs, unit length; 0: no hair
 }
 
 fn material(i: u32) -> Material {
@@ -154,7 +156,8 @@ fn burns(m: Material, x: u32) -> bool {
   if (a.x < 0.0) { return env.night > 0.35; } if (a.x == a.y) { return true; }
   if (a.x < a.y) { return env.hour >= a.x && env.hour < a.y; } return env.hour >= a.x || env.hour < a.y;
 }
-fn default_surface(h: Hit) -> Surface { return Surface(vec3f(0.5), h.ns, 0.8, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0)); }
+fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0)); }
+fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
 fn surface_pbr(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);
   s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;

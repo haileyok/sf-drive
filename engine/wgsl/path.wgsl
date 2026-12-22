@@ -33,8 +33,8 @@
     }
     if (bounces > 0u && soft) { s.rough = max(s.rough, 0.3); }           // mirrors seen from matt walls make sparks that never settle
     let nv = max(dot(s.n, v), 1e-3); let k = lobes(s, nv);
-    let ls = sun_way(rnd2());
-    if (env.sunLight.y > 1e-6 && (dot(ls, h.ng) > 0.0 || k.pt > 0.0)) {
+    let ls = sun_way(rnd2()); let hair = is_hair(s);
+    if (env.sunLight.y > 1e-6 && (dot(ls, h.ng) > 0.0 || k.pt > 0.0 || hair)) {
       let e = eval(s, k, v, ls, true);
       if (lum(e.f) > 0.0) { passed = vec3f(1.0); let sd = select(-h.ng, h.ng, dot(ls, h.ng) > 0.0); spread = vec2f(width, 0.0093); if (shadow(away(h.p, sd), ls, 1e30).tri == NONE) { let ps = env.sunLight.w; L += clip(T * e.f * env.sunLight.rgb * passed * (ps * ps / (ps * ps + e.pdf * e.pdf)), bounces); } }
     }
@@ -42,10 +42,11 @@
     if (bounces >= most) { break; }
     // on from here
     let u = rnd1(); let q = rnd2(); let B = basis(s.n); var l: vec3f; var sharp = false;
-    if (u < k.pc) { let hn = B * ggx_normal(v * B, 0.02, q); l = reflect(-v, hn); sharp = true; }
+    if (hair) { let z = 1.0 - 2.0 * q.x; let r = sqrt(max(0.0, 1.0 - z * z)); l = vec3f(r * cos(q.y * 2.0 * PI), r * sin(q.y * 2.0 * PI), z); }
+    else if (u < k.pc) { let hn = B * ggx_normal(v * B, 0.02, q); l = reflect(-v, hn); sharp = true; }
     else if (u < k.pc + k.ps) { let hn = B * ggx_normal(v * B, sqrt(k.a2), q); l = reflect(-v, hn); sharp = k.a2 < 0.0039; }
     else if (u < k.pc + k.ps + k.pd) { l = B * cosine(q); } else { l = -(B * cosine(q)); }
-    let e = eval(s, k, v, l, true); let through = dot(l, s.n) < 0.0; if (!(e.pdf > 1e-9) || (dot(l, h.ng) > 0.0) == through) { break; }
+    let e = eval(s, k, v, l, true); var through = dot(l, s.n) < 0.0; if (hair) { through = dot(l, h.ng) <= 0.0; } if (!(e.pdf > 1e-9) || (dot(l, h.ng) > 0.0) == through) { break; }
     T *= e.f / e.pdf; pdf = e.pdf; soft = !sharp; o = away(h.p, select(h.ng, -h.ng, through)); d = l; first = false; bounces++; fan = max(fan, select(0.35, 0.02 + s.rough * 0.3, u < k.pc + k.ps)); fan = min(fan, 0.35);
     if (bounces > 2u) { let p = clamp(max(T.x, max(T.y, T.z)), 0.05, 1.0); if (rnd1() > p) { break; } T /= p; }
   }
