@@ -57,6 +57,8 @@ export interface Building {
   steps?: number[][];
   /** Garage doors to leave out, because no drive could reach them: x, z on the wall. */
   shut?: number[][];
+  /** Real trees, meters, sign posts, lamps, poles and hydrants of the street in front of it, that no garage drive may run through: x, z, how far from the middle it is in the way (pipeline/buildings_drives.py). */
+  keep?: number[][];
   /** Boards or shingles outside, whatever the style says (houseboats). */
   wood?: 1;
   /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */
