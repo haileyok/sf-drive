@@ -1208,6 +1208,8 @@ def podiums(H, walk, log=print):
 
     for y, ring in PODIUM:
         m = rasterize([Polygon(ring)]) > 0
+        if not m.any():
+            continue                                         # not in this core (SF_CORE)
         log(f"podium at {y}: {m.sum()} m2, the ground there was at {np.percentile(H['lot'][m] + CURB_H, [0, 50, 100]).round(2)}")
         for a in H.values():
             a[m] = np.minimum(a[m], y - 0.12 - CURB_H)

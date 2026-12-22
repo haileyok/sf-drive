@@ -248,7 +248,7 @@ def under_houses():
     U = shapely.union_all(shapely.make_valid(np.array(P, dtype=object)), grid_size=0.001)
     inner = shapely.simplify(shapely.buffer(U, -RIM, join_style="mitre", mitre_limit=2), 0.05)
     shapely.prepare(U)
-    mid = np.array([(a + b) / 2 + n for a, b, n in S])
+    mid = np.array([(a + b) / 2 + n for a, b, n in S]).reshape(-1, 2)
     way = np.where(shapely.contains_xy(U, *mid.T), 1, -1)          # the side the house is on
     room = shapely.intersection(shapely.union_all([shapely.Polygon([a + n * w * ROOM[0], b + n * w * ROOM[0], b + n * w * ROOM[1], a + n * w * ROOM[1]])
                                                    for (a, b, n), w in zip(S, way)]), U)
