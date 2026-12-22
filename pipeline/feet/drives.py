@@ -17,7 +17,8 @@ def real():
     pts = lambda rows: xz([r for r in rows if r["g"] is not None and r["g"].geom_type == "Point"])
     node = lambda **kv: np.array([[n["x"], n["z"]] for n in osm()["node"] if all(n["t"].get(k) == v for k, v in kv.items())]).reshape(-1, 2)
     signs = {"sfgov street_signs": pts(layer("street_signs")), "sfgov stop_signs": pts(layer("stop_signs"))}
-    return {("tree_", "palm_"): ({"sfgov trees": pts(layer("trees")), "osm natural=tree": node(natural="tree")}, 1.5), ("meter",): ({"sfgov meters": pts(layer("meters"))}, 1.5),
+    return {("tree_", "palm_"): ({"sfgov trees": pts(layer("trees")), "osm natural=tree": node(natural="tree")}, 1.5), ("meter",): ({"sfgov meters": pts([r for r in layer("meters") if r["meter_type"] == "SS"])}, 1.5),
+            ("paystation",): ({"sfgov meters (pay station)": pts([r for r in layer("meters") if r["meter_type"] == "MS" and r["ms_space_num"] == "0"])}, 3.0),
             ("sign_post",): (signs, 1.5), ("lamp_",): ({"osm highway=street_lamp": node(highway="street_lamp"), **{f"sfgov street_signs on a {k.lower()}": real_poles()[k] for k in ("LIGHT POLE", "MUNI POLE", "UTILITY POLE")}}, 2.0),
             ("hydrant",): ({"osm emergency=fire_hydrant": node(emergency="fire_hydrant")}, 2.0), ("utility_pole",): ({"osm power=pole": node(power="pole"), "sfgov street_signs on a utility pole": real_poles()["UTILITY POLE"]}, 2.0),
             ("bus_stop_pole",): ({"sfgov muni_stops": pts(layer("muni_stops"))}, 3.0), ("signal_",): ({"sfgov signals": pts(layer("signals")), "sfgov street_signs on a signal pole": real_poles()["SIGNAL POLE"]}, 20.0)}
