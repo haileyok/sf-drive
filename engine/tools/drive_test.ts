@@ -5,6 +5,7 @@
  *   pull     0 to 100 km/h, and how the gears go
  *   hill     standing on Broadway's slope without touching anything: no creeping, no trembling
  *   yield    the coupe standing in a lane of Columbus Avenue: the traffic queues behind it and never runs into it
+ *   spread   the traffic over all it covers: the eye in the middle of each tile and going across; cars round it, none half a metre in another, a frame's step
  *   crash    into a house's wall at 40 km/h, square and at a slant: it stops at the wall, never goes through, and the slanting knock turns it
  *   lap      round the block from where it waits (always the next turn right along the traffic's lanes), on the part's ground and its solid map, as fast as it
  *            goes without touching anything: lap time, the most g it pulls, how far it strays from the lanes
@@ -12,7 +13,7 @@
  * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (solid map and the ground grids); --data <moves.json> takes the coupe's data from
  * elsewhere (a part not yet in the scene). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
  * 0.6 m, LAP_FREE=1 laps with nothing in the way, CRASH_DEBUG=1 prints each knock; TIME_GROUND=scene and TIME_SOLID=none time the step on the scene's ground or
- * without the solid map.
+ * without the solid map; SPREAD_DEBUG=1 prints where two cars of the traffic overlap.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -139,7 +140,9 @@ if (want("yield")) {
   if (!existsSync(file)) say("yield", false, `no ${file}`);
   else {
     const data = JSON.parse(readFileSync(file, "utf8")) as { paths: { id: number; pts: number[]; lane?: { street: string } }[] };
-    const lane = data.paths.find((p) => p.id === 28) ?? data.paths.find((p) => p.lane?.street === "Columbus Avenue")!;
+    // the lane of Columbus Avenue that starts nearest to where lane 28 of ring A's traffic began (the ids change as the traffic grows)
+    let lane = data.paths[0], best = 1e9;
+    for (const p of data.paths) { const d = Math.hypot(p.pts[0] + 204.7, p.pts[1] - 196.5); if (p.lane?.street === "Columbus Avenue" && d < best) { best = d; lane = p; } }
     let u = 0, k = 0;                                                     // 50 m along it
     for (; k + 3 < lane.pts.length; k += 2) { const l = Math.hypot(lane.pts[k + 2] - lane.pts[k], lane.pts[k + 3] - lane.pts[k + 1]); if (u + l >= 50) break; u += l; }
     const ax = lane.pts[k], az = lane.pts[k + 1], bx = lane.pts[k + 2], bz = lane.pts[k + 3], l = Math.hypot(bx - ax, bz - az), t = (50 - u) / l;
@@ -171,6 +174,74 @@ if (want("yield")) {
   }
 }
 
+
+if (want("spread")) {
+  // the traffic over all it covers: the eye standing in the middle of each tile of the city, then going across it at 15 m/s; how many cars live round it, how
+  // near and far they are, whether any two run into each other, and how long a frame's step takes
+  const file = join(dir, "moves_traffic.json");
+  if (!existsSync(file)) say("spread", false, `no ${file}`);
+  else {
+    type Body = { body: string; whole?: string; length: number; width: number; front: number };
+    const data = JSON.parse(readFileSync(file, "utf8")) as { cars?: number; reach?: number; centre?: number[]; bodies: Body[]; paths: unknown[] };
+    const dims = new Map<string, number[]>();
+    for (const b of data.bodies) for (const m of [b.body, b.whole]) if (m) dims.set(m, [b.length / 2, (b.width ?? 1.8) / 2, b.front - b.length / 2]);
+    const start = (await import("../src/moves/traffic.ts")).default, N = data.cars ?? 48, R = data.reach ?? 384;
+    const box = new Float64Array(N * 6), on = new Uint8Array(N);
+    const put = (slot: number, mesh: string | null, M: ArrayLike<number>): void => {
+      if (slot >= N * 4 || slot % 4 || !mesh) return;
+      const d = dims.get(mesh); if (!d) return;
+      const i = slot / 4, l = Math.hypot(M[2], M[10]) || 1, fx = M[2] / l, fz = M[10] / l, o = i * 6;
+      box[o] = M[3] + fx * d[2]; box[o + 1] = M[11] + fz * d[2]; box[o + 2] = d[0]; box[o + 3] = d[1]; box[o + 4] = fx; box[o + 5] = fz; on[i] = 1;
+    };
+    const runs: { name: string; eye: (t: number) => [number, number, number] }[] = [];
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) runs.push({ name: `${i},${j}`, eye: () => [i * 256, 20, j * 256] });
+    runs.push({ name: "across", eye: (t) => { const L = 2 * R - 60, u = (t * 15) % (2 * L); return [-R + 30 + (u < L ? u : 2 * L - u), 20, -60]; } });          // there and back
+    road.me.on = false;
+    let ok = true, worstSep = 1e9, hits = 0, slowest = 0;
+    const out: string[] = [], times: number[] = [];
+    for (const r of runs) {
+      const cars = start(data, () => 12);
+      let T = 0, live = 0, frames = 0, nearest = 1e9, farthest = 0;
+      for (let f = 0; f < 60 * 60; f++, T += DT) {
+        on.fill(0);
+        const eye = r.eye(T), t0 = performance.now();
+        cars.step(T, DT, eye, put);
+        const dt = performance.now() - t0;
+        if (f < 20 * 60) continue;                                      // twenty seconds to settle round the eye
+        times.push(dt); slowest = Math.max(slowest, dt);
+        let n = 0;
+        for (let a = 0; a < N; a++) {
+          if (!on[a]) continue;
+          n++;
+          const A = a * 6, d = Math.hypot(box[A] - eye[0], box[A + 1] - eye[2]);
+          nearest = Math.min(nearest, d); farthest = Math.max(farthest, d);
+          for (let b = a + 1; b < N; b++) {
+            if (!on[b]) continue;
+            const B = b * 6, dx = box[B] - box[A], dz = box[B + 1] - box[A + 1];
+            if (dx * dx + dz * dz > 100) continue;
+            let sep = -1e9;
+            for (const [nx, nz] of [[box[A + 4], box[A + 5]], [box[A + 5], -box[A + 4]], [box[B + 4], box[B + 5]], [box[B + 5], -box[B + 4]]]) {
+              const ra = box[A + 2] * Math.abs(box[A + 4] * nx + box[A + 5] * nz) + box[A + 3] * Math.abs(box[A + 5] * nx - box[A + 4] * nz);
+              const rb = box[B + 2] * Math.abs(box[B + 4] * nx + box[B + 5] * nz) + box[B + 3] * Math.abs(box[B + 5] * nx - box[B + 4] * nz);
+              sep = Math.max(sep, Math.abs(dx * nx + dz * nz) - ra - rb);
+            }
+            worstSep = Math.min(worstSep, sep);
+            if (sep < -0.3) { hits++; if (process.env.SPREAD_DEBUG) console.log(`  ${r.name} t ${T.toFixed(1)}: cars ${a} and ${b} ${(-sep).toFixed(2)} m into each other at (${(box[A] + ORIGIN[0]).toFixed(1)}, ${(box[A + 1] + ORIGIN[2]).toFixed(1)}) heading ${(Math.atan2(box[A + 4], box[A + 5]) * D).toFixed(0)} and (${(box[B] + ORIGIN[0]).toFixed(1)}, ${(box[B + 1] + ORIGIN[2]).toFixed(1)}) heading ${(Math.atan2(box[B + 4], box[B + 5]) * D).toFixed(0)}`); }
+          }
+        }
+        live += n; frames++;
+      }
+      const mean = live / frames;
+      ok &&= mean > N * 0.6;
+      out.push(`${r.name} ${mean.toFixed(0)} cars ${nearest.toFixed(0)}-${farthest.toFixed(0)} m`);
+    }
+    times.sort((a, b) => a - b);
+    const med = times[times.length >> 1] * 1000, p99 = times[Math.floor(times.length * 0.99)] * 1000;
+    // the boxes go from mirror to mirror: on narrow lanes (Kearny's are 2.6 to 2.8 m apart) a bus and a car beside it touch by a few tens of centimetres at
+    // heights where neither has anything; deeper than half a metre is a crash
+    say("spread", ok && worstSep > -0.5, `${N} places, ${data.paths.length} paths; ${out.join("; ")}; pairs of cars more than 30 cm into each other (mirror to mirror) ${hits} times (deepest ${(-Math.min(0, worstSep)).toFixed(2)} m); a frame's step ${med.toFixed(0)} us (half of them), ${p99.toFixed(0)} us (99 %), ${(slowest * 1000).toFixed(0)} us at most`);
+  }
+}
 
 /** a collision map of one house (a square of 20 m whose near wall runs along z = 30, x from -10 to 10) on flat ground, in solid.ts's format */
 function oneHouse(): Solid {
