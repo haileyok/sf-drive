@@ -3,6 +3,8 @@ in their sloped reveals, the wings and the spire, here with tinted glass in bron
 of tiles with rows of lit troffers (lit surfaces; one rect light per side and floor stands for them, on the floor's hours), the core, low partitions and
 desks, some blinds down. The lobby and the three floors in the base the same. The crown of bare aluminium (no glow: floodlights on the top
 cornice light it), the lamps under the frames of the arcade and the beacon on the tip are lights.
+Round it the script's plaza and Redwood Park (transamerica.grounds): granite paving, beds with ferns, sorrel and rhododendrons, the fountain
+(its water real glass over the pebbles, the jets thin), benches, lanterns (lights), fences and the annex.
 
 Floors: sill at 2.11 + 4.13 k as the script measured; floor 0.75 m under the sill, ceiling 0.1 m over the head of the window."""
 import math
@@ -45,6 +47,14 @@ def glows(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, d
         return plain("lme_ta_alu", "#aab4b8", .34, .85)
     if name == "aviation_glow":
         return LE.emat("lme_aviation", "#ffffff", .3, 0, flags=["timed"], emit=[3000, 120, 40])
+    if name == "transamerica_parklamp_glow":
+        return LE.lamp_mat("lme_ta_parklamp", 12000)
+    if name == "transamerica_door_glass":
+        return LE.pane()
+    if name == "lm_water":                                    # the pool: clear water over its pebbles, one sheet
+        return LE.emat("lme_ta_pool", "#ffffff", .02, 0, flags=["glass"], base=[.62, .72, .66])
+    if name == "transamerica_fountain_jet":
+        return LE.emat("lme_ta_jet", "#f4f7f7", .45, 0, flags=["thin"], p=[.55] + [0] * 11)
     return plain(name, color, rough, metal, emit, strength, double)
 
 
@@ -73,6 +83,8 @@ def build(B):
     TA.wings(B)
     B.word = LE.word(NIGHT)
     TA.spire(B)
+    B.word = LE.word(NIGHT)
+    TA.grounds(B)                                             # the plaza, Redwood Park, the annex (the lanterns' glass keeps the night's hours)
     B.word = 0
     lights(B)
 
@@ -279,3 +291,5 @@ def lights(B):
             d = (tgt - Vector(p)).normalized()
             LE.light("spot", p, 24000, NIGHT, "floodlight on the crown", kelvin=4000, dir=list(d), angle=[8, 20], radius=.15)
     LE.light("point", (0, 0, TA.Z_TIP + .38), 8000, NIGHT, "beacon on the tip", kelvin=5000, radius=.3)
+    for x, y, z in TA.PARK_LAMPS:
+        LE.light("point", (x, y, z), 3000, NIGHT, "lantern in Redwood Park", kelvin=2700, radius=.12)
