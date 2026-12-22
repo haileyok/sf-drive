@@ -1,8 +1,9 @@
 """The ground's pictures for the engine: colour as it is (sRGB) and detail (r, g = normal x, y along +u, +v; b = roughness; a = height, 0..1 over the
-scan's own range, for the `ground` family's mixing) from the scans in raw/ph (Poly Haven, CC0) and raw/tex (ambientCG, CC0), at full size (4K), each
-with its size on the ground and the mean reflectance of its colour.
+scan's own range, for the `ground` family's mixing) from the scans in raw/ph (Poly Haven, CC0) and raw/tex (ambientCG, CC0), at full size (4K) or
+the size asked, each with its size on the ground and the mean reflectance of its colour. A scan of 2 to 3 m in 2048 px gives 1 to 1.5 mm a pixel,
+what a picture 1440 lines high asks of the ground at one's feet; in 4K it would be twice as fine as anybody sees it.
 
-  python ground_tex.py <out dir> [size]      -> <out>/<name>_c.webp, <name>_d.png, <out>/scans.json {name: {metres, mean, file}}
+  python ground_tex.py <out dir> [size]      (the engine's: 2048)  -> <out>/<name>_c.webp, <name>_d.png, <out>/scans.json {name: {metres, mean, file}}
 """
 from __future__ import annotations
 
@@ -71,6 +72,9 @@ def uncrack(out, n, band=(0.21, 0.28)):
     return dict(metres=round(SCANS[n][4], 3), mean=round(mean, 4), color=f"{n}c_c.webp", detail=f"{n}c_d.png")
 
 
+BIG = 10.0      # scans that cover this many metres or more (the road's own 30 m) keep 4K whatever the size asked
+
+
 def main(out, size=4096, only=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -80,7 +84,7 @@ def main(out, size=4096, only=None):
         if only and n not in only:
             continue
         col = Image.open(c).convert("RGB")
-        s = min(size, col.width)
+        s = min(size if metres < BIG else 4096, col.width)
         col = col.resize((s, s), Image.LANCZOS)
         col.save(out / f"{n}_c.webp", quality=92, method=4)
         a = np.asarray(col, np.float32)

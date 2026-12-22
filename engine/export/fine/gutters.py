@@ -23,11 +23,14 @@ from geo import polys, triangulate
 from tiles import R7, Heights, Mesh
 
 TAPER = 0.35            # how far an end rises to the asphalt
-STEP = 0.05             # stations along a gutter (the ragged edge wants them this close)
+STEP = 0.05             # stations along a gutter (the ragged edge wants them this close; the inner columns keep fewer, see EDGE)
 GROOVE = (0.006, 0.006)  # a joint's width and depth
 U = np.array([0.0, 0.18, 0.4, 0.62, 0.82, 0.93, 1.0])     # columns across, as shares of the asphalt edge's distance from the kerb
 UNDER = 0.004           # the gutter reaches this far under the kerb's foot
 MAP_OUT = 1.0           # the road map is read this far out from the kerb (its 2 m cells belong to the street)
+EDGE = 2                # the columns by the asphalt's edge keep every station (the ragged line); the inner ones only what their shape needs:
+FLAT = 0.0005           # a station goes from them where the concrete and the kerb's line stay within this of the straight line past it,
+REACH = 0.3             # and inner stations lie at most this far apart
 
 
 class Noise:
@@ -48,6 +51,51 @@ def jitter(s, seed):
     """-0.5..0.5 per station, from its place: the edge's crumbs."""
     k = np.round(np.asarray(s, float) / 0.01)
     return np.modf(np.abs(np.sin(k * 12.9898 + seed * 78.233) * 43758.5453))[0] - 0.5
+
+
+def inner_rows(s, P, Y, ends):
+    """Which stations of a smooth piece the inner columns keep: the first and last, all within `ends` (the rising ends), and else only
+    where leaving one out would move the concrete's height (Y: stations x inner columns) or the kerb's line (P) by more than FLAT."""
+    n = len(s)
+    if n <= 2:
+        return np.arange(n)
+    keep, k, r = [0], 0, 2
+    must = (s <= ends[0]) | (s >= ends[1])
+    while r < n:
+        ok = s[r] - s[k] <= REACH and not must[r - 1]
+        if ok:
+            m = np.arange(k + 1, r)
+            w = ((s[m] - s[k]) / max(s[r] - s[k], 1e-9))[:, None]
+            dy = np.abs(Y[m] - (Y[k] * (1 - w) + Y[r] * w)).max()
+            d = P[r] - P[k]
+            sag = np.abs((P[m, 0] - P[k, 0]) * d[1] - (P[m, 1] - P[k, 1]) * d[0]).max() / max(np.hypot(*d), 1e-9)
+            ok = dy <= FLAT and sag <= FLAT
+        if ok:
+            r += 1
+            continue
+        k = r - 1
+        keep.append(k)
+        r = k + 2
+    if keep[-1] != n - 1:
+        keep.append(n - 1)
+    return np.array(keep)
+
+
+def piece_faces(n, nC, K):
+    """Triangles of a smooth piece (n stations x nC columns, vertex = row * nC + column): the inner columns on the stations K only, the last
+    EDGE columns on all of them, and between the two a fan, so that no corner lies on another triangle's edge."""
+    c0 = nC - EDGE                      # the first column that keeps every station
+    F = []
+    a, b = K[:-1], K[1:]
+    for c in range(c0 - 1):             # inner quads
+        F += [np.column_stack([a * nC + c, b * nC + c, b * nC + c + 1]), np.column_stack([a * nC + c, b * nC + c + 1, a * nC + c + 1])]
+    r = np.arange(n - 1)                # the edge's quads
+    for c in range(c0, nC - 1):
+        F += [np.column_stack([r * nC + c, (r + 1) * nC + c, (r + 1) * nC + c + 1]), np.column_stack([r * nC + c, (r + 1) * nC + c + 1, r * nC + c + 1])]
+    seg = np.searchsorted(K, r, side="right") - 1   # the fan: each fine step of column c0 to its coarse station on column c0 - 1
+    F.append(np.column_stack([K[seg] * nC + c0 - 1, r * nC + c0, (r + 1) * nC + c0]))
+    F.append(np.column_stack([a * nC + c0 - 1, b * nC + c0, b * nC + c0 - 1]))
+    return np.concatenate(F)
 
 
 class GLine:
@@ -171,7 +219,7 @@ class Gutters:
             return np.zeros(0)
         S = []
         for a, b in g.runs:
-            S += [np.arange(a, a + TAPER, 0.05), np.arange(b - TAPER, b, 0.05), np.arange(a, b, 0.25), [a, b]]
+            S += [np.arange(a, a + TAPER, 0.05), np.arange(b - TAPER, b, 0.05), np.arange(a, b, 0.5), [a, b]]     # the lip changes over metres
         return np.concatenate(S)
 
     def depth(self, ln, S):
@@ -280,10 +328,16 @@ class Gutters:
             nr = np.cross(dO, dS)
             nr *= np.sign(nr[..., 1:2] + 1e-12)
             nr /= np.maximum(np.linalg.norm(nr, axis=-1, keepdims=True), 1e-12)
-            ii, jj = np.meshgrid(np.arange(n - 1), np.arange(nC - 1), indexing="ij")
-            v00 = ii * nC + jj; v10 = v00 + nC; v11 = v10 + 1; v01 = v00 + 1
-            F = np.concatenate([np.column_stack([v00.ravel(), v10.ravel(), v11.ravel()]), np.column_stack([v00.ravel(), v11.ravel(), v01.ravel()])])
-            add(G.reshape(-1, 3), nr.reshape(-1, 3), F, Cs[i:j + 1].reshape(-1, 4), UV[i:j + 1].reshape(-1, 2))
+            K = inner_rows(S[i:j + 1], P[i:j + 1], G[:, :nC - EDGE, 1], (S[0] + TAPER + 0.01, S[-1] - TAPER - 0.01))
+            F = piece_faces(n, nC, K)
+            # the grid's order (along, then across) faces up; keep each triangle so
+            gn = np.cross(G.reshape(-1, 3)[F[:, 1]] - G.reshape(-1, 3)[F[:, 0]], G.reshape(-1, 3)[F[:, 2]] - G.reshape(-1, 3)[F[:, 0]])
+            flip = (gn * nr.reshape(-1, 3)[F].sum(1)).sum(1) < 0
+            F[flip] = F[flip][:, ::-1]
+            used = np.unique(F)
+            back = np.full(n * nC, -1)
+            back[used] = np.arange(len(used))
+            add(G.reshape(-1, 3)[used], nr.reshape(-1, 3)[used], back[F], Cs[i:j + 1].reshape(-1, 4)[used], UV[i:j + 1].reshape(-1, 2)[used])
             i = j
         # the ends: a skirt 6 mm down under the edge where the concrete meets the asphalt flush
         for i, sg in ((0, -1.0), (nS - 1, 1.0)):

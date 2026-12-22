@@ -16,7 +16,7 @@ from geo import footprint, polys, triangulate
 import paint as pt
 
 PITCH = 0.0597
-SEG = 12
+SEG = 10             # sides of a dome: its foot strays at most 0.9 mm from the circle
 # the profile: (radius, height, radial share of the normal); the side's slope is 5 mm over 6.5 mm, the shoulder rounded by its normals
 RINGS = [(0.0178, -0.0005, 0.65), (0.0124, 0.0045, 0.38), (0.0106, 0.0051, 0.12)]
 
