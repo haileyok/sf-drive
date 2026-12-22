@@ -11,7 +11,7 @@ the labels cut out of the sheets at their full size, one picture each.
 What GROUND sets into the ground of ring A (lids, grates, boxes) is left out there; it stays in the other rings.
 No baked occlusion: the fourth byte of `itint` is dropped. Lamps become lights with lumens, colour and hours; their lenses are `lit`.
 
-  venv/bin/python -I engine/export/items.py [--placed DIR] [--out DIR]
+  venv/bin/python -I engine/export/items.py [--placed DIR] [--dressed DIR] [--out DIR]
   node engine/export/items.mjs [stage DIR]
 """
 import argparse
@@ -249,6 +249,10 @@ class Export:
                         base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
         return self.st.material(("L", l, through), make)
 
+    def glass_material(self):
+        """drinking glasses, carafes, salt cellars: film that is smooth (rough under 0.1 in the recipe) is a real pane, one sheet"""
+        return self.st.material(("G",), lambda: dict(name="glass items", family="pbr", flags=["glass"], base=[.94, .96, .95], rough=.03, metal=0, emit=[0, 0, 0]))
+
     def label_material(self, n, sheet):
         file, _ = self.labels.picture(n)
         holes = bool(self.labels.alpha[n])
@@ -354,6 +358,10 @@ class Export:
                 for l, q in groups:
                     on = (tl == l) & (tri_label == q)
                     mats[on] = self.label_material(q, part == "item_cut") if l >= 251 else self.layer_material(l, part == "item_cut")
+                    if l < 251 and self.layers[l]["name"] == "film":
+                        smooth = on & (surf[T[:, 0], 2] < 26)
+                        if smooth.any():
+                            mats[smooth] = self.glass_material()
             # the vertex word: metal | roughness << 8 (on a label the metal byte marks a twig of a bush: 17 or 34)
             X.append(surf[:, 1].astype(np.uint32) | (surf[:, 2].astype(np.uint32) << 8))
             COL.append(np.column_stack([tint[:, :3], surf[:, 3]]).astype(np.uint8))      # a: 128 + dirt * 127, or 128 - wear * 128
@@ -424,15 +432,25 @@ class Export:
     # ------------------------------------------------------------ placing
     def run(self):
         placed = Path(self.args.placed)
-        rows = []
+        dressed = Path(self.args.dressed) if self.args.dressed else None
+        rows, took = [], 0
         lo = np.floor((np.array([BLOCK[0], BLOCK[2]]) - RINGS[-1]) / 256).astype(int)
         hi = np.floor((np.array([BLOCK[1], BLOCK[3]]) + RINGS[-1]) / 256).astype(int)
         for i in range(lo[0], hi[0] + 1):
             for j in range(lo[1], hi[1] + 1):
                 f = placed / f"{i}_{j}.json"
+                R = self.args.dressed_r
                 if f.exists():
                     D = json.loads(f.read_text())
-                    rows += [(D["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in D["rows"]]
+                    mine = [(D["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in D["rows"]]
+                    if dressed and (dressed / f.name).exists():
+                        # the block dressed by hand (pipeline/items_dress.py): within R of the middle what the run --near placed, beyond it the city's
+                        # (a run --near places all only within its radius; farther out its tiles have little more than the walls' fixtures)
+                        E = json.loads((dressed / f.name).read_text())
+                        mine = [q for q in mine if math.hypot(q[1] - ORIGIN[0], q[3] - ORIGIN[2]) >= R] + \
+                               [q for q in ((E["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in E["rows"]) if math.hypot(q[1] - ORIGIN[0], q[3] - ORIGIN[2]) < R]
+                        took += 1
+                    rows += mine
         rg = ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]))
         st = self.st
         seen = Counter()
@@ -477,12 +495,14 @@ class Export:
                 if how.startswith("spot"):
                     _, a0, a1 = how.split(":")
                     l.update(kind="spot", dir=[round(float(v), 4) for v in D / max(np.linalg.norm(D), 1e-9)], angle=[float(a0), float(a1)])
+                if len(r) > 9 and r[9]:                         # it stands in a shop (the row's light of the shop): behind glass
+                    l["inside"] = True
                 st.lights.append(l)
                 self.n[f"lights {'ABC'[g]}"] += 1
         st.bin.close()
         tris = sum(m["tris"] for m in st.meshes)
         drawn = sum(st.meshes[i["mesh"]]["tris"] for i in st.instances)
-        info = dict(placed=str(placed), counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
+        info = dict(placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
                     materials=len(st.materials), labels=len(self.labels.cut), bin_mb=round(st.at / 1e6),
                     kinds={R: sorted({k for (g, k) in seen if "ABC"[g] == R}) for R in "ABC"})
         (st.out / "stage.json").write_text(json.dumps(dict(part="items", bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
@@ -494,6 +514,8 @@ class Export:
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--placed", default=str(SF / "round7/data/items"))
+    a.add_argument("--dressed", help="placement of the part of the map round the block with DRESS set: its tiles take the place of the city's")
+    a.add_argument("--dressed-r", type=float, default=225, help="what lies within so many metres of the origin comes from --dressed: the radius of its run --near, round the origin")
     a.add_argument("--built", default=str(SF / "work/items/built"))
     a.add_argument("--lib", default=str(SF / "work/items/stage18"))
     a.add_argument("--surf", default=str(SF / "work/items/engine/surf2k"))
