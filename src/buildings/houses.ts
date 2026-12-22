@@ -297,7 +297,8 @@ class Page {
       // the nearest first
       for (const s of m.subMeshes) Object.defineProperty(s, "_distanceToCamera", { get: () => (glass ? 1e4 : rank), set: () => {} });
       const now = () => (view.pass === "picture" ? k : view.map < 0 ? MIRROR : MAP + view.map);
-      byChoice(m, { pick: () => { lists(); return this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
+      // the maps and the mirror have one list for all: only what stays draws it
+      byChoice(m, { pick: () => { lists(); return (!k || view.pass === "picture") && this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
       this.meshes.push(m);
     }
   }
@@ -394,6 +395,9 @@ interface Body { spans: (Span | null)[]; units: Float32Array; n: number; step: n
 /** Forms of a house: part of its tile, level 0, level 0 with joinery. */
 const TILED = 0, OWN = 1, FINE = 2;
 
+/** Where the middle of that part lies, how far it reaches, and which try it took to make the house (index.ts). */
+interface Cut { x: number; z: number; reach: number; try: number }
+
 /** The houses of a tile that shows level 1, as numbers: whoever has no compiler loses most of his time with objects. */
 interface Street {
   /** ROW numbers per house, BLOCK numbers per block of neighbours (index.ts) */
@@ -407,8 +411,8 @@ interface Street {
   hidden: Uint8Array;
   /** by form and house */
   body: (Body | null)[][];
-  /** by house, for those whose shops are geometry only around where they were looked at from: x, z of that place */
-  cut: Map<number, [number, number]>;
+  /** by house, for those whose shops are geometry only around where they were looked at from */
+  cut: Map<number, Cut>;
   /** some of its houses have triangles of their own */
   held: boolean;
   /** by block: nothing of it can be seen, its shadow falls on nothing that can be seen, one of its houses isn't TILED or is changing */
@@ -440,8 +444,11 @@ interface Job { meshes: MeshData[]; group: number; body: Body | null; dist: () =
 const NOTHING = 4;
 /** Whoever is faster than this, in metres per second, gets no new joinery, and level 0 only for what is as near as RACE. */
 const CALM = 12, RACE = 70;
-/** That far from where they were looked at from, houses of which only a part has its joinery are made again. */
-const AGAIN = 9;
+/**
+ * Houses of which only a part has its joinery are made again when the middle of the part is that far from where it should be now, as a share of its reach. It should be a little ahead of
+ * where whoever looks will be when it comes, but no farther ahead than LEAD times its reach: it may come sooner, and what is passed meanwhile would have none.
+ */
+const AGAIN = 0.4, LEAD = 0.6;
 /** A tile that lies wholly behind others needs level 1 only this near, where its houses still throw shadows. */
 const BEHIND = 180;
 /** Before the first picture nobody asks for tiles farther than this until it is known what they are hidden by. */
@@ -559,6 +566,9 @@ export class Houses {
   /** where the shadow of something one metre high ends */
   private readonly fall = new Vector3();
   private readonly at = new Vector3(1e9, 0, 0);
+  /** metres per second to the east and to the north, and how many seconds it took lately from asking for a house of which only a part has its joinery until it was there */
+  private readonly going = { x: 0, z: 0 };
+  private takes = 1.5;
   /** meshes for the changes whose programs are known to be there */
   private readonly sure = new Set<Mesh>();
   private readonly changers: Mesh[];
@@ -654,11 +664,14 @@ export class Houses {
   /** `yaw`: where the first picture looks, in radians from north to the east. */
   update(x: number, y: number, z: number, yaw = -Infinity): void {
     if (this.early && Math.abs(yaw - this.facing) > 0.1) { this.facing = yaw; this.again(); }
-    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000), F = this.fits, step = Math.hypot(x - this.at.x, y - this.at.y, z - this.at.z);
+    const now = performance.now(), gone = (now - this.last) / 1000, dt = Math.min(0.1, gone), F = this.fits, step = Math.hypot(x - this.at.x, y - this.at.y, z - this.at.z);
     this.last = now;
     this.frame++;
     // after a jump across town everything is new: no limit to what a frame may bring, and nothing to dissolve
     const leap = Math.hypot(x - this.at.x, z - this.at.z) > 60, jump = (this.rush ||= leap);
+    const long = Math.max(0.001, gone), soft = leap ? 1 : 1 - Math.exp(-long / 0.3), G = this.going;
+    G.x += ((leap ? 0 : (x - this.at.x) / long) - G.x) * soft;
+    G.z += ((leap ? 0 : (z - this.at.z) / long) - G.z) * soft;
     this.at.set(x, y, z);
     this.way += step;
     // elsewhere there may be room again
@@ -789,7 +802,7 @@ export class Houses {
       const d = away2(T, o + 7, x, y, z), e = d < close2 ? away2(T, o + 1, x, y, z) : Infinity;
       const want = f === TILED && hidden[h] ? TILED : e < (f === FINE ? fineHeld2 : fine2) ? FINE : d < (f === TILED ? own2 : held2) ? OWN : TILED;
       if (want >= OWN && !body[OWN][h] && !(asked[h] & 2)) own.push([d, h]);
-      if (want === FINE && !(asked[h] & 4) && (!body[FINE][h] || S.cut.size && this.past(S.cut.get(h)))) fine.push([e, h]);
+      if (want === FINE && !(asked[h] & 4) && (!body[FINE][h] || S.cut.size && !this.fast && this.past(S.cut.get(h)))) fine.push([e, h]);
       if (next[h] === NONE) {
         const best = body[want]?.[h] ? want : want && body[OWN][h] ? OWN : TILED;
         if (best !== f && jump) { now[h] = best; this.pictured++; this.formed++; }
@@ -810,9 +823,17 @@ export class Houses {
     return calm;
   }
 
+  /** Where whoever looks will be a little after what is asked for now has come (`takes`), on the way they are going. `reach`: how far its shops have joinery. */
+  private ahead(reach: number): [number, number] {
+    const { x, z } = this.going, v = Math.hypot(x, z), t = Math.min(this.takes + Math.min(3, (reach * AGAIN) / 2 / Math.max(v, 0.1)), (LEAD * reach) / Math.max(v, 0.1));
+    return [this.at.x + x * t, this.at.z + z * t];
+  }
+
   /** Whoever looks has gone so far from there that the shops around him have to be made again. */
-  private past(c: [number, number] | undefined): boolean {
-    return !!c && (this.at.x - c[0]) ** 2 + (this.at.z - c[1]) ** 2 > AGAIN * AGAIN;
+  private past(c: Cut | undefined): boolean {
+    if (!c) return false;
+    const [x, z] = this.ahead(c.reach);
+    return Math.hypot(x - c.x, z - c.z) > c.reach * AGAIN;
   }
 
   /** Nobody shows these houses one by one any more. */
@@ -865,12 +886,12 @@ export class Houses {
   }
 
   private askHouses(k: number, S: Street, list: [number, number][], form: number, most: number): void {
-    const t = this.tiles[k], some = list.sort((a, b) => a[0] - b[0]).slice(0, most).map((e) => e[1]), first = Math.sqrt(list[0][0]), bit = 1 << form, eye: [number, number] = [this.at.x, this.at.z];
+    const t = this.tiles[k], some = list.sort((a, b) => a[0] - b[0]).slice(0, most).map((e) => e[1]), first = Math.sqrt(list[0][0]), bit = 1 << form, eye = this.ahead(Math.min(36, ...some.map((h) => S.cut.get(h)?.reach ?? 36))), then = this.last, from = some.map((h) => S.cut.get(h)?.try ?? 0);
     for (const h of some) S.asked[h] |= bit;
     this.busy++;
     this.waiting++;
     const there = () => t.street === S;
-    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: 0, ask: { ids: some.map((h) => S.T[h * ROW]), fine: form === FINE, at: [t.i * TILE, t.j * TILE], eye: [eye[0] - t.i * TILE, eye[1] - t.j * TILE] } }, () => (there() && this.far[k] < this.reach.own * 1.4 ? first : Infinity)).then((d) => {
+    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: 0, ask: { ids: some.map((h) => S.T[h * ROW]), fine: form === FINE, at: [t.i * TILE, t.j * TILE], eye: [eye[0] - t.i * TILE, eye[1] - t.j * TILE], from } }, () => (there() && this.far[k] < this.reach.own * 1.4 ? first : Infinity)).then((d) => {
       this.busy--;
       this.waiting--;
       // now somebody can ask for more
@@ -879,11 +900,11 @@ export class Houses {
         const mine = d?.filter((m) => m.name.endsWith(` ${S.T[h * ROW]}`));
         // nothing came for a house that is there: don't ask again, and don't wait for it either
         if (!mine?.length || !there()) { if (d && !mine?.length) S.asked[h] |= 8; else S.asked[h] &= ~bit; continue; }
-        const cut = d!.some((m) => m.name === `cut:${S.T[h * ROW]}`), dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
+        const own = `cut:${S.T[h * ROW]}`, cut = d!.find((m) => m.name === own)?.attributes[own].data, dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
         this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; this.news(k); if (!there()) { this.free(b); return; }
           // it takes the place of the one that was made for another place, if it has found room
           if (b || !S.body[form][h]) { this.free(S.body[form][h]); S.body[form][h] = b; }
-          if (form === FINE && cut) S.cut.set(h, eye);
+          if (form === FINE && cut) { S.cut.set(h, { x: eye[0], z: eye[1], try: cut[0], reach: cut[1] }); this.takes += (Math.min(8, (this.last - then) / 1000 + 0.3) - this.takes) / 2; }
           S.held = true; });
       }
     });
@@ -1020,6 +1041,8 @@ export class Houses {
   }
 
   private setFade(): void {
+    // panes that stay may follow others that go, in the next buffer
+    this.changing(STEADY, (m) => { if (nearFade.has(m)) rebind(m); });
     // the shader compares the same noise with both: what the one leaves out, the other draws
     for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); rebind(m); });
   }
@@ -1044,7 +1067,8 @@ export class Houses {
   private fade(dt: number): void {
     if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) {
       // lists are made while drawing, which may stop or leave them for later: then the change comes at once, or it would never come
-      if (++this.idle > 60) this.finish();
+      // until then each mesh is given its own share in every picture (rebind): with that of the mesh before it what is going was drawn like what is still to come, and the house was gone
+      if (++this.idle > 60) this.finish(); else this.setFade();
       return;
     }
     this.t += dt / 0.35;
@@ -1271,7 +1295,7 @@ export class Houses {
   /** All that the eye sees of a tile or of a house. */
   private show(b: Body | null | undefined, to: number): void {
     if (!b) return;
-    const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = this.bridged;
+    const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = every ? 0 : this.bridged;
     for (const s of b.spans) s?.bundle.runs[to].part();
     for (let u = 0; u < b.n; u++) {
       if (b.n > 1 && !view.off && !this.holds(b.units, u * UNIT)) continue;
@@ -1290,7 +1314,7 @@ export class Houses {
       // a single house has two lists for the sun, the first of them for the finest map alone
       const two = C === s.shade && step === 1, R = s.bundle.runs[to];
       R.part();
-      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.shaded);
+      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.every ? 0 : this.shaded);
     }
   }
   /** Says for each unit which groups the sun may light. */
@@ -1303,7 +1327,7 @@ export class Houses {
   private picture(far: boolean): number {
     const pages = far ? this.outer : this.inner;
     for (const p of pages) for (let i = 0; i < 3; i++) p.clear(i);
-    const all = view.off, box = this.box, every = this.every, bridge = this.bridged;
+    const all = view.off, box = this.box, every = this.every, bridge = every ? 0 : this.bridged;
     for (const k of this.order) {
       const t = this.tiles[k];
       if (t.now === NOTHING || (this.hid[k] && !all) || (far ? t.now === 1 && t.next < 2 : t.now !== 1 && t.next !== 1)) continue;
@@ -1341,7 +1365,7 @@ export class Houses {
 
   /** The lists of a map of the sun (1 to 4), or of the mirror (5). */
   private others(q: number): number {
-    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.shaded;
+    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.every ? 0 : this.shaded;
     for (const p of this.flat) p.clear(to);
     // half the width of what the map covers, and how much wider it is taken
     const u = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[0], K[1], K[2]), v = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[4], K[5], K[6]), a = Math.abs(K[0]), b = Math.abs(K[1]), c = Math.abs(K[2]), d = Math.abs(K[4]), e = Math.abs(K[5]), f = Math.abs(K[6]);

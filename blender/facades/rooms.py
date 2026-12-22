@@ -21,10 +21,11 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 SHELL = "shell" in argv      # only what stays of the shops when their furniture is geometry (furniture.py), larger
-ONLY = [int(a) for a in argv[1:] if a != "shell"] or ([12, 13, 14, *range(20, 36)] if SHELL else [])
+ONLY = [int(a) for a in argv[1:] if a != "shell"] or ([12, 13, 14, *range(20, 39)] if SHELL else [])
 RES = 512
 WINDOWS = {12: 40, 13: 34, 14: 14, 20: 9, 21: 16, 22: 16, 23: 20, 24: 40, 25: 5, 26: 26, 28: 46, 29: 18, 30: 24, 31: 14, 32: 4, 33: 24, 34: 30, 35: 26}
-SHOPS = {27, *WINDOWS}
+LOBBIES = (36, 37, 38)      # no lamps behind the pane, but looked into from as near as the shops
+SHOPS = {27, *WINDOWS, *LOBBIES}
 HOME = ("day", "ceil", "lamp", "tv", "hall")
 
 
@@ -44,7 +45,49 @@ def tone(q, of=PRINT):
     return [min(0.85, max(0.015, v * k * q.uniform(0.92, 1.08))) for v in q.choice(of)]
 
 
+def printed(nt, c, seed):
+    """What is printed on a carton, a tin or a bottle of colour c, for its base colour: a band, a label, a coloured lid or stripes, a name in large letters and rows of small ones.
+    Measured along the thing's own box, so that a stock of one kind looks the same all along; nothing of it is a shape, and pictures from far off don't change."""
+    q = random.Random(seed); L = nt.links; node = lambda t, **k: (n := nt.nodes.new(t), [setattr(n, a, v) for a, v in k.items()])[0]
+    def M(op, a, b=None):
+        n = node("ShaderNodeMath", operation=op)
+        for i, v in enumerate((a, b)):
+            if v is None: continue
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: L.new(v, n.inputs[i])
+        return n.outputs[0]
+    def mix(f, a, b):
+        n = node("ShaderNodeMix", data_type="RGBA"); L.new(f, n.inputs[0]) if not isinstance(f, (int, float)) else setattr(n.inputs[0], "default_value", f)
+        for i, v in ((6, a), (7, b)):
+            if isinstance(v, tuple): n.inputs[i].default_value = (*v, 1)
+            else: L.new(v, n.inputs[i])
+        return n.outputs[2]
+    within = lambda x, lo, hi: M("LESS_THAN", M("ABSOLUTE", M("SUBTRACT", x, (lo + hi) / 2)), (hi - lo) / 2)
+    g = node("ShaderNodeSeparateXYZ"); L.new(node("ShaderNodeTexCoord").outputs["Generated"], g.inputs[0]); nr = node("ShaderNodeSeparateXYZ"); L.new(node("ShaderNodeNewGeometry").outputs["Normal"], nr.inputs[0])
+    aside = M("GREATER_THAN", M("ABSOLUTE", nr.outputs[0]), 0.72); u = M("ADD", M("MULTIPLY", g.outputs[0], M("SUBTRACT", 1.0, aside)), M("MULTIPLY", g.outputs[1], aside)); v = g.outputs[2]
+    def words(lo, hi, n, a=0.16, b=0.84, thick=0.42):
+        """A row of n letters from lo to hi: each has three by three strokes, some of them left out, and a gap behind it."""
+        t = M("MULTIPLY", u, float(n)); w = node("ShaderNodeTexWhiteNoise", noise_dimensions="2D"); at = node("ShaderNodeCombineXYZ")
+        L.new(M("ADD", M("FLOOR", M("MULTIPLY", t, 3.0)), float(q.randrange(500))), at.inputs[0]); L.new(M("FLOOR", M("MULTIPLY", M("SUBTRACT", v, lo), 3.0 / (hi - lo))), at.inputs[1]); L.new(at.outputs[0], w.inputs["Vector"])
+        return M("MULTIPLY", M("MULTIPLY", within(v, lo, hi), within(u, a, b)), M("MULTIPLY", M("GREATER_THAN", w.outputs[0], thick), M("LESS_THAN", M("FRACT", t), 0.8)))
+    light = sum(c) / 3 > 0.33; dark = ((0.5, 0.04, 0.03), (0.03, 0.08, 0.26), (0.04, 0.17, 0.08), (0.05, 0.05, 0.055), (0.62, 0.3, 0.03)); pale = ((0.78, 0.75, 0.66), (0.78, 0.75, 0.66), (0.76, 0.55, 0.1), (0.7, 0.74, 0.76))
+    d = q.choice(dark if light else pale); e = q.choice(pale if light else dark); kind = q.randrange(5); col = tuple(c); n = q.randint(4, 8)
+    if kind == 0: a = q.uniform(0.3, 0.42); f = mix(within(v, a, a + 0.36), col, d); f = mix(words(a + 0.11, a + 0.26, n), f, col); return mix(words(0.12, 0.17, 16), f, d)
+    if kind == 1:
+        paper = (0.76, 0.74, 0.68) if q.random() < 0.7 else d; ink = (0.05, 0.05, 0.06) if sum(paper) > 1.2 else (0.76, 0.74, 0.68); f = mix(M("MULTIPLY", within(v, 0.16, 0.84), within(u, 0.1, 0.9)), col, paper)
+        f = mix(words(0.58, 0.74, n), f, col if abs(sum(col) - sum(paper)) > 0.5 else ink)
+        for k in range(3): f = mix(words(0.42 - 0.09 * k, 0.455 - 0.09 * k, 15, b=q.uniform(0.5, 0.84)), f, ink)
+        return f
+    if kind == 2:
+        f = mix(M("GREATER_THAN", v, 0.6), col, d); f = mix(words(0.68, 0.85, n), f, col); r2 = M("ADD", M("POWER", M("MULTIPLY", M("SUBTRACT", u, 0.5), 1.0), 2.0), M("POWER", M("SUBTRACT", v, 0.33), 2.0))
+        f = mix(M("LESS_THAN", r2, 0.035), f, e); return mix(M("LESS_THAN", r2, 0.012), f, d)
+    if kind == 3: f = mix(M("MULTIPLY", within(v, 0.06, 0.4), M("LESS_THAN", M("FRACT", M("MULTIPLY", M("ADD", u, v), q.choice((2.0, 3.0, 4.0)))), 0.45)), col, d); return mix(words(0.55, 0.78, n), f, d)
+    f = mix(within(v, 0.1, 0.16), col, d); f = mix(within(v, 0.86, 0.92), f, d); f = mix(words(0.46, 0.7, n), f, d); return mix(words(0.28, 0.34, 14), f, d)
+
+
 class Room:
+    pr = False      # what is made now has print on it (`printed`)
+
     def __init__(self, i, W, H, D, wall, floor, ceil=(0.75, 0.74, 0.72)):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.i, self.W, self.H, self.D = i, W, H, D
@@ -60,7 +103,7 @@ class Room:
         self.box(-W / 2 - t, W / 2 + t, D, D + t, -t, H + t, wall)
 
     def mat(self, c, rough=0.7, emit=0.0, wood=False, metal=0.0):
-        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal, self.grp if emit else "")
+        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal, self.grp if emit else "", self.pr)
         if k in self.mats:
             return self.mats[k]
         m = bpy.data.materials.new("m")
@@ -85,6 +128,7 @@ class Room:
             br.inputs["Color1"].default_value = (*[v * 1.2 for v in c], 1); br.inputs["Color2"].default_value = (*[v * 0.75 for v in c], 1)
             br.inputs["Mortar"].default_value = (*[v * 0.3 for v in c], 1)
             nt.links.new(tc.outputs["Object"], mp.inputs[0]); nt.links.new(mp.outputs[0], br.inputs["Vector"]); nt.links.new(br.outputs["Color"], b.inputs["Base Color"])
+        if self.pr: nt.links.new(printed(nt, c, repr(k[0])), b.inputs["Base Color"])
         self.mats[k] = m
         return m
 
@@ -302,10 +346,11 @@ class Room:
             x = x0 + 0.03; z = z0 + rh * k + 0.012
             while x < x1 - 0.05:
                 if goods:
-                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = tone(r)
+                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = tone(r); self.pr = True
                     for _ in range(n):
                         if x < x1 - w: b(x, x + w * 0.9, 0.05, depth - 0.02, z, z + h, col)
                         x += w
+                    self.pr = False
                 else:
                     if r.random() < 0.12: x += r.uniform(0.05, 0.25); continue
                     w = r.uniform(0.02, 0.055); h = r.uniform(0.55, 0.88) * rh; g = r.uniform(0.02, 0.7); col = [min(0.9, max(0.02, g * r.uniform(0.5, 1.5))) for _ in range(3)]
@@ -631,24 +676,24 @@ def wares(r, x0, x1, z0, z1, rows, depth=0.45, side=None, a0=0, a1=0, c=(0.62, 0
                 while u + rad * 2 < e:
                     for t in range(m if q.random() < 0.85 else 1):
                         cy(u + rad, depth - rad - 0.03, z + h * t, z + h * (t + 1) - 0.004, rad, (0.6, 0.6, 0.6), metal=0.6, rough=0.35)
-                        cy(u + rad, depth - rad - 0.03, z + h * t + 0.015, z + h * (t + 1) - 0.02, rad + 0.002, col if q.random() < 0.8 else col2)
+                        r.pr = True; cy(u + rad, depth - rad - 0.03, z + h * t + 0.015, z + h * (t + 1) - 0.02, rad + 0.002, col if q.random() < 0.8 else col2); r.pr = False
                     u += rad * 2 + 0.012
             elif kind == "cartons":
                 bw = q.uniform(0.13, 0.26); h = q.uniform(0.09, 0.2); m = max(1, int((rh - 0.05) / h))
                 while u + bw < e:
                     for t in range(q.randint(1, m)):
-                        b(u, u + bw - 0.006, 0.05, depth - q.uniform(0.02, 0.06), z + h * t, z + h * (t + 1) - 0.004, col); b(u + bw * 0.2, u + bw * 0.75, depth - 0.02, depth - 0.018, z + h * (t + 0.25), z + h * (t + 0.7), col2)
+                        r.pr = True; b(u, u + bw - 0.006, 0.05, depth - q.uniform(0.02, 0.06), z + h * t, z + h * (t + 1) - 0.004, col); r.pr = False; b(u + bw * 0.2, u + bw * 0.75, depth - 0.02, depth - 0.018, z + h * (t + 0.25), z + h * (t + 0.7), col2)
                     u += bw
             elif kind == "bottles":
                 h = min(rh - 0.06, q.uniform(0.2, 0.3))
-                while u + 0.08 < e: cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
+                while u + 0.08 < e: r.pr = True; cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); r.pr = False; cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
             elif kind == "jars":
                 while u + 0.12 < e:
                     h = min(rh - 0.05, 0.17); cy(u + 0.055, depth - 0.08, z, z + h, 0.05, tone(q), rough=0.15); cy(u + 0.055, depth - 0.08, z + h, z + h + 0.02, 0.052, (0.55, 0.5, 0.4), metal=0.7); u += 0.125
             elif kind == "bins":
                 while u + 0.24 < e: b(u, u + 0.225, 0.08, depth - 0.02, z, z + 0.13, col); b(u + 0.02, u + 0.205, 0.1, depth - 0.05, z + 0.125, z + 0.16, (0.4, 0.38, 0.34)); u += 0.24
             else:
-                while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); u += bw + q.uniform(0.02, 0.15)
+                while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); r.pr = True; b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); r.pr = False; u += bw + q.uniform(0.02, 0.15)
 
 
 def side(r, s, d0, d1, y0, y1, z0, z1, c, *a, **k):
@@ -719,11 +764,11 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         r.box(x0, x0 + 0.7, 2.9, 5.0, 0.08, 0.12, (0.62, 0.62, 0.6)); r.box(x0, x0 + 0.7, 2.9, 5.0, 0.6, 0.64, (0.62, 0.62, 0.6)); r.box(x0 + 0.33, x0 + 0.37, 2.9, 5.0, 0.12, 0.64, (0.62, 0.62, 0.6))
         y = 2.95
         while y < 4.8:
-            c = tone(q); w = q.uniform(0.18, 0.34)
+            c = tone(q); w = q.uniform(0.18, 0.34); r.pr = True
             for t in range(q.randint(1, 3)): r.box(x0 + 0.03, x0 + 0.3, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c); r.box(x0 + 0.4, x0 + 0.67, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c)
             if q.random() < 0.6: r.cyl(x0 + 0.35, y + w / 2, 0.64, 0.64 + q.uniform(0.2, 0.34), 0.11, tone(q), 0.14)
             else: r.box(x0 + 0.12, x0 + 0.58, y, y + w - 0.03, 0.64, 0.64 + q.uniform(0.1, 0.35), tone(q))
-            y += w
+            y += w; r.pr = False
     # the counter with its till, brooms in a barrel
     r.box(1.35, 2.7, 1.3, 1.8, 0, 0.94, (0.4, 0.27, 0.17), wood=True); r.box(1.3, 2.75, 1.25, 1.85, 0.94, 0.98, (0.2, 0.13, 0.08), 0.35)
     r.till(2.05, 1.58, 0.98, -1); r.box(1.42, 1.62, 1.4, 1.6, 0.98, 1.2, (0.55, 0.1, 0.07))
@@ -740,14 +785,18 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         z = 1.0 + 0.36 * k; r.box(-1.33, -0.67, 2.9, 5.0, z, z + 0.02, (0.62, 0.62, 0.6)); y = 2.93
         while y < 4.85:
             w, h, c = q2.uniform(0.09, 0.2), q2.uniform(0.14, 0.31), tone(q2)
+            r.pr = True
             for x in (-1.31, -0.94): r.box(x, x + 0.25, y, y + w * 0.93, z + 0.02, z + 0.02 + h, c)
+            r.pr = False
             y += w
     tiles(r, (0.46, 0.45, 0.41), t=0.305); odds(r, 1, 0.5); wares(r, 0, 0, 0.08, 1.35, 3, 0.4, side=1, a0=1.95, a1=2.6)
     # seeds and cards on a turning stand, a stack of baskets, sheets of paper about offers
     for k in range(5): r.cyl(2.2, 0.95, 0.35 + 0.28 * k, 0.55 + 0.28 * k, 0.17, tone(q), 0.2, n=8)
     r.cyl(2.2, 0.95, 0, 1.75, 0.02, (0.5, 0.5, 0.5), metal=0.9)
     for k in range(6): r.box(-2.75, -2.38, 0.28, 0.72, 0.06 * k, 0.06 * k + 0.05, (0.45, 0.04, 0.03), 0.4)
+    r.pr = True
     for k in range(3): side(r, 1, 0, 0.004, 1.0 + 0.45 * k, 1.36 + 0.45 * k, 1.9, 2.4, [(0.7, 0.62, 0.1), (0.75, 0.74, 0.7), (0.6, 0.08, 0.06)][k])
+    r.pr = False
     return r
 
 
@@ -976,7 +1025,7 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.shelf(0, 0, 0, 2.1, 6, 0.4, side=-1, a0=1.6, a1=5.8, goods=True, c=(0.75, 0.75, 0.73))
     for k in range(4):
         z = 0.1 + 0.34 * k; r.box(-0.9, -0.3, 2.2, 5.0, z - 0.02, z, (0.7, 0.7, 0.7)); y = 2.2
-        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), tone(r.r)); y += w
+        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.pr = True; r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), tone(r.r)); r.pr = False; y += w
     r.box(1.4, 2.1, 1.7, 3.8, 0, 1.0, (0.3, 0.22, 0.15)); r.box(1.35, 2.15, 1.65, 3.85, 1.0, 1.04, (0.6, 0.6, 0.58)); r.shelf(0, 0, 0.9, 2.4, 5, 0.25, side=1, a0=1.6, a1=4.4, goods=True); r.till(1.75, 2.3, 1.04, -1)
     for y in (1.0, 3.0, 5.0):
         for x in (-1.6, 0.75): r.tube(x, y - 0.6, y + 0.6, 2.95, 24 if (x, y) not in ((0.75, 1.0), (-1.6, 5.0)) else 0.0, 0.25)
@@ -984,8 +1033,10 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.pendant(1.75, 2.4, 2.15, 0.12, 20)
     tiles(r, (0.5, 0.49, 0.45), t=0.305); odds(r, 1, 1.3)
     side(r, -1, 0, 0.5, 0.1, 1.5, 0, 0.95, (0.12, 0.2, 0.42), 0.4); side(r, -1, 0.02, 0.48, 0.12, 1.48, 0.95, 0.99, (0.65, 0.75, 0.8), 0.1)
+    r.pr = True
     for k in range(4): side(r, -1, 0, 0.004, 0.15 + 0.36 * k, 0.45 + 0.36 * k, 1.35 + 0.1 * (k & 1), 1.85 + 0.1 * (k & 1), tone(r.r))
     for k in range(7): side(r, 1, 0, 0.004, 0.12 + 0.2 * k, 0.28 + 0.2 * k, 1.25 + 0.3 * (k % 3), 1.48 + 0.3 * (k % 3), tone(r.r))
+    r.pr = False
     return r
 
 
@@ -1019,7 +1070,7 @@ def r26():  # records and books in bins
             r.box(x0, x0 + 1.2, y0, y0 + 1.0, 0, 0.72, (0.35, 0.22, 0.12)); r.box(x0 + 0.03, x0 + 1.17, y0 + 0.02, y0 + 0.98, 0.72, 0.74, (0.05, 0.05, 0.05))
             for i in range(3):
                 y = y0 + 0.06
-                while y < y0 + 0.92: r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), tone(r.r)); y += 0.03
+                while y < y0 + 0.92: r.pr = True; r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), tone(r.r)); r.pr = False; y += 0.03
     for k in range(8): r.frame(1.3 + 0.62 * k, 2.0 + 0.4 * (k % 2), 0.38, 0.38, side=-1)
     r.box(1.0, 2.2, 1.0, 1.6, 0, 1.0, (0.3, 0.18, 0.1)); r.box(1.2, 1.7, 1.1, 1.5, 1.0, 1.12, (0.05, 0.05, 0.05)); r.plant(2.3, 0.7, 1.4)
     for x, y in ((-1.5, 1.8), (0.0, 1.8), (-1.5, 4.2), (0.0, 4.2)): r.pendant(x, y, 2.35, 0.16, 16)
@@ -1299,7 +1350,7 @@ def r33():  # an apothecary: cabinets with drawers, jars and boxes above them, a
             while u < a1 - 0.1:
                 if q.random() < 0.16: kind = q.randrange(3)
                 if kind == 0: w2, h, c = 0.11, 0.2, q.choice(((0.24, 0.11, 0.03), (0.24, 0.11, 0.03), (0.6, 0.62, 0.58), (0.05, 0.12, 0.25))); at(u, u + 0.09, 0.14, 0.23, z, z + h, c, 0.12); at(u + 0.012, u + 0.078, 0.23, 0.233, z + 0.05, z + 0.13, (0.75, 0.72, 0.6)); at(u + 0.015, u + 0.075, 0.155, 0.215, z + h, z + h + 0.035, brass if q.random() < 0.3 else (0.05, 0.04, 0.03))
-                elif kind == 1: w2, h, c = q.uniform(0.08, 0.14), q.uniform(0.12, 0.24), tone(q); at(u, u + w2 - 0.008, 0.05, 0.24, z, z + h, c); at(u + 0.012, u + w2 - 0.02, 0.24, 0.242, z + h * 0.35, z + h * 0.7, tone(q))
+                elif kind == 1: w2, h, c = q.uniform(0.08, 0.14), q.uniform(0.12, 0.24), tone(q); r.pr = True; at(u, u + w2 - 0.008, 0.05, 0.24, z, z + h, c); r.pr = False; at(u + 0.012, u + w2 - 0.02, 0.24, 0.242, z + h * 0.35, z + h * 0.7, tone(q))
                 else: w2, h = 0.13, 0.16; at(u, u + 0.12, 0.1, 0.22, z, z + h, (0.74, 0.73, 0.69), 0.25); at(u + 0.03, u + 0.09, 0.22, 0.222, z + 0.05, z + 0.1, (0.1, 0.2, 0.3))
                 u += w2
     wall(lambda u0, u1, d0, d1, z0, z1, c, *a, **k: r.box(u0, u1, 7.0 - d1, 7.0 - d0, z0, z1, c, *a, **k), -2.3, 2.3)
@@ -1310,7 +1361,7 @@ def r33():  # an apothecary: cabinets with drawers, jars and boxes above them, a
     for x, y in ((-0.85, 1.9), (0.9, 2.3)):
         r.table(x, y, 1.0, 1.0, 0.78, OAK)
         for i in range(3):
-            for j in range(3): X, Y = x - 0.32 + 0.32 * i, y - 0.32 + 0.32 * j; c = tone(q); h = q.uniform(0.08, 0.26); r.box(X - 0.12, X + 0.12, Y - 0.12, Y + 0.12, 0.78, 0.78 + h, c) if q.random() < 0.5 else r.cyl(X, Y, 0.78, 0.78 + h, 0.1, c, 0.12, n=16)
+            for j in range(3): X, Y = x - 0.32 + 0.32 * i, y - 0.32 + 0.32 * j; c = tone(q); h = q.uniform(0.08, 0.26); r.pr = True; r.box(X - 0.12, X + 0.12, Y - 0.12, Y + 0.12, 0.78, 0.78 + h, c) if q.random() < 0.5 else r.cyl(X, Y, 0.78, 0.78 + h, 0.1, c, 0.12, n=16); r.pr = False
     r.bar3((-2.0, 5.2, 0), (-2.42, 5.2, 2.7), 0.04, OAK); r.bar3((-2.0, 5.6, 0), (-2.42, 5.6, 2.7), 0.04, OAK); side(r, -1, 0.36, 0.4, 1.0, 6.3, 2.68, 2.71, brass, 0.3, metal=0.9)
     for k in range(8): z = 0.32 * (k + 1); X = -2.0 - 0.42 * z / 2.7; r.box(X - 0.02, X + 0.02, 5.2, 5.6, z - 0.015, z + 0.015, OAK)
     for x, y in ((-1.1, 1.6), (1.1, 1.6), (-0.8, 4.4), (0.8, 4.4), (0, 3.0)): r.pendant(x, y, 2.45, 0.16, 34, (0.95, 0.9, 0.78), 12)
@@ -1388,7 +1439,7 @@ def r35():  # wine and spirits: walls of bottles, cases stacked on the floor
     r.box(1.5, 2.1, 0.9, 2.9, 0, 1.02, wood, 0.4); r.box(1.44, 2.16, 0.85, 2.95, 1.02, 1.06, (0.12, 0.11, 0.1), 0.15); r.till(1.8, 1.4, 1.06); r.box(1.6, 2.0, 2.2, 2.7, 1.06, 1.3, (0.6, 0.62, 0.62), 0.1); wares(r, 0, 0, 0.9, 2.2, 4, 0.22, side=1, a0=0.7, a1=3.0)
     # cases, some of them open, with bottles in them
     for x, y, n in ((-0.8, 1.6, 3), (-0.3, 1.6, 2), (-0.8, 2.05, 2), (0.0, 3.4, 4), (0.5, 3.4, 2), (0.0, 3.85, 3), (-1.0, 4.4, 2)):
-        for k in range(n): c = q.choice(((0.42, 0.29, 0.17), (0.42, 0.29, 0.17), (0.62, 0.58, 0.5), (0.5, 0.36, 0.2))); r.box(x - 0.2, x + 0.2, y - 0.17, y + 0.17, 0.3 * k, 0.3 * k + 0.29, [v * q.uniform(0.85, 1.1) for v in c], 0.9); r.box(x - 0.12, x + 0.12, y - 0.172, y - 0.17, 0.3 * k + 0.08, 0.3 * k + 0.2, tone(q), 0.9)
+        for k in range(n): c = q.choice(((0.42, 0.29, 0.17), (0.42, 0.29, 0.17), (0.62, 0.58, 0.5), (0.5, 0.36, 0.2))); r.pr = True; r.box(x - 0.2, x + 0.2, y - 0.17, y + 0.17, 0.3 * k, 0.3 * k + 0.29, [v * q.uniform(0.85, 1.1) for v in c], 0.9); r.pr = False; r.box(x - 0.12, x + 0.12, y - 0.162, y - 0.16, 0.3 * k + 0.08, 0.3 * k + 0.2, tone(q), 0.9)
         c, l = q.choice(glass), tone(q); [bot(x - 0.12 + 0.08 * i, y - 0.08 + 0.09 * j, 0.3 * n - 0.06, 0.3, c, l, 0) for i in range(4) for j in range(3)]
     r.cyl(0.7, 1.9, 0, 0.85, 0.29, wood, 0.29); r.cyl(0.7, 1.9, 0.4, 0.46, 0.31, (0.1, 0.1, 0.1), metal=0.8); r.cyl(0.7, 1.9, 0.85, 0.88, 0.33, wood)
     for k in range(9): a = 0.7 * k; bot(0.7 + 0.2 * math.cos(a), 1.9 + 0.2 * math.sin(a), 0.88, 0.31, glass[k % 3], tone(q), 0)
@@ -1399,5 +1450,134 @@ def r35():  # wine and spirits: walls of bottles, cases stacked on the floor
     return r
 
 
-for i in ONLY or range(36):
+# ---- halls behind the doors of offices, hotels and old blocks of flats
+
+def lift(r, x, c, frame, w=1.0, h=2.15, side_=None, lit=(1.0, 0.72, 0.4)):
+    """Doors of a lift in the back wall: two leaves, a frame, an arrow and a button that glow."""
+    D = r.D; r.box(x - w / 2 - 0.09, x + w / 2 + 0.09, D - 0.05, D, 0, h + 0.09, frame, 0.3, metal=0.9)
+    for s in (-1, 1): r.box(x + (0.004 if s > 0 else -w / 2), x + (w / 2 if s > 0 else -0.004), D - 0.055, D - 0.045, 0.01, h, c, 0.28, metal=0.9)
+    r.box(x - 0.07, x + 0.07, D - 0.06, D, h + 0.16, h + 0.24, (0.03, 0.03, 0.03), 0.3); r.box(x - 0.03, x + 0.03, D - 0.064, D - 0.06, h + 0.18, h + 0.22, lit, 0.5, 5)
+    r.box(x + w / 2 + 0.16, x + w / 2 + 0.24, D - 0.02, D, 1.0, 1.18, frame, 0.3, metal=0.9); r.ball(x + w / 2 + 0.2, D - 0.022, 1.13, 0.012, lit, 5)
+
+
+def armchair(r, x, y, c, turn=1, legs=(0.12, 0.07, 0.04)):
+    """An easy chair that looks along the hall (turn 1: away from the window, -1: towards it)."""
+    b = lambda x0, x1, y0, y1, z0, z1, bv=0.05: r.box(x + x0, x + x1, y + min(turn * y0, turn * y1), y + max(turn * y0, turn * y1), z0, z1, c, 0.85, bevel=bv)
+    b(-0.3, 0.3, -0.3, 0.38, 0.18, 0.44); b(-0.38, 0.38, -0.42, -0.24, 0.18, 0.88); b(-0.4, -0.28, -0.4, 0.36, 0.18, 0.62, 0.04); b(0.28, 0.4, -0.4, 0.36, 0.18, 0.62, 0.04)
+    for sx in (-1, 1):
+        for sy in (-1, 1): r.cyl(x + sx * 0.32, y + sy * 0.32, 0, 0.18, 0.015, legs, 0.022)
+
+
+def urn(r, x, y, z, h, c, top=None):
+    """A large vase with branches in it."""
+    turned(r, x, y, z, [(0.42 * h * u, h * v) for u, v in ((0.55, 0), (0.6, 0.05), (0.45, 0.1), (0.95, 0.5), (1.0, 0.7), (0.62, 0.92), (0.72, 1.0))], c, 0.2)
+    q = r.r; v, f = [], []
+    for k in range(26):
+        a, e = k * 2.4, q.uniform(0.5, 1.45); a_ = r.leaf((x, y, z + h * 0.95), (math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)), h * q.uniform(0.9, 1.7), 0.05, q.uniform(0.1, 0.5), 3, 0.4, 0.3); n = len(v); v += a_[0]; f += [tuple(n + i for i in g) for g in a_[1]]
+    r.add(v, f, r.mat(top or (0.06, 0.14, 0.05), 0.5), True)
+
+
+def r36():  # an old block of flats or a hotel: marble to the height of a hand rail, a chessboard on the floor, brass boxes for the post, two lifts, a palm
+    r = Room(36, 5.0, 3.8, 7.0, (0.66, 0.58, 0.42), (0.5, 0.47, 0.42), (0.78, 0.74, 0.64)); W, D, H = r.W, r.D, r.H; brass, stone, dark = (0.62, 0.42, 0.16), (0.68, 0.64, 0.56), (0.07, 0.075, 0.07)
+    tiles(r, (0.62, 0.59, 0.52), (0.06, 0.065, 0.06), 0.4)
+    for s in (-1, 1):
+        for k in range(7): c = [v * (0.92 + 0.05 * ((k * 5 + (s > 0) * 3) % 4)) for v in stone]; side(r, s, 0, 0.03, k * 1.0 + 0.004, k * 1.0 + 0.996, 0.18, 1.28, c, 0.18)
+        side(r, s, 0, 0.045, 0, D, 0, 0.18, dark, 0.15); side(r, s, 0, 0.055, 0, D, 1.28, 1.35, dark, 0.15)
+        for y in (0.5, 2.6, 4.7): side(r, s, 0, 0.02, y, y + 1.75, 1.55, 3.0, (0.6, 0.52, 0.36)); side(r, s, 0, 0.03, y + 0.05, y + 1.7, 1.6, 2.95, (0.72, 0.64, 0.48))
+        side(r, s, 0, 0.1, 0, D, H - 0.2, H - 0.1, (0.74, 0.7, 0.6)); side(r, s, 0, 0.2, 0, D, H - 0.1, H, (0.8, 0.76, 0.66))
+    r.box(-W / 2, W / 2, D - 0.03, D, 0.18, 2.6, stone, 0.18); r.box(-W / 2, W / 2, D - 0.045, D, 0, 0.18, dark, 0.15); r.box(-W / 2, W / 2, D - 0.06, D, 2.6, 2.68, dark, 0.15); r.box(-W / 2, W / 2, D - 0.2, D, H - 0.1, H, (0.8, 0.76, 0.66))
+    for x in (-1.0, 0.55): lift(r, x, brass, dark)
+    r.cyl(-0.22, D - 0.06, 2.95, 2.955, 0.2, brass, n=32, metal=0.9)
+    # a clock over the lifts
+    o = r.cyl; ring = [(-0.22 + 0.24 * math.cos(a * math.pi / 16), D - 0.05, 3.1 + 0.24 * math.sin(a * math.pi / 16)) for a in range(32)]; r.add(ring, [tuple(range(32))], r.mat((0.9, 0.87, 0.78), 0.4, 0.5)); r.box(-0.227, -0.213, D - 0.06, D - 0.054, 3.1, 3.29, (0.03, 0.03, 0.03)); r.box(-0.22, -0.09, D - 0.06, D - 0.054, 3.093, 3.107, (0.03, 0.03, 0.03))
+    # beams under the ceiling, three lamps of glass between them
+    for y in (1.6, 3.4, 5.2): r.box(-W / 2, W / 2, y - 0.14, y + 0.14, H - 0.22, H, (0.76, 0.71, 0.6))
+    for y in (0.75, 2.5, 4.3, 6.1): r.rose(0, y, 0.3); r.cyl(0, y, H - 0.62, H, 0.012, brass, metal=0.9); turned(r, 0, y, H - 0.92, ((0.03, 0), (0.19, 0.08), (0.24, 0.2), (0.2, 0.31), (0.04, 0.33)), (1, 0.9, 0.72), 0.4, 6); r.light(0, y, H - 1.05, 62, 0.14)
+    # boxes for the post, a shelf below them
+    side(r, -1, 0, 0.09, 3.3, 5.1, 0.95, 1.95, [v * 0.8 for v in brass], 0.3, metal=0.9)
+    for a in range(9):
+        for b in range(5): side(r, -1, 0.09, 0.098, 3.33 + 0.194 * a, 3.33 + 0.194 * a + 0.18, 0.98 + 0.19 * b, 0.98 + 0.19 * b + 0.175, brass, 0.25, metal=0.9); side(r, -1, 0.098, 0.103, 3.38 + 0.194 * a, 3.38 + 0.194 * a + 0.08, 1.1 + 0.19 * b, 1.12 + 0.19 * b, (0.05, 0.05, 0.05)); side(r, -1, 0.098, 0.106, 3.47 + 0.194 * a, 3.48 + 0.194 * a, 1.03 + 0.19 * b, 1.045 + 0.19 * b, (0.1, 0.1, 0.1))
+    side(r, -1, 0, 0.3, 3.25, 5.15, 0.82, 0.86, dark, 0.15)
+    # a table with lamp and mirror opposite, two chairs, a rug, the palm
+    X = W / 2 - 0.24; r.box(X - 0.22, X + 0.2, 3.3, 4.7, 0.78, 0.82, WALNUT, 0.25)
+    for y in (3.36, 4.64):
+        for x in (X - 0.17, X + 0.15): r.cyl(x, y, 0, 0.78, 0.018, WALNUT, 0.03)
+    r.lamp(X, 3.55, floor=False, base=0.82, p=0); r.emit = [(a, b, "ceil") for a, b, _ in r.emit]; r.lit = [(a, b, "ceil") for a, b, _ in r.lit]; r.light(X, 3.55, 1.5, 14, 0.1); r.light(X, 3.55, 1.0, 10, 0.1)
+    urn(r, X, 4.35, 0.82, 0.34, (0.1, 0.16, 0.3)); side(r, 1, 0.03, 0.06, 3.35, 4.65, 1.5, 2.75, brass, 0.3, metal=0.9); side(r, 1, 0.06, 0.066, 3.42, 4.58, 1.57, 2.68, (0.75, 0.78, 0.78), 0.03, metal=1.0)
+    r.box(-0.95, 0.95, 1.7, 5.0, 0.006, 0.02, (0.25, 0.04, 0.04), 0.95); r.box(-0.85, 0.85, 1.8, 4.9, 0.02, 0.022, (0.42, 0.28, 0.12), 0.95); r.box(-0.8, 0.8, 1.85, 4.85, 0.022, 0.024, (0.28, 0.05, 0.045), 0.95)
+    for k in range(7): r.box(-0.16, 0.16, 2.05 + 0.41 * k, 2.25 + 0.41 * k, 0.024, 0.026, (0.45, 0.32, 0.15), 0.95)
+    armchair(r, X - 0.3, 2.45, (0.2, 0.06, 0.05)); armchair(r, X - 0.3, 5.55, (0.2, 0.06, 0.05), -1); r.plant(-1.95, 2.35, 1.9); r.plant(-1.95, 6.2, 1.6); r.cyl(1.95, 1.62, 0, 0.55, 0.13, brass, metal=0.9)
+    for s in (-1, 1): wall_lamp(r, s, 2.45 if s < 0 else 5.6, 2.1, 10)
+    return r
+
+
+def r37():  # an office building: a counter of stone with a screen, gates of glass, steel lifts, lines of light in a dark ceiling, one large painting
+    r = Room(37, 5.0, 3.8, 7.0, (0.6, 0.6, 0.58), (0.45, 0.44, 0.42), (0.12, 0.12, 0.12)); W, D, H = r.W, r.D, r.H; steel, q = (0.55, 0.56, 0.57), r.r
+    tiles(r, (0.5, 0.49, 0.47), t=0.8, joint=(0.25, 0.25, 0.24))
+    for k in range(9): side(r, -1, 0, 0.03, k * 0.8 + 0.003, k * 0.8 + 0.797, 0, H, [v * q.uniform(0.94, 1.05) for v in (0.34, 0.33, 0.32)], 0.25)
+    # slats of oak on the right wall
+    for k in range(64): side(r, 1, 0, 0.05, 0.05 + 0.108 * k, 0.05 + 0.108 * k + 0.07, 0, H, [v * q.uniform(0.85, 1.15) for v in (0.36, 0.22, 0.11)], 0.5)
+    r.box(-W / 2, W / 2, D - 0.04, D, 0, H, (0.5, 0.49, 0.47), 0.2)
+    for x in (-1.55, -0.2, 1.15): lift(r, x, steel, (0.3, 0.3, 0.31), 1.05, 2.3, lit=(0.8, 0.9, 1.0))
+    r.box(-W / 2, W / 2, D - 0.05, D, 2.62, 2.66, (1, 1, 1), 0.5, 4)
+    # lines of light
+    for k, x in enumerate((-1.9, -0.95, 0.0, 0.95, 1.9)): r.box(x - 0.09, x + 0.09, 0.2, D - 0.2, H - 0.1, H - 0.04, (0.05, 0.05, 0.05)); r.box(x - 0.035, x + 0.035, 0.25, D - 0.25, H - 0.105, H - 0.1, (1, 1, 1), 0.5, 26)
+    # the counter
+    r.box(-2.3, -0.65, 3.0, 3.75, 0, 1.08, (0.62, 0.6, 0.56), 0.15); r.box(-2.36, -0.59, 2.93, 3.3, 1.08, 1.14, (0.1, 0.1, 0.1), 0.12); r.box(-2.2, -0.75, 2.985, 3.0, 0.1, 0.16, (1, 0.9, 0.75), 0.5, 6)
+    r.box(-2.27, -0.68, 2.988, 3.0, 0.22, 1.05, (0.04, 0.035, 0.03), 0.6)
+    for k in range(12): r.box(-2.24 + 0.128 * k, -2.24 + 0.128 * k + 0.09, 2.975, 3.0, 0.24, 1.02, (0.3, 0.18, 0.09), 0.4)
+    r.box(-1.75, -1.25, 3.42, 3.45, 1.12, 1.45, (0.03, 0.03, 0.035), 0.3); r.box(-1.52, -1.48, 3.44, 3.47, 1.0, 1.2, (0.05, 0.05, 0.05)); r.box(-1.1, -0.95, 3.05, 3.2, 1.14, 1.17, (0.7, 0.7, 0.7), 0.3); urn(r, -2.05, 3.1, 1.14, 0.24, (0.75, 0.74, 0.7), (0.1, 0.2, 0.06))
+    # gates before the lifts
+    for x in (-0.35, 0.55, 1.45, 2.3):
+        r.box(x - 0.09, x + 0.09, 4.45, 5.65, 0, 0.95, steel, 0.3, metal=0.9, bevel=0.02); r.box(x - 0.092, x + 0.092, 4.44, 5.66, 0.95, 0.98, (0.04, 0.04, 0.045), 0.15); r.box(x - 0.03, x + 0.03, 4.52, 4.62, 0.98, 0.985, (0.2, 0.9, 0.4), 0.5, 3)
+        if x < 2: r.box(x + 0.09, x + 0.43, 5.04, 5.055, 0.25, 1.35, (0.55, 0.66, 0.66), 0.05); r.box(x + 0.47, x + 0.81, 5.04, 5.055, 0.25, 1.35, (0.55, 0.66, 0.66), 0.05)
+    # the painting, chairs and a low table under it
+    X = -W / 2 + 0.03; r.box(X, X + 0.05, 0.75, 2.65, 1.25, 2.75, (0.8, 0.79, 0.75))
+    for k in range(34):
+        y, z, l, h = q.uniform(0.78, 2.3), q.uniform(1.28, 2.6), q.uniform(0.12, 0.6), q.uniform(0.03, 0.2); r.box(X + 0.05, X + 0.051 + 0.0003 * k, y, min(2.62, y + l), z, min(2.72, z + h), q.choice(((0.08, 0.2, 0.32), (0.75, 0.32, 0.08), (0.12, 0.13, 0.14), (0.7, 0.66, 0.55), (0.3, 0.45, 0.5), (0.8, 0.6, 0.2))))
+    for y in (1.2, 2.2): r.spot(-1.2, y, H - 0.12, (-2.45, y, 2.0), 20, 50)
+    armchair(r, 1.75, 1.75, (0.13, 0.15, 0.17)); armchair(r, 1.75, 3.45, (0.13, 0.15, 0.17), -1); r.cyl(1.75, 2.6, 0.36, 0.39, 0.34, (0.6, 0.58, 0.54), n=32, rough=0.15); r.cyl(1.75, 2.6, 0, 0.36, 0.03, (0.1, 0.1, 0.1)); r.cyl(1.75, 2.6, 0, 0.015, 0.2, (0.1, 0.1, 0.1))
+    for k in range(3): r.box(1.6 + 0.012 * k, 1.82 + 0.012 * k, 2.52 + 0.01 * k, 2.8 + 0.01 * k, 0.39 + 0.012 * k, 0.4 + 0.012 * k, tone(q))
+    r.box(2.0, 2.42, 0.6, 1.02, 0, 0.5, (0.14, 0.14, 0.14), 0.5); r.plant(2.2, 0.8, 1.9, 0.24); r.box(0.75, 2.3, 4.0, 4.03, 0, 0.0, (0, 0, 0)) if False else None
+    r.box(-0.95, 0.95, 0.35, 1.9, 0.006, 0.02, (0.06, 0.06, 0.065), 0.95)
+    return r
+
+
+def r38():  # new flats: a wall of boards with light along it, a bench, parcels in a rack, a cloud of small lamps, a bicycle somebody has left
+    r = Room(38, 5.0, 3.6, 7.0, (0.72, 0.7, 0.66), (0.42, 0.29, 0.17), (0.8, 0.79, 0.77)); W, D, H = r.W, r.D, r.H; q = r.r; oak, green = (0.44, 0.29, 0.15), (0.1, 0.2, 0.17)
+    for k in range(47): side(r, -1, 0, 0.035, 0.04 + 0.148 * k, 0.04 + 0.148 * k + 0.14, 0.1, 2.75, [v * q.uniform(0.82, 1.12) for v in oak], 0.45)
+    side(r, -1, 0, 0.07, 0, D, 2.75, 2.8, oak, 0.4); side(r, -1, 0.035, 0.06, 0.1, D - 0.1, 2.8, 2.815, (1, 0.93, 0.8), 0.5, 9); side(r, -1, 0, 0.04, 0, D, 0, 0.1, (0.05, 0.05, 0.05))
+    r.box(-W / 2, W / 2, D - 0.02, D, 0, H, green, 0.6); lift(r, 1.2, (0.42, 0.42, 0.42), (0.08, 0.08, 0.08), 1.0, 2.2); r.door(-1.55, c=(0.12, 0.22, 0.19)); r.box(-1.7, -1.4, D - 0.03, D, 2.35, 2.5, (0.2, 0.9, 0.4), 0.5, 2.5)
+    r.frame(-0.2, 1.75, 1.15, 0.9)
+    # the bench and its cushions
+    side(r, -1, 0.02, 0.52, 1.5, 4.0, 0.36, 0.44, oak, 0.4); side(r, -1, 0.1, 0.44, 1.6, 1.68, 0, 0.36, (0.05, 0.05, 0.05)); side(r, -1, 0.1, 0.44, 3.82, 3.9, 0, 0.36, (0.05, 0.05, 0.05)); side(r, -1, 0.04, 0.5, 1.52, 3.98, 0.44, 0.52, (0.3, 0.28, 0.24), 0.95, bevel=0.03)
+    for y, c in ((1.75, (0.55, 0.25, 0.08)), (2.2, (0.7, 0.67, 0.6)), (3.55, (0.1, 0.22, 0.24))): side(r, -1, 0.06, 0.2, y - 0.21, y + 0.21, 0.52, 0.92, c, 0.95, bevel=0.05)
+    # the rack for parcels
+    for z in (0.08, 0.55, 1.02, 1.49, 1.96): side(r, 1, 0.02, 0.5, 3.4, 5.6, z - 0.03, z, (0.06, 0.06, 0.06), 0.4)
+    for y in (3.4, 4.5, 5.57): side(r, 1, 0.02, 0.05, y, y + 0.03, 0, 2.0, (0.06, 0.06, 0.06)); side(r, 1, 0.47, 0.5, y, y + 0.03, 0, 2.0, (0.06, 0.06, 0.06))
+    for z in (0.08, 0.55, 1.02, 1.49):
+        y = 3.5
+        while y < 5.4:
+            w, h, d = q.uniform(0.18, 0.5), q.uniform(0.1, 0.36), q.uniform(0.22, 0.4)
+            if q.random() < 0.82 and y + w < 5.52: c = q.choice(((0.46, 0.31, 0.18), (0.46, 0.31, 0.18), (0.5, 0.35, 0.21), (0.78, 0.77, 0.74), (0.12, 0.14, 0.2))); side(r, 1, 0.06, 0.06 + d, y, y + w, z, z + h, c, 0.85); side(r, 1, 0.06, 0.0605 + d, y + w * 0.44, y + w * 0.56, z, z + h + 0.001, [v * 1.25 for v in c], 0.4); side(r, 1, 0.06, 0.061 + d, y + 0.02, y + min(0.14, w * 0.5), z + h * 0.45, z + h * 0.85, (0.82, 0.81, 0.78))
+            y += w + 0.03
+    # a small desk with a screen, somebody's coffee
+    r.box(0.55, 1.95, 2.5, 3.0, 0, 1.0, oak, 0.4); r.box(0.5, 2.0, 2.45, 3.05, 1.0, 1.05, (0.78, 0.77, 0.74), 0.15); r.box(1.0, 1.5, 2.8, 2.825, 1.12, 1.44, (0.03, 0.03, 0.035), 0.3); r.box(1.23, 1.27, 2.82, 2.85, 1.05, 1.2, (0.05, 0.05, 0.05)); r.cyl(0.75, 2.65, 1.05, 1.15, 0.035, (0.8, 0.79, 0.75), 0.042); r.plant(1.8, 2.72, 0.55, 1.05)
+    # lamps of different height
+    for k, (x, y, z) in enumerate(((-0.55, 1.2, 2.5), (-0.15, 1.65, 2.8), (0.3, 1.15, 2.35), (0.05, 2.2, 2.6), (-0.6, 2.35, 2.75), (-0.3, 3.0, 2.45), (0.35, 2.75, 2.85), (-0.75, 4.2, 2.6), (0.1, 4.4, 2.75), (-0.35, 5.2, 2.5))): r.pendant(x, y, z, 0.085 + 0.02 * (k % 3), 17, (1, 0.93, 0.8), 16)
+    for x, y in ((1.6, 1.2), (1.6, 4.4), (-1.7, 5.6)): r.spot(x, y, H - 0.02, (x + 0.2, y + 0.2, 0), 26, 62, (0.75, 0.75, 0.74))
+    r.box(-0.85, 1.1, 0.7, 3.4, 0.006, 0.018, (0.5, 0.46, 0.38), 0.95)
+    for k in range(9): r.box(-0.85, 1.1, 0.95 + 0.27 * k, 1.0 + 0.27 * k, 0.018, 0.019, (0.25, 0.22, 0.18), 0.95)
+    r.box(-2.35, -1.9, 0.7, 1.15, 0, 0.42, (0.7, 0.68, 0.63), 0.6); r.plant(-2.12, 0.92, 2.0, 0.16); r.plant(-2.05, 4.75, 1.4)
+    # the bicycle leans on the right wall
+    for y in (1.35, 2.35 - 0.0):
+        X = W / 2 - 0.2; n = 28; ring = lambda a, rr: [(X + a, y + rr * math.cos(2 * math.pi * k / n), 0.34 + rr * math.sin(2 * math.pi * k / n)) for k in range(n)]; v = ring(-0.015, 0.33) + ring(0.015, 0.33) + ring(0.015, 0.3) + ring(-0.015, 0.3); r.add(v, [(m * n + k, m * n + (k + 1) % n, ((m + 1) % 4) * n + (k + 1) % n, ((m + 1) % 4) * n + k) for m in range(4) for k in range(n)], r.mat((0.03, 0.03, 0.03), 0.6), True)
+        for k in range(9): a = k * math.pi / 9; r.bar3((X, y + 0.3 * math.cos(a), 0.34 + 0.3 * math.sin(a)), (X + 0.001, y - 0.3 * math.cos(a), 0.34 - 0.3 * math.sin(a)), 0.004, (0.5, 0.5, 0.5))
+    X = W / 2 - 0.2; col = (0.12, 0.3, 0.32)
+    for a, b, w in (((X, 1.35, 0.34), (X + 0.001, 1.8, 0.3), 0.016), ((X, 1.35, 0.34), (X + 0.001, 1.68, 0.78), 0.016), ((X, 1.8, 0.3), (X + 0.001, 1.66, 0.86), 0.03), ((X, 1.8, 0.3), (X + 0.001, 2.2, 0.8), 0.034), ((X, 1.68, 0.78), (X + 0.001, 2.18, 0.84), 0.03), ((X, 2.35, 0.34), (X + 0.001, 2.16, 0.92), 0.024)): r.bar3(a, b, w, col)
+    r.box(X - 0.06, X + 0.06, 1.52, 1.78, 0.86, 0.91, (0.05, 0.04, 0.035), 0.6, bevel=0.02); r.box(X - 0.27, X + 0.08, 2.14, 2.17, 0.95, 0.975, (0.05, 0.05, 0.05)); r.cyl(X, 1.8, 0.29, 0.31, 0.09, (0.3, 0.3, 0.3), metal=0.8)
+    return r
+
+
+for i in ONLY or range(39):
     globals()[f"r{i}"]().render()

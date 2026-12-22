@@ -209,7 +209,7 @@ if __name__ == "__main__":
     from mh import Person
     from looks import TYPES
     from PIL import Image
-    out = "/home/penguin/scratch-ref/sf-drive/work/people/look/"; ps = []; ks = sys.argv[1:] or list(STYLES); W_ = {}
+    from mh import WORK; out = WORK + "look/"; ps = []; ks = sys.argv[1:] or list(STYLES); W_ = {}
     for i, k in enumerate(ks):
         ty = 1 if k in ("short", "crop", "swept", "buzz", "afro") else 0; w = W_.setdefault(ty, Wearer(Person(**TYPES[ty]["body"]))); t = time.time(); h = hair(w, k); sh, sl, rn, tg, en, ac = strands(h, h["x"], h["n"]); print(k, len(h["x"]), "%.1f s" % (time.time() - t), flush=True)
         from paint import hair_; col = np.array([.14, .075, .04]) * hair_(dict(piece=h, x=h["x"], n=h["n"]))[0]

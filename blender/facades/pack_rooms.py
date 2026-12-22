@@ -2,7 +2,7 @@
 
 Layers 0..75: rooms times lights, in the order of `ROOM_LAYERS` in src/buildings/layers.ts. value = (radiance / 4)^(1/2.2); a group of lamps
 is scaled to a mean of 0.3 (less in some shops), daylight to ten times the radiance behind a window of radiance 1. Layers 76..79: sill.py, colour^(1/2.2) and alpha.
-Layers 80..111: sixteen more shops.
+Layers 80..111: sixteen more shops, 112..117: the three halls behind the doors of big houses.
 The shops once more with 1024 px in r_{i}.webp, i = 5 * shop + 0..3: day, ceiling, both without what stands free in the room. And d_{shop}.webp, 1024 by 640: how far everything
 is from the wall, floor or ceiling behind it along the ray of the camera (11 bits, the depth of the room is 2047) and how thick it is (5 bits, sqrt, half a metre is 31), in red
 and the upper three bits of green, and the lower five of green. A wall that shows something else's rim in the pictures has the distance 0 and the thickness 31.
@@ -125,8 +125,9 @@ def furniture(shops, frm):
 
 
 # the sills keep their place, the shops that came later stand behind them
-order += [None] * 4 + [(r, g) for r in range(20, 36) for g in ("day", "ceil")]
-SHOPS = (12, 13, 14, *range(20, 36))
+order += [None] * 4 + [(r, g) for r in range(20, 39) for g in ("day", "ceil")]
+# and after them the halls behind the doors of offices, hotels and big houses of flats
+SHOPS = (12, 13, 14, *range(20, 39))
 if "furniture" in sys.argv:
     furniture(SHOPS, sys.argv[sys.argv.index("furniture") + 1]); sys.exit()
 

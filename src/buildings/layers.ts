@@ -36,17 +36,23 @@ export const LAYERS = [
 export type LayerName = (typeof LAYERS)[number]["name"];
 export const L = Object.fromEntries(LAYERS.map((l, i) => [l.name, i])) as Record<LayerName, number>;
 
-/** Homes (each with five groups of light: day, ceiling, lamps, television, hall), 8 other rooms (day, ceiling), 4 sheets of things for the sill, 8 more shops. */
+/** Homes (each with five groups of light: day, ceiling, lamps, television, hall), 8 other rooms (day, ceiling), 4 sheets of things for the sill, 16 more shops, 3 halls. */
 export const HOME_ROOMS = 12;
 export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
 export const MORE_SHOPS = SILL_LAYER + 4;
 export const MORE_ROOMS = MORE_SHOPS + 8 * 2;
-export const ROOMS = MORE_ROOMS + 8 * 2;
+export const HALL_ROOMS = MORE_ROOMS + 8 * 2;
+export const ROOMS = HALL_ROOMS + 3 * 2;
 /**
- * Shops that one looks into from close by have their furniture as geometry (furniture.ts), and the bare room behind it from textures of their own, for each of the 19: its light, and
+ * Shops that one looks into from close by have their furniture as geometry (furniture.ts), and the bare room behind it from textures of their own, for each of the 19 and of the halls: its light, and
  * in another one (far.ts) how far what is on its walls stands before them (`roomFar`, window.ts).
  */
-export const DEEP_ROOMS = 19;
+export const DEEP_ROOMS = 22;
+/**
+ * The halls behind the doors of big houses are drawn like shops: these are the three light bytes that no shop has. Old hotels and offices (marble, brass, red chairs), new offices
+ * (a counter, gates, lines of light), flats (a wall of boards, a bench, a rack for parcels). They are the last three deep rooms and the last three pictures.
+ */
+export const HALL = 253;
 /** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
 export const SHOP_ROOMS: readonly number[] = [16, 10, 12, 20, 5, 7, 9, 9, 5, 2, 1].flatMap((n, kind) => Array<number>(n).fill(kind));
 export const SHOP_KINDS = 11;
@@ -98,8 +104,8 @@ export const FURNISHED = 128;
  * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out.
  */
 export const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6 } as const;
-/** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board. */
-export const SPILL = { ground: 0, near: 1, board: 2 } as const;
+/** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board; and what the windows of flats throw on their reveals and sills. */
+export const SPILL = { ground: 0, near: 1, board: 2, home: 3 } as const;
 /** Sash paint, index stored with the trim colour. */
 export const SASH_COLORS: readonly (readonly [number, number, number])[] = [
   [236, 233, 224], [214, 206, 188], [40, 42, 44], [86, 60, 42], [58, 74, 66], [150, 152, 152], [96, 78, 56], [120, 40, 34], [34, 48, 66], [180, 160, 116],

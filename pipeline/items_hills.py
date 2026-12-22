@@ -17,7 +17,7 @@ from items_courts import OPEN, frame
 from items_poi import Fronts
 from items_rnd import rnd
 from streets_base import base, masks, on_sidewalk
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_data import layer
 
 SOFT = items_ground.SOFT

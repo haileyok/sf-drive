@@ -36,7 +36,7 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.
-- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Only the lead pushes.
+- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Code <noreply@anthropic.com>`. Only the lead pushes.
 - **Downloads**: free licences only (CC0, CC BY, public domain, MIT with its notice in CREDITS.md), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
   no name, address or project detail (User-Agent `asset-fetch/1.0`).
 - Everything printed (signs, posters, packaging, plates) uses invented companies.

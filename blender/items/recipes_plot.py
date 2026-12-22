@@ -15,7 +15,7 @@ FLAKE = lambda t: np.interp(t, [0, 1], [1.0, .5])  # noqa: E731
 def egg(k, c, r, tint, mat, nu=20, nv=12, rough=.0, sd=0, rz=0.0, low=-.6):
     """a stone or a fruit: an ellipsoid with radii r, a little uneven, coloured point by point by tint(unit vector); its foot is flattened at low"""
     if k.lod:
-        nu, nv = max(8, nu // 2), max(5, nv // 2)
+        nu, nv = max(min(8, nu - 2), nu // 2), max(min(5, nv - 2), nv // 2)
     a, e = np.arange(nu) / nu * TAU, np.linspace(-math.pi / 2, math.pi / 2, nv + 1)[1:-1]
     D = np.concatenate([[[0, 0, -1.0]], np.stack([np.cos(e)[:, None] * np.cos(a), np.cos(e)[:, None] * np.sin(a), np.repeat(np.sin(e)[:, None], nu, 1)], -1).reshape(-1, 3), [[0, 0, 1.0]]])
     P = D * (1 + rough * (vnoise(D + 7.7 * sd, .9, sd) - .5))[:, None]
@@ -601,10 +601,11 @@ def shepherd_hook(k):
                 k.tube([q, q + [e * .055, 0, -.05]], .0012, IRON, 4)
 
 
-@kind("garden_trug", 7, {"yard": 1.2, "front_yard": .5, "stoop": .7, "sidewalk_home": .4}, "garden", scale=(.92, 1.1), budget=7000, coarse=700, grown=True)
+@kind("garden_trug", 7, {"yard": 1.2, "front_yard": .5, "stoop": .7, "sidewalk_home": .4}, "garden", scale=(.92, 1.1), budget=7000, coarse=1300, grown=True, own=True)
 def garden_trug(k):
     """a basket put down in the middle of the work: lemons, tomatoes, lettuces, cut flowers, bulbs with a trowel, apples, artichokes"""
     n, g = k.n, np.random.default_rng((k.seed, 3))
+    ring = (12, 8) if n != 4 or not k.lod else (7, 6)
     if n in (0, 3, 5):                                                                    # a shallow one of thin boards
         w = Mat("wood", ("#b8935c", "", "", "#8f6f48", "", "#c4a468")[n], .8, wear=.35, dirt=.4, var=.08)
         A, B, H = .23, .145, .085
@@ -631,7 +632,7 @@ def garden_trug(k):
                 a, q = i * 2.4 + l, math.sqrt((i % max(1, m) + .5) / m) * (1 - .35 * l)
                 rr = r * g.uniform(.88, 1.12)
                 c = (R[0] * q * math.cos(a), R[1] * q * math.sin(a), z0 + r * (.55 + 1.25 * l) + .03 * q * q * (n in (0, 3, 5)))
-                egg(k, c, (rr, rr, rr * squash), lambda D, i=i: lin(tint[i % len(tint)]) * (.88 + .24 * vnoise(D, .5, i))[:, None], mat, 12, 8, .06, i, g.uniform(0, 6), low=-2)
+                egg(k, c, (rr, rr, rr * squash), lambda D, i=i: lin(tint[i % len(tint)]) * (.88 + .24 * vnoise(D, .5, i))[:, None], mat, *ring, .06, i, g.uniform(0, 6), low=-2)
                 if leaf and i % 2 == 0:
                     fol(k, [np.array(c) + [0, 0, rr * squash]] * 5, np.column_stack([np.cos(np.arange(5) * TAU / 5), np.sin(np.arange(5) * TAU / 5), .25 + 0 * np.arange(5)]), r * .55, .2, leaf, nt=1, shape=FLAKE, seed=70 + i, share=1)
                 i += 1
@@ -660,7 +661,7 @@ def garden_trug(k):
     elif n == 4:                                                                          # bulbs, gloves and a trowel
         heap(14, .021, ("#8f6a44", "#a07a50", "#7a5638"), Mat("paper", "#ffffff", .85, wear=0, dirt=.3, var=.1), 1.25)
         for i in range(12):                                                               # dry skins and a few that lie on top
-            egg(k, (g.normal(0, .05), g.normal(0, .05), .135 + .012 * (i % 3)), (.018, .018, .024), lambda D, i=i: lin(("#a07a50", "#b08a5c", "#8f6a44")[i % 3]) * (.8 + .4 * vnoise(D, .4, i))[:, None], Mat("paper", "#ffffff", .85, wear=0, dirt=.3, var=.1), 12, 8, .1, 30 + i, g.uniform(0, 6), low=-2)
+            egg(k, (g.normal(0, .05), g.normal(0, .05), .135 + .012 * (i % 3)), (.018, .018, .024), lambda D, i=i: lin(("#a07a50", "#b08a5c", "#8f6a44")[i % 3]) * (.8 + .4 * vnoise(D, .4, i))[:, None], Mat("paper", "#ffffff", .85, wear=0, dirt=.3, var=.1), *ring, .1, 30 + i, g.uniform(0, 6), low=-2)
         with k.at(-.02, .03, .172, rx=9, rz=35):
             k.tube([(0, -.17, 0), (0, -.06, 0)], .012, Mat("wood_finish", "#a8743c", .5, wear=.4, dirt=.3), 10), k.tube([(0, -.06, 0), (0, .0, -.008)], .004, STEEL, 7)
             k.grid(lambda u, v: np.column_stack([(u - .5) * .07 * (1 - .8 * v ** 2.5), v * .15, -.008 + .05 * (u - .5) ** 2 * 4 * .3]), 4, 6, STEEL, thick=.0016, solid=True)

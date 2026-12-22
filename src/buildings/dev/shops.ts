@@ -54,6 +54,37 @@ function around(cell: Map<string, [Shop, number[]][]>, s: Shop): { next: Set<Sho
   return { next, seen };
 }
 
+/**
+ * Streets that are known for their trade: from where to where (world metres) and how far their fronts are from that line; the names that make the street, and what share of the
+ * fronts has them, never two side by side; and all others with their weights.
+ */
+interface Trades { name: string; from: number[]; to: number[]; half: number; share: number; most: number[]; rest: [number, number][] }
+const STREETS: Trades[] = [
+  // Chinatown's markets: greens, fish and dry goods, between them herbalists, bakers, tea, noodles, pots and pans, a hairdresser
+  { name: "Stockton Street, Sacramento Street to Broadway", from: [721.9, 1657.3], to: [640.3, 2150.4], half: 14, share: 0.45, most: [80, 81, 83, 87],
+    rest: [[1, 4], [8, 2], [11, 2], [27, 3], [29, 3], [30, 2.5], [34, 2], [41, 2.5], [44, 2.5], [53, 3], [40, 1], [5, 2.5], [9, 2.5], [10, 2.5], [7, 1], [24, 1.5], [18, 1], [67, 1.5], [64, 1.5], [72, 1], [71, 1], [82, 1], [59, 0.7]] },
+];
+
+/** Gives the shops along such a street their names, one side after the other. */
+function street(t: Trades, shops: Shop[]): void {
+  const [x0, z0] = t.from, l = Math.hypot(t.to[0] - x0, t.to[1] - z0), dx = (t.to[0] - x0) / l, dz = (t.to[1] - z0) / l, given: [number, number][] = [];
+  const line = shops.flatMap((s) => s.at.map(([x, z, nx, nz]) => ({ s, a: (x - x0) * dx + (z - z0) * dz, b: (x - x0) * dz - (z - z0) * dx, k: Math.abs(nx * dx + nz * dz) })).filter((p) => p.a > -14 && p.a < l + 14 && Math.abs(p.b) < t.half && p.k < 0.3).slice(0, 1));
+  // two of them never stand side by side: how often one comes after another kind, so that their share is right in the end
+  const go = t.share / (1 - t.share); let most = 0;
+  for (const side of [-1, 1]) {
+    let last = -1, before = -1;
+    for (const { s, a } of line.filter((p) => p.b * side > 0).sort((p, q) => p.a - q.a)) {
+      const r = (k: number) => rnd(s.seed, 7000 + s.key * 101 + k), one = !t.most.includes(last) && r(0) < go, list: [number, number][] = one ? t.most.map((n) => [n, 1]) : t.rest;
+      // seldom again what is near, and never what is next door but one
+      const w = list.map(([n, v]) => (n === last || n === before ? 0 : v * given.reduce((q, [n2, a2]) => (n2 === n ? q * Math.min(1, 0.05 + Math.abs(a2 - a) / 160) : q), 1)));
+      let at = r(1) * w.reduce((p, q) => p + q, 0), i = 0;
+      while (i < w.length - 1 && (at -= w[i]) > 0) i++;
+      s.name = list[i][0]; before = last; last = s.name; given.push([s.name, a]); most += +one;
+    }
+  }
+  console.log(t.name, line.length, "shops,", most, "of them what the street is known for");
+}
+
 if (signs) {
   const cell = new Map<string, [Shop, number[]][]>();
   for (const s of shops) for (const p of s.at) { const c = `${Math.floor(p[0] / 64)},${Math.floor(p[1] / 64)}`; if (!cell.has(c)) cell.set(c, []); cell.get(c)!.push([s, p]); }
@@ -68,6 +99,7 @@ if (signs) {
     s.name = best;
   }
   console.log("after giving out the names:", same());
+  for (const q of STREETS) street(q, shops);
   const list: Record<string, Record<string, number[]>> = {};
   for (const s of shops) {
     const { kind, byte } = shopTrade(s.seed, s.key, s.name);

@@ -23,13 +23,16 @@ import items_over
 import items_sites
 import items_solid
 import items_stalls
+import items_stories
 import items_walls
 import items_wild
 import items_windows
 import landmark_mask
+import sfm
 from common import CORE, OUT, WORK
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from ground_height import _tile, deck_y, ground_y
+from items_ground import on_ground
 from streets_base import log
 
 CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json").read_text())      # ITEMS_OUT and FIXTURES: to try things that are not live yet
@@ -41,6 +44,9 @@ ALONE = {"small_stage": 700, "bounce_house": 450, "photo_booth": 260, "security_
          "souvenir_cart": 60, "corn_cart": 60, "wrapped_piano": 900, "bottle_tree": 90, "swing_seat": 60, "camera_trailer": 420, "street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
          "tree_swing": 110, "roofing_job": 240, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
+# two doors side by side share these: of a family only one thing within so many metres on the same wall
+SHARED = {k: v for v in (("lamp", 1.35, "porch_lamp porch_globe porch_lantern porch_shade porch_sconce barn_lamp flood_light"), ("bell", 1.2, "doorbell intercom"), ("camera", .95, "camera"), ("inlet", 1.2, "fire_connection"),
+                         ("gong", 1.2, "sprinkler_bell"), ("pipe", .95, "downspout"), ("blade", 1.1, "blade_board blade_box blade_round"), ("awning", .9, "awning_slope awning_dome")) for k in v[2].split()}
 LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil
 
 # what lies under each kind of tree, and which of the looks of gutter_leaves (every eighth is alike) has the colour of it
@@ -49,6 +55,70 @@ FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), 
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
 ROOMY = {"koi_pond"}
 SHELVED = {"dog", "coyote", "cat", "squirrel", "raccoon", "skunk", "heron", "parrots", "small_birds"}      # seen in the game from two or three metres they are toys (a coat of grained wood, no feathers) and never move: not placed until there are better ones
+# places at a landmark where nothing of ours may stand (x, z): the way under the Fairmont's marquee with its four posts, and its drive
+KEEP = [((450.42, 1568.19), (452.23, 1557.65), (459.13, 1558.83), (457.32, 1569.38)),
+        ((448.9, 1577), (453.8, 1549.6), (460.3, 1550.7), (455.4, 1578)),                 # and the pavement before it
+        ((445.9, 1580.8), (450.9, 1580.8), (450.9, 1585.8), (445.9, 1585.8)), ((451.8, 1546.4), (456.8, 1546.4), (456.8, 1551.4), (451.8, 1551.4)),       # its two lowered kerbs
+        ((447.45, 1588.48), (452.83, 1590.22), (460.71, 1575.03), (461.62, 1571.53), (463.44, 1554.39), (460.54, 1544.66), (455.11, 1543.83)),
+        # the steps of Mission Dolores; the paving at the foot of the stair from Geary up to the Peace Plaza
+        ((-941, -1562), (-917, -1562), (-917, -1534), (-941, -1534)), ((-1201, 728), (-1190, 728), (-1190, 738), (-1201, 738))]
+KEEP = [(np.array(q), (*(np.min(q, 0) - 4), *(np.max(q, 0) + 4))) for q in KEEP]
+
+
+WEEDS = {"crack_weeds", "daisy_tuft", "dandelions", "sourgrass", "dock_weeds", "ground_cover", "bunch_grass", "grass_clump"}      # low ones may stay in the joint beside a flight
+ 
+ART = {"heart_sculpture", "sculpture"}
+
+
+class Steps:
+    """The flights of steps out of doors as they are drawn (the meshes "stairs" of the ground): ground_y knows only what lies under them. Nothing stands on them or right before them."""
+
+    def __init__(self):
+        self.cells = None
+
+    def __call__(self, kind, p, y, k):
+        if self.cells is None:
+            self.cells = set()
+            for f in (OUT / "ground").glob("*_*.sfm"):
+                if f.stem.endswith("_far"):
+                    continue
+                i, j = map(int, f.stem.split("_"))
+                for m in sfm.read(f):
+                    if m["name"] == "stairs":                                          # every cell a triangle reaches, not only its corners
+                        t = np.asarray(m["position"], float).reshape(-1, 3)[np.asarray(m["index"]).reshape(-1, 3)][:, :, [0, 2]] + [i * 256, j * 256]
+                        for (a, b), (c, d) in zip(np.floor(t.min(1) / 4).astype(int).tolist(), np.floor(t.max(1) / 4).astype(int).tolist()):
+                            self.cells |= {(u, v) for u in range(a - 1, c + 2) for v in range(b - 1, d + 2)}
+        if (int(p[0] // 4), int(p[1] // 4)) not in self.cells:
+            return False
+        w, h, d = CAT[kind]["size"]
+        r = .08 if h * k < .15 and kind in WEEDS else .4 * min(w, d) * k + (.15 if kind in items_ground.GREEN or h * k < .12 else 2.6 if kind in ART else .55 if max(w, d) * k < 1.3 else 1.1)      # twigs may hang over the edge; before the first step one wants to walk; nobody puts a sculpture at the head of a flight
+        a = np.arange(16) * np.pi / 8
+        q = np.concatenate([[[0, 0]], *(f * r * np.column_stack([np.cos(a), np.sin(a)]) for f in ((.5, 1) if r < 1.4 else (.25, .5, .75, 1)))])
+        x, z = p[0] + q[:, 0], p[1] + q[:, 1]
+        i, j = int(p[0] // 256), int(p[1] // 256)
+        s = np.concatenate([_tile(i + u, j + v, ("stairs",)).at(x - (i + u) * 256, z - (j + v) * 256)[0] for u in (-1, 0, 1) for v in (-1, 0, 1)])    # a flight may reach over the edge of its tile
+        s = s[np.isfinite(s)]
+        return bool(len(s)) and float(np.abs(s - y).min()) < 1.6
+
+
+steps = Steps()
+
+
+def _within(q, p):
+    """is p inside the polygon q?"""
+    a, b = q - p, np.roll(q, -1, 0) - p
+    c = (a[:, 1] > 0) != (b[:, 1] > 0)
+    return bool((c & (a[:, 0] - a[:, 1] * (b[:, 0] - a[:, 0]) / np.where(c, b[:, 1] - a[:, 1], 1) > 0)).sum() % 2)
+
+
+# two cafes that stand alone on a square: nobody lives there
+PAVILIONS = [(686, 1041, 713, 1069), (778, 1080, 806, 1108)]
+AT_HOME = {"tv_antenna", "laundry_line", "flue_pipe", "chimney_brick", "chimney_stucco", "ride_mower", "car_tyre", "old_tub", "toilet", "kids_bike", "yard_games", "big_dish", "sat_dish"}
+# clipped hedges along the back of a pavement, from here to there: beside the Fairmont's drive in Mason Street
+# (the line of their middles, the height of the terrace they stand on or None: on the ground). On the wall at the corner of Sacramento Street, behind its top, round into Mason Street, and over the end of the walk;
+# on the wall in California Street, its lower piece on the lawn as it slopes
+HEDGES = [([(460.40, 1605.54), (453.19, 1605.23), (449.60, 1604.49), (448.11, 1603.93), (446.14, 1603.21), (445.55, 1602.78), (446.19, 1598.98)], 88.15), ([(446.19, 1598.98), (447.50, 1591.74)], None),
+          ([(455.82, 1543.25), (458.21, 1529.25)], None), ([(461.33, 1521.90), (464.77, 1522.47)], None), ([(464.77, 1522.47), (473.74, 1523.95), (473.96, 1525.06)], 88.15)]
 MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
@@ -56,7 +126,7 @@ FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}       
 
 class Place:
     def __init__(self):
-        self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
+        self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks, self.beds = CAT, {}, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.lone, self.rooms_, self.gone, self.lots = {}, None, None, None
         self.edges = items_walls.Walls(CAT)
@@ -104,7 +174,11 @@ class Place:
         """flat: it lies in the paving, so it may be in front of a door"""
         i, j = int(p[0] // 4), int(p[1] // 4)
         return all((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 > (q[2] + r) ** 2 for a in (-1, 0, 1) for b in (-1, 0, 1)
-                   for q in (*self.disc.get((i + a, j + b), ()), *(() if flat else self.door.get((i + a, j + b), ()))))
+                   for q in (*self.disc.get((i + a, j + b), ()), *self.beds.get((i + a, j + b), ()), *(() if flat else self.door.get((i + a, j + b), ()))))
+
+    def bed(self, p):
+        """the tree there has an open bed of its own, with slabs that its roots have lifted (`treebed` in docs/PROPS.md): no border, no grate, nothing on it"""
+        return any(abs(q[0] - p[0]) + abs(q[1] - p[1]) < .1 for a in (-1, 0, 1) for b in (-1, 0, 1) for q in self.beds.get((int(p[0] // 4) + a, int(p[1] // 4) + b), ()))
 
     def block(self, p, r):
         self.disc.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], r))
@@ -166,13 +240,18 @@ class Place:
     def landmark(self, kind, p, heading, k, y=None):
         """What the models of the landmarks (landmark_mask.py) say to a thing there: False, or how high it stands if that is on paving or a plinth of theirs, else None.
         False: in a wall or a room of theirs, over an edge of their steps, or it would reach up through a marquee."""
-        if not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
+        if kind in AT_HOME and any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in PAVILIONS):
+            return False
+        near = [q for q, (x0, z0, x1, z1) in KEEP if x0 < p[0] < x1 and z0 < p[1] < z1]
+        if not near and not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
             return None
         c = CAT[kind]
         a, b = ((c["max"][i] - c["min"][i]) * k / 2 for i in (0, 2))
         s, t = np.sin(heading), np.cos(heading)
         x, z = np.array([t, -s]), np.array([s, t])
         o = np.asarray(p, float) + (x * (c["max"][0] + c["min"][0]) + z * (c["max"][2] + c["min"][2])) * k / 2
+        if any(_within(q, o + x * a * i + z * b * j) for q in near for i, j in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1))):
+            return False
         if landmark_mask.inside(*o, min(2.5, .8 * min(a, b))) or any(landmark_mask.inside(*(o + x * a * i + z * b * j)) for i, j in ((-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))):
             return False
         lid = landmark_mask.over(*o)
@@ -211,13 +290,16 @@ class Place:
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
         own = self.landmark(kind, p, heading, k, y)
-        if own is False or place != "lamp_post" and self.in_air(p, y):
+        if own is False or place not in ("lamp_post", "hedge") and self.in_air(p, y):      # the hedges were drawn by hand along the walls of the model
             self.n["in a landmark"] = self.n.get("in a landmark", 0) + 1
             return False
         if y is None:
             at = (own, 0, 0) if own else self.stand(kind, p, heading, k)
             if at is None or not self.belongs(kind, p, place):
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
+                return False
+            if not own and shop is None and (m := float(ground_y(p[0], p[1]))) < at[0] - .3 and not abs(float(deck_y(p[0], p[1])) - at[0]) < .5:      # the heights know nothing of the stairs down to a station: leaves hung over them
+                self.n["over a hole"] = self.n.get("over a hole", 0) + 1
                 return False
             if shop is None and self.indoors(p, at[0])[0]:
                 self.n["in a house"] = self.n.get("in a house", 0) + 1
@@ -229,6 +311,9 @@ class Place:
             self.n["in a house"] = self.n.get("in a house", 0) + 1
             return False
         elif place in ("yard_edge", "front_yard", "wild", "bank", "trail", "park", "plots", "school") and self.edges.clash(kind, p, heading, k):
+            return False
+        if shop is None and not c.get("mount") and not kind.startswith("rail_") and steps(kind, p, y, k):
+            self.n["on steps"] = self.n.get("on steps", 0) + 1
             return False
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
@@ -446,8 +531,8 @@ def shop_front(P, r, n, d):
                 P.block(q, .3)
     if d > 3.2 and rnd("board", *key) < (.55 if kind in (2, 3, 8) else .35):
         look, q = fitting("sandwich_board", kind, key), m + u * (rnd("kp", *key) - .5) * L * .7 + n * (d - .75)
-        if look is not None and P.free(q, .4) and P.put("sandwich_board", q, None, np.arctan2(*u) + (0 if rnd("bt", *key) < .7 else np.pi / 2) + (rnd("ba", *key) - .5) * .3, (*key, "board"), "sidewalk_shop", look):
-            P.block(q, .5)
+        if look is not None and P.free(q, .4) and P.passage(q, u, -n, .35, .35, keep=False) and P.put("sandwich_board", q, None, np.arctan2(*u) + (0 if rnd("bt", *key) < .7 else np.pi / 2) + (rnd("ba", *key) - .5) * .3, (*key, "board"), "sidewalk_shop", look):
+            P.block(q, .5), P.passage(q, u, -n, .35, .35)
     if d > 3.0 and rnd("kerb", *key) < .12:                                                # locked to something at the kerb
         q = m + u * (rnd("kq", *key) - .5) * L * .8 + n * (d - .8)
         k = "bicycle bicycle news_box rental_scooter moped news_box bike_stand".split()[int(rnd("kk", *key) * 7)]
@@ -677,12 +762,35 @@ def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
         P.put(what, q, None, np.arctan2(*n), key, "litter", (tone + 8 * int(rnd("gl", *key) * (c // 8)) + .5) / c if what == "gutter_leaves" else tone, .002)
 
 
+def hedges(P):
+    """HEDGES: a metre each, all of one plant, turned about so that no two neighbours are alike; set before all else, for the rest keeps away from them"""
+    n = 0
+    for line, floor in HEDGES:
+        Q = np.array(line, float)
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+        m = max(1, int(round(d[-1])))
+        for i in range(m):                                                             # a metre each along the whole line, round its bends
+            t = (i + .5) * d[-1] / m
+            j = min(int(np.searchsorted(d, t, side="right")) - 1, len(Q) - 2)
+            u = (Q[j + 1] - Q[j]) / (d[j + 1] - d[j])
+            p = Q[j] + u * (t - d[j])
+            how = np.arctan2(-u[1], u[0]) + np.pi * (rnd("ht", *Q[0], i) < .5), ("row", *Q[0], i), "hedge", 2.5 / CAT["hedge_low"]["looks"]
+            if floor is not None:
+                ok = P.put("hedge_low", p, max(float(ground_y(*p)), floor), *how, size=1.06)
+            else:
+                ok = items_ground.name(p) in items_ground.SOFT and (P.put("hedge_low", p, None, *how, size=1.06) or P.put("hedge_low", p, float(on_ground([p - u * .45, p, p + u * .45]).min()), *how, size=1.06))    # or over a step in the soil
+            if ok:
+                P.block(p, .5)
+                n += 1
+    return n
+
+
 def run(near=None, to=None):
     P = Place()
     tiles = [(i, j) for i in range(int(CORE[0] // 256), int(CORE[2] // 256)) for j in range(int(CORE[1] // 256), int(CORE[3] // 256))]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
-    trees, lamps, crowns = [], [], {}
+    trees, lamps, crowns, posts = [], [], {}, []
     for i, j in tiles:
         f = OUT / f"props/{i}_{j}.json"
         for k, rows in (json.loads(f.read_text()) if f.exists() else {}).items():
@@ -694,7 +802,9 @@ def run(near=None, to=None):
                     for t in (-1.6, 0, 1.6):
                         P.block(p + f * t, 1.0)
                 else:
-                    P.block(p, .32 if tree else .4)
+                    P.block(p, .32 if tree else 2.0 if k == "stadium_mast" else .4)
+                    if tree and len(r) > 9:                                            # people walk over it, but nothing stands on it
+                        P.beds.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], .62))
                     if k in ("bench", "bus_shelter", "bike_rack"):                    # longer than wide
                         for t in (-1, 1):
                             P.block(p + np.array([np.cos(r[3]), -np.sin(r[3])]) * t * (1.3 if k == "bus_shelter" else .6), .5)
@@ -702,6 +812,8 @@ def run(near=None, to=None):
                     trees.append((p, r[1], k))
                     P.trunks.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append(p)
                     crowns.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append((p, k))
+                elif k in ("sign_post", "meter"):
+                    posts.append((p, r[1], r[3], k))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
                     lamps.append((p, r[1], r[3]))
     garage = {}
@@ -739,8 +851,10 @@ def run(near=None, to=None):
     P.walls(boxes)
     P.modelled(gone, rest)
     P.lots = items_lots.Lots(own) if own else None
+    log("hedges", hedges(P))
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     items_banks.tubs(P, CAT, near)
+    items_stories.run(P, near, front, trees, [q for q in posts if q[3] == "sign_post"], HOMES, items_sites.Scene, log)
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue
@@ -864,7 +978,15 @@ def run(near=None, to=None):
         rows = [q for n, r in enumerate(rows) if not bare or not covered(bare, r, o) for q in number(tile, n, r)]
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}
+        hung = {}
         for r in rows:
+            if r[0] in SHARED:
+                what, far, _ = SHARED[r[0]]
+                l = hung.setdefault((what, round(r[2]) // 4, round(r[4]) // 4), [])
+                if any(np.hypot(q[2] - r[2], q[4] - r[4]) < far and abs(q[3] - r[3]) < 1.0 and np.cos(q[5] - r[5]) > .9 for i in (-1, 0, 1) for j in (-1, 0, 1) for q in hung.get((what, round(r[2]) // 4 + i, round(r[4]) // 4 + j), ())):
+                    P.n["shared"] = P.n.get("shared", 0) + 1
+                    continue
+                l.append(r)
             if r[0] in SWAP:
                 l = [(k, w) for k, w in SWAP[r[0]] if k in CAT]
                 key = ("swap", tile, round(r[2], 1), round(r[4], 1))
@@ -885,7 +1007,7 @@ def run(near=None, to=None):
     gone = P.thin()
     P.write(to)
     items_solid.boxes(to or OUT / "items", log)
-    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark", "shared")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":

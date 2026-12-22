@@ -12,7 +12,8 @@ import shapely
 import items_ground
 from common import WORK
 from items_rnd import rnd
-from streets_base import ground, log
+from items_ground import on_ground as ground
+from streets_base import log
 
 SHRUBS = "shrub_round shrub_round variegated_shrub nandina rockrose grevillea spreading_juniper hydrangea ceanothus breath_of_heaven camellia".split()
 LOW = "lomandra agapanthus lavender_bush blue_fescue cranesbill lantana flax ground_cover sea_thrift".split()

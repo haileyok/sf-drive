@@ -277,6 +277,8 @@ def run(P, fronts, near):
         for k in (k for k in D if k.startswith("tree_") and "tree_grate" in P.cat):      # iron round the trees of the streets with shops
             for r in D[k]:
                 p = np.array([r[0] + i * 256, r[2] + j * 256])
+                if P.bed(p):
+                    continue
                 key = ("grate", round(p[0], 1), round(p[1], 1))
                 if rnd("street", int(p[0] // 150), int(p[1] // 150)) < .4 and len(shops.query(shapely.Point(p).buffer(30))) and items_ground.name(p) != "path" and (hit := F.at(p, 9, lambda f: f[8] > 2.5 and f[0]["use"] not in ("house", "flats"))):
                     if put("tree_grate", p, None, np.arctan2(*hit[0][4]), key, "sidewalk_flat", (int(rnd("gl", int(p[0] // 150), int(p[1] // 150)) * 3) + .5) / 3, .003):

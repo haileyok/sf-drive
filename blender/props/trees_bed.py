@@ -4,8 +4,8 @@
 
 Kind `treebed`, 10 looks, one file and one material, made without a graphics card (but for --sheets). Origin on the paving at the middle of the stem, front (+z in
 the game) towards the kerb. `bed` in the manifest: half length and half width of the open soil, then how far the lifted slabs reach along, to the front and
-to the back, all in metres at scale 1. The outer edge lies 4 mm above the paving, so nothing has to be cut out of the ground; the soil is higher than the beds
-of pipeline/roadwear.py and buries them.
+to the back, all in metres at scale 1. The outer edge lies EDGE above the paving, so nothing has to be cut out of the ground, and has a skirt that goes SKIRT down where the paving
+falls away; pipeline/feet/lay.py finds the plane for each. The soil is higher than the beds of pipeline/roadwear.py and buries them.
 """
 import math
 import sys
@@ -23,6 +23,7 @@ import trees_looks as T
 import trees_scan as S
 
 SLOT = "treebed"
+EDGE, SKIRT = .010, .10                                              # as in pipeline/feet/lay.py
 N, PX, METRES = 2048, 1024, 2.6                                      # the picture, one of its quarters and how wide that is on the ground
 # open soil (half, along and across the sidewalk), slabs round it (along, front, back), how high the roots lift them, soil, what lies on it
 LOOKS = [dict(half=(.50, .50), slab=(.16, .13, .18), lift=.030, soil=.020, on=0, about="small, leaves"),
@@ -148,7 +149,7 @@ def bed(d, rng, cells, fine):
         c = np.ones((len(P), 4))
         c[:, :3] = (tone * (1 - .5 * edge) * (.55 + .45 * np.clip(np.hypot(x, y) / (.55 * hx), 0, 1)))[:, None]
         s.add(P, K.unit(n), area(q, x, y), c, F)
-    under = lambda x, y: np.where(out(x, y) > 0, np.minimum(ground(x, y), .55 * d["lift"] * push(x, y) * (1 - out(x, y)) + .001), ground(x, y))
+    under = lambda x, y: np.where(out(x, y) > 0, np.minimum(ground(x, y), .55 * d["lift"] * push(x, y) * (1 - out(x, y)) + EDGE - .003), ground(x, y))
     k = 9 if fine else 3
     lin = lambda a, b, n: np.linspace(a, b, n + 1)
     xs, ys = np.concatenate([[box[0] + .02], lin(-hx, hx, k), [box[2] - .02]]), np.concatenate([[box[1] + .02], lin(-hy, hy, k), [box[3] - .02]])
@@ -157,6 +158,19 @@ def bed(d, rng, cells, fine):
     grid(xs, ys, under, (d["on"], 0))
     # slabs: rows along the four sides, corners of their own; each a rigid piece, tilted up towards the tree
     rough = lambda n, a: (rng.normal(0, 1, n) + np.repeat(rng.normal(0, 1.2, n // 3 + 1), 3)[:n]) * a * .6
+
+    def skirt(e, tone=1.0):
+        """the outer edge's face, along the corners `e` from left to right as one looks at it"""
+        for a, b in zip(e[:-1], e[1:]):
+            l, u0 = np.linalg.norm(b - a) / 2.4, .2 * abs(math.sin(a[0] * 9 + a[1] * 7))
+            t = (b - a) / max(np.linalg.norm(b - a), 1e-6)
+            V = np.array([[*a, EDGE], [*b, EDGE], [*b, EDGE - SKIRT], [*a, EDGE - SKIRT]])
+            nn = np.array([t[1], -t[0], 0.0])
+            nn = nn if nn[:2] @ (a + b) > 0 else -nn
+            c = np.ones((4, 4))
+            c[:, :3] = np.array([.92, .92, .5, .5])[:, None] * tone
+            f = [(0, 1, 2), (0, 2, 3)] if np.cross(V[1] - V[0], V[2] - V[0]) @ nn > 0 else [(0, 2, 1), (0, 3, 2)]
+            s.add(V, np.tile(nn, (4, 1)), np.array([[.505 + u0, .40], [.505 + u0 + l * .98, .40], [.505 + u0 + l * .98, .30], [.505 + u0, .30]]), c, f)
 
     def piece(inner, outer, gone=False):
         """inner, outer: rows of points, in the same direction, the soil on the left of `inner` ... both (n, 2)"""
@@ -170,7 +184,7 @@ def bed(d, rng, cells, fine):
         half = np.abs(np.concatenate([inner, outer]) - c0).max(0)
         sh = rng.uniform(-1, 1, 2) * np.maximum(METRES / 2 - .02 - half, 0) - c0
         o = lambda p: np.clip(out(p[:, 0], p[:, 1]), 0, 1)
-        z = lambda p: .004 + h * (1 - o(p)) ** 1.0 + ((p - mid) @ tw).clip(-.008, .008) * (1 - o(p))
+        z = lambda p: EDGE + h * (1 - o(p)) ** 1.0 + ((p - mid) @ tw).clip(-.008, .008) * (1 - o(p))
         dirs = K.unit(np.append(outer - inner, np.zeros((len(inner), 1)), 1))[:, :2]
         rows = [inner, inner + dirs * .014, outer] if fine else [inner, outer]
         low = [.007, 0, 0] if fine else [0, 0]
@@ -189,6 +203,9 @@ def bed(d, rng, cells, fine):
         c[:, :3] = tone
         c[:n, :3] *= .86
         s.add(P, nr, area((0, 1), P[:, 0] + sh[0], P[:, 1] + sh[1]), c, F)
+        if fine:
+            bend = len(outer) // 2 if np.linalg.norm(np.cross(np.append(outer[-1] - outer[0], 0), np.append(outer[len(outer) // 2] - outer[0], 0))) > 1e-6 else None
+            skirt(outer[[0, bend, -1]] if bend else outer[[0, -1]], tone.mean())
         # broken faces: towards the tree, and between the pieces
         ring = [inner[::-1], np.stack([inner[0], outer[0]]), np.stack([outer[-1], inner[-1]])] if fine else [inner[::-1]]
         for e in ring:
@@ -245,6 +262,8 @@ def bed(d, rng, cells, fine):
         r = .05 + (np.abs(rough(len(o), .010))[:, None] if fine else 0)
         i = c0 + (np.array([[fx, cy]]) * (1 - w) + np.array([[cx, fy]]) * w - c0) * np.minimum(r / max(abs(fx - cx), abs(fy - cy)), .4)
         piece(i, o * [1, 1] + np.sign(c0 - o) * 0, False)
+    if not fine:
+        skirt(np.array([[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]], [box[0], box[1]]]), .86)
     if fine:                                                         # rubble at the broken edge, and leaves on everything
         for _ in range(int(26 * hx / .8)):
             a = rng.uniform(0, 6.283)
@@ -257,7 +276,7 @@ def bed(d, rng, cells, fine):
                 nn = np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]])
                 u = np.array([.55, .30]) + rng.uniform(0, .3) * np.array([1, 0]) + np.array([[0, 0], [.02, 0], [.01, .02]])
                 s.add(V[f], np.tile(K.unit(nn), (3, 1)), u, np.concatenate([np.full((3, 3), rng.uniform(.6, 1)), np.ones((3, 1))], 1), [(0, 1, 2)])
-        top = lambda x, y: float(ground(x, y)) if float(out(x, y)) <= 0 else .010 + d["lift"] * float(push(x, y)) * (1 - float(out(x, y)))
+        top = lambda x, y: float(ground(x, y)) if float(out(x, y)) <= 0 else EDGE + .006 + d["lift"] * float(push(x, y)) * (1 - float(out(x, y)))
         for _ in range(int((150 if d["on"] == 0 else 70) * hx * hy + 30)):
             r, b = rng.uniform(.25, 1.0) ** .6, rng.uniform(0, 6.283)
             x, y = np.clip(r * math.cos(b) * 1.35, -1, 1) * (hx + sx + .18), np.clip(r * math.sin(b) * 1.35, -1, 1) * (hy + (sf if math.sin(b) < 0 else sb) + .03)

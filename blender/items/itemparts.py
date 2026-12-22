@@ -2,7 +2,7 @@
 import math
 
 import numpy as np
-from itemkit import LABELS, TAU, Mat, circle, fillet, lin, rrect, spline, vnoise, vnoise3
+from itemkit import LABELS, TAU, Mat, circle, corners, fillet, lin, rrect, spline, vnoise, vnoise3
 
 ORANGE, TERRA = "#dd3f10", "#9c6248"
 CARD = "#a0805b #987651 #a98a64 #917049"
@@ -291,7 +291,7 @@ def bush(k, c, r, labels, n, L, shape=(1, 1, 1), tint="#ffffff", low=-.35, start
 
 def rosette(k, c, r, tint, n=18, w=.42, tip=None, flat=66, nv=3):
     m = Mat("blade", tint, .55, wear=.1, dirt=.1, var=.12, dust=.15)
-    n, w = (n, w) if k.lod == 0 else (n // 2, w * 1.4)
+    n, w, nv = (n, w, nv) if k.lod == 0 else (n // 2, w * 1.4, min(nv, 2))
     for j in range(n):
         q = (j + 1) / n
         t = None if tip is None else (lambda u, v, a=lin(tint), b=lin(tip): a * (1 - np.clip(v * 1.8 - .9, 0, 1))[:, None] + b * np.clip(v * 1.8 - .9, 0, 1)[:, None])
@@ -509,10 +509,10 @@ def wheel(k, c, r, tyre, rim, hub, spokes=16, axis="x", w=None, spoke_mat=None):
     """bicycle wheel: tyre, rim, crossed wire spokes"""
     w = w or r * .11
     with k.at(*c, ry=90 if axis == "x" else 0, rx=90 if axis == "y" else 0):
-        t = np.linspace(0, TAU, 40 if k.lod == 0 else 14, endpoint=False)
+        t = np.linspace(0, TAU, 40 if k.lod == 0 else corners(r, k.lod), endpoint=False)
         k.tube(np.column_stack([(r - w) * np.cos(t), (r - w) * np.sin(t), 0 * t]), w, tyre, 8, closed=True, up=(0, 0, 1), simplify=False)
         q = r - 2 * w
-        k.lathe(fillet([(q - .012, -w * .75), (q + .006, -w * .8), (q + .006, w * .8), (q - .012, w * .75), (q - .016, 0), (q - .012, -w * .75)], .002), rim, 40, least=14)
+        k.lathe(fillet([(q - .012, -w * .75), (q + .006, -w * .8), (q + .006, w * .8), (q - .012, w * .75), (q - .016, 0), (q - .012, -w * .75)], .002), rim, 40, least=14 if k.lod == 0 else corners(r, k.lod))
         k.lathe(fillet([(0, -.045), (.006, -.045), (.006, -.03), (.022, -.028), (.022, -.024), (.012, -.018), (.012, .018), (.022, .024), (.022, .028), (.006, .03), (.006, .045), (0, .045)], .001), hub, 12)
         sm = spoke_mat or Mat("steel", "#b9bbbd", .3, wear=.1, dirt=.3)
         for i in range(spokes):

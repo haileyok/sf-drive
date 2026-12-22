@@ -51,6 +51,7 @@ def plant_stand(k):
         for j in range(3):
             k.box((0, y - .06 + j * .06, z), (W + .04, .05, .016), m, .002, grain=0)
         for i in range(2 if z > .5 else 3):
+            k.r = np.random.default_rng((k.seed, i, int(z * 100)))      # each pot for itself, or the coarse form, which draws fewer leaves, would have other pots
             if k.r.random() < .1:
                 continue
             x = (i - (.5 if z > .5 else 1)) * .21

@@ -162,8 +162,9 @@ def main(log=print, dry=False):
     log(len(k), "cells moved")
     if dry:
         return
-    if (WORK / "ground_fills.npz").exists():
-        f = np.load(WORK / "ground_fills.npz")
+    f = np.load(WORK / "ground_fills.npz") if (WORK / "ground_fills.npz").exists() else None
+    # the step `drops` starts from the survey again: the file alone doesn't say that the heights are filled
+    if f is not None and np.median(np.abs(lot[(f["z"] - Z0).astype(int), (f["x"] - X0).astype(int)] + CURB - f["new"])) < 0.05:
         log("filled before: only the yards and walls are looked at again")
         yards(f["x"], f["z"], log)
         return clear(f["x"].astype(float), f["z"].astype(float), log)

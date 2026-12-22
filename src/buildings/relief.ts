@@ -124,6 +124,15 @@ export function windowF(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinS
     // ---- glass, one pane per sash
     if (two) { s.window(F, bare, u0, u1, v0, split, deep, ou, ov, 0.95, 0.85); s.window(F, bare, u0, u1, split, v1, up - 0.016, ou, ov, 0.9, 0.7); }
     else s.window(F, bare, u0, u1, v0, v1, up - 0.016, ou, ov, 0.95, 0.7);
+    // ---- the light of the room on the reveals and on the sill
+    if (rev > 0.03 && (o.kind & 15) !== SASH.curtain && (sp.use === USE.home || sp.use === USE.hotel || sp.use === USE.office)) {
+      const e = 0.004, P = (u: number, d: number, y: number) => [F.x(u, d), y, F.z(u, d)], on = (a: number, b: number, c_: number, d: number, y0: number, y1: number, y2: number, y3: number, d0: number, d1: number, d2: number, d3: number) =>
+        s.glow(sp, inner, [...P(a, d0, y0), ...P(b, d1, y1), ...P(c_, d2, y2), ...P(d, d3, y3)], [a, y0, b, y1, c_, y2, d, y3].map((q_, i) => (i & 1 ? Math.max(q_, v0 + 0.01) - ov : q_ - ou)));
+      on(u0 + e, u0 + e, u0 + e, u0 + e, v0, vs, vs, v0, w, w, back, back);
+      on(u1 - e, u1 - e, u1 - e, u1 - e, v0, vs, vs, v0, back, back, w, w);
+      if (!o.arch) on(u0, u0, u1, u1, v1 - e, v1 - e, v1 - e, v1 - e, back, w, w, back);
+      on(u0, u0, u1, u1, v0 - 0.008, v0 + 0.008, v0 + 0.008, v0 - 0.008, w, back, back, w);
+    }
     // ---- sashes
     if (o.kind !== SASH.curtain) {
       s.use(sm);
@@ -625,7 +634,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, D = 1.0, way = dw / 2 + 0.44;
   // before anything is made of it: the panes have to know
-  const furnished = furniture(s, F, shop, (o.u0 + o.u1) / 2, floor, Math.max(3, Math.round((o.u1 - o.u0) * 10) / 10), Math.max(3, head - floor + 0.35), dc > 0 ? [Math.max(o.u0 + 0.5, dc - way) - 0.08, Math.min(o.u1 - 0.5, dc + way) + 0.08] : null, rev + D + 0.14);
+  const furnished = furniture(s, F, shop, (o.u0 + o.u1) / 2, floor, Math.max(3, Math.round((o.u1 - o.u0) * 10) / 10), Math.max(3, head - floor + 0.35), dc > 0 ? [Math.max(o.u0 + 0.5, dc - way) - 0.08, Math.min(o.u1 - 0.5, dc + way) + 0.08] : null, rev + D + 0.14, rev + 0.04);
   s.use(bulk);
   s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
   s.use(wall);
@@ -638,7 +647,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   lit([...P(o.u0 + e, 0, floor + bh), ...P(o.u0 + e, 0, head), ...P(o.u0 + e, g0, head), ...P(o.u0 + e, g0, floor + bh)], 0.42);
   lit([...P(o.u1 - e, g0, floor + bh), ...P(o.u1 - e, g0, head), ...P(o.u1 - e, 0, head), ...P(o.u1 - e, 0, floor + bh)], 0.42);
   lit([...P(o.u0, g0, head - e), ...P(o.u0, 0, head - e), ...P(o.u1, 0, head - e), ...P(o.u1, g0, head - e)], 0.42);
-  const sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
+  const sort = o.steel ? 3 : Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
   const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou, deep = 0.14, turn = 0) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;

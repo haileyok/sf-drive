@@ -3,7 +3,7 @@ import type { MeshData } from "../core/sfm";
 import { buildBuilding } from "./building";
 import { packHouses } from "./pack";
 import { paintStreet } from "./palette";
-import { Sink } from "./sink";
+import { FULL, Sink } from "./sink";
 import { BLOCK, type Building, HOUSES, type Lod, ROW, type TileJson } from "./types";
 
 export { furnish } from "./furniture";
@@ -14,6 +14,7 @@ const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1, eye?: reado
   try {
     buildBuilding(s, b, lod, fine, less, eye);
   } catch (e) {
+    if (e === FULL) throw e;
     console.warn("building", b.id, e);
   }
 };
@@ -26,8 +27,13 @@ export interface Ask {
   ids?: number[];
   /** those with their joinery as geometry (relief.ts) */
   fine?: boolean;
-  /** where somebody looks at them from, in the tile's coordinates: those that are too large with everything have their shops as geometry only around that place. An empty mesh named `cut:` and the place in the file says so */
+  /**
+   * Where somebody looks at them from, in the tile's coordinates: those that are too large with everything have their shops as geometry only around that place. A mesh named `cut:` and the place in
+   * the file says so: which of the tries it took (AROUND), and how far the shops reach
+   */
   eye?: [number, number];
+  /** for each of `ids` the try that did last time: whoever goes along the house gets the same storeys again, and at once */
+  from?: number[];
   /** where the tile lies: the meshes are in the city's coordinates then, and packed (pack.ts) */
   at?: [number, number];
 }
@@ -43,17 +49,19 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
   if (ask.ids)
-    for (const i of ask.ids) {
+    for (const [k, i] of ask.ids.entries()) {
       // a whole block of flats gets less where nobody comes near, or stays at the level before this one
-      const b = list[i], eye = ask.fine && ask.eye;
-      for (const [less, reach] of eye ? AROUND : ALL) {
-        if (reach === Infinity && eye && b && large.has(b)) continue;
-        const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
-        if (b) put(s, b, lod, ask.fine, less, eye && reach < Infinity ? [...eye, reach] : undefined);
-        const made = s.finish(undefined, ask.at);
-        if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > (reach === NEXT_TO ? 1.4 : 1) * MOST) { if (b && eye) large.add(b); continue; }
+      const b = list[i], eye = ask.fine && ask.eye, tries = eye ? AROUND : ALL;
+      for (let n = (eye && ask.from?.[k]) || (eye && b && large.has(b) ? 1 : 0); b && n < tries.length; n++) {
+        const [less, reach, more] = tries[n], most = ask.at ? more * MOST : Infinity, s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1, most);
+        let made: MeshData[] | null = null;
+        try {
+          put(s, b, lod, ask.fine, less, eye && reach < Infinity ? [...eye, reach] : undefined);
+          made = s.finish(undefined, ask.at);
+        } catch (e) { if (e !== FULL) throw e; }
+        if (!made || made.reduce((a, m) => a + m.vertexCount, 0) > most) { if (eye) large.add(b); continue; }
         for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
-        if (reach < Infinity) out.push(numbers(`cut:${i}`, 1, []));
+        if (reach < Infinity) out.push(numbers(`cut:${i}`, 2, [n, reach]));
         break;
       }
     }
@@ -76,10 +84,11 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
 
 /** Vertices of a single house next to the camera, at the most. */
 const MOST = 250e3;
-/** The last try may be larger: a handful of blocks have as much without any joinery. */
-const NEXT_TO = 14;
-/** How much less relief there is above, and how far from the eye shops have theirs, one try after the other. */
-const ALL = [[1, Infinity], [2, Infinity], [4, Infinity], [8, Infinity]], AROUND = [[1, Infinity], [1, 36], [2, 36], [4, 36], [8, 36], [8, 24], [8, NEXT_TO]];
+/**
+ * How much less relief there is above, how far from the eye shops have theirs, and how much more than MOST it may be, one try after the other. A handful of blocks have more than that without any
+ * joinery: they may be larger rather than have their shops change right in front of whoever passes.
+ */
+const ALL = [[1, Infinity, 1], [2, Infinity, 1], [4, Infinity, 1], [8, Infinity, 1]], AROUND = [[1, Infinity, 1], [1, 36, 1], [2, 36, 1], [4, 36, 1], [8, 36, 1], [8, 36, 1.4], [8, 24, 1.4], [8, 14, 1.4]];
 /** Those that have been found to be too large with everything. */
 const large = new WeakSet<Building>();
 

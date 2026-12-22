@@ -51,10 +51,35 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 | form | in the game | a metre in pixels at 1440 lines | triangles |
 |---|---|---|---|
 | fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 8000 (`budget=`) |
-| coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
+| coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less); half as many again for what stands fewer than some 2700 times in the city, `often.json` |
 | far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280; plants 10 or 16 |
 
 Things over 2.6 m (lorries, stands, stages) get more: 620 triangles a metre up to 5200 in the coarse form, 125 up to 1150 in the far one (`roomy`), or a lorry at 15 m looks like a box.
+
+How a coarse form is made (`_coarser`, `_crush` in itemkit.py), after looking at them side by side with the fine ones (2026-12-21):
+- It is measured how much of what one sees of a thing has nothing left within about 3 cm (8 cm in the far form). Over 4 % (10 %), or a row that lost half of its mugs, and it is made again with 1.4, 2 and
+  2.6 times the triangles; how far that goes depends on how many of the kind stand in the city (`often.json`, from the last placement): from about 5000 on nothing more, under 900 all of it.
+- A line of letters stays whole or goes whole (under 2.6 cm it goes, 10 cm in the far form); what is large (6 % of the surface) never goes; no piece may end further than 3 cm (8 cm) from its old surface.
+- A coarse box has points at its edges only, so the wear of the edges would take the paint off whole faces: there it counts a third.
+  For the same reason the light of a coarse face comes from its middle more than from its corners: a side with each corner in a joint would be black all over.
+- Tyres, rims and round tops from 28 cm on are made with as many corners as keep the edge within half a pixel (`corners`) and are not thinned: the collapse tears rings to ribbons.
+- Fruit in trays, pebbles, sweets: fewer and larger ones spread over the same place (`heap`), and between them the recipe lays a bed of their colour (`if k.lod`): an empty tray is what one sees first.
+- What is written on stays as long as the writing (`sign`), and `detail=True` (gone in the coarse forms) is not for prints that give a box its colours.
+- Flowers (`blooms` in recipes_flora.py) are smaller than any leaf and would be the first to go: of every flower of the fine form there is also a star of five triangles, and the coarse form takes at least two
+  in five of those, half as large again (`_stars`). A bunch without its colour is no bunch.
+- A print that is cut out (`alpha` in labels.json: a tear, a stain, a sticker) hides nothing of what is under it; else the face under it was taken for one that nobody sees, and left a black hole.
+- Rows laid piece by piece (bricks round a tree, stones, logs) are laid again in larger pieces by the recipe for `k.lod`; with `own=1` nothing is left out of them.
+- `own=(0, 3)`: only these looks. What is painted point by point (rings of a paper parasol, stripes of a hammock) needs it, for simplifying takes no notice of colours. In a coarse grid a point gets the mean of what
+  is round it: with half as many points as before, four stripes in turn showed as two. Many small things of the same sort (houses on a stand, eggs, seedlings) are drawn simpler and all of them: larger ones in their place is
+  what one sees change at 14 m. A recipe that draws fewer things for `k.lod` gives each its own `k.r`, or the ones after it come out as others.
+- Flowers and leaves on cards go in turns, two flowers for a leaf, and each grow by what their own kind has lost; or the larger leaves would push all flowers out. What has no picture counts as a flower by its colour
+  (`_bloomy`). A frond of a photographed plant keeps its bend (`_strip`): as a flat card it is a sword.
+- A blade ends in one point, and that point is both of its edges there (`_strip`). Taken for one edge only, every tussock in the city wore a skirt of slanted boards.
+- A coarse leaf has points at its margin only. It takes the colour of the leaf a third of the way in, or a striped flax turns pink and a snake plant yellow.
+- All forms of a further look are painted by one `_repaint`: it gives its colours in the order in which the parts come, and what the coarse form leaves out would shift them (a red bicycle that turned cream at 14 m).
+- Brick is laid brick by brick, one face each, over mortar (`bricks` in recipes_roof.py), louvres stay as fewer blades: on a roof nobody ever sees the fine form.
+- `ITEMS_COARSE=1 build.py …` keeps the fine forms and makes only the other two again. `look.py -- pairs out_%d.png kind:look …` puts both forms side by side, 48 kinds a page, 40 s a page on twelve threads
+  (`work/items/pairc.sh`). It shows small things small: what one can't see there, nobody will miss.
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
@@ -211,6 +236,15 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   the pavement less 1.8 m for people and .4 m for what stands at the kerb; on a front that slopes by more than 8 % only narrow things, by more than 17 % none. `often()`: in Chinatown and the Mission more shops have something outside. On Stockton Street two in three general stores (`ANY` names) are markets with such rows as well. On Grant Avenue (`grant()`) every shop whose name allows it (`GIFTS`) has a row of `SOUVENIRS`: tins of umbrellas, trinkets, cards, parasols. `P.passage()`
   sees to it that no post, tree or bicycle narrows the walk to less than 1.75 m before such a thing, and keeps later things out of there; where a post stands, something flatter takes its place.
   The things are in `recipes_stalls.py`: `produce_tiers` and `produce_boxes` (cartons with greens, roots, fruit; `GOODS` = what there is, its price, how it is drawn), `pink_boxes`, `souvenir_tins`. They have rate 0 and are placed only from here.
+- `pipeline/items_stories.py`: what people leave and use on residential blocks. A `face` is one side of a block (fronts of homes in one line). A third of all faces have hardly anything; each of the others leans to two things
+  (children, garden, giving away, sitting, mending, sport, moving) and gets a handful out of `STORIES`, about one for 20 m: lemons to take, a table laid for a birthday, a bicycle upside down, a new slab behind its tape. One line of that
+  text is one story: zone (`w` at the wall, `k` at the kerb), leanings, weight, and its parts with where they stand. A new story is a new line; it needs no other code. The same story never stands twice within 300 m and no look of a
+  thing in a story either while there are others. `Teller.spot` keeps 1.8 m of the pavement free, nothing stands before doors, garages and stops, tables (`!`) only where it is level.
+  Before that, `borders` puts `tree_border` round street trees (the trunk comes up through its middle; none where the walk would be narrower than 1.8 m), `bin_day` the bins of all houses at the kerb in one quarter out of nine, and
+  `sleeves` knitted sleeves on the posts of a face here and there. The kinds are in `recipes_doorstep.py` and `recipes_pastime.py`; most have no `places`, for only the stories know where they go.
+  `recipes_nook.py` has what stands on roofs and behind houses (walks, steps and rails over the roof, patches, weather stations, airers that turn, bean poles, corn, vegetable rows, sails against the sun, trees on wires, parts of cars).
+  `cables` lays `ev_cable` (six lengths) from a house to its kerb. `recipes_steps.py` has what comes to a door and what a block keeps together, `recipes_sills.py` window boxes (`window_garden`: looks 2 i and 2 i + 1 are one
+  sort of box, planted in two ways, and hang side by side on one house) and the signs beside doors and garages; those stand in `fixtures.ts`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
@@ -228,6 +262,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   edge, ferns and drain pipes in the face, a rail on top; and pots, tools, ladders, compost bins, weeds of the other files at the foot). Each wall has a character, one plant runs along ten metres of it. Close to a street about one
   thing in 2.5 m, further in one in 6 m; on slopes and in parks only what grows by itself. What hangs has its origin on the upper front edge of the wall; `box` in the catalogue says
   how far each look reaches down.
+- `KEEP` in items_place.py: polygons at landmarks where nothing of ours may stand (the Fairmont's marquee and drive, the steps of Mission Dolores, the foot of the Geary stair). A tree with more than nine numbers in data/props has
+  a bed of its own with lifted slabs: nothing of ours within 0.62 m of it (`P.beds`), and no border, grate or bag. `HEDGES`: clipped hedges from here to there, drawn by hand along a landmark's walls; with a floor height they stand on it (the Fairmont's walls at 88.15), and the old block of the house (`in_air`) doesn't stop them, only the model's mask.
+- `Steps` in items_place.py: nothing on GROUND's drawn flights (meshes `stairs` in `data/ground/<tile>.sfm`) or right before them: a ring round each thing, half its width plus 0.15 m for green, 0.55 m for small things, 1.1 m for larger ones, 2.6 m for art (`ART`); low weeds under 15 cm keep only 8 cm away (in the joints beside a flight, never on a tread). Mounted things and balcony rails are not asked.
 - `pipeline/items_solid.py`, last in items_place.py: `data/items/solid/<tile>.bin`, a box for whatever stands on the ground and is stiff and heavy enough to stop a car (`GROUPS`, `NOT`); `Items.solids()` hands them to whoever drives.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
@@ -238,7 +275,8 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
   Try another file of rooms with `SHOPS=<file>`. Nothing is put where the furniture of the room itself stands (`pipeline/buildings_furniture.py`, `FURNITURE=` another furniture.bin).
 
-- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper) and `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books). They know one place, `shop_window` with rate 0, so a
+- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper), `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books) and `recipes_craft.py`
+  (pizza oven, soft ice, bubble tea, meat and fish counters, spices, flowers behind glass, chairs of dentists and nail salons, potters, tailors, weavers, instruments, models of houses). They know one place, `shop_window` with rate 0, so a
   kind that no row of `SHOWS` or `WINDOW` names is never placed. A shop has each kind in `ONCE` only once; one that stands on its own table or stand must be at most 1.4 m deep, because the painted room begins 3 m behind the glass.
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.

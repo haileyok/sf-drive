@@ -1,4 +1,5 @@
-import { BOARD, FURNITURE, LAYERS, L, METAL, SHOP_KINDS, USE } from "./layers";
+import { BOARD, FURNITURE, LAYERS, L, METAL, USE } from "./layers";
+import { NOISE_GLSL } from "./mirror";
 import { LAMPS_GLSL, WINDOW_GLSL } from "./window";
 import { NIGHT } from "../core/accents";
 
@@ -7,6 +8,17 @@ const farr = (a: readonly number[]) => `float[${a.length}](${a.map(f).join(",")}
 
 /** Surface of walls, roofs and trim; the window shader comes from window.ts. */
 export const FACADE_GLSL = /* glsl */ `
+/**
+ * What the sides and undersides of trim get of the street lamps. cityAround asks the map of their light 2.5 m from the wall in the direction in which a face looks: for a front that is the pavement, but beside a casing
+ * or below a cornice it is still the wall, where the map is dark, and every frame had a black edge at night. So the pavement is looked for on both sides, and about half of what is there comes round the corner.
+ */
+vec3 lampBeside(vec3 P, vec3 N) {
+  if (cityLamp.x < 0.001 || cityLamp.w < 0.5) return vec3(0.0);
+  float l = length(N.xz); vec2 n = l > 0.3 ? N.xz / l : vec2(0.0), t = l > 0.3 ? vec2(-n.y, n.x) * 2.3 : vec2(2.3, 0.0), at = P.xz + n * 0.8; float h = P.y - texture2D(citySkyMap, cityUv(P.xz)).b;
+  vec3 e = max(lampFall(texture2D(cityLampMap, cityUv(at + t)), h, N), lampFall(texture2D(cityLampMap, cityUv(at - t)), h, N));
+  if (l <= 0.3) e = max(e, max(lampFall(texture2D(cityLampMap, cityUv(at + t.yx)), h, N), lampFall(texture2D(cityLampMap, cityUv(at - t.yx)), h, N)));
+  return e * (0.5 * cityLamp.x);
+}
 precision highp sampler2DArray;
 uniform sampler2DArray fAlb; uniform sampler2DArray fNrm; uniform sampler2DArray fRooms; uniform sampler2D fNoise;
 varying vec2 vFuv; varying vec4 vFtint; varying vec2 vFdat; flat varying vec3 vFid;
@@ -26,10 +38,7 @@ vec3 f_alb, f_nrm, f_emit, f_wallN; float f_rough, f_ao, f_sun, f_f0, f_glass, f
 const float F_SCALE[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.size ? 1 / l.size : 1)))};
 const float F_GAIN[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.gain === 2 ? 1.5 : l.gain)))};
 
-float fh1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
-float fh2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float fh3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float fnoise(vec2 p) { return texture(fNoise, p).r; }
+${NOISE_GLSL}
 vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 
 /**
@@ -119,7 +128,7 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
     }
     if (l != ${L.concrete} && dist < 35.0) {
       // hair cracks, in some spots only
-      vec2 cp = uvm * vec2(0.034, 0.021) + (texture(fNoise, uvm * 0.17).rg - 0.5) * 0.012 + sd * 0.17; float cr = abs(textureLod(fNoise, cp, 4.5).r - 0.5), w = fwidth(cr) + 1e-5;
+      vec2 cp = uvm * vec2(0.034, 0.021) + (fnoise4(uvm * 0.17).rg - 0.5) * 0.012 + sd * 0.17; float cr = abs(textureLod(fNoise, cp, 4.5).r - 0.5), w = fwidth(cr) + 1e-5;
       float some = smoothstep(0.52, 0.62, fnoise(uvm * 0.043 + sd * 0.53)) * (0.3 + wear) * (1.0 - smoothstep(10.0, 35.0, dist));
       c *= 1.0 - 0.45 * (1.0 - smoothstep(w * 0.3, w * 1.2, cr)) * some;
     }
@@ -129,15 +138,15 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   float shade = clamp((1.0 - vFtint.a) * 1.15, 0.0, 1.0) * (0.25 + 1.5 * smoothstep(0.30, 0.72, fine * 0.6 + fine2 * 0.4));
   float grime = clamp(streak * 0.42 + splash + shade * (0.42 + wear), 0.0, 0.85);
   c *= 0.86 + 0.28 * blotch;
-  if (wood && close > 0.0) {
+  float need = clamp(wear * 0.9 + splash * 0.5 + min(shade, 0.5) * 0.3 + bake * 0.35 - 0.30, 0.0, 0.8);
+  if (wood && close > 0.0 && need > 0.0) {
     // paint lifts where water stands and where the sun bakes, in a few spots and mostly along the lower edges of boards: grey wood and old primer under it. About one per cent of a neglected wall, nothing on a kept one
-    float need = clamp(wear * 0.9 + splash * 0.5 + min(shade, 0.5) * 0.3 + bake * 0.35 - 0.30, 0.0, 0.8);
-    vec2 g = vec2(texture(fNoise, uvm * vec2(0.071, 0.093) + sd * 0.23).r, texture(fNoise, uvm * vec2(0.23, 0.19) + sd * vec2(0.7, 0.2)).r) - 0.5;
-    float spot = smoothstep(0.44, 0.70, texture(fNoise, uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), at = uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}), edge = boards ? exp(-5.0 * fract(at)) : 0.3;
+    vec2 g = vec2(fnoise4(uvm * vec2(0.071, 0.093) + sd * 0.23).r, fnoise4(uvm * vec2(0.23, 0.19) + sd * vec2(0.7, 0.2)).r) - 0.5;
+    float spot = smoothstep(0.44, 0.70, fnoise4(uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), at = uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}), edge = boards ? exp(-5.0 * fract(at)) : 0.3;
     // each board peels for itself
-    float v = texture(fNoise, uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6) + (boards ? fh1(floor(at) * 0.73 + sd) : 0.0)).r * 0.78 + texture(fNoise, uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
+    float v = fnoise4(uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6) + (boards ? fh1(floor(at) * 0.73 + sd) : 0.0)).r * 0.78 + fnoise4(uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
     float th = 0.80 - need * (0.04 + 0.25 * spot) - 0.24 * edge * need * (0.1 + 0.9 * spot), fl = smoothstep(th, th + 0.02, v) * close, rim = smoothstep(th - 0.03, th, v) * close - fl;
-    c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * texture(fNoise, uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
+    c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * fnoise4(uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
   }
   c = mix(c, c * vec3(0.42, 0.38, 0.33) + vec3(0.004, 0.0035, 0.003), grime);
   r = clamp(r + grime * 0.2, 0.0, 1.0);
@@ -163,7 +172,9 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   if (l == ${FURNITURE}) {
     // it has its light with it, that of the sky and that of the lamps; only the sun comes in as it does everywhere. Behind glass
     vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
-    roomLamps(${USE.shop}, hf.wxyz, hf, min(floor(vFid.y / 23.0), ${f(SHOP_KINDS - 1)}), g1, c1, g2, c2);
+    roomLamps(${USE.shop}, hf.wxyz, hf, shopKind(vFid.y), g1, c1, g2, c2);
+    // where it stands in the room is in its texture coordinates (furnitureAt)
+    vec2 at = vFuv - vec2(floor(vFuv.x / 128.0) * 128.0 + 16.0, floor(vFuv.y / 16.0) * 16.0); float w = floor(vFuv.x / 128.0) * 0.1; c1 += leftOn(shopKind(vFid.y), hf, vec2(at.x - w * 0.5, at.y), w);
     f_alb = flin(vFtint.rgb); f_nrm = N; f_rough = 0.6; f_ao = 0.0; f_sun = 0.8;
     f_emit = f_alb * mix(vec3(1.0), vec3(0.78 + 0.34 * hf.w, 0.96, 1.16 - 0.34 * hf.w), 0.6) * (vFdat.x * vFdat.x * vec3(0.95, 1.0, 1.05) * fSunDir.w * 0.8 + vFdat.y * vFdat.y * 4.0 * c1) * 0.84;
     return;

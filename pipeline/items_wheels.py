@@ -13,7 +13,7 @@ import shapely
 
 from common import WORK
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_data import right_of
 
 HALF = {"food_truck": (3.6, 1.15), "car_cover": (2.3, .9), "cargo_trailer": (1.9, .95), "utility_trailer": (1.7, .85), "boat_trailer": (2.6, .9), "camper": (2.2, .95)}      # half length and width of its foot

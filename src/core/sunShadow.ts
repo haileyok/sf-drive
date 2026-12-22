@@ -19,17 +19,18 @@ import "@babylonjs/core/Shaders/ShadersInclude/vertexColorMixing";
  */
 const SUN_SHADOW_GLSL = /* glsl */ `
 #ifdef SHADOWS
-/** 1 = in the light. M: world -> this map; n: normal of the surface without its small bumps; size: texels of the map */
-float sunShadow(float layer, mat4 M, vec3 p, vec3 n, highp sampler2DArray map, float size, float noise) {
+/** 1 = in the light. M: world -> this map; n: normal of the surface without its small bumps; size: texels of the map; plane_: n is the same all round, as on a wall */
+float sunShadow(float layer, mat4 M, vec3 p, vec3 n, highp sampler2DArray map, float size, float noise, bool plane_) {
   const float SUN = 0.0056;                                             // half the sun's width at one metre, a little more for its glow
   vec3 rx = vec3(M[0][0], M[1][0], M[2][0]), ry = vec3(M[0][1], M[1][1], M[2][1]), rz = vec3(M[0][2], M[1][2], M[2][2]);
   float lx = length(rx), lz = length(rz), nl = dot(n, rz) / lz, texel = 2.0 / (lx * size);
   vec3 c = (M * vec4(p, 1.0)).xyz;
   if (max(abs(c.x), abs(c.y)) >= 1.0) return 1.0;
   // how the surface rises towards the light per metre sideways in the map
-  vec2 slope = nl > 0.04 ? -vec2(dot(n, rx), dot(n, ry)) / (lx * max(nl, 0.16)) : vec2(0.0);
+  // (on a wall that the sun only grazes, all of it: with less the wall shades itself in stripes. On what is round, no more than its facets agree with)
+  float least = plane_ ? 0.02 : 0.16; vec2 slope = nl > least * 0.25 ? -vec2(dot(n, rx), dot(n, ry)) / (lx * max(nl, least)) : vec2(0.0);
   vec2 at = (c.xy * 0.5 + 0.5) * size;
-  float bias = 0.012 + texel * (0.3 + 0.25 * min(length(slope), 4.0)), far = min(1.2, 110.0 * texel), a0 = noise * 6.2831853, sum = 0.0, w = 1e-4;
+  float bias = 0.012 + texel * (0.3 + 0.25 * min(length(slope), plane_ ? 50.0 : 4.0)), far = min(1.2, 110.0 * texel), a0 = noise * 6.2831853, sum = 0.0, w = 1e-4;
   for (int i = 0; i < 6; i++) {
     float r = far * (float(i) + noise) / 6.0, a = a0 + float(i) * 2.3999632;
     vec2 t = floor(at + vec2(cos(a), sin(a)) * r / texel) + 0.5;
@@ -63,12 +64,13 @@ const CASCADES = /* glsl */ `#ifdef SHADOWCSM{X}
 #else
   vec3 sf_normal = normalW;
 #endif
+  bool sf_plane = dot(fwidth(sf_normal), vec3(1.0)) < 0.002;
   // a map that is drawn every few frames may lie a little behind: past its border the next one takes over
   if (index{X} >= 0 && index{X} < SHADOWCSMNUM_CASCADES{X} - 1) {
     vec2 sf_c = abs((lightMatrix{X}[index{X}] * vec4(vPositionW, 1.0)).xy);
     if (max(sf_c.x, sf_c.y) > 0.995) index{X}++;
   }
-  if (index{X} >= 0) shadow = sunShadow(float(index{X}), lightMatrix{X}[index{X}], vPositionW, sf_normal, shadowTexture{X}, light{X}.shadowsInfo.y, sf_n);
+  if (index{X} >= 0) shadow = sunShadow(float(index{X}), lightMatrix{X}[index{X}], vPositionW, sf_normal, shadowTexture{X}, light{X}.shadowsInfo.y, sf_n, sf_plane);
 }
 `;
 

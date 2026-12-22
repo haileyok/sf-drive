@@ -4,6 +4,7 @@ import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
 import { buildFronts, gridWall, inShop, shutIn } from "./facade";
+import { pavilion } from "./pavilion";
 import { boss } from "./relief";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
@@ -46,7 +47,7 @@ export interface Ctx {
 const STOREY: Record<Style, [number, number, number]> = {
   victorian: [3.55, 2.6, 0.9], edwardian: [3.2, 2.7, 0.7], marina: [3.0, 2.6, 0.5], midcentury: [2.8, 2.6, 0.35], modern_res: [3.05, 3.4, 0.4],
   apartment_old: [3.15, 3.5, 0.7], commercial_old: [3.8, 4.8, 1.0], warehouse: [4.2, 4.4, 0.6], storefront: [3.4, 4.3, 0.6], office_mid: [3.7, 5.0, 1.0],
-  tower_glass: [3.9, 6.5, 2.0], tower_stone: [3.7, 6.0, 1.5], civic: [4.6, 5.0, 1.2], church: [6, 0, 0], shed: [2.8, 0, 0.1],
+  tower_glass: [3.9, 6.5, 2.0], tower_stone: [3.7, 6.0, 1.5], civic: [4.6, 5.0, 1.2], church: [6, 0, 0], shed: [2.8, 0, 0.1], pavilion: [3.6, 4.2, 0.4],
 };
 
 export function levels(b: Building, top: number, g: number): Levels {
@@ -61,7 +62,7 @@ export function levels(b: Building, top: number, g: number): Levels {
     base = res ? Math.min(1.1, Math.max(0.15, H - cap * 0.6 - 2.9)) : 0;
     n = 1; fh = Math.max(2.4, H - cap * 0.6 - base);
     // a store of one storey is all shop front under a parapet
-    if (!res && H > 3 && (b.style === "storefront" || b.use === "retail" || b.parts.some((p) => p.edges?.some((e) => e.shop && e.k === "street")))) { n = 0; base = H - cap * 0.6; fh = std; }
+    if (!res && H > 3 && (b.style === "storefront" || b.style === "pavilion" || b.use === "retail" || b.parts.some((p) => p.edges?.some((e) => e.shop && e.k === "street")))) { n = 0; base = H - cap * 0.6; fh = std; }
   } else {
     n = Math.max(1, Math.round((H - cap - base) / std));
     fh = (H - cap - base) / n;
@@ -289,13 +290,16 @@ const inRing = (r: number[], x: number, z: number): boolean => {
   return c;
 };
 
+const PALE = [[222, 220, 212], [205, 208, 208], [232, 228, 216], [190, 194, 195]];
 /** Roof on posts: filling stations, bus stops, market halls. */
 function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
-  const { s, b, c, lod, r } = x, h = part.y0 - b.base;
-  s.use(c.trim);
-  for (const w of walls) if (w.lo < part.y1) s.front(Frame.between(w.x0, w.z0, w.x1, w.z1), 0, wallLength(w), Math.max(part.y0, w.lo), part.y1, 0, 0.95, 1);
+  // over filling stations it is as thick as a board for letters, over tables and benches a thin plate: the data have 0.8 m for all
+  const { s, b, c, lod, r } = x, h = part.y0 - b.base, y0 = h < 3.8 ? Math.max(part.y0, part.y1 - 0.24) : part.y0;
+  const p = PALE[Math.floor(r(22) * PALE.length)], skin: Mat = { layer: L.trim, r: p[0], g: p[1], b: p[2], wear: 0.25 };
+  s.use(skin);
+  for (const w of walls) if (w.lo < part.y1) s.front(Frame.between(w.x0, w.z0, w.x1, w.z1), 0, wallLength(w), Math.max(y0, w.lo), part.y1, 0, 0.95, 1);
   flatRoof(s, ring, part.holes, part.y1, c.roof);
-  flatRoof(s, ring, part.holes, part.y0, c.trim, false);
+  flatRoof(s, ring, part.holes, y0, skin, false);
   if (lod === 2) return;
   // posts on a grid along the longest side, set in from the edge
   const l = walls.reduce((a, w) => (wallLength(w) > wallLength(a) ? w : a)), F = Frame.between(l.x0, l.z0, l.x1, l.z1);
@@ -306,13 +310,16 @@ function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
   }
   const lu = u1 - u0, small = Math.min(lu, d1) < 7, e = Math.min(1.8, lu * 0.18, d1 * 0.22), nu = Math.max(1, Math.round((lu - 2 * e) / 8)), nd = small && d1 < 7 ? 0 : Math.max(1, Math.round((d1 - 2 * e) / 8));
   const m = h > 6 ? 0.28 : h > 3.4 ? 0.2 : 0.07;
-  s.use(r(21) < 0.5 ? c.trim : { ...c.trim, r: 176, g: 178, b: 178, wear: 0.3 });
-  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) {
-    const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2, X = F.x(u, -d), Z = F.z(u, -d);
-    if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) continue;
-    const G = new Frame(X, Z, F.tx, F.tz, 1);
-    s.box(G, -m, m, b.base - 0.6, part.y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
-  }
+  s.use(r(21) < 0.5 ? skin : { ...skin, r: 176, g: 178, b: 178, wear: 0.3 });
+  const posts: number[] = [], post = (X: number, Z: number) => {
+    if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) return;
+    posts.push(X, Z);
+    s.box(new Frame(X, Z, F.tx, F.tz, 1), -m, m, b.base - 0.6, y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
+  };
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) { const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2; post(F.x(u, -d), F.z(u, -d)); }
+  // one of angular shape would hang in the air where the grid misses it
+  const inner = offsetRing(simplify(walls, 1.2), () => -0.7);
+  for (let i = 0; i < inner.length; i += 2) { const X = inner[i], Z = inner[i + 1]; let near = Infinity; for (let j = 0; j < posts.length; j += 2) near = Math.min(near, Math.hypot(posts[j] - X, posts[j + 1] - Z)); if (near > 4) post(X, Z); }
 }
 
 function buildPart(x: Ctx, part: Part): void {
@@ -320,6 +327,7 @@ function buildPart(x: Ctx, part: Part): void {
   const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury" || b.style === "modern_res" || b.style === "apartment_old";
   let walls = outline(part, lod < 2 && res);
   if (walls.length < 3) return;
+  if (b.style === "pavilion") { pavilion(x, part, walls); return; }
   if (lod === 2) walls = simplify(walls, x.far ? 2.2 : 0.8);
   const ring = ringOf(walls), shape = shapeOf(part, ring), up = raised(b, part);
   if (up && b.parts.every((p) => raised(b, p))) { canopy(x, part, walls, ring); return; }

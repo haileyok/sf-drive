@@ -164,7 +164,7 @@ def fill(k, what, W, D, z, H):
     def bed(u, v):
         x, y = (u - .5) * W, (v - .5) * D
         return np.column_stack([x, y, top - .030 + .022 * (1 - (2 * u - 1) ** 4) * (1 - (2 * v - 1) ** 4) + .010 * vnoise(np.column_stack([x, y, 0 * x]), .03, sd, 1)])
-    k.grid(bed, 7, 6, Mat("leather", "#ffffff", .8, wear=0, dirt=.1, dust=0), solid=True, tint=lambda u, v: base * (.16 + .34 * vnoise(bed(u, v), .02, sd, 1))[:, None])
+    k.grid(bed, 7, 6, Mat("leather", "#ffffff", .8, wear=0, dirt=.1, dust=0), solid=True, tint=lambda u, v: base * ((.16, .5, .62)[k.lod] + .34 * vnoise(bed(u, v), .02, sd, 1))[:, None])
     size = {"greens": (max(.044, c[3] * 1.35), c[2] * .62) if how == "greens" else 0, "napa": (.122, .24), "bundle": (.058, .34), "long": (c[2] * 2.15, c[1]) if how == "long" else 0, "knobs": (.070, .088), "links": (.072, .24), "small": (c[1] * 2.0,) * 2 if how == "small" else 0,
             "ball": (c[1] * 2.05, c[1] * 2.05 * (c[2] if c[2] > 1.2 else 1)) if how == "ball" else 0, "banana": (.112, .135), "fruit": (FRUIT[what][0] * 2.1 if what in FRUIT else .1,) * 2}[how]
     a, b = size
@@ -197,8 +197,8 @@ def carton(k, W, D, H, i, what=None, full=True):
             k.box((s * (W / 2 - t / 2), 0, H / 2), (t, D - .008, H), c, .001, (1, 3, 2))
         k.box((0, D / 2 - t / 2, H / 2), (W - .013, t, H), c, .001, (4, 1, 2)), k.box((0, 0, .004), (W - .01, D - .01, .006), c, 0)
     k.box((0, -D / 2 + t / 2, H / 2), (W, t, H), c, .0012)      # its front is flat, for the print
-    words(k, name, "Anton" if i % 2 else "ArchivoBlack", H * .22, ink, 0, -D / 2 - .0007, H * .52, W * .74, detail=True, deep=.0005)
-    k.box((0, -D / 2 - .0004, H * .13), (W - .013, .0012, H * .16), ink_, 0, detail=True), k.box((0, -D / 2 - .0004, H * .91), (W - .013, .0012, H * .05), ink_, 0, detail=True)
+    words(k, name, "Anton" if i % 2 else "ArchivoBlack", H * .22, ink, 0, -D / 2 - .0007, H * .52, W * .74, deep=.0005)
+    k.box((0, -D / 2 - .0004, H * .13), (W - .013, .0012, H * .16), ink_, 0), k.box((0, -D / 2 - .0004, H * .91), (W - .013, .0012, H * .05), ink_, 0, detail=True)
     if what:
         fill(k, what, W - .02, D - .02, 0, H - .012)
         label(k, what, k.u(-.12, .12) * W, -D / 2 - .008, H + .040, i)
@@ -213,7 +213,9 @@ def label(k, what, x, y, z, i):
         k.box((0, 0, 0), (w, .003, h), Mat("cardboard" if c == "#b5895a" else "paper", c, .85, wear=0, dirt=.1), 0)
         k.box((0, .004, -.055), (.012, .003, .10), Mat("wood", "#c9ad7c", .8, wear=0), 0, detail=True)
         if not k.lod:
-            words(k, a, "PermanentMarker", .024, "#1b1b1d", 0, -.0019, .030, w * .88, deep=.0004), words(k, b, "PermanentMarker", .052, "#b81e1a", 0, -.0019, -.020, w * .86, deep=.0004)
+            words(k, a, "PermanentMarker", .024, "#1b1b1d", 0, -.0019, .030, w * .88, deep=.0004)
+        if k.lod < 2:
+            words(k, b, "PermanentMarker", .052, "#b81e1a", 0, -.0019, -.020, w * .86, deep=.0004)
 
 
 SHELF = [  # looks of the steps: front row, back row, what they stand on
@@ -223,7 +225,7 @@ SHELF = [  # looks of the steps: front row, back row, what they stand on
     (("sweet_potato", "taro", "onion"), ("papaya", "guava", "dragon"), 0)]
 
 
-@kind("produce_tiers", 10, {"grocery": 0}, "food", back=True, scale=(1, 1), budget=13000, coarse=1300)
+@kind("produce_tiers", 10, {"grocery": 0}, "food", back=True, scale=(1, 1), budget=13000, coarse=2000)
 def produce_tiers(k):
     """two steps of cartons before a grocer's window, 1.4 m wide and 0.7 deep: 0 to 3 on crates of milk with a plank, on boxes with false grass, on a painted stand, and so on"""
     front, back, on = SHELF[k.n]
@@ -275,7 +277,7 @@ def produce_tiers(k):
 ROW = [("bokchoy", "tangerine"), ("napa", "daikon"), ("lychee", "longan"), ("dragon", "mango"), ("eggplant", "longbean"), ("orange", "banana"), ("ginger", "taro"), ("yuchoy", "persimmon")]
 
 
-@kind("produce_boxes", 8, {"grocery": 0}, "food", back=True, scale=(1, 1), budget=9000, coarse=750)
+@kind("produce_boxes", 8, {"grocery": 0}, "food", back=True, scale=(1, 1), budget=9000, coarse=1000)
 def produce_boxes(k):
     """two cartons side by side on closed ones, against the wall: 0.95 m wide and 0.4 deep"""
     H = .20
@@ -286,7 +288,7 @@ def produce_boxes(k):
                 kraft = (i + q + k.n) % 2 == 0
                 name, ink = BRANDS[(i * 3 + q + k.n) % len(BRANDS)]
                 k.box((0, 0, H / 2), (.455, .345, H - .003), Mat("cardboard", "#b08a5c" if kraft else "#d8d8ce", .75, wear=.4, dirt=.45), .003, (4, 3, 2))
-                words(k, name, "ArchivoBlack", H * .20, ink, 0, -.1738, H * .5, .34, detail=True, deep=.0005)
+                words(k, name, "ArchivoBlack", H * .20, ink, 0, -.1738, H * .5, .34, deep=.0005)
         with k.at(x, 0, m * H + .012, rx=7, rz=k.u(-2, 2)):
             carton(k, .46, .345, .15, i, what)
     k.touch((0, -.18, .2), .4, .6)

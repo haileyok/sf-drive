@@ -1,11 +1,23 @@
-import { BOARD, FURNISHED, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { BOARD, FURNISHED, HALL, HALL_ROOMS, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
 import { NIGHT } from "../core/accents";
+import { FAA_GLSL, MIRROR_GLSL } from "./mirror";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map((c) => `vec3(${c.map((v) => f((v / 255) ** 2.2)).join(",")})`).join(",")})`;
 
 /** Also for what stands in the shops (furniture.ts). */
 export const LAMPS_GLSL = /* glsl */ `
+/** What a shop sells, from its light byte, 11 for a hall (HALL). */
+float shopKind(float b) { return b > ${f(HALL - 0.5)} ? 11.0 : min(floor(b / 23.0), ${f(SHOP_KINDS - 1)}); }
+/** Whether a shop is open: bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine. */
+bool shopOpen(int k, vec4 H, float t) { return t < (k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x) || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y; }
+/** What every second shop leaves on when it closes: one lamp over the counter or before the back wall. at: metres from the middle of the room and from its front, W: its width. */
+vec3 leftOn(float room, vec4 H, vec2 at, float W) {
+  int k = int(room); float t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x;
+  if (k > 9 || H.z < 0.5 || shopOpen(k, H, t)) return vec3(0.0);
+  vec2 d = (at - vec2((H.y - 0.5) * 0.55 * W, 3.9 + 1.3 * H.w)) / vec2(1.5, 1.25);
+  return mix(vec3(1.0, 0.72, 0.44), vec3(0.92, 0.98, 1.0), k == 0 || k == 4 || k == 7 ? 0.9 : step(0.7, fract(H.w * 5.0))) * (0.004 + 0.075 * exp(-dot(d, d))) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
+}
 /** Lights of a room at this hour. Two groups of the room's pictures (1 ceiling, 2 lamps, 3 television, 4 hall) and their colours. h: room, H: household. */
 void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out int g2, out vec3 c2) {
   g1 = 1; g2 = 0; c1 = vec3(0.0); c2 = vec3(0.0);
@@ -36,10 +48,11 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     float busy = t < 18.0 ? 0.92 : t < 23.0 ? mix(0.78, 0.14, (t - 18.0) / 5.0) : t < 30.0 ? 0.08 : t < 32.5 ? mix(0.1, 0.85, (t - 30.0) / 2.5) : 0.92;
     c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * ${f(0.30 * NIGHT.office)} * exp2(-1.6 * h.z) * scale;
   } else if (use == ${USE.shop}) {
-    // bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine; then a light at the back in one of eight, a glimmer in two more
-    int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
-    float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : H.z >= 0.88 ? 0.03 : 0.006 * step(0.7, H.z);
+    // when they are closed a light all over the room in one of eight, a glimmer in two more, and what leftOn says
+    int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7 || k == 11 && H.x > 0.9;
+    float open = shopOpen(k, H, t) ? 1.0 : H.z >= 0.88 ? 0.03 : 0.006 * step(0.7, H.z);
     if (k == 10) open = 0.02 * step(0.88, H.z);
+    if (k == 11) open = t > 23.5 && t < 30.0 ? 0.5 : 1.0;   // halls are never dark
     c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.63, 0.34), vec3(1.0, 0.74, 0.48), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
       * open * (dim ? 0.06 : cool ? 0.12 : 0.13) * exp2(-1.3 * fract(H.z * 7.0)) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
@@ -83,7 +96,7 @@ vec2 roomEdge(vec2 c, float at) {
 }
 #endif
 float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
-float faa(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }
+${FAA_GLSL}
 
 /** Share of the pixel that is glass at q in an opening of size op; e: distance to the nearest bar, id: pane. */
 float panes(vec2 q, vec2 op, vec4 A, vec4 B, bool top, vec2 fw, out vec2 e, out vec2 id) {
@@ -99,6 +112,14 @@ float panes(vec2 q, vec2 op, vec4 A, vec4 B, bool top, vec2 fw, out vec2 e, out 
 
 // ------------------------------------------------------------------------------------------------ what is lit
 
+/** Three keys: the window, the room it belongs to (windows of a bay share one) and the household on this floor. id: cell of the pattern, sd: seed. */
+void windowKeys(vec2 id, float wide, float sd, out vec4 h, out vec4 hr, out vec4 hf) {
+  float rk = floor(sd / 8.0) + vFhome.y * 1.7;
+  h = vec4(fh3(vec3(id, sd + vFhome.y * 1.3) + vFhome.x * 61.0), fh3(vec3(id.yx + 17.0, sd + 3.0 + vFhome.y)), fh3(vec3(id + 41.0, sd + 9.0 + vFhome.y * 0.7) + vFhome.x * 37.0), fh3(vec3(id.yx + 73.0, sd + 21.0 + vFhome.y)));
+  hr = vec4(fh3(vec3(id, rk) + vFhome.x * 53.0), fh3(vec3(id.yx + 5.0, rk + 3.0) + vFhome.x * 71.0), fh3(vec3(id + 31.0, rk + 11.0) + vFhome.x * 29.0), fh3(vec3(id.yx + 47.0, rk + 23.0) + vFhome.x * 83.0));
+  float fk = vFhome.y + id.y * 3.0 + (wide * id.x > 0.0 ? floor(id.x / 4.0) * 7.0 : 0.0);
+  hf = vec4(fh3(vec3(vFhome.x * 97.0, fk, 1.0)), fh3(vec3(vFhome.x * 79.0, fk, 5.0)), fh3(vec3(vFhome.x * 67.0, fk, 9.0)), fh3(vec3(vFhome.x * 59.0, fk, 13.0)));
+}
 #ifdef FAC_PANE
 /** Light that shops throw on what is before them (SPILL, Sink.spill), to be added to the picture. */
 vec3 spilled() {
@@ -110,8 +131,15 @@ vec3 spilled() {
     float edge = smoothstep(0.55, 0.12, length(d)), r = length(max(abs(vFuv) - half_ * (box ? vec2(1.0) : vec2(0.62, 0.3)), 0.0));
     return alb * boardLight(mark, vFid.y) * edge * edge * (box ? 0.20 * exp(-r * 6.0) + 0.05 : 0.42 * exp(-r * 3.4));
   }
+  if (kind == ${SPILL.home}) {
+    // from a flat: as much as its curtains let through
+    int use = int(vFdat.x * 255.0 + 0.5), a1, a2; vec2 cell = vFwin.xy * vec2(0.05, 0.025); vec4 h, hr, home; vec3 l1, l2; windowKeys(floor(vFuv / cell), cell.x, vFid.y, h, hr, home);
+    roomLamps(use, hr, home, use == ${USE.home} ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, a1, l1, a2, l2);
+    float w = h.x < 0.55 ? fract(home.w * 3.7) : fract(h.x * 7.31), through = use != ${USE.home} ? 0.7 : w < 0.13 ? 1.0 : w < 0.54 ? 0.75 : 0.5;
+    return flin(vFwin2.rgb / 255.0) * (l1 + l2) * 0.20 * through;
+  }
   vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
-  roomLamps(${USE.shop}, hf.wxyz, hf, min(floor(vFid.y / 23.0), ${f(SHOP_KINDS - 1)}), g1, c1, g2, c2);
+  roomLamps(${USE.shop}, hf.wxyz, hf, shopKind(vFid.y), g1, c1, g2, c2);
   if (kind == ${SPILL.near}) return alb * c1 * 0.20 * vFtint.a;
   // what a spot on the ground sees of the glass: a rectangle upright on the same plane, less the part below the riser
   float w = vFwin.x * 0.05, y = max(vFuv.y, 0.04), x0 = -w - vFuv.x, x1 = w - vFuv.x, lo = length(vec2(vFwin.y * 0.025, y)), hi = length(vec2(vFwin.z * 0.025, y));
@@ -235,145 +263,7 @@ void covering(int type, vec2 q, vec2 op, vec4 r, vec2 s, vec3 L, float px, out f
 #ifndef FAC_ROOM
 // ------------------------------------------------------------------------------------------------ what the glass mirrors
 
-/** Front of a house across the street, x along it and y above the pavement: a bay or not, floors of windows, garage and door, belts and cornice. */
-vec3 houseAcross(float x, float y, float top, float side, float soft, vec3 amb, float sun, vec3 lamp) {
-  float lot = floor(x / 7.6), u = x - lot * 7.6, hl = fh2(vec2(lot, side)), h1 = fh1(hl * 7.3), h2 = fh1(hl * 3.1), h3 = fh1(hl * 5.7);
-  if (h2 < 0.5) u = 7.6 - u;
-  vec3 base = (h1 < 0.4 ? vec3(0.5, 0.45, 0.36) : h1 < 0.6 ? vec3(0.36, 0.4, 0.42) : h1 < 0.75 ? vec3(0.45, 0.33, 0.27) : h1 < 0.88 ? vec3(0.3, 0.35, 0.3) : vec3(0.55, 0.54, 0.5)) * (0.55 + 0.6 * fh1(hl * 2.3));
-  float fy = (y - 3.1) / 3.2, fl = floor(fy), v = (fy - fl) * 3.2, up = faa(y, 3.1, top - 0.9, soft), bay = step(h3, 0.72) * up;
-  // windows: three in the bay, two beside it; without a bay an even row
-  float in3 = bay > 0.5 && u < 3.7 ? 1.0 : 0.0, c = in3 > 0.5 ? (u < 1.15 ? 0.78 : u > 2.85 ? 3.22 : 2.0) : bay > 0.5 ? (u < 5.55 ? 4.7 : 6.45) : 1.3 + 1.7 * clamp(floor((u - 0.45) / 1.7), 0.0, 3.0);
-  float w = in3 > 0.5 ? (abs(c - 2.0) < 0.1 ? 0.62 : 0.2) : 0.42, q = u - c;
-  float win = faa(q, -w, w, soft) * faa(v, 0.75, 2.45, soft) * up, frame = faa(q, -w - 0.14, w + 0.14, soft) * faa(v, 0.62, 2.66, soft) * up, bar = faa(v, 1.55, 1.63, soft);
-  float belt = faa(v, 0.0, 0.16, soft) * up, cornice = faa(y, top - 0.8, top - 0.05, soft), under = faa(y, top - 1.25, top - 0.8, soft);
-  // street floor: garage below the bay, the door in its recess beside it
-  float garage = faa(u, 0.75, 3.25, soft) * faa(y, 0.1, 2.35, soft) * step(0.3, h1), door = faa(u, 5.0, 6.5, soft) * faa(y, 0.3, 2.85, soft);
-  vec3 trim = vec3(0.62, 0.60, 0.55), paint = mix(base, trim, max(max(frame, belt), cornice) * 0.8);
-  paint = mix(paint, mix(trim, base * 0.6, step(0.5, h3)) * (0.85 + 0.15 * step(0.12, fract(y / 0.56))), garage) * (1.0 - 0.45 * under) * (1.0 - 0.75 * door);
-  // the cheeks of a bay turn to and away from the light
-  float cheek = in3 * (faa(u, 0.35, 1.2, soft) - faa(u, 2.8, 3.65, soft)) * (h2 < 0.5 ? -1.0 : 1.0);
-  vec3 wall = paint * (amb * (0.55 + 0.08 * cheek) + fSunCol.rgb * sun * (1.0 + 0.35 * cheek) + lamp);
-  float hw = fh2(vec2(lot * 5.0 + floor(c * 1.3) + side, fl)), glass = win * (1.0 - 0.8 * bar);
-  wall = mix(wall, (hw < 0.35 ? vec3(0.40, 0.39, 0.36) * (amb * 0.4 + fSunCol.rgb * sun * 0.8) : amb * 0.07) + amb * 0.05, glass);
-  float t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x, lit = glass * step(fract(hw * 7.7), t < 22.0 ? 0.42 : t < 24.0 ? 0.25 : 0.06) * fClock.y;
-  return wall + vec3(1.0, 0.62, 0.32) * lit * ${f(0.05 * NIGHT.home)} * fClock.z * (0.3 + 1.4 * fh1(hw * 3.3));
-}
-
-/** Sun on the street at G: 0 where a house stands in the way, less under a crown. */
-float sunOnStreet(vec3 G) {
-  if (fSunDir.y < 0.02) return 0.0;
-  float hz = max(length(fSunDir.xz), 0.05), el = fSunDir.y / hz, s = 1.0, t = 5.0; vec2 d = fSunDir.xz / hz;
-  for (int i = 0; i < 5; i++) {
-    vec4 v = textureLod(fSky, cityUv(G.xz + d * t), 0.0); float y = G.y + el * t, hf = v.g - v.b;
-    s = min(s, smoothstep(-0.9, 0.9, y - v.r)); if (hf > 0.25) s = min(s, mix(1.0, 0.3, smoothstep(0.5, -0.5, abs(y - v.b) - hf)));
-    t *= 1.75;
-  }
-  return s;
-}
-
-/** Colour of the ground w metres from the wall, a along it: pavement in slabs, kerb, gutter, asphalt, and the same again on the other side. */
-vec3 streetFloor(float a, float w, float soft) {
-  float v = w > 10.5 && w < 21.0 ? 21.0 - w : w, e = soft * 0.7;
-  vec2 g = abs(fract(vec2(a, v) / 0.91) - 0.5) * 0.91, id = floor(vec2(a, v) / 0.91);
-  float n = fnoise(vec2(a, w) * 0.11), joint = smoothstep(0.455 - 0.012 - e, 0.455 - 0.004 + e, max(g.x, g.y)) * 0.02 / (0.02 + e);
-  vec3 slab = vec3(0.27, 0.262, 0.245) * (0.86 + 0.2 * fh2(id + 7.0) + 0.3 * (n - 0.5)) * (1.0 - 0.6 * joint), road = vec3(0.088, 0.087, 0.085) * (0.8 + 0.5 * n) * (1.0 - 0.35 * faa(v, 5.2, 6.4, 0.5));
-  vec3 c = mix(slab, vec3(0.33, 0.32, 0.30), smoothstep(4.3 - e, 4.3 + e, v));
-  c = mix(c, vec3(0.17, 0.165, 0.155), smoothstep(4.46 - e, 4.46 + e, v)); return mix(c, road, smoothstep(4.9 - e, 4.9 + e, v));
-}
-
-/** One car of a parked row, seen from the side: a along the row, y above the street. rgb: its colour with its shading, a: share covered. */
-vec4 parkedCar(float a, float y, float row, float soft, vec3 amb, vec3 sun) {
-  float i = floor(a / 5.8), h = fh2(vec2(i, row)), k = fh1(h * 9.1), u = a - (i + 0.5) * 5.8 - (k - 0.5) * 0.5; if (h < 0.2 || y > 2.0) return vec4(0.0);
-  if (fh1(h * 3.7) < 0.5) u = -u;
-  bool tall = fh1(h * 5.3) > 0.6; float half_ = 2.05 + 0.35 * k, top = tall ? 1.72 : 1.42, belt = tall ? 1.02 : 0.88, r = clamp((y - belt) / (top - belt), 0.0, 1.0);
-  vec2 cab = tall ? vec2(-half_ * mix(0.99, 0.90, r), half_ * mix(0.62, 0.40, r)) : vec2(-half_ * mix(0.88, 0.52, r), half_ * mix(0.55, 0.20, r));
-  float nose = half_ - 0.22 * pow(clamp(abs(y - 0.55) / 0.36, 0.0, 1.0), 3.0), body = faa(u, -nose, nose, soft) * faa(y, 0.24, belt - 0.05 * smoothstep(0.4, 1.0, u / half_), soft);
-  float cabin = faa(u, cab.x, cab.y, soft) * faa(y, belt - 0.05, top, soft), glass = faa(u, cab.x + 0.16, cab.y - 0.16, soft) * faa(y, belt + 0.03, top - 0.1, soft) * (1.0 - 0.9 * faa(u, -0.42, -0.32, soft));
-  vec2 q = vec2(abs(u) - half_ * 0.62, y - 0.32); float wh = length(q), wheel = 1.0 - smoothstep(0.33 - soft, 0.33 + soft, wh), rim = 1.0 - smoothstep(0.21 - soft, 0.21 + soft, wh);
-  float c = fh1(h * 7.9); vec3 paint = c < 0.22 ? vec3(0.46, 0.46, 0.45) : c < 0.42 ? vec3(0.012) : c < 0.56 ? vec3(0.19, 0.20, 0.21) : c < 0.72 ? vec3(0.055, 0.058, 0.062) : c < 0.82 ? vec3(0.018, 0.045, 0.13) : c < 0.90 ? vec3(0.23, 0.014, 0.012) : c < 0.95 ? vec3(0.02, 0.06, 0.045) : vec3(0.22, 0.16, 0.09);
-  // the shoulder shows the sky, the sills the street
-  float seam = 1.0 - 0.55 * smoothstep(0.022 + soft, 0.004, min(abs(u - half_ * 0.36), abs(u + 0.37))) * step(y, belt), wide = 0.60 + 0.40 * smoothstep(0.30, 0.66, y) - 0.22 * smoothstep(0.07, 0.0, abs(y - 0.60));
-  vec3 col = paint * (amb * (0.22 + 0.35 * smoothstep(0.3, 0.9, y)) + sun * 0.8 * wide) * seam + amb * mix(0.008, 0.07, smoothstep(0.62, 0.86, y));
-  // glass is dark, with a pale streak of sky along its upper edge
-  col = mix(col, amb * (0.018 + 0.07 * r * r) + sun * 0.012, glass); col = mix(col, vec3(0.010) * amb, wheel); col = mix(col, vec3(0.16) * (amb * 0.4 + sun * 0.7), rim * wheel * (0.55 + 0.45 * step(0.5, fract(atan(q.y, q.x) * 0.7958))));
-  float under = faa(u, -half_ * 0.95, half_ * 0.95, 0.1 + soft) * (1.0 - smoothstep(0.24 - soft, 0.24 + soft, y)) * (1.0 - wheel);
-  return vec4(mix(col, amb * 0.008, under), max(max(max(body, cabin), wheel), under));
-}
-
-/** Houses, trees, parked cars and ground along the ray R. rgb: their light times their share, a: share of the sky left. */
-vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
-  if (cityLamp.w < 0.5 || fSunCol.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
-  float hz = length(R.xz);
-  if (hz < 0.03) return vec4(0.0, 0.0, 0.0, 1.0);
-  vec2 d = R.xz / hz; float m = R.y / hz, off = max(dot(normalize(N.xz + 1e-5), d), 0.12);
-  int n = dist < 45.0 ? 17 : dist < 120.0 ? 12 : dist < 350.0 ? 8 : 5;
-  float t0 = min(3.4 / off, 12.0), t = t0, q = pow(170.0 / t0, 1.0 / float(n - 1)), best = 1e3, tp = t0 * 0.6, yp = P.y + m * tp, b = 0.0, left = 1.0, px = 0.004 + dist * 0.00012;
-  vec3 col = vec3(0.0); bool floor_ = false, away = false; vec4 s = vec4(0.0), w = s;
-  vec2 T = vec2(-N.z, N.x);
-  for (int i = 0; i < n; i++) {
-    vec2 p = P.xz + d * t; float y = P.y + m * t;
-    s = textureLod(fSky, cityUv(p), 0.0);
-    if (y < s.a) { floor_ = true; break; }
-    // a crown: a flattened ball whose edge is leaves
-    float half_ = s.g - s.b;
-    if (half_ > 0.25 && left > 0.05) {
-      float e = half_ - abs(y - s.b), an = atan(d.x, d.y) * 9.0, lf = fnoise(vec2(an, m * 9.0) * 0.37) * 0.6 + fnoise(vec2(an, m * 9.0) * 1.9) * 0.4;
-      float k = smoothstep(0.0, 0.5, min(e, 1.6) / 1.6 + (lf - 0.52) * 1.5) * 0.93, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0);
-      col += left * k * vec3(0.05, 0.075, 0.026) * (0.45 + 1.1 * lf) * (amb * (0.35 + 0.65 * hf) + fSunCol.rgb * (0.12 + 0.75 * hf * hf)); left *= 1.0 - k;
-    }
-    // the map's own house reaches up to 3.5 m into the street: nothing counts before the ray has left it, or has gone where it must have
-    if (s.r <= s.a + 2.0) away = true;
-    else if ((away || t * off > 5.0) && min(y, yp) < s.r + px * t) {
-      // a house since the last step. Its wall stands where the map is half way up, so that it is a plane however high the ray meets it
-      float lo = tp, hi = t, hm; vec4 r = s, r2 = textureLod(fSky, cityUv(p + d * 2.5), 0.0); if (r2.r > r.r) r = r2;
-      hm = (r.r - r.a) * 0.5;
-      float under = -1.0, over = 1.0;
-      for (int j = 0; j < 6; j++) { float c = (lo + hi) * 0.5; vec4 v = textureLod(fSky, cityUv(P.xz + d * c), 0.0); float o = v.r - v.a - hm; if (o > 0.0) { hi = c; over = o; } else { lo = c; under = o; } }
-      hi = mix(lo, hi, clamp(under / (under - over), 0.0, 1.0));   // or the wall jumps by a hand from pixel to pixel
-      // over the wall, but not over a higher part further back
-      float c = (P.y + m * hi - r.r) / hi; if (c > px && y < s.r) { hi = t; c = (y - s.r) / t; r = s; }
-      if (c < best) { best = c; b = hi; w = r; if (c < -px) break; }
-    }
-    tp = t; yp = y; t *= q;
-  }
-  float house = floor_ ? 0.0 : 1.0 - smoothstep(-px, px, best), across_ = max(dot(normalize(N.xz + 1e-5), d), 0.02), a0 = dot(P.xz, T), a1 = dot(d, T), blurK = 0.0035 + dist * 0.00005;
-  if (floor_) t = m < -1e-3 ? clamp((s.a - P.y) / m, 0.3, t) : t;
-  float end = floor_ ? t : house > 0.5 ? b : 1e3;
-  if (dist < 110.0 && left > 0.05) {
-    // cars at both kerbs, if there is a street
-    vec4 g1 = textureLod(fSky, cityUv(P.xz + N.xz * 8.0), 0.0);
-    if (g1.r - g1.a < 1.5) for (int j = 0; j < 2; j++) {
-      float w = j == 0 ? 4.75 : 14.45, tc = w / across_, y = P.y + m * tc - g1.a, tb = (w + 1.75) / across_, y2 = P.y + m * tb - g1.a;
-      if (tc > end + 0.5 || tc > 90.0 || min(y, y2) > 1.9 || max(y, y2) < 0.0) continue;
-      vec2 at = P.xz + d * tc; vec4 gc = textureLod(fSky, cityUv(at), 0.0); if (gc.r - gc.a > 1.5) continue;
-      y += g1.a - gc.a; y2 += g1.a - gc.a;
-      float row = float(j) + floor(dot(P.xz, N.xz) / 25.0) * 2.0, soft = 0.028 + tc * blurK * 1.5, lit = sunOnStreet(vec3(at.x, gc.a + 0.8, at.y));
-      vec3 lamp = fClock.y > 0.02 ? lampLight(vec3(at.x, gc.a + 0.8, at.y), vec3(0.0, 1.0, 0.0)) * 0.6 : vec3(0.0);
-      vec4 car = parkedCar(a0 + a1 * tc, y, row, soft, amb, fSunCol.rgb * max(dot(-N, fSunDir.xyz), 0.0) * lit + lamp);
-      if (car.a < 0.98 && m < 0.0) { vec4 lid = parkedCar(a0 + a1 * tb, y2, row, soft, amb * 1.6, fSunCol.rgb * max(fSunDir.y, 0.0) * lit + lamp); lid.a *= smoothstep(0.62, 0.74, y); car = vec4(mix(lid.rgb, car.rgb, car.a), max(car.a, lid.a)); }
-      col += left * car.a * car.rgb; left *= 1.0 - car.a;
-    }
-  }
-  if (floor_) {
-    vec3 G = vec3(P.x + d.x * t, s.a, P.z + d.y * t), g = streetFloor(a0 + a1 * t, t * across_, 0.01 + t * blurK / max(-m, 0.05) * 0.5) * (amb * 0.85 + fSunCol.rgb * max(fSunDir.y, 0.0) * (left > 0.03 ? sunOnStreet(G) : 0.0) + (fClock.y > 0.02 ? lampLight(G, vec3(0.0, 1.0, 0.0)) : vec3(0.0)));
-    return vec4(col + left * g, 0.0);
-  }
-  if (!floor_ && best < 0.3 && left > 0.01) {
-    // houses run along our street or across it, whichever way the roofs drop here: else windows on a side wall smear into bows
-    vec2 p = P.xz + d * b, G = vec2(textureLod(fSky, cityUv(p + T * 2.5), 0.0).r - textureLod(fSky, cityUv(p - T * 2.5), 0.0).r, textureLod(fSky, cityUv(p + N.xz * 2.5), 0.0).r - textureLod(fSky, cityUv(p - N.xz * 2.5), 0.0).r);
-    bool across = abs(G.x) > abs(G.y) * 1.5; vec2 W = across ? N.xz : T; vec3 wn = across ? vec3(T.x, 0.0, T.y) * -sign(dot(d, T)) : -N;
-    // the map's cells melt the roofs of neighbours into one curve: each house has one height, that of its middle
-    float at = dot(p, W), y = P.y + m * b; vec2 mid = p + W * ((floor(at / 7.6) + 0.5) * 7.6 - at) - wn.xz * 4.0;
-    float foot = textureLod(fSky, cityUv(p), 0.0).a, H = textureLod(fSky, cityUv(mid), 0.0).r; if (H - foot < 3.0) H = w.r;
-    house = 1.0 - smoothstep(-px, px, (y - H) / b);
-    float own = textureLod(fSky, cityUv(P.xz - N.xz * 3.0), 0.0).r, el = fSunDir.y / max(length(fSunDir.xz), 0.05);
-    float sun = max(dot(wn, fSunDir.xyz), 0.0) * smoothstep(-2.5, 2.5, y - own + b * off * max(el, 0.0));
-    col += left * house * houseAcross(at, y - foot, max(H, y) - foot, floor(dot(p, vec2(-W.y, W.x)) / 30.0), 0.03 + b * (0.004 + dist * 0.00005), amb, sun, fClock.y > 0.02 ? lampLight(vec3(p.x, y, p.y), wn) : vec3(0.0));
-    left *= 1.0 - house;
-  }
-  return vec4(col, left);
-}
-
+${MIRROR_GLSL}
 #endif
 
 // ------------------------------------------------------------------------------------------------ the window
@@ -396,12 +286,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
   }
   vec2 fw = max(fwidth(vFuv), vec2(1e-4)) * 1.1;
   vec2 id = floor(vFuv / cell), p = vFuv - id * cell, o = vec2((cell.x - op.x) * 0.5, sill), q = p - o;
-  // three keys: the window, the room it belongs to (windows of a bay share one) and the household on this floor
-  float rk = floor(sd / 8.0) + vFhome.y * 1.7;
-  vec4 h = vec4(fh3(vec3(id, sd + vFhome.y * 1.3) + vFhome.x * 61.0), fh3(vec3(id.yx + 17.0, sd + 3.0 + vFhome.y)), fh3(vec3(id + 41.0, sd + 9.0 + vFhome.y * 0.7) + vFhome.x * 37.0), fh3(vec3(id.yx + 73.0, sd + 21.0 + vFhome.y)));
-  vec4 hr = vec4(fh3(vec3(id, rk) + vFhome.x * 53.0), fh3(vec3(id.yx + 5.0, rk + 3.0) + vFhome.x * 71.0), fh3(vec3(id + 31.0, rk + 11.0) + vFhome.x * 29.0), fh3(vec3(id.yx + 47.0, rk + 23.0) + vFhome.x * 83.0));
-  float fk = vFhome.y + id.y * 3.0 + (cell.x * id.x > 0.0 ? floor(id.x / 4.0) * 7.0 : 0.0);
-  vec4 hf = vec4(fh3(vec3(vFhome.x * 97.0, fk, 1.0)), fh3(vec3(vFhome.x * 79.0, fk, 5.0)), fh3(vec3(vFhome.x * 67.0, fk, 9.0)), fh3(vec3(vFhome.x * 59.0, fk, 13.0)));
+  vec4 h, hr, hf; windowKeys(id, cell.x, sd, h, hr, hf);
   // the light of a shop hangs on one byte only, so that whoever places things in it can work it out, too (shopLight.ts)
   if (shop) hf = fract(sd * vec4(0.618034, 0.754878, 0.569840, 0.819173)), hr = hf.wxyz;
   float open = bcov(q.x, 0.0, op.x, fw.x) * bcov(q.y, 0.0, op.y, fw.y), trim = open;
@@ -487,9 +372,10 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       vec2 buv = clamp(vec2(pr.x / (RW * 0.5) * flip, pr.y / RH * 2.0 - 1.0) / 1.45 * 0.5 + 0.5, 0.02, 0.98);
       float room = hotel ? (hr.x < 0.8 ? 2.0 : 0.0) : home ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, rest = off ? floor(hr.x * 3.99) : 7.0;
       if (use == ${USE.service}) room = 10.0;
-      if (shop) room = min(floor(sd / 23.0), ${f(SHOP_KINDS - 1)});
+      if (shop) room = shopKind(sd);
       float base = home || use == ${USE.service} ? room * 5.0 : shop ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
-      if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
+      if (room > 10.5 && shop) base = ${f(HALL_ROOMS)} + (sd - ${f(HALL)}) * 2.0;
+      else if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0)), sat = home ? 0.45 + 0.4 * hf.y : 1.0;
       bool thing = false; float edge = 1.0;
       #ifdef FAC_ROOM
@@ -514,6 +400,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       }
       #endif
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
+      if (shop) c1 += leftOn(room, hf, vec2(hit.x, z + z0), RW);
       float hue = shopW > 0.0 ? hf.w : h.w; vec3 wall_ = mix(vec3(1.0), vec3(0.78 + 0.34 * hue, 0.96, 1.16 - 0.34 * hue), 0.6);   // the paint of this room
       // ---- things that hang behind the glass, a hand's breadth away
       vec4 hc = h; float px = max(fw.x, fw.y);

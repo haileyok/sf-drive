@@ -21,6 +21,7 @@ import { FURNITURE_GLSL } from "./furniture";
 import { DEEP_ROOMS, FURNITURE, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
+import { MIRROR_UNIFORMS } from "./mirror";
 import { loadSkyline } from "./skyline";
 
 const DIR = "assets/facades/";
@@ -135,14 +136,12 @@ export class FacadePlugin extends MaterialPluginBase {
     return {
       ubo: [
         ...CITY_LIGHT_UNIFORMS.ubo,
-        { name: "fClock", size: 4, type: "vec4" },
-        { name: "fSunDir", size: 4, type: "vec4" },
-        { name: "fSunCol", size: 4, type: "vec4" },
+        ...MIRROR_UNIFORMS.ubo,
         { name: "fFade", size: 1, type: "float" },
         { name: "fDeep", size: 1, type: "float" },
       ],
       vertex: "uniform vec4 fClock;",
-      fragment: `${CITY_LIGHT_UNIFORMS.fragment} uniform vec4 fClock; uniform vec4 fSunDir; uniform vec4 fSunCol; uniform float fFade; uniform float fDeep;`,
+      fragment: `${CITY_LIGHT_UNIFORMS.fragment} ${MIRROR_UNIFORMS.fragment} uniform float fFade; uniform float fDeep;`,
     };
   }
   override bindForSubMesh(u: UniformBuffer, _scene: Scene, _engine: AbstractEngine, sub: SubMesh) {
@@ -227,11 +226,18 @@ export class FacadePlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = f_nrm;",
       "!vec3 ambientOcclusionForDirectDiffuse=aoOut\\.ambientOcclusionColor;": "vec3 ambientOcclusionForDirectDiffuse=vec3(f_sun);",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
-        float f_vis = skyVisibility(vPositionW, normalW) * f_ao;
+        float f_vis; vec3 f_sky, f_lamp; vec4 f_soft;
+        // sky, walls and lamps around this spot, looked up once for all that they are asked for
         #ifdef REFLECTION
-        finalIrradiance *= skyFactor(vPositionW, normalW, reflectionOut.environmentIrradiance) * f_ao;
+        cityAround(vPositionW, normalW, reflect(-viewDirectionW, normalW), reflectionOut.environmentIrradiance, f_vis, f_sky, f_soft, f_lamp);
+        #else
+        cityAround(vPositionW, normalW, normalW, vec3(1.0), f_vis, f_sky, f_soft, f_lamp);
+        #endif
+        f_lamp = max(f_lamp, lampBeside(vPositionW, normalize(vNormalW)));
+        f_vis *= f_ao;
+        #ifdef REFLECTION
+        finalIrradiance *= f_sky * f_ao;
         finalRadianceScaled *= mix(f_vis, 1.0, f_glass);
-        vec4 f_soft = fieldMirror(vPositionW, normalW, reflect(-viewDirectionW, normalW));
         finalRadianceScaled = mix(finalRadianceScaled, f_soft.rgb * colorSpecularEnvironmentReflectance * vLightingIntensity.z * f_ao, f_soft.a * (1.0 - f_glass) * smoothstep(0.2, 0.55, roughness));
         #if defined(FAC_GLASS) && !defined(FAC_ROOM)
         if (f_glass > 0.02) {
@@ -249,7 +255,7 @@ export class FacadePlugin extends MaterialPluginBase {
         // the sun in a far window is a spark, not a searchlight
         finalSpecularScaled = min(finalSpecularScaled, vec3(0.12 + 14.0 * fSunDir.w));
         #endif
-        finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * mix(1.0, f_ao, 0.6);
+        finalDiffuse += surfaceAlbedo * f_lamp * mix(1.0, f_ao, 0.6);
         finalEmissive += f_emit;`,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: /* glsl */ `
         #ifdef FAC_PANE
