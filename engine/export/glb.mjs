@@ -234,6 +234,7 @@ function picture(part, file, tag) {
  * opts.sources: folders with full-size pictures (default SOURCES). opts.override(slot, m, gltfMaterial) -> m. opts.prefix: before every mesh name.
  * opts.cut(node) -> [{ name, inside(x, y, z) }]: triangles with all corners inside go into a mesh of their own, `${node} ${name}` in the returned map.
  * opts.col: false leaves the vertex colours out (our trees carry wind data in them, not a tint).
+ * opts.reshape(node, {pos, nrm, uv, col, idx, m16}, partMaterials) -> the same, changed (or as it was): before cutting and storing.
  * opts.tag: materials are made anew for each tag (so that override can differ, e.g. a lit lens); materials that come out the same are shared anyway.
  * Returns { meshes: Map(node -> mesh number), materials: Map(slot -> material number), tris }.
  */
@@ -248,11 +249,11 @@ export async function addGlb(part, file, opts = {}) {
   const meshes = new Map();
   let tris = 0;
   for (const n of nodes) {
-    const nv = n.prims.reduce((s, p) => s + p.pos.length / 3, 0), nt = n.prims.reduce((s, p) => s + p.idx.length / 3, 0);
+    let nv = n.prims.reduce((s, p) => s + p.pos.length / 3, 0), nt = n.prims.reduce((s, p) => s + p.idx.length / 3, 0);
     if (!nt) continue;
-    const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
+    let pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
     const anyUv = n.prims.some((p) => p.uv), anyCol = opts.col !== false && n.prims.some((p) => p.col);
-    const uv = anyUv ? new Float32Array(nv * 2) : null, col = anyCol ? new Uint8Array(nv * 4).fill(255) : null;
+    let uv = anyUv ? new Float32Array(nv * 2) : null, col = anyCol ? new Uint8Array(nv * 4).fill(255) : null;
     let v0 = 0, t0 = 0;
     for (const p of n.prims) {
       const c = p.pos.length / 3, t = p.idx.length / 3;
@@ -264,6 +265,10 @@ export async function addGlb(part, file, opts = {}) {
       if (glass && col) paneMaterials(part, mn, glass, p, m16, t0, col, v0);
       else m16.fill(mn, t0, t0 + t);
       v0 += c; t0 += t;
+    }
+    if (opts.reshape) { // a hook that changes a node's geometry before it is cut and stored (props_leaves.mjs: finer leaves near the camera)
+      const g2 = opts.reshape(n.name, { pos, nrm, uv, col, idx, m16 }, part.json.materials);
+      if (g2 && g2.idx !== idx) { ({ pos, nrm, uv, col, idx, m16 } = g2); nv = pos.length / 3; nt = idx.length / 3; }
     }
     const put = (name, P, N, U, C, I, M) => { const one = M.every((x) => x === M[0]); meshes.set(name, part.mesh({ name: (opts.prefix ?? '') + name, pos: P, nrm: N, uv: U, col: C, idx: I, ...(one ? { mat: M[0] } : { mats: M }) })); };
     const cuts = opts.cut?.(n.name) ?? [];
