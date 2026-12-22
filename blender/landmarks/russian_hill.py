@@ -9,6 +9,7 @@ The look of each from photos: Bellaire white Art Deco with punched steel windows
 from floor to ceiling behind balconies and a core that stands out on its narrow sides, Royal Towers cream piers with dark glass, 945 Green
 cream with a cornice and a pavilion on the roof. Only the towers; the low houses round them are the generated city's.
 For the engine (hero_russian_hill.py) the panes are real glass and the floors behind them get rooms and lamps; the game has no form for it yet."""
+import math
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -46,7 +47,7 @@ TOWERS = [
           crown=[([(186.0, -17.6), (208.7, -17.6), (208.7, -8.6), (186.0, -8.6)], 167.4)]),
     tower("green_945", "945 Green Street", [(77.1, -20.2), (94.1, -20.2), (94.1, 8.3), (70.1, 8.3), (70.1, -1.2), (77.1, -1.2)],
           80.0, 145.5, 3.05, 5.6, "punch", wall=CREAM, bay=2.35, ww=1.05, wh=1.68, sill=.85, depth=.26, frame="white", bars=(.5,), rails=(),
-          crown=[([(83.6, -5.7), (93.1, -5.7), (93.1, 7.3), (83.6, 7.3)], 150.2)], cornice=1.15, pavilion=True, arched_top=True),
+          crown=[([(83.6, -5.7), (93.1, -5.7), (93.1, 7.3), (83.6, 7.3)], 149.8)], cornice=1.15, pavilion=True, arched_top=True),
     tower("green_947", "947 Green Street", [(57.1, -18.7), (77.1, -18.7), (77.1, -1.2), (70.1, -1.2), (70.1, 8.3), (57.1, 8.3)],
           80.0, 131.0, 3.05, 4.6, "ribbon", wall=CREAM, bay=2.2, rec=1.25, edge=CREAM, rail="bars", cap=.2),
     tower("green_1000", "1000 Green Street", [(-52.0, 27.7), (-30.4, 27.7), (-30.4, 66.2), (-52.0, 66.2), (-52.0, 50.0), (-44.0, 50.0), (-44.0, 44.0), (-52.0, 44.0)],
@@ -238,26 +239,42 @@ def top_of(B, T):
         (x, y), z0, z1 = T["mast"]
         with B.paint(col("#2d2d2d"), 0):
             B.cyl((x, y, z0), (x, y, z1), .09, .05, IRON(), 6)
-    if T.get("pavilion"):                                                    # 945 Green: a pavilion of columns with a low hipped roof
-        r, z1 = T["crown"][0]
-        x0, y0 = r[0]
+    if T.get("pavilion"):                                                    # 945 Green: a low hipped roof on the crown, and on its west end a round
+        r, z1 = T["crown"][0]                                                # lantern of eight columns under a dome (lidar: 4.2 m across at 151.5,
+        x0, y0 = r[0]                                                        # 1.7 m at 154, top 154.5)
         x1, y1 = r[2]
-        with B.paint(CREAM, .02):
-            for i in range(6):
-                for x, y in ((x0 + (x1 - x0) * i / 5, y0), (x0 + (x1 - x0) * i / 5, y1)):
-                    B.cyl((x, y, z1), (x, y, z1 + 2.2), .2, .2, wall, 8)
-            for j in range(1, 6):
-                for x, y in ((x0, y0 + (y1 - y0) * j / 6), (x1, y0 + (y1 - y0) * j / 6)):
-                    B.cyl((x, y, z1), (x, y, z1 + 2.2), .2, .2, wall, 8)
-            B.box(((x0 + x1) / 2, (y0 + y1) / 2, z1 + 2.4), (x1 - x0 + .7, y1 - y0 + .7, .4), wall, faces="xXyYzZ")
-            B.box(((x0 + x1) / 2, (y0 + y1) / 2, z1 + 1.1), (x1 - x0 - 1.4, y1 - y0 - 1.4, 2.2), wall, faces="xXyY")
         with B.paint(col("#6f7a76"), 0):
-            cx, cy, hx, hy, zr = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + .35, (y1 - y0) / 2 + .35, z1 + 2.6
+            xa = x0 + 3.6                                                    # west of here a flat roof carries the lantern
+            cx, cy, hx, hy, zr = (xa + x1) / 2, (y0 + y1) / 2, (x1 - xa) / 2 + .35, (y1 - y0) / 2 + .35, z1 + .05
             q = [(cx - hx, cy - hy, zr), (cx + hx, cy - hy, zr), (cx + hx, cy + hy, zr), (cx - hx, cy + hy, zr)]
-            t = [(cx - hx * .25, cy, zr + 2.0), (cx + hx * .25, cy, zr + 2.0)] if hx > hy else [(cx, cy - hy * .25, zr + 2.0), (cx, cy + hy * .25, zr + 2.0)]
+            t = [(cx - hx * .3, cy, zr + 1.1), (cx + hx * .3, cy, zr + 1.1)] if hx > hy else [(cx, cy - hy * .3, zr + 1.1), (cx, cy + hy * .3, zr + 1.1)]
             F = [[0, 1, 5, 4], [1, 2, 5], [2, 3, 4, 5], [3, 0, 4]] if hx > hy else [[0, 1, 4], [1, 2, 5, 4], [2, 3, 5], [3, 0, 4, 5]]
             B.raw([*q, *t], F, [[(0, 0)] * len(f) for f in F], M.roof)
+        lantern(B, (x0 + 1.75, cy + .3), z1, wall, glass(T) or plain("lm_rh_drum", "#3b3f3d", .25, 0), .85)
 
+
+def lantern(B, c, z0, wall, gl, k=1.0):
+    """a tempietto: a round step, eight columns before a glazed drum, a ring of entablature and a dome with a finial; k scales its plan"""
+    x, y = c
+    with B.paint(CREAM, .02):
+        B.cyl((x, y, z0), (x, y, z0 + .45), 2.15 * k, 2.15 * k, wall, 24, cap1=True)
+        for i in range(8):
+            a = math.tau * (i + .5) / 8
+            px, py = x + 1.85 * k * math.cos(a), y + 1.85 * k * math.sin(a)
+            B.cyl((px, py, z0 + .45), (px, py, z0 + .62), .2 * k, .2 * k, wall, 8, cap1=True)          # the base
+            B.cyl((px, py, z0 + .62), (px, py, z0 + 1.82), .15 * k, .13 * k, wall, 8)                  # the shaft, a little tapered
+            B.cyl((px, py, z0 + 1.82), (px, py, z0 + 1.98), .14 * k, .2 * k, wall, 8)                  # the capital
+        B.cyl((x, y, z0 + 1.98), (x, y, z0 + 2.38), 2.2 * k, 2.2 * k, wall, 24, cap0=True)
+        B.cyl((x, y, z0 + 2.38), (x, y, z0 + 2.48), 2.32 * k, 2.32 * k, wall, 24, cap0=True, cap1=True)   # the cornice's lip
+    with B.paint((1, 1, 1), 0):
+        B.cyl((x, y, z0 + .45), (x, y, z0 + 1.98), 1.45 * k, 1.45 * k, gl, 16)                        # the drum, glazed
+    prof = [(2.1, 0), (2.0, .45), (1.75, .95), (1.35, 1.4), (.8, 1.75), (.25, 1.92)]
+    with B.paint(col("#b9b2a2"), .03):
+        for (r0, h0), (r1, h1) in zip(prof, prof[1:]):
+            B.cyl((x, y, z0 + 2.48 + h0), (x, y, z0 + 2.48 + h1), r0 * k, r1 * k, wall, 24)
+        B.cyl((x, y, z0 + 2.48 + 1.92), (x, y, z0 + 2.48 + 2.05), .25 * k, .12 * k, wall, 12, cap1=True)
+    with B.paint(col("#2d2d2d"), 0):
+        B.cyl((x, y, z0 + 4.53), (x, y, z0 + 4.75), .03 * k, .02 * k, IRON(), 6)
 
 def inset(ring, d):
     """the outline moved in by d (out for d < 0); corners mitred, for outlines whose sides run along X and Y"""
