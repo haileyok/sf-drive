@@ -70,7 +70,7 @@ fn high_at(q0: vec2f) -> f32 {                                           // thin
   }
   if (d.y > 0.01 && S.cloud.x > 0.0) {                                   // ice clouds, 9 km up
     let t = (sqrt(r * r * d.y * d.y + 2.0 * r * 9.0) - r * d.y); let a = clamp(high_at(d.xz * t + S.cloud.w * 5.0), 0.0, 0.75) * smoothstep(0.01, 0.12, d.y); let li = sun_through(RB + 9.0, sun.y);
-    let c2 = li * (0.9 * hg(c, 0.75) + 0.35 * hg(c, 0.2) + 0.03) + many(9.0, sun.y) * 1.2; L = mix(L, L * 0.35 + c2 * exp(-0.35 / max(d.y, 0.05) * vec3f(0.10, 0.18, 0.38)), a);
+    let c2 = li * (0.9 * hg(c, 0.75) + 0.35 * hg(c, 0.2) + 0.03) + many(9.0, sun.y) * 1.2; let late = mix(0.4, 1.0, smoothstep(-0.02, 0.14, sun.y)); L = mix(L, L * mix(0.7, 0.35, late) + late * c2 * exp(-0.35 / max(d.y, 0.05) * vec3f(0.10, 0.18, 0.38)), a);
   }
   // the town lights the lower air from below
   let glow = S.night.rgb * (0.25 + 1.6 * exp(-max(d.y, 0.0) * 5.0));

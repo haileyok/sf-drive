@@ -90,7 +90,8 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
 }
 
 fn soft(c0: vec3f, k: f32) -> vec3f { let l = lum(c0) * k; let c = c0 * min(1.0, 80.0 / max(l, 1e-9)); return c * k / (1.0 + min(l, 80.0)); }
-fn hard(c: vec3f, k: f32) -> vec3f { return c / max(k * (1.0 - min(lum(c), 0.9999)), 1e-9); }
+fn hard(c: vec3f, k: f32) -> vec3f { return min(c / max(k * (1.0 - min(lum(c), 0.988)), 1e-9), vec3f(65000.0)); }
+fn past(uv: vec2f, k: f32) -> vec4f { let h = textureSampleLevel(old, smp, uv, 0.0); return vec4f(soft(h.rgb, k), h.a); }
 fn ycc(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, vec3f(0.5, 0.0, -0.5)), dot(c, vec3f(-0.25, 0.5, -0.25))); }
 fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 @group(0) @binding(11) var<storage, read_write> out_: array<vec4f>;
@@ -104,7 +105,7 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
   if (env.live.y < 0.5 && all(bu > vec2f(0.0)) && all(bu < vec2f(1.0))) {
     // the old picture with a sharp filter (Catmull-Rom in five reads)
     let P = bu * vec2f(N); let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f); let w12 = w1 + w2; let a0 = (t1 - 1.0) / vec2f(N); let a3 = (t1 + 2.0) / vec2f(N); let a12 = (t1 + w2 / w12) / vec2f(N);
-    var h = textureSampleLevel(old, smp, vec2f(a12.x, a0.y), 0.0) * (w12.x * w0.y) + textureSampleLevel(old, smp, vec2f(a0.x, a12.y), 0.0) * (w0.x * w12.y) + textureSampleLevel(old, smp, a12, 0.0) * (w12.x * w12.y) + textureSampleLevel(old, smp, vec2f(a3.x, a12.y), 0.0) * (w3.x * w12.y) + textureSampleLevel(old, smp, vec2f(a12.x, a3.y), 0.0) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+    var h = past(vec2f(a12.x, a0.y), ex) * (w12.x * w0.y) + past(vec2f(a0.x, a12.y), ex) * (w0.x * w12.y) + past(a12, ex) * (w12.x * w12.y) + past(vec2f(a3.x, a12.y), ex) * (w3.x * w12.y) + past(vec2f(a12.x, a3.y), ex) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
     let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 1.8, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
     // while nothing moves, what isn't there in this frame may be there in the next: tubes and wires thinner than a traced pixel
     if (still) {
@@ -112,7 +113,7 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
       for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w) != 0u; } }
       let held = floor(textureLoad(old, g.xy, 0).a / 64.0); g15 = select(max(0.0, held - 1.0), 24.0, glows); if (g15 > 0.0 && !moves) { hc = mix(hc, hy, 0.96); }
     }
-    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len + 64.0 * g15));
-  } else { textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), 1.0)); }
+    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 32.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), len + 64.0 * g15));
+  } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }

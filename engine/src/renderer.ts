@@ -136,6 +136,7 @@ export class Renderer {
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
     const p = enc.beginComputePass(); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
+  /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;
@@ -144,7 +145,9 @@ export class Renderer {
     for (let k = R.length - 1; k >= 0; k--) this.step(enc, "up", R[k].width, R[k].height, k === R.length - 1 ? B[k + 1] : R[k + 1], B[k], R[k], null);
     this.step(enc, "finish", this.width, this.height, this.hdr, R[0], null, this.done);
     if (show) enc.copyTextureToTexture({ texture: this.done }, { texture: show }, [this.width, this.height]);
+    const ask = !this.metering; if (ask) { this.meterRead ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); enc.copyBufferToBuffer(this.meter, 0, this.meterRead, 0, 32); }
     this.device.queue.submit([enc.finish()]);
+    if (ask) { this.metering = true; void this.meterRead.mapAsync(GPUMapMode.READ).then(() => { const e = new Float32Array(this.meterRead.getMappedRange())[2]; if (e > 0 && Number.isFinite(e)) this.exposure = e; this.meterRead.unmap(); this.metering = false; }); }
   }
   /** The finished picture as bytes, four per pixel. */
   async grab(): Promise<{ w: number; h: number; data: Uint8ClampedArray<ArrayBuffer>; meter: number[] }> {
