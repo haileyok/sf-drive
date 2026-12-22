@@ -77,7 +77,7 @@ export const loadManifest = (base: string): Promise<Manifest> => list(base + "ma
 
 /** Smaller portions of the same forms and small copies of the same pictures: what a street needs comes first and takes a third of the bytes. blender/props/first.py makes
  *  them and this list, under a new name each time. */
-const FIRST_FILES = "first.cb2c0b13.json";
+const FIRST_FILES = "first.955fae2d.json";
 interface First { kinds: Record<string, { was: string; glb?: string; light?: string; mid?: string; near?: string }>; soft: SoftIndex }
 /** The manifest with those files in place of its own, wherever a kind still is what it was when they were made. */
 export async function withFirst(base: string, all: Promise<Manifest>): Promise<Manifest> {
