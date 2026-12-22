@@ -259,6 +259,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   };
   const units = f.main && f.grounded ? (z.unit ? Math.max(1, Math.round(len / z.unit)) : 1) : 0;
   const entries: Entry[] = [], garages: { u0: number; u1: number; v0: number; v1: number; kind: number }[] = [];
+  // garages given up for a real tree, meter or lamp in front: middle and width
+  const dropped: [number, number][] = [];
   const shops = f.grounded && w.shop && f0 - f.gmin > 2.75;
   const free = (a: number, e: number): [number, number] => {
     // widest stretch without a bay between a and e
@@ -308,7 +310,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           for (let j = 0; j < m; j++) {
             const bc = bays.find((y) => (y.u0 + y.u1) / 2 > q0 + gw / 2 && (y.u0 + y.u1) / 2 < q1 - gw / 2), c0 = m > 1 ? q0 + ((q1 - q0) * (j + 0.5)) / m : bc ? (bc.u0 + bc.u1) / 2 : (q0 + q1) / 2;
             const cc = driveAt(b, F, c0, gw, q0 + gw / 2, q1 - gw / 2, w.d, garages);
-            if (cc === null) continue;
+            if (cc === null) { dropped.push([c0, gw]); continue; }
             const g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
             if (!canGarage(cc) || f0 - v < 2.2 || isShut(b, F, cc)) continue;
             garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
@@ -363,6 +365,19 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         }
       });
     } else {
+      // where a garage would stand behind a real tree there never was one: a room at street level, a pair of windows, often barred
+      for (const [m, gw] of dropped) {
+        const g = Math.max(f.gnd(m - gw / 2), f.gnd(m + gw / 2)), H = f0 - g, ww = clamp(z.w, 0.75, 1.0), two = gw > 2 * ww + 0.45;
+        const v0 = H > 2.6 ? g + 1.05 : g + 0.6, v1 = Math.min(f0 - 0.35, v0 + (H > 2.6 ? 1.4 : 0.85));
+        if (v1 - v0 < 0.5) continue;
+        const room = f.key * 3 + Math.round(m * 7) + 60000 + f.salt, bars = r(f.key + 130) < 0.55;
+        for (const [j, u] of (two ? [m - ww - 0.08, m + 0.08] : [m - ww / 2]).entries()) {
+          const o: Op = { u0: u, u1: u + ww, v0, v1, kind: z.kind, trim: z.trim === "vic" ? "edw" : z.trim, rev: 0.08, key: f.key + 700 + Math.round(m * 7) + j, use: USE.home, room, nth: j };
+          if (ops.some((p) => p.u0 < o.u1 + 0.3 && p.u1 > o.u0 - 0.3) || (bayFrom < 0 && bays.some((y) => y.u0 < o.u1 && y.u1 > o.u0))) continue;
+          ops.push(o);
+          if (bars && k.hi) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(f.key + 131) * 3));
+        }
+      }
       // small windows of the garage or basement
       const sorted = [...ops].sort((p, o) => p.u0 - o.u0);
       let at = 0;
