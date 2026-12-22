@@ -6,6 +6,8 @@ import { AtmosphereModel, RB } from "../../src/core/atmosphere";
 import tablesUrl from "../../src/core/atmosphere.bin?url";
 import { shared } from "./programs";
 import { AIR, placeLights, type Scene } from "./scene";
+import { burning, type Burning } from "./burning";
+import type { Job } from "./tree.worker";
 import { moonAt, sunAt } from "./sun";
 
 export interface View {
@@ -116,10 +118,15 @@ export class Renderer {
 
   /** Sets what is looked at; the picture starts anew if anything changed. */
   look(v: View) {
-    this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
+    this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last && !this.found && !this.late) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
     // the lamps of this hour round here; looked up again after some steps
-    if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) { this.lamps = placeLights(this.device, this.scene, v.hour, this.night, [v.x, v.z]); this.lampAt = [v.x, v.z, v.hour]; this.lampHour = ++this.lampTimes; }
+    this.late = false; if (this.found) { this.lamps = placeLights(this.device, this.scene, this.found); this.found = null; this.lampHour = ++this.lampTimes; }
+    if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) {
+      const at: [number, number, number] = [v.x, v.z, v.hour];
+      if (!this.aside || !this.lampTimes) { this.lamps = placeLights(this.device, this.scene, burning(this.scene.lamps, v.hour, this.night, [v.x, v.z])); this.lampAt = at; this.lampHour = ++this.lampTimes; }
+      else if (this.seeking) this.late = true; else { this.seeking = true; this.lampAt = at; this.aside.postMessage({ hour: v.hour, night: this.night, eye: [v.x, v.z] } satisfies Job); }
+    }
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
@@ -165,6 +172,9 @@ export class Renderer {
     this.skyTile += n; if (this.skyTile >= SKY_TILES) { this.skyTile = 0; this.skyCur = (c + 1) % 3; this.skyTimes = [t1, t2, t2]; }
   }
 
+  /** While one plays, a worker looks for the lamps round here, and they burn a few pictures later. */
+  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); }
+  private aside: Worker | null = null; private found: Burning | null = null; private seeking = false; private late = false;
   /** another number whenever the list of lamps is another */
   get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;
   private airAt = [NaN, 0, 0]; private airHour = NaN;

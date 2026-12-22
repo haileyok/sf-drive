@@ -7,6 +7,7 @@ import { fetchPacked } from "./packed";
 import { mark } from "./mark";
 import { opening } from "./opening";
 import { sight } from "./sight";
+import { GENTLE } from "./stream";
 import { coupe } from "./moves/coupe";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
@@ -75,7 +76,7 @@ async function main() {
   canvas.addEventListener("pointermove", (e) => { if (e.buttons) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
   canvas.addEventListener("wheel", (e) => { v.hour = (v.hour + e.deltaY * 0.002 + 24) % 24; e.preventDefault(); }, { passive: false });
   const coming = () => { const n = stream!.left().all; return n > 1e5 ? `, ${(n / 1e6).toFixed(0)} MB still to come` : ""; };
-  let told = 0, last = performance.now(), busy = false, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
+  let told = 0, last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
   // as many pixels are traced as the card can do in time: watched for a while, changed seldom, for each change starts the picture's memory anew
   const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
   const suit = () => {
@@ -86,17 +87,17 @@ async function main() {
   const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car) return; coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
   const frame = () => {
-    requestAnimationFrame(frame); if (busy) return; busy = true; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    requestAnimationFrame(frame); if (busy > 1) return; busy++; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!coupe.driving) {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
     if (!reference) { movers.step(dt, [v.x, v.y, v.z]); if (coupe.driving) { const c = coupe.car!.camera(coupe.hands!.view, dt); v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; } }
-    stream?.update([v.x, v.y, v.z], 12e6, v.yaw); r.look(v); if (reference) r.pass(); else { r.skyTick(dt); live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy = false; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
+    stream?.update([v.x, v.y, v.z], GENTLE, v.yaw); r.look(v); if (reference) r.pass(); else { r.skyTick(dt); live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy--; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;
     $("info").textContent = coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, R for the reference`;
   };
-  frame();
+  r.play(); if (scene.pictures) scene.pictures.hurry = false; frame();
   // tells the server how it runs here: numbers only
   const paces: number[] = []; let lastT = performance.now(); const tick = () => { const now = performance.now(); paces.push(now - lastT); lastT = now; requestAnimationFrame(tick); }; tick();
   const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }) }).catch(() => undefined); };
