@@ -232,6 +232,7 @@ function picture(part, file, tag) {
  * opts.nodes: array of node names, a RegExp or a function; default: the finest form of each (.l0, or nodes without a level).
  * opts.materials: slot -> manifest material; opts.tex: folder the manifest's `tex/...` paths are in (default: the GLB's folder).
  * opts.sources: folders with full-size pictures (default SOURCES). opts.override(slot, m, gltfMaterial) -> m. opts.prefix: before every mesh name.
+ * opts.col: false leaves the vertex colours out (our trees carry wind data in them, not a tint).
  * opts.tag: materials are made anew for each tag (so that override can differ, e.g. a lit lens); materials that come out the same are shared anyway.
  * Returns { meshes: Map(node -> mesh number), materials: Map(slot -> material number), tris }.
  */
@@ -249,17 +250,17 @@ export async function addGlb(part, file, opts = {}) {
     const nv = n.prims.reduce((s, p) => s + p.pos.length / 3, 0), nt = n.prims.reduce((s, p) => s + p.idx.length / 3, 0);
     if (!nt) continue;
     const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
-    const anyUv = n.prims.some((p) => p.uv), anyCol = n.prims.some((p) => p.col);
+    const anyUv = n.prims.some((p) => p.uv), anyCol = opts.col !== false && n.prims.some((p) => p.col);
     const uv = anyUv ? new Float32Array(nv * 2) : null, col = anyCol ? new Uint8Array(nv * 4).fill(255) : null;
     let v0 = 0, t0 = 0;
     for (const p of n.prims) {
       const c = p.pos.length / 3, t = p.idx.length / 3;
       pos.set(p.pos, v0 * 3); nrm.set(p.nrm, v0 * 3);
       if (p.uv) uv.set(p.uv, v0 * 2);
-      if (p.col) col.set(p.col, v0 * 4);
+      if (p.col && col) col.set(p.col, v0 * 4);
       for (let k = 0; k < t * 3; k++) idx[t0 * 3 + k] = p.idx[k] + v0;
       const mn = mats.get(p.material), glass = p.col && store(part).glass.get(mn);
-      if (glass) paneMaterials(part, mn, glass, p, m16, t0, col, v0);
+      if (glass && col) paneMaterials(part, mn, glass, p, m16, t0, col, v0);
       else m16.fill(mn, t0, t0 + t);
       v0 += c; t0 += t;
     }

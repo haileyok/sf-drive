@@ -2,21 +2,24 @@
  * Part `props`: what stands in the street round the Columbus block (engine/CONTRACT.md). Parked cars, trees, poles, lamps with their lights, signals
  * showing their colours at one moment, hydrants, meters, bins, signs, Muni stops: from the props tiles of round7 (pipeline/streets*.py) and signals.json.
  *
- *   node engine/export/props.mjs [--time 20] [--rings 2]
+ *   node engine/export/props.mjs [--time 26.6] [--rings 2] [--no-stage]
+ * At the default time the signals at Broadway & Columbus give Columbus green, and a few cars are staged for the first view (STAGED).
  *
  * Which form where: ring A (the block and 25 m round it) the finest; ring B (to 120 m) the near form, unless that one leaves out a material the finest has
  * (a tree's trunk), then the finest; ring C (to 400 m) the middle form, and only what stands higher than 2.5 m.
  * Looks are chosen as src/world/props.ts does (the same hash of the place, not the same look within 45 m), trees by height, cars get the paint of the map.
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
-import { addGlb, readManifest, openGlb, flatten } from './glb.mjs';
+import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
+import { groundAt } from './props_ground.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
-const TIME = +arg('time', 20), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
+const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400];
 
 /** metres from the block */
@@ -149,7 +152,7 @@ async function mesh(file, node, tag = '', override) {
   const k = `${file}>${node}>${tag}`;
   if (!meshes.has(k)) {
     const both = (slot, m, g) => (override ? override(slot, always(slot, m), g) : always(slot, m));
-    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '' });
+    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node) });
     meshes.set(k, r.meshes.get(node));
   }
   return meshes.get(k);
@@ -211,7 +214,20 @@ for (let j = T[1]; j <= T[3]; j++)
 // the nearest first, so that a look is chosen where it is seen best
 rows.sort((a, b) => away(a.x, a.z) - away(b.x, b.z));
 
+// street names: one picture per name (props_blades.py), drawn before the blades are placed
+const bladeLength = (text, big) => { const n = text.length + 2.5; return big ? Math.min(1.83, Math.max(1.07, n * 0.118)) : Math.min(0.92, Math.max(0.61, n * 0.075)); };
+const bladeName = (n) => ({ text: String(n[6] ?? ''), block: Number(n[7] ?? 0), big: n[5] === 1 });
+const bladeFile = (b) => join(CACHE, 'blades', `${b.text.replace(/[^A-Z0-9]+/gi, '_')}_${b.block}_${b.big ? 'big' : 'post'}.png`);
+{
+  const jobs = new Map();
+  for (const { kind, n, x, z } of rows) if (kind === 'street_blade' && ringOf(x, z) <= RINGS) { const b = bladeName(n); if (b.text) jobs.set(bladeFile(b), { ...b, out: bladeFile(b) }); }
+  if (jobs.size) execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_blades.py')], { input: JSON.stringify([...jobs.values()]) });
+}
+
 let tris = 0;
+// what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
+const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
+const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
@@ -228,11 +244,12 @@ for (const { kind, n, x, z } of rows) {
   const e = man.kinds[key];
   if (ring === 2 && e.max[1] < 2.5) continue;
   const [file, node] = await form(key, ring);
-  let sx = 1;
-  if (kind === 'street_blade') sx = Math.max(0.6, 0.085 * String(n[6] ?? '').length + 0.3); // the model is 1 m long; the name isn't written yet
-  const M = matrix(x, n[1], z, n[3], t?.scale ?? n[4], car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
+  let sx = 1, name = null;
+  if (kind === 'street_blade') { name = bladeName(n); sx = bladeLength(name.text, name.big); } // the model is 1 m long
+  const M = matrix(x, onGround(x, n[1], z), z, n[3], t?.scale ?? n[4], car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
   const lit = isLamp || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), key, file, node, M) : null;
-  const m = await mesh(file, node, lit?.tag, lit?.override);
+  const named = name?.text ? { tag: `blade ${name.text} ${name.block}${name.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(name)), base: [1, 1, 1] } : mat) } : null;
+  const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override);
   if (m === undefined) { bump(fell, `${key} (empty)`); continue; }
   const more = {};
   if (kind === 'parked_car') {
@@ -285,6 +302,177 @@ for (const h of sig.heads) {
   part.instance(m, matrix(h.x, h.y, h.z, h.heading, 1));
   bump(count, `${h.kind} ${'ABC'[ring]}`);
   tris += part.json.meshes[m].tris;
+}
+
+// ---------------------------------------------------------------- traffic: cars standing in their lanes at TIME, as they would be
+
+const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
+const nodeOf = new Map(graph.nodes.map((q) => [q.id, q]));
+const stops = new Map((sig.intersections ?? []).flatMap((p) => p.approaches ?? []).map((a) => [`${a.edge}:${a.end}`, a]));
+const OFF_ROAD = new Set(['busway', 'service', 'motorway', 'motorway_link', 'trunk_link']);
+const BUSY = { primary: 0.9, secondary: 0.75, tertiary: 0.6, residential: 0.3, unclassified: 0.3, living_street: 0.1, trunk: 0.9 };
+// src/world/traffic/traffic.ts PAINT: colour and how common
+const TRAFFIC_PAINT = [[0xeceae5, 21], [0x17181b, 17], [0x4c5054, 15], [0x9ea2a5, 14], [0x2a2d31, 7], [0x1d2f4d, 7], [0x2f5b8c, 4], [0x6e1416, 5], [0xb3282a, 2],
+  [0x35443a, 2], [0x5d6b52, 1], [0x8a7d66, 2], [0xc9c0ad, 2], [0x7f3a1d, 1], [0xd9a520, 0.5], [0x71858f, 2]];
+const PAINT_SUM = TRAFFIC_PAINT.reduce((a, b) => a + b[1], 0);
+let seed = 0x5eed;
+const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) / 16777216;
+
+/** network.ts strip(): the line of a lane, `off` metres to the right of the edge's line, from s0 to s1 metres along it */
+function strip(e, s0, s1, off) {
+  const P = e.points, n = P.length, out = [], right = [], seg = [];
+  for (let i = 0; i < n - 1; i++) { const dx = P[i + 1][0] - P[i][0], dz = P[i + 1][1] - P[i][1], l = Math.hypot(dx, dz) || 1; seg.push([dz / l, -dx / l]); }
+  for (let i = 0; i < n; i++) { const a = seg[Math.max(0, i - 1)], b = seg[Math.min(n - 2, i)], k = 1 / Math.max(0.5, 1 + a[0] * b[0] + a[1] * b[1]); right.push([(a[0] + b[0]) * k, (a[1] + b[1]) * k]); }
+  let run = 0;
+  const put = (i, t) => { const rx = right[i][0] + (right[i + 1][0] - right[i][0]) * t, rz = right[i][1] + (right[i + 1][1] - right[i][1]) * t; out.push([P[i][0] + (P[i + 1][0] - P[i][0]) * t + rx * off, P[i][1] + (P[i + 1][1] - P[i][1]) * t + rz * off]); };
+  for (let i = 0; i < n - 1; i++) {
+    const l = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) || 1e-6;
+    if (run <= s0 && s0 < run + l) put(i, (s0 - run) / l);
+    if (run + l > s0 && run + l < s1) put(i, 1);
+    if (run < s1 && s1 <= run + l + 1e-6) { put(i, Math.min(1, (s1 - run) / l)); break; }
+    run += l;
+  }
+  return out;
+}
+const lengthOf = (L) => L.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - L[i - 1][0], p[1] - L[i - 1][1]) : 0), 0);
+/** place and heading `d` metres along a line */
+function along(L, d) {
+  for (let i = 1; i < L.length; i++) {
+    const l = Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]);
+    if (d <= l || i === L.length - 1) { const t = Math.min(1, Math.max(0, d / (l || 1))); return [L[i - 1][0] + (L[i][0] - L[i - 1][0]) * t, L[i - 1][1] + (L[i][1] - L[i - 1][1]) * t, Math.atan2(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1])]; }
+    d -= l;
+  }
+  return null;
+}
+
+const bodies = Object.keys(man.kinds).filter((k) => /^car\.v\d+$/.test(k) && man.kinds[k].wheels?.length === 4 && !man.kinds[k].doors);
+const TRAFFIC_CAP = 5, usedBodies = []; // a body at its finest is 80 000 triangles, twice (brake lamps on and off)
+function pickBody(big) {
+  const pool = bodies.filter((k) => (man.kinds[k].size[2] > 8) === big);
+  let k = pool[Math.floor(rnd() * pool.length)];
+  if ((man.kinds[k].share ?? 1) < 1 && rnd() > man.kinds[k].share) k = pool[Math.floor(rnd() * pool.length)];
+  if (!usedBodies.includes(k)) { if (usedBodies.length >= TRAFFIC_CAP) { const same = usedBodies.filter((q) => (man.kinds[q].size[2] > 8) === big); if (same.length) return same[Math.floor(rnd() * same.length)]; } usedBodies.push(k); }
+  return k;
+}
+const pickPaint = () => { let r = rnd() * PAINT_SUM; for (const [c, w] of TRAFFIC_PAINT) if ((r -= w) <= 0) return c; return TRAFFIC_PAINT[0][0]; };
+
+/** Lamps of a car: head lamps lit at night (with lights), tail lamps at night, brake lamps when it stands at a red light. */
+const carLamps = (stopped, hazard) => (slot, m) => {
+  if (slot === 'head') return { ...m, flags: [...m.flags, 'lit'], when: 'night', emit: [24000, 23500, 22000] };
+  if (slot === 'tail') return { ...m, when: 'night', emit: [380, 20, 8] };
+  if (slot === 'brake' && stopped) return { ...m, emit: [2600, 140, 50] };
+  if ((slot === 'blink_l' || slot === 'blink_r') && hazard) return { ...m, emit: [3200, 1250, 90] }; // caught in the lit half of the blink
+  return m;
+};
+
+/** One car in a lane, `centre` metres along it (its own origin), standing on its four wheels on the drawn road (traffic.ts pose). */
+async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = false, hazard = false } = {}) {
+  const k = man.kinds[key], p = along(lane.L, centre);
+  if (!p) return false;
+  const [x, z, hd] = p, r = ringOf(x, z), hubs = k.wheels ?? [[-0.8, 0.33, 1.4], [0.8, 0.33, 1.4], [-0.8, 0.33, -1.4], [0.8, 0.33, -1.4]];
+  const base = hubs[0][2] - hubs[2][2], w = 0.76, sh = Math.sin(hd), ch = Math.cos(hd), zc = (hubs[0][2] + hubs[2][2]) / 2;
+  const gy = (f, s2) => ground(x + sh * f + ch * s2, z + ch * f - sh * s2) ?? ground(x, z) ?? 0;
+  const fl = gy(zc + base / 2, -w), fr = gy(zc + base / 2, w), rl = gy(zc - base / 2, -w), rr = gy(zc - base / 2, w);
+  const pitch = -Math.atan2((fl + fr - rl - rr) / 2, base), roll = -Math.atan2((fl + rl - fr - rr) / 2, 2 * w), y = (fl + fr + rl + rr) / 4;
+  const M = matrix(x, y, z, hd, 1, pitch, roll);
+  const [file, node, lev] = await form(key, r), slots = k.lods[lev].slots;
+  const brake = stopped && slots.includes('brake'), blink = hazard && slots.includes('blink_l'); // coarse forms have no brake lamps
+  const m = await mesh(file, node, `${brake ? 'stopped' : 'going'}${blink ? ' hazard' : ''}`, carLamps(brake, blink));
+  part.instance(m, M, { x: paint });
+  tris += part.json.meshes[m].tris;
+  // wheels: the left ones turned round to show their outside
+  if (`${key}.wheel` in man.kinds) {
+    const [wf, wn] = await form(`${key}.wheel`, r), wm = await mesh(wf, wn);
+    for (const hub of hubs) {
+      const f = hub[0] < 0 ? -1 : 1, H = apply(M, hub);
+      part.instance(wm, [M[0] * f, M[1], M[2] * f, H[0], M[4] * f, M[5], M[6] * f, H[1], M[8] * f, M[9], M[10] * f, H[2]], { x: paint });
+      tris += part.json.meshes[wm].tris;
+    }
+  }
+  // head lamps at night: two beams a little down the road
+  if (r === 0 && slots.includes('head')) {
+    const fx = k.size[0] / 2 - 0.36, fz = k.max[2] - 0.12, fy = Math.min(0.75, k.size[1] * 0.45);
+    for (const sx of [-fx, fx]) {
+      const pos = apply(M, [sx, fy, fz]), d = [M[2], M[6] - 0.03, M[10]], dl = Math.hypot(...d);
+      part.light({ kind: 'spot', pos: pos.map((q) => +q.toFixed(3)), dir: d.map((q) => +(q / dl).toFixed(4)), radius: 0.05, angle: [14, 38], lumens: 1100, kelvin: 5600, when: 'night', why: `head lamp (${key})` });
+    }
+  }
+  lane.taken.push([centre + k.min[2] - 1, centre + k.max[2] + 1]);
+  bump(count, `traffic ${'ABC'[r] ?? 'D'}${stopped ? ' stopped' : ''}`);
+  return true;
+}
+
+// the drive lanes of ring A and B, with what their signal shows
+const lanes = [];
+for (const e of graph.edges) {
+  const a = nodeOf.get(e.a), b = nodeOf.get(e.b);
+  if (!a || !b || e.level !== 0 || OFF_ROAD.has(e.cls)) continue;
+  const whole = lengthOf(e.points), [t0, t1] = e.trim;
+  if (whole - t0 - t1 < 6) continue;
+  let nth = 0;
+  for (const l of e.lanes) {
+    if (l.kind !== 'drive') continue;
+    nth++;
+    let L = strip(e, t0, whole - t1, l.offset);
+    if (l.dir < 0) L = L.reverse();
+    if (L.length < 2) continue;
+    const len = lengthOf(L), mid = along(L, len / 2), ring = ringOf(mid[0], mid[1]);
+    if (ring > 1) continue;
+    const end = l.dir > 0 ? 1 : 0, c = e.ctl[end], ap = stops.get(`${e.id}:${end}`);
+    const line = Math.min(len, Math.max(1, ap ? (end ? ap.stop - t0 : whole - t1 - ap.stop) : len - 1.2));
+    const group = c?.group ?? ap?.group ?? null, ctl = c?.type === 'signal' && group ? 'signal' : c?.type ?? 'none';
+    lanes.push({ e, l, nth, L, len, line, ctl, light: ctl === 'signal' ? state(group).light : 'green', taken: [] });
+  }
+}
+/** the lane of `edge` with the offset nearest `off` (metres right of the edge's line), and how far along it (x, z) lies */
+function laneAt(edge, off, x, z) {
+  const lane = lanes.filter((q) => q.e.id === edge).sort((p, q) => Math.abs(p.l.offset - off) - Math.abs(q.l.offset - off))[0];
+  if (!lane) return null;
+  let best = [Infinity, 0], run = 0;
+  for (let i = 1; i < lane.L.length; i++) {
+    const [ax, az] = lane.L[i - 1], [bx, bz] = lane.L[i], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2));
+    const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+    if (d < best[0]) best = [d, run + t * Math.sqrt(l2)];
+    run += Math.sqrt(l2);
+  }
+  return { lane, at: best[1] };
+}
+
+// The first view (797, 2193, looking 135 degrees down Columbus) at the default time: Columbus has green, Broadway red.
+// A cab waits at the red light on Broadway westbound, a bus and two cars come up Columbus towards the crossing, a delivery van stands double parked
+// with its hazard lamps on. The cab is the parked cab look (roof sign, its company's colours), so it has no brake lamps of its own.
+const STAGED = [
+  { what: 'cab at the red light on Broadway', key: 'parked_car.v10.v3', edge: 5552, off: -2.85, stop: true, stopped: true, paint: 0xdc9a12 },
+  { what: 'bus up Columbus', key: 'car.v19', edge: 5677, off: 5.89, x: 893, z: 2107, paint: 0xe6e7e4 },
+  { what: 'car up Columbus', key: 'car.v4', edge: 2219, off: -1.38, x: 836, z: 2158, paint: 0x2f5b8c },
+  { what: 'car up Columbus', key: 'car.v9', edge: 5677, off: 2.27, x: 874, z: 2124, paint: 0x6e1416 },
+  { what: 'delivery van double parked', key: 'car.v16', edge: 2892, off: 0.54, x: 840, z: 2140, hazard: true, paint: 0xd8c59b },
+];
+if (!process.argv.includes('--no-stage') && TIME === DEFAULT_TIME)
+  for (const s of STAGED) {
+    if (!(s.key in man.kinds)) { bump(fell, s.key); continue; }
+    const got = s.stop ? (() => { const lane = lanes.filter((q) => q.e.id === s.edge).sort((p, q) => Math.abs(p.l.offset - s.off) - Math.abs(q.l.offset - s.off))[0]; return lane && { lane, at: lane.line - 1.2 - man.kinds[s.key].max[2] }; })() : laneAt(s.edge, s.off, s.x, s.z);
+    if (!got) { console.log(`no lane for the ${s.what}`); continue; }
+    if (await placeCar(s.key, got.lane, got.at, s)) bump(count, `staged: ${s.what}`);
+  }
+
+// the others, from the stop line backwards: a queue before a red light or a stop sign, cars on their way behind it
+for (const lane of lanes) {
+  const { e, l, nth, L, line, light, ctl } = lane, busy = BUSY[e.cls] ?? 0.4, v = e.speed * 0.447;
+  seed = (e.id * 7919 + nth * 104729 + l.dir * 13) >>> 0;
+  let at = line - 1.0 - rnd() * 0.6, queue = light !== 'green' ? Math.floor(rnd() * (1.5 + 6 * busy)) : ctl === 'stop' ? (rnd() < 0.5 ? 1 : 0) : 0;
+  if (light === 'green') at -= rnd() * v * 4;
+  while (at > 3) {
+    const big = e.cls !== 'residential' && rnd() < 0.04, key = pickBody(big), k = man.kinds[key], stopped = queue > 0, centre = at - k.max[2];
+    if (centre + k.min[2] < 0) break;
+    const s0 = centre + k.min[2] - 1, s1 = centre + k.max[2] + 1, clash = lane.taken.find(([a, b]) => s0 < b && a < s1);
+    if (clash) { at = clash[0] - (stopped ? 1.6 : v * 2); continue; }                      // behind a staged one
+    if (!(await placeCar(key, lane, centre, { stopped }))) break;
+    const gap = stopped ? 1.4 + rnd() * 1.8 : v * (1.4 + rnd() * (5 - 3.5 * busy));
+    at = centre + k.min[2] - gap;
+    if (queue > 0) queue--;
+    else if (!stopped && rnd() > 0.35 + busy * 0.5) at -= v * (3 + rnd() * 10); // a gap in the traffic
+  }
 }
 
 part.done();
