@@ -196,7 +196,8 @@ class Buf {
     const same = (a: number, b: number) => {
       const { dat, nor, trim, win, win2 } = this;
       if (dat[a * 4] !== dat[b * 4] || dat[a * 4 + 1] !== dat[b * 4 + 1] || dat[a * 4 + 3] !== dat[b * 4 + 3] || nor[a * 4 + 3] !== nor[b * 4 + 3]) return false;
-      if (trim) for (let c = 0; c < 4; c++) if (trim[a * 4 + c] !== trim[b * 4 + c] || win![a * 4 + c] !== win![b * 4 + c] || win2![a * 4 + c] !== win2![b * 4 + c]) return false;
+      // the window shader takes these from one corner only (flat), the household from the paint as well (vFhome)
+      if (trim) for (let c = 0; c < 4; c++) if (trim[a * 4 + c] !== trim[b * 4 + c] || win![a * 4 + c] !== win![b * 4 + c] || win2![a * 4 + c] !== win2![b * 4 + c] || (c < 3 && this.tint[a * 4 + c] !== this.tint[b * 4 + c])) return false;
       return true;
     };
     // a vertex between a and b, t of the way
