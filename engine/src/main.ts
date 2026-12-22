@@ -67,7 +67,7 @@ async function main() {
     requestAnimationFrame(frame); const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
     v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
-    if (busy) return; busy = true; stream?.update([v.x, v.y, v.z], 12e6, v.yaw); r.look(v); if (reference) r.pass(); else { movers.step(dt, [v.x, v.y, v.z]); live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy = false; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
+    if (busy) return; busy = true; stream?.update([v.x, v.y, v.z], 12e6, v.yaw); r.look(v); if (reference) r.pass(); else { movers.step(dt, [v.x, v.y, v.z]); r.skyTick(dt); live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy = false; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     $("info").textContent = `${reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`}  ·  ${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}  ·  W A S D walk, drag to look, wheel for the hour, R for the reference`;
   };
   frame();
