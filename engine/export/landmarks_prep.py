@@ -180,8 +180,10 @@ def smooth(P, fn, fixed=None, sharp=32.0, merge=2e-4):
     return N
 
 
-def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None):
+def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None, at=None):
     m = dict(name=name, verts=len(pos), tris=len(idx), pos=put(pos.astype(np.float32)), nrm=put(nrm.astype(np.float32)), idx=put(idx.astype(np.uint32)))
+    if at is not None:
+        m["at"] = [round(float(at[0]), 3), round(float(at[1]), 3)]           # the landmark's origin in the scene's x, z: which tile it belongs to
     if x is not None and x.any():
         m["x"] = put(x.astype(np.uint32))
     if uv is not None:
@@ -242,7 +244,7 @@ for f in sorted(DUMP.glob("*.json")):
     Xc = np.repeat(X, 3)
     key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col, Xc.view(np.uint8).reshape(-1, 4)], axis=1))
     _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
-    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm, x=Xc[first])      # corners that agree in everything are one vertex
+    mesh(j["name"], W[first], N[first], inv.astype(np.uint32).reshape(-1, 3), UV[first], col[first], gm, x=Xc[first], at=(sx - ORIGIN[0], sz - ORIGIN[2]))      # corners that agree in everything are one vertex
     total += len(M)
     print(f"{j['name']}: {len(M)} triangles", flush=True)
 
