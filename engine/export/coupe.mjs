@@ -4,8 +4,9 @@
  * All of it moves, nothing stands: the body with its lamps (car_lamp, lit by the instance word) and a glass dome on each projector, one wheel (the left
  * ones turned round), a brake caliper for each side, the steering wheel, the two doors, the needles of the speed and rev dials, the driver.
  * moves.json (moves_coupe.json in the scene): the model's layout as measured here (hubs, steering wheel, hinges, dials, lamps, size), where it waits,
- * and the collision map (engine/export/coupe_solid.mjs writes it: base64 in here).
- *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>]
+ * the collision map and the drawn ground as heights (engine/export/coupe_solid.mjs writes both: `solid` base64, `ground` every 0.5 m round the block, `coarse`
+ * every 2 m out to ring C, as engine/src/solid.ts's Heights).
+ *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>] [--ground <ground.json>]
  * The model: blender/props/cars (body "sport", hero.py), built with build.py sport --drive and written by export.py --drive --textures.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -18,7 +19,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const NAME = arg('part', 'coupe');
 const WORK = join(homedir(), 'scratch-ref/sf-drive/work/props/coupe');
 const FROM = arg('from', process.env.SF_COUPE ?? join(WORK, 'out'));
-const SOLID = arg('solid', join(WORK, 'solid.bin'));
+const SOLID = arg('solid', join(WORK, 'solid.bin')), GROUND = arg('ground', join(WORK, 'ground.json'));
 const KEY = 'car.v11';
 /** Where it waits: the old game's coupe (part people's stage coupe.json), world x, z and heading (radians clockwise from north). */
 const START = { x: 863.57, z: 2194.25, yaw: -1.728 };
@@ -97,12 +98,13 @@ const layout = {
   meshes: Object.fromEntries([['body', 'coupe body'], ['wheel', 'coupe wheel'], ['brakeL', 'coupe brake l'], ['brakeR', 'coupe brake r'], ['steer', 'coupe steer'], ['doorL', 'coupe door l'], ['doorR', 'coupe door r'], ['speed', 'coupe needle speed'], ['revs', 'coupe needle revs'], ['driver', 'coupe driver']]),
 };
 const solid = existsSync(SOLID) ? readFileSync(SOLID).toString('base64') : null;
+const { ground = null, coarse = null } = existsSync(GROUND) ? JSON.parse(readFileSync(GROUND, 'utf8')) : {};
 const data = {
   why: 'part coupe: engine/src/moves/coupe.ts and engine/src/drive.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
-  layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid,
+  layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid, ground, coarse,
 };
 writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
 part.json.moving = moving;
 part.json.data = 'moves.json';
 part.done();
-console.log(`coupe: ${moving.length} moving meshes, ${got.tris} triangles (${moving.map((n) => `${n} ${part.json.meshes.find((m) => m.name === n).tris}`).join(', ')}); projector lenses ${domes} triangles; slots ${[...got.materials.keys()].join(' ')}; solid ${solid ? `${(solid.length / 1024).toFixed(0)} kB` : 'none'}`);
+console.log(`coupe: ${moving.length} moving meshes, ${got.tris} triangles (${moving.map((n) => `${n} ${part.json.meshes.find((m) => m.name === n).tris}`).join(', ')}); projector lenses ${domes} triangles; slots ${[...got.materials.keys()].join(' ')}; solid ${solid ? `${(solid.length / 1024).toFixed(0)} kB` : 'none'}; ground ${ground ? `${ground.nx} x ${ground.nz} and ${coarse.nx} x ${coarse.nz}` : 'none'}`);
