@@ -35,7 +35,8 @@ soft = lambda x: np.where(x < SOFT[0], x, SOFT[1] - (SOFT[1] - SOFT[0]) * np.exp
 W, HH = int(CORE[2] - CORE[0]), int(CORE[3] - CORE[1])
 #              candela, linear colour, 1 = only downwards
 LAMPS = {"porch_lamp": (85, (1.0, .70, .40), 0), "flood_light": (260, (1.0, .92, .82), 1), "barn_lamp": (150, (1.0, .74, .45), 1),
-         "string_lights": (55, (1.0, .62, .30), 0), "vending_machine": (60, (.85, .95, 1.0), 0), "patio_heater": (30, (1.0, .45, .16), 0)}
+         "string_lights": (55, (1.0, .62, .30), 0), "vending_machine": (60, (.85, .95, 1.0), 0), "patio_heater": (30, (1.0, .45, .16), 0),
+         "light_block_lamp": (25, (1.0, .74, .46), 0)}                                  # a lit face of Union Square's light blocks (items_squares.lamps)
 
 SHOP = 4.5                                                   # NIGHT.shop in src/core/accents.ts; 0.01 there is one candela per square metre
 EVENING = np.arange(19, 23.1, .25)
