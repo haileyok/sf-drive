@@ -25,9 +25,10 @@ export class Movers {
     const set = (i: number, l: number, node: number, tri: number, box: number[]) => { const o = (i * LEVELS + l) * 12; at[o] = node; at[o + 1] = tri; f.set(box.slice(0, 3), o + 4); f.set(box.slice(3, 6), o + 8); this.ready[i * LEVELS + l] = 1; };
     goes.forEach((g, i) => { this.meshes.set(g.name, i); if (!s.stream) set(i, 0, g.node, g.tri, g.box); });
     let first = 0;
-    for (const name of json.movers) {
+    const datas = json.movers.map((name) => fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null));   // all at once
+    for (const [k, name] of json.movers.entries()) {
       const p = programs[`./moves/${name}.ts`]; if (!p) { console.warn(`nothing moves "${name}": src/moves/${name}.ts is missing`); continue; }
-      const m = (await p())(await fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null), clock, `${base}/moves_${name}`); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
+      const m = (await p())(await datas[k], clock, `${base}/moves_${name}`); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
       const mine = new Map<string, number>(); for (const [k, n] of this.meshes) if (k.startsWith(`${name}/`)) mine.set(k.slice(name.length + 1), n); this.list.push({ m, first, meshes: mine }); first += m.slots;
     }
     if (!this.list.length) return; this.any = true;

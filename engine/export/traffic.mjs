@@ -240,6 +240,8 @@ let fromGrid = 0, samples = 0;
 const yAt = (x, z, near) => { samples++; const g = ground(x, z, near); if (g !== null) return g; fromGrid++; return coarse(x, z); };
 const spot = { x: 0, z: 0, dx: 0, dz: 0 };
 /** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. */
+/** ...as moves.json carries it (`yc`): cm, each the difference from the one a metre before on the same side (the first three as they are); a third of the size packed */
+const yc = (y) => y.map((v, i) => Math.round(v * 100) - (i < 3 ? 0 : Math.round(y[i - 3] * 100)));
 function under(p) {
   const out = [], n = Math.max(1, Math.ceil(p.len));
   let last = null;
@@ -269,7 +271,7 @@ for (const p of net.paths) {
 const paths = net.paths.map((p) => {
   const pts = [];
   for (let i = 0; i < p.pts.length; i += 2) pts.push(...scene([p.pts[i], p.pts[i + 1]]));
-  const o = { id: p.id, pts, speed: r2(p.speed), junction: p.junction, y: under(p) };
+  const o = { id: p.id, pts, speed: r2(p.speed), junction: p.junction, yc: yc(under(p)) };
   if (p.bends) o.bends = Array.from(p.bends, r2);
   if (p.lane) {
     const l = p.lane;
