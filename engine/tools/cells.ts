@@ -21,8 +21,8 @@ const t0 = performance.now(), say = (s: string) => console.log(`${((performance.
 const load = (f: string, of = from) => { const p = join(of, f), n = statSync(p).size, b = new Uint8Array(Math.ceil(n / 4) * 4), h = openSync(p, 'r'); for (let q = 0; q < n;) q += readSync(h, b, q, Math.min(n - q, 1 << 30), q); closeSync(h); return new Uint32Array(b.buffer); };
 type SceneFile = { families: string[]; materials: string[]; meshes: string[]; lights: LightJson[]; tile?: string; moving?: { name: string; mesh: number }[]; movers?: string[] } & Record<string, unknown>;
 const said = scenes.map((n) => JSON.parse(readFileSync(join(BASE, 'scene', n, 'scene.json'), 'utf8')) as SceneFile), tiles = said.map((j) => j.tile).filter((t): t is string => !!t && t !== 'far').map((t) => t.split(',').map(Number));
-/** metres of a cell's side; nearest eye it is made for; how small a leaf may be */
-const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 512, from: 400 }, { size: 2048, from: 1200 }], TOP = LEVELS.length - 1, FIRST = 3;      // FIRST: the level that serves as a first picture of what is near
+/** metres of a cell's side; nearest eye it is made for. A cell gives way only when all below it are there, so one far wider than those makes much come early that isn't near. */
+const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 256, from: 400 }, { size: 2048, from: 1200 }], TOP = LEVELS.length - 1, FIRST = 3;      // FIRST: the level that serves as a first picture of what is near
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
 const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 /** where the eye may be, scene coordinates: x, z, x, z */
