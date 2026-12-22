@@ -31,7 +31,7 @@ import landmark_mask
 import sfm
 from common import CORE, OUT, WORK
 from items_rnd import rnd
-from ground_height import _sample, deck_y, ground_y
+from ground_height import _tile, deck_y, ground_y
 from items_ground import on_ground
 from streets_base import log
 
@@ -84,16 +84,19 @@ class Steps:
                     continue
                 i, j = map(int, f.stem.split("_"))
                 for m in sfm.read(f):
-                    if m["name"] == "stairs":
-                        q = np.floor((np.asarray(m["position"], float).reshape(-1, 3)[:, [0, 2]] + [i * 256, j * 256]) / 4).astype(int)
-                        self.cells |= {(a + u, b + v) for a, b in set(map(tuple, q.tolist())) for u in (-1, 0, 1) for v in (-1, 0, 1)}
+                    if m["name"] == "stairs":                                          # every cell a triangle reaches, not only its corners
+                        t = np.asarray(m["position"], float).reshape(-1, 3)[np.asarray(m["index"]).reshape(-1, 3)][:, :, [0, 2]] + [i * 256, j * 256]
+                        for (a, b), (c, d) in zip(np.floor(t.min(1) / 4).astype(int).tolist(), np.floor(t.max(1) / 4).astype(int).tolist()):
+                            self.cells |= {(u, v) for u in range(a - 1, c + 2) for v in range(b - 1, d + 2)}
         if (int(p[0] // 4), int(p[1] // 4)) not in self.cells:
             return False
         w, h, d = CAT[kind]["size"]
         r = .08 if h * k < .15 and kind in WEEDS else .4 * min(w, d) * k + (.15 if kind in items_ground.GREEN or h * k < .12 else 2.6 if kind in ART else .55 if max(w, d) * k < 1.3 else 1.1)      # twigs may hang over the edge; before the first step one wants to walk; nobody puts a sculpture at the head of a flight
         a = np.arange(16) * np.pi / 8
         q = np.concatenate([[[0, 0]], *(f * r * np.column_stack([np.cos(a), np.sin(a)]) for f in ((.5, 1) if r < 1.4 else (.25, .5, .75, 1)))])
-        s = _sample(p[0] + q[:, 0], p[1] + q[:, 1], ("stairs",), False)
+        x, z = p[0] + q[:, 0], p[1] + q[:, 1]
+        i, j = int(p[0] // 256), int(p[1] // 256)
+        s = np.concatenate([_tile(i + u, j + v, ("stairs",)).at(x - (i + u) * 256, z - (j + v) * 256)[0] for u in (-1, 0, 1) for v in (-1, 0, 1)])    # a flight may reach over the edge of its tile
         s = s[np.isfinite(s)]
         return bool(len(s)) and float(np.abs(s - y).min()) < 1.6
 
