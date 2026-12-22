@@ -5,9 +5,13 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Env } from "../core/env";
+import type { Sky } from "../core/sky";
+import { MIRROR_BASE_GLSL, MIRROR_GLSL, MIRROR_SAMPLERS, MIRROR_UNIFORMS, bindMirror } from "../buildings/mirror";
 
 class Defines {
   LANDMARK = false;
+  /** glass with rooms behind it that mirrors the city (buildings/mirror.ts) */
+  LM_MIRROR = false;
 }
 
 /** One lux on the scale of core/accents.ts. */
@@ -38,7 +42,7 @@ export class Wear extends MaterialPluginBase {
   private lamp = Color3.Black();
   private one = 0;
 
-  constructor(m: Material, private readonly env: Env, clean: BaseTexture, white: BaseTexture, private readonly rooms: BaseTexture) {
+  constructor(m: Material, private readonly env: Env, clean: BaseTexture, white: BaseTexture, private readonly rooms: BaseTexture, private readonly sky: Sky | null = null) {
     super(m, "LandmarkWear", 220, new Defines() as unknown as Record<string, boolean>);
     this.dirt = clean;
     this.light = white;
@@ -52,14 +56,19 @@ export class Wear extends MaterialPluginBase {
   }
 
   override getClassName() { return "LandmarkWear"; }
-  override prepareDefines(d: MaterialDefines): void { (d as unknown as Defines).LANDMARK = true; }
-  override isReadyForSubMesh(): boolean { return this.dirt.isReady() && this.light.isReady() && (!this.room || this.rooms.isReady()); }
+  override prepareDefines(d: MaterialDefines): void {
+    (d as unknown as Defines).LANDMARK = true;
+    (d as unknown as Defines).LM_MIRROR = !!(this.room && this.sky);
+  }
+  override isReadyForSubMesh(): boolean {
+    return this.dirt.isReady() && this.light.isReady() && (!this.room || (this.rooms.isReady() && (!this.sky || this.sky.noise.isReady())));
+  }
   override hasTexture(t: BaseTexture): boolean { return t === this.dirt || t === this.light; }
   override getActiveTextures(a: BaseTexture[]): void { a.push(this.dirt, this.light); }
-  override getSamplers(s: string[]): void { s.push("lmDirt", "lmLight", "lmRooms"); }
+  override getSamplers(s: string[]): void { s.push("lmDirt", "lmLight", "lmRooms", ...MIRROR_SAMPLERS); }
   override getUniforms() { return {
-    ubo: ["lmLamp", "lmRoom", "lmPick", "lmDay"].map((name) => ({ name, size: 4, type: "vec4" })),
-    fragment: "uniform vec4 lmLamp; uniform vec4 lmRoom; uniform vec4 lmPick; uniform vec4 lmDay;",
+    ubo: [...["lmLamp", "lmRoom", "lmPick", "lmDay"].map((name) => ({ name, size: 4, type: "vec4" })), ...MIRROR_UNIFORMS.ubo],
+    fragment: `uniform vec4 lmLamp; uniform vec4 lmRoom; uniform vec4 lmPick; uniform vec4 lmDay; ${MIRROR_UNIFORMS.fragment}`,
   }; }
   override bindForSubMesh(u: UniformBuffer): void {
     const n = this.env.night, c = this.lamp;
@@ -71,6 +80,7 @@ export class Wear extends MaterialPluginBase {
     u.setTexture("lmRooms", this.rooms);
     u.setTexture("lmDirt", this.dirt);
     u.setTexture("lmLight", this.light);
+    if (this.room && this.sky) bindMirror(u, this.env, this.sky);
   }
   override getCustomCode(type: string): Record<string, string> {
     return type === "vertex"
@@ -91,7 +101,14 @@ export class Wear extends MaterialPluginBase {
         }
       : {
           CUSTOM_FRAGMENT_DEFINITIONS: `varying vec3 vWear; varying float vGlow; varying vec2 vRoom; uniform sampler2D lmDirt; uniform sampler2D lmLight; uniform highp sampler2DArray lmRooms;
-          vec3 lm_room(vec3 at, float lod) { vec3 c = textureLod(lmRooms, at, lod).rgb; return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }`,
+          vec3 lm_room(vec3 at, float lod) { vec3 c = textureLod(lmRooms, at, lod).rgb; return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
+          #if defined(LM_MIRROR) && defined(HAZE_LAMPS)
+          // the city's light comes with the haze (core/haze.ts), whose code stands after this: only named here
+          vec2 cityUv(vec2 p);
+          vec3 lampLight(vec3 P, vec3 N);
+          ${MIRROR_BASE_GLSL}
+          ${MIRROR_GLSL}
+          #endif`,
           CUSTOM_FRAGMENT_UPDATE_ALPHA: `surfaceAlbedo *= pow(vec3(texture2D(lmDirt, vWear.xy).r * 1.25), vec3(0.90, 1.0, 1.14)); // soot is brown
           vec3 lm_in = vec3(0.0);
           if (lmRoom.w > 0.0) {
@@ -117,6 +134,11 @@ export class Wear extends MaterialPluginBase {
           }`,
           CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
           #ifdef REFLECTION
+          #if defined(LM_MIRROR) && defined(HAZE_LAMPS)
+          // by day the glass mirrors the houses across the street, the trees, the parked cars and the street; the sky beyond is the cube's
+          vec4 lm_cy = mirrorCity(vPositionW, normalize(vNormalW), reflect(-viewDirectionW, normalW), reflectionOut.environmentIrradiance, distance(vEyePosition.xyz, vPositionW));
+          finalRadianceScaled = finalRadianceScaled * lm_cy.a + lm_cy.rgb * colorSpecularEnvironmentReflectance;
+          #endif
           // what the glass mirrors is that much less of the room, as with the houses' panes (buildings/material.ts)
           lm_in *= 1.0 - clamp(colorSpecularEnvironmentReflectance.g, 0.0, 0.95);
           #endif

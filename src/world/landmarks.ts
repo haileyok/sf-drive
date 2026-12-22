@@ -7,6 +7,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
+import type { Sky } from "../core/sky";
 import { sharper, texture } from "../core/net";
 import { fillArray, LayerTexture, openBundle } from "../core/textures";
 import { turning, whenIdle } from "../core/turns";
@@ -95,7 +96,8 @@ export class Landmarks {
   private sheets: Sheets = {};
   private base = "";
 
-  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
+  /** `sky`: for what the glass of halls and lobbies mirrors (buildings/mirror.ts); without it they mirror the bare sky */
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null, private readonly sky: Sky | null = null) {
     const have = scene.textures.find((t) => t.name === "facade rooms");
     this.rooms = have ?? new LayerTexture(scene, "no rooms");
     this.furnished = !!have;
@@ -241,7 +243,7 @@ export class Landmarks {
       this.lit.set(m, g.strength);
       this.night = -1;
     }
-    const room = this.furnished ? this.sheets[slot]?.rooms ?? null : null, wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white, room?.halls ? this.hall(room.halls) : this.rooms);
+    const room = this.furnished ? this.sheets[slot]?.rooms ?? null : null, wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white, room?.halls ? this.hall(room.halls) : this.rooms, this.sky);
     wear.room = room;
     if (w) {
       const map = (url: string, srgb: boolean) => {
