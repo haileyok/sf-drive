@@ -47,7 +47,6 @@
 | --- | --- | --- |
 | Search trees for rays: built with tinybvh by Jacco Bikker, a helper program that isn't in this repository; the way of a ray through the eight-wide nodes (`engine/wgsl/rays.wgsl`) follows its kernels, which go back to CUDA code by AlanWBFT and to Ylitie, Karras and Laine, "Efficient Incoherent Ray Traversal on GPUs Through Compressed Wide BVHs" (2017) | github.com/jbikker/tinybvh | MIT, notice below |
 | Packing of pictures into BC7 ahead of time: bc7enc by Richard Geldreich, a helper program that isn't in this repository | github.com/richgel999/bc7enc_rdo | MIT or public domain |
-| Film curve: AgX by Troy Sobotka, in the short form by Benjamin Wrensch | github.com/sobotka/AgX, iolite-engine.com | MIT |
 | Sky after Hillaire (2020); random numbers after Burley (2020); visible normals after Dupuy and Benyoub (2023); taking out noise after Schied et al. (2017); light on hair after Marschner et al. (2003), d'Eon et al. (2011) and Karis (2016) | the papers | |
 
 ## Notices
