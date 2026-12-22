@@ -137,6 +137,8 @@ def mouth(B, k):
                 w.slab(u - (.55 if s < 0 else 0), u + (.55 if s > 0 else 0), ZF, ZF + JAMB, 0, .10, a, "FLRT")
         w.slab(-.3, w.L + .3, zt - .6, zt, 0, .35, a, "FTB")       # cornice
         w.slab(-.3, w.L + .3, zt - .9, zt - .6, 0, .18, a, "FTB")
+    with B.paint(CONC, .03):                                  # soot and water under the cornice, down to the arches' bands
+        rain_band(B, w, 0, w.L, zt - .9, .85, .004)
     # the attic, set back 0.6 m, with three rows of square openings
     g = Wall(B, (X(.6), a0), (X(.6), a1)) if sd > 0 else Wall(B, (X(.6), a1), (X(.6), a0))
     za, zb = zt, ZF + m["top"]
@@ -149,6 +151,9 @@ def mouth(B, k):
     with B.paint(CONC, .04):
         B.opening(g, (0, g.L), (za, zb), H, a, 0, .3)
         g.slab(-.15, g.L + .15, zb - .35, zb, 0, .15, a, "FTB")
+        h = min(1.2, zb - .35 - (zs[-1] + sq) - .04)            # under the coping, down to the top row of openings
+        if h > .2:
+            rain_band(B, g, 0, g.L, zb - .35, h, .004)
     with B.paint(col("#1d1e1f"), 0):
         for u0, u1, z0, z1 in H:
             g.rect(u0, u1, z0, z1, a, -.3)
@@ -176,6 +181,14 @@ def mouth(B, k):
                 face_to(B, [(xa, y - .6 * s, zcut(xa) - .5), (xb, y - .6 * s, zcut(xb) - .5), (xb, y - .6 * s, tb), (xa, y - .6 * s, ta)], ((xa + xb) / 2, -204 - 60 * s, ta), a)
             face_to(B, [(x1, y, zcut(x1) - .5), (x1, y - .6 * s, zcut(x1) - .5), (x1, y - .6 * s, t1), (x1, y, t1)], (x1 + 5 * sd, y, t1), a)
             coping(B, y, s, XF, x1, t0, t1)
+            o = B.rng.uniform(0, 3.2)
+            for i in range(n):                                 # water off the coping down the face to the road
+                xa, xb = XF + (x1 - XF) * i / n, XF + (x1 - XF) * (i + 1) / n
+                ta, tb = t0 + (t1 - t0) * i / n - .06, t0 + (t1 - t0) * (i + 1) / n - .06
+                yy = y + .004 * s
+                ua, ub = o + abs(xa - XF), o + abs(xb - XF)
+                face_to(B, [(xa, yy, ta - 1.6), (xb, yy, tb - 1.6), (xb, yy, tb), (xa, yy, ta)], ((xa + xb) / 2, -204, ta), M.rain,
+                        [(ua, 0), (ub, 0), (ub, 3.2), (ua, 3.2)])
 
 
 def coping(B, y, s, xa, xb, ta, tb):
