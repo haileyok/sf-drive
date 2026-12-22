@@ -165,7 +165,8 @@ function mat(name: string, m: Record<string, unknown>) {
   if (!matOf.has(name)) { matOf.set(name, mats.length); mats.push({ name, m: { name, ...m } }); }
   return matOf.get(name)!;
 }
-const pic = (file: string) => (part ? part.picture(join(TEX, file)) : file);
+/** A picture into the part: its 1024 copy where houses_small_tex.py made one (insides behind glass, curtains, entrance tiles, Chinatown's and the granite), else the full one. */
+const pic = (file: string) => (part ? part.picture(existsSync(join(TEX, "small", file)) ? join(TEX, "small", file) : join(TEX, file), file) : file);
 /**
  * Full-size scans with height (houses_scans.py) in place of the game's pictures for brick, stone and stucco: metres per picture, how deep the relief that wall.wgsl draws from
  * the height is (m), and how much its hollows darken. Ashlar is sawn stone in a regular bond (courses of 44 cm, joints of 5 mm), its faces flat: only joints and pits
@@ -3820,11 +3821,13 @@ function sheet(out: Mesh, nu: number, nv: number, p: (i: number, j: number) => n
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = v0 + j * (nu + 1) + i; faceTri(out, a, a + 1, a + nu + 2, m); faceTri(out, a, a + nu + 2, a + nu + 1, m); }
 }
 /** A straight bar from p0 to p1 (scene), w wide across `side` and h high across the other way. */
-function chinaBar(out: Mesh, p0: number[], p1: number[], side: number[], w: number, h: number, col: number[], m: number) {
+function chinaBar(out: Mesh, p0: number[], p1: number[], side: number[], w: number, h: number, col: number[], m: number, hide: { start?: boolean; top?: boolean } = {}) {
   const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]);
   if (L < 1e-4) return;
   const ax = d.map((x) => x / L), s0 = side[0] * ax[0] + side[1] * ax[1] + side[2] * ax[2], az = unit3([side[0] - ax[0] * s0, side[1] - ax[1] * s0, side[2] - ax[2] * s0]), ay = cross3(az, ax);
-  fbox(out, [0, 1, 2].map((k) => (p0[k] + p1[k]) / 2), ax, ay, az, L / 2, h / 2, w / 2, col, m);
+  // faces nobody sees: the end in the wall, the top a few millimetres under boards
+  const skip = (hide.start ? 1 : 0) | (hide.top ? (ay[1] > 0 ? 8 : 4) : 0);
+  fbox(out, [0, 1, 2].map((k) => (p0[k] + p1[k]) / 2), ax, ay, az, L / 2, h / 2, w / 2, col, m, skip);
 }
 
 /**
@@ -3839,12 +3842,12 @@ function eave(out: Mesh, F: SFront, u0: number, u1: number, yr: number, wb: numb
   const Y = (u: number, s: number) => prof(s) + up * end(u) ** 2 * s ** 1.5;
   const U = (u: number, s: number) => u + Math.sign(u - um) * flare * s * end(u);
   const W = (s: number) => wb + d * s;
-  // across: on each 20 cm a cover at 5 cm, its edges 4.5 cm to both sides of it, and the middle of the pan between
+  // across: on each 20 cm a cover at 5 cm and its edges 4.5 cm to both sides of it; the pan between is flat (its dip of 8 mm showed to nobody in the street)
   const us: number[] = [u0, u1];
-  for (let c = u0 + 0.05; c < u1 + 0.1; c += 0.2) for (const o of [-0.045, 0, 0.045, 0.1]) if (c + o > u0 + 0.008 && c + o < u1 - 0.008) us.push(c + o);
+  for (let c = u0 + 0.05; c < u1 + 0.1; c += 0.2) for (const o of [-0.045, 0, 0.045]) if (c + o > u0 + 0.008 && c + o < u1 - 0.008) us.push(c + o);
   us.sort((a, b) => a - b);
-  const rel = (u: number) => { const x = (((u - u0 - 0.05) % 0.2) + 0.2) % 0.2, dd = Math.min(x, 0.2 - x); return dd < 0.044 ? 0.034 * Math.sqrt(Math.max(0, Math.cos(((dd / 0.045) * Math.PI) / 2))) : -0.008 * Math.sin((Math.min(1, (dd - 0.045) / 0.055) * Math.PI) / 2); };
-  const ss = fine ? [0, 0.2, 0.42, 0.64, 0.84, 1] : [0, 0.5, 1];
+  const rel = (u: number) => { const x = (((u - u0 - 0.05) % 0.2) + 0.2) % 0.2, dd = Math.min(x, 0.2 - x); return dd < 0.044 ? 0.034 * Math.sqrt(Math.max(0, Math.cos(((dd / 0.045) * Math.PI) / 2))) : 0; };
+  const ss = fine ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
   const slope = Math.hypot(d, drop), upv = cDir(F, 0, 1, 0.5), gl = col8(glaze), ul = col8(under), rl = col8(rafter);
   const topAt = (u: number, s: number, k = 1) => cAt(F, U(u, s), Y(u, s) + rel(u) * k, W(s));
   const lowAt = (u: number, s: number) => cAt(F, U(u, s), Y(u, s) - 0.075, W(s));
@@ -3866,20 +3869,20 @@ function eave(out: Mesh, F: SFront, u0: number, u1: number, yr: number, wb: numb
   for (let i = 3; i >= 0; i--) ur.push(u1 + 0.04 - 0.125 * i);
   const curl = (u: number) => 0.14 * Math.max(0, 1 - Math.min(u - u0 + 0.04, u1 + 0.04 - u) / 0.5) ** 2;
   const ridge = (u: number, a: number) => cAt(F, u, yr + 0.07 + curl(u) + Math.sin(a) * 0.065, wb + 0.03 + Math.cos(a) * 0.065);
-  sheet(out, ur.length - 1, 4, (i, j) => ridge(ur[i], (j / 4) * Math.PI), (i, j) => [ur[i], j / 4], [0, 1, 0], gl, CH.glaze());
+  sheet(out, ur.length - 1, 3, (i, j) => ridge(ur[i], (j / 3) * Math.PI), (i, j) => [ur[i], j / 3], [0, 1, 0], gl, CH.glaze());
   for (const [u, sg] of [[ur[0], -1], [ur[ur.length - 1], 1]]) {
     const v0 = out.verts, nn = [F.t[0] * sg, 0, F.t[1] * sg];
     out.vert(cAt(F, u, yr + 0.07 + curl(u), wb + 0.03), nn, 0, 0, gl, 0);
-    for (let j = 0; j <= 4; j++) out.vert(ridge(u, (j / 4) * Math.PI), nn, 0, 0, gl, 0);
-    for (let j = 0; j < 4; j++) faceTri(out, v0, v0 + 1 + j, v0 + 2 + j, CH.glaze());
+    for (let j = 0; j <= 3; j++) out.vert(ridge(u, (j / 3) * Math.PI), nn, 0, 0, gl, 0);
+    for (let j = 0; j < 3; j++) faceTri(out, v0, v0 + 1 + j, v0 + 2 + j, CH.glaze());
   }
   if (fine) {
     // round tile ends on the covers along the edge, drip tiles between them
     for (let c = u0 + 0.05; c < u1 - 0.04; c += 0.2) {
       const e = topAt(c, 1, 0), v0 = out.verts, nn = cDir(F, 0, -0.25, 1);
       out.vert(at3(e, nn, 0.012), nn, 0, 0, gl, 0);
-      for (let k = 0; k <= 8; k++) { const a = (k / 8) * Math.PI * 2; out.vert([e[0] + nn[0] * 0.012 + F.t[0] * Math.cos(a) * 0.042, e[1] + 0.018 + Math.sin(a) * 0.042, e[2] + nn[2] * 0.012 + F.t[1] * Math.cos(a) * 0.042], nn, 0, 0, gl, 0); }
-      for (let k = 0; k < 8; k++) faceTri(out, v0, v0 + 1 + k, v0 + 2 + k, CH.glaze());
+      for (let k = 0; k <= 6; k++) { const a = (k / 6) * Math.PI * 2; out.vert([e[0] + nn[0] * 0.012 + F.t[0] * Math.cos(a) * 0.042, e[1] + 0.018 + Math.sin(a) * 0.042, e[2] + nn[2] * 0.012 + F.t[1] * Math.cos(a) * 0.042], nn, 0, 0, gl, 0); }
+      for (let k = 0; k < 6; k++) faceTri(out, v0, v0 + 1 + k, v0 + 2 + k, CH.glaze());
       const pm = c + 0.1;
       if (pm < u1 - 0.05) {
         const q = topAt(pm, 1, 0), v1 = out.verts;
@@ -3893,7 +3896,7 @@ function eave(out: Mesh, F: SFront, u0: number, u1: number, yr: number, wb: numb
     const nRa = Math.max(2, Math.round((u1 - u0 - 0.3) / 0.3));
     for (let i = 0; i <= nRa; i++) {
       const u = u0 + 0.15 + ((u1 - u0 - 0.3) * i) / nRa, p0 = cAt(F, u, Y(u, 0) - 0.09 - 0.04, 0.01), p1 = cAt(F, U(u, 0.94), Y(u, 0.94) - 0.075 - 0.04, W(0.94));
-      chinaBar(out, p0, p1, tv, 0.06, 0.07, rl, CH.wood());
+      chinaBar(out, p0, p1, tv, 0.06, 0.07, rl, CH.wood(), { start: true, top: true });
     }
   }
   if (brackets) {
@@ -3902,7 +3905,7 @@ function eave(out: Mesh, F: SFront, u0: number, u1: number, yr: number, wb: numb
     for (let i = 0; i <= nb; i++) {
       const u = u0 + 0.5 + ((u1 - u0 - 1) * i) / nb, yb = Y(u, 0) - 0.09;
       fbox(out, cAt(F, u, yb - 0.42, 0.06), tv, [0, 1, 0], nv3, 0.08, 0.2, 0.06, rl, CH.wood(), 16);
-      chinaBar(out, cAt(F, u, yb - 0.3, 0.02), cAt(F, u, Y(u, 0.5) - 0.13, W(0.5)), tv, 0.09, 0.11, ul, CH.wood());
+      chinaBar(out, cAt(F, u, yb - 0.3, 0.02), cAt(F, u, Y(u, 0.5) - 0.13, W(0.5)), tv, 0.09, 0.11, ul, CH.wood(), { start: true });
       fbox(out, cAt(F, u, Y(u, 0.5) - 0.11, W(0.5)), tv, [0, 1, 0], nv3, 0.07, 0.04, 0.07, rl, CH.wood());
     }
   }
@@ -4656,7 +4659,10 @@ function districtOf(x: number, z: number): District | undefined {
 const districtCount: Record<string, number> = {};
 
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string; out: number }[] = [];
+/** The nine tiles one drives in, world x0, z0, x1, z1; and how far outside them (m) a house of houses@far is still made in full (ring C's level), beyond that in middle forms. */
+const NINE = [ORIGIN[0] - 384, ORIGIN[2] - 384, ORIGIN[0] + 384, ORIGIN[2] + 384], FAR_FULL = Number(process.env.FAR_FULL ?? 40);
+const farLevels = { full: [0, 0], middle: [0, 0] };
 
 let northCount = 0;
 const northTally = [0, 0];
@@ -4689,7 +4695,8 @@ for (const tile of tiles) {
     b.district = districtOf((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
     districtCount[b.district ?? "none"] = (districtCount[b.district ?? "none"] ?? 0) + 1;
     if (process.env.DISTRICT_LOG) console.log("district", b.id, ((bb[0] + bb[2]) / 2).toFixed(1), ((bb[1] + bb[3]) / 2).toFixed(1), b.district ?? "none", b.style, b.parts.map((p) => p.ring.map((v, k) => (v + (k % 2 ? tj : ti) * 256).toFixed(1)).join(",")).join(";"));
-    want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
+    const out = Math.hypot(Math.max(NINE[0] - bb[2], 0, bb[0] - NINE[2]), Math.max(NINE[1] - bb[3], 0, bb[1] - NINE[3]));
+    want.push({ tile, json, i, ring, d, north, it, out }); count[ring]++;
     if (north) northCount++;
   });
 }
@@ -4729,6 +4736,8 @@ function flushTile() {
 if (CELL) tileNow = `${CELL[0]}_${CELL[1]}`;
 for (const w of want) {
   const { tile, json, i, d, north } = w;
+  // houses@far: what stands right outside the nine tiles is seen from their streets as close as ring A; from FAR_FULL m on a house is at least that far from any eye
+  const farMiddle = FAR_MODE && w.ring === "C" && w.out > FAR_FULL;
   if (ROOMS_TILES && w.it !== tileNow) { flushTile(); tileNow = w.it; }
   // for items ring C's houses are made as ring B's, for their rooms
   const ring = ROOMS_TILES && w.ring === "C" ? "B" : w.ring;
@@ -4747,7 +4756,7 @@ for (const w of want) {
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   if (CELL) reground(json.buildings![i], ox, oz);
-  try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
+  try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : farMiddle ? 1 : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
   const v0 = out.verts, f0 = out.idx.n / 3, seen: Shops = [], foot = new Foot(json.buildings![i], ox, oz);
@@ -4806,6 +4815,7 @@ for (const w of want) {
   if (TUNNEL) carveTunnel(out, f0);
   tally[ring][0] += out.verts - v0; tally[ring][1] += out.idx.n / 3 - f0;
   if (north) { northTally[0] += out.verts - v0; northTally[1] += out.idx.n / 3 - f0; }
+  if (FAR_MODE && w.ring === "C") { const l = farMiddle ? farLevels.middle : farLevels.full; l[0]++; l[1] += out.idx.n / 3 - f0; }
   if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
@@ -4846,6 +4856,7 @@ console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.str
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
+if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
