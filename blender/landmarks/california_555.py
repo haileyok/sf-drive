@@ -80,7 +80,9 @@ def upper():
     return E
 
 
-def terraces(B, C):
+def terraces(B, C, cells=None, rows=None):
+    """the roofs of the bays that stop below the core, and the side of the taller bay over a lower one: granite piers and windows like the
+    rest when cells are given (else plain granite)"""
     for side, n, hx, hy in (("f", 11, HX, HY), ("r", 6, HY, HX), ("b", 11, HX, HY), ("l", 6, HY, HX)):
         t = TOPS[side]
         c = (n - 1) / 2
@@ -99,7 +101,13 @@ def terraces(B, C):
                     pass
                 else:
                     a, b = b, a
-                Wall(B, a, b).rect(0, 2 * D, lo, hi, M.granite)
+                tint = B.tint
+                if cells is None:
+                    B.tint = GR2
+                    Wall(B, a, b).rect(0, 2 * D, lo, hi, M.granite)
+                else:
+                    skin(B, a, b, lo, hi, cells, rows, 200 + k + 20 * "frbl".index(side))
+                B.tint = tint
 
 
 def skin(B, a, b, z0, z1, cells, rows, seed):
@@ -155,7 +163,7 @@ def build(B):
     for i, (a, b, z) in enumerate(upper()):
         skin(B, a, b, z, ROOF, cells, rows, 100 + i)
     B.tint = col("#8d8a84")
-    terraces(B, M.roof)
+    terraces(B, M.roof, cells, rows)
     base(B, R)
     top(B)
 
