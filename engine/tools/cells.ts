@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
+import { small } from './unitpack.ts';
 import type { Lump, Task } from './cells.worker.ts';
 
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine'), name = process.argv[2], from = join(BASE, 'scene', name), to = join(BASE, 'ship', name), tmp = `${to}.new`, work = join(BASE, 'scene', `${name}.cells`);
@@ -130,32 +131,14 @@ const save = (f: string, a: Uint32Array) => { const h = openSync(join(work, f), 
 save('verts.bin', bigV); save('tris.bin', bigT); save('meshes.bin', meshes); save('place.bin', one); copyFileSync(join(from, 'mats.bin'), join(work, 'mats.bin')); say(`${units.length} units, ${(nt / 1e6).toFixed(2)} M triangles, ${(nv / 1e6).toFixed(2)} M corners`);
 execFileSync(join(BASE, 'bin/bvh'), [work, '99000000'], { stdio: 'inherit' }); const get = (f: string) => { const p = join(work, f), n = statSync(p).size, b = new Uint8Array(n), h = openSync(p, 'r'); for (let q = 0; q < n;) q += readSync(h, b, q, Math.min(n - q, 1 << 30), q); closeSync(h); return new Uint32Array(b.buffer); }, N = get('nodes.bin'), B = get('btris.bin'), at = get('meshat.bin'), atf = new Float32Array(at.buffer, at.byteOffset, at.length);
 
-// --- each unit small for the line: corners in 28 bytes (places as steps from the one before), triangles in 16 in the order of its tree, nodes turned, bytes of a kind together; wgsl/unit.wgsl undoes it
-const zig = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0, number = new Int32Array(nv).fill(-1);
-/** the grid of positions by level, as a power of two of a quarter of a millimetre; and how many of their lowest bits normals and pictures' places may lose */
-const GRID = [0, 1, 3, 4, 5, 7, 8], BLUNT = [3, 3, 5, 6, 6, 7, 7], SMEAR = [0, 0, 2, 3, 3, 4, 4];
-function small(i: number): { b: Uint8Array; nc: number; nt: number; nn: number } {
-  const level = Number(units[i].what.split(' ')[1]), bn = 1 << BLUNT[level], bu = 1 << SMEAR[level], n0 = at[i * 8], t1 = at[i * 8 + 1], nn = (i + 1 < units.length ? at[(i + 1) * 8] : N.length / 20) - n0, count = (i + 1 < units.length ? at[(i + 1) * 8 + 1] : B.length / 12) - t1, order: number[] = [], tri = new Uint32Array(count * 4);
-  for (let k = 0; k < count; k++) { const o = B[(t1 + k) * 12 + 11] * 4; for (let c = 0; c < 3; c++) { const v = bigT[o + c]; if (number[v] < 0) { number[v] = order.length; order.push(v); } tri[k * 4 + c] = number[v]; } tri[k * 4 + 3] = bigT[o + 3]; } for (const v of order) number[v] = -1;
-  const nc = order.length, kb = Math.ceil(nc / 256), tb = Math.ceil(count / 256), c6 = new Uint32Array(nc * 7), cb = new Uint32Array(kb * 8), cf = new Float32Array(cb.buffer), ci = new Int32Array(cb.buffer), t4 = new Uint32Array(count * 4), base = new Uint32Array(tb), F = new Float32Array(bigV.buffer);
-  for (let k = 0; k < kb; k++) {
-    const a = k * 256, b = Math.min(nc, a + 256), lo = [Infinity, Infinity, Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
-    for (let j = a; j < b; j++) { const o = order[j] * 8; for (let c = 0; c < 5; c++) { const v = F[o + (c < 3 ? c : c + 1)]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } }
-    const wide = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); let s = GRID[level]; while (wide / (2 ** s / 4096) > 2097000) s++; const g = 4096 / 2 ** s, b3 = [0, 1, 2].map((c) => Math.floor(lo[c] * g)), us = (hi[3] - lo[3]) / 65535 || 1, vs = (hi[4] - lo[4]) / 65535 || 1; ci.set(b3, k * 8); cb[k * 8 + 3] = s; cf.set([lo[3], lo[4], us, vs], k * 8 + 4); const was = [0, 0, 0];
-    for (let j = a; j < b; j++) { const o = order[j] * 8, x = Math.round(F[o] * g) - b3[0], y = Math.round(F[o + 1] * g) - b3[1], z = Math.round(F[o + 2] * g) - b3[2], n = bigV[o + 3], q = (w: number) => Math.max(-32767, Math.min(32767, Math.round(((w << 16) >> 16) / bn) * bn)) & 0xffff, r = (w: number) => Math.min(65535, Math.round(w / bu) * bu); [x, y, z].forEach((p, c) => { c6[nc * c + j] = zig(p - was[c]); was[c] = p; }); c6[nc * 3 + j] = (r((F[o + 4] - lo[3]) / us) | (r((F[o + 5] - lo[4]) / vs) << 16)) >>> 0; c6[nc * 4 + j] = (q(n) | (q(n >>> 16) << 16)) >>> 0; c6[nc * 5 + j] = bigV[o + 6]; c6[nc * 6 + j] = bigV[o + 7]; }
-  }
-  for (let k = 0; k < tb; k++) { const a = k * 256, b = Math.min(count, a + 256); let lo = 0xffffffff; for (let j = a; j < b; j++) lo = Math.min(lo, tri[j * 4]); base[k] = lo; for (let j = a; j < b; j++) { const o = j * 4; t4[j] = tri[o] - lo; t4[count + j] = zig(tri[o + 1] - tri[o]); t4[count * 2 + j] = zig(tri[o + 2] - tri[o]); t4[count * 3 + j] = tri[o + 3]; } }
-  const turned = new Uint32Array(nn * 20); for (let j = 0; j < nn; j++) for (let w = 0; w < 20; w++) turned[w * nn + j] = N[(n0 + j) * 20 + w];
-  // the parts one after the other: blocks of corners, of triangles (whole words), then corners, triangles, nodes, each word in four planes of bytes
-  const b = new Uint8Array((cb.length + base.length + c6.length + t4.length + turned.length) * 4); let p = 0; for (const a of [cb, base]) { b.set(new Uint8Array(a.buffer), p); p += a.byteLength; }
-  const planes = (a: Uint32Array, n: number) => { for (let w = 0; w < a.length / n; w++) { for (let j = 0; j < n; j++) { const v = a[w * n + j]; b[p + j] = v; b[p + n + j] = v >>> 8; b[p + n * 2 + j] = v >>> 16; b[p + n * 3 + j] = v >>> 24; } p += n * 4; } }; planes(c6, nc); planes(t4, count); planes(turned, nn); return { b, nc, nt: count, nn };
-}
+// --- each unit small for the line
+const lists = { V: bigV, T: bigT, N, B, at, units: units.length };
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(join(tmp, 'packs'), { recursive: true }); mkdirSync(join(tmp, 'pic'));
 const squeeze = promisify(gzip), table: number[][] = [], packs: Uint8Array[][] = [], fill: number[] = []; let raw = 0, sent = 0;
 // what is used together lies together: cells by themselves, things of a level in packs of a megabyte
 const lane = new Map<string, number>(), inPack = (lane_: string, n: number, most: number) => { let p = lane.get(lane_); if (p === undefined || fill[p] + n > most) { p = packs.length; packs.push([]); fill.push(0); lane.set(lane_, p); } return p; };
 for (let i = 0; i < units.length; i += 64) {
-  const part = await Promise.all(Array.from({ length: Math.min(64, units.length - i) }, async (_, k) => { const s = small(i + k); return { ...s, z: await squeeze(s.b, { level: 7 }) }; }));
+  const part = await Promise.all(Array.from({ length: Math.min(64, units.length - i) }, async (_, k) => { const s = small(lists, i + k, Number(units[i + k].what.split(' ')[1])); return { ...s, z: await squeeze(s.b, { level: 7 }) }; }));
   part.forEach((s, k) => { const id = i + k, what = units[id].what, p = inPack(what.startsWith('cell') && s.z.length > 200e3 ? `${id}` : what, s.z.length, 1e6); table[id] = [p, fill[p], s.z.length, s.nc, s.nt, s.nn, ...[2, 3, 4, 5, 6, 7].map((c) => Math.round(atf[id * 8 + c] * 1000) / 1000)]; packs[p].push(s.z); fill[p] += s.z.length; raw += s.b.length; sent += s.z.length; });
 }
 packs.forEach((p, i) => writeFileSync(join(tmp, `packs/${i}.bin`), Buffer.concat(p)));

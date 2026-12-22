@@ -4,6 +4,7 @@ import { loadScene } from "./scene";
 import { Live } from "./live";
 import { Movers } from "./movers";
 import { mark } from "./mark";
+import { opening } from "./opening";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
@@ -27,11 +28,11 @@ async function main() {
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
   /** height of the ground, scene coordinates */
   const ground = (x: number, z: number) => { const a = Math.min(511.99, Math.max(0, x / 2 + 256)), b = Math.min(511.99, Math.max(0, z / 2 + 256)), i = Math.floor(a), k = Math.floor(b), u = a - i, w = b - k, g = (m: number, n: number) => floor[n * 513 + m]; return (g(i, k) * (1 - u) + g(i + 1, k) * u) * (1 - w) + (g(i, k + 1) * (1 - u) + g(i + 1, k + 1) * u) * w; };
-  let eye = num("h", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
+  let eye = num("eye", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const stream = scene.stream;
   const api = {
-    stream,
+    stream, opening: async (rounds: number, stray?: number, light?: number, round?: number) => { r.look(v); await stream!.settle([v.x, v.y, v.z]); for (let k = 0; k < 900 && !(k > 60 && scene.pictures!.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } return opening(r, stream!, v, rounds, stray, light, round); },
     /** what is on the screen just now */ now: async () => { const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.93 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); },
     v, r, errors, live, movers, mark: (rounds: number) => { r.look(v); return mark(r, floor, rounds); },
     /** The live picture after `frames` frames; `move` is added to the view in each of them. */

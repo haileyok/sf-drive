@@ -8,3 +8,4 @@ $CPU engine/tools/pack.ts "$N-raw" ${PARTS_LIST:-ground houses landmarks items p
 GPU_FIRST=1 GPU_WAIT=1200 tools/gpu.sh node engine/tools/mark.mjs "$N-raw" 800
 $CPU engine/tools/cull.ts "$N-raw" "$N" 4000000 99000000
 $CPU engine/tools/cells.ts "$N"
+GPU_FIRST=1 GPU_WAIT=1200 tools/gpu.sh node engine/tools/opening.mjs "$N"
