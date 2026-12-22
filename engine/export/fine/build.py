@@ -1,7 +1,9 @@
 """Ring A of the ground at its finest, from the round7 near tiles: writes <out>/<i>_<j>.sfm (the tiles less what was rebuilt) and <out>/fine.sfm
 (everything rebuilt, world coordinates less nothing: positions are world metres, the exporter moves them).
+With --box any other region (world metres): the city's tiles are built as one region with some 40 m round them, then split.py cuts it.
 
   python build.py <out dir> [--box x0,z0,x1,z1]
+  python build.py ~/scratch-ref/sf-drive/engine/cache/tiles_r0 --box 406,1711,1254,2559      (tiles -1..1 x -1..1)
 """
 from __future__ import annotations
 
@@ -25,7 +27,10 @@ import gutters as gt
 import potholes as ph
 import sfm
 
-TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
+def tiles_of(box):
+    """The round's tiles under a box that it has near files for."""
+    return [(i, j) for i in range(int(box[0] // TILE), int(box[2] // TILE) + 1) for j in range(int(box[1] // TILE), int(box[3] // TILE) + 1)
+            if (tiles.R7 / "data/ground" / f"{i}_{j}.sfm").exists()]
 
 
 def beds(wear):
@@ -42,6 +47,7 @@ def beds(wear):
 
 def main(out, box=RING_A):
     t0 = time.time()
+    TILES = tiles_of(box)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     G = {t: load(*t) for t in TILES}

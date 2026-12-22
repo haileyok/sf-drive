@@ -11,7 +11,7 @@
 //           (ring A's kerbs instead: the stencils' picture, its width and the height of a row in metres; their uv is their own, metres along
 //           the line and up the profile from the foot, and x says what is stencilled: id << 18 | reads backwards << 17 | start in cm)
 //   m.p[9]  how much the reflectance strays at large (share)
-//   m.p[10] the ground map's number in the textures, -1 for none
+//   m.p[10] the ground map's number in the textures, -1 for none; a city tile's map (256 m, CONTRACT.md) adds 512 ((i + 64) 128 + j + 64)
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
 // col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1); paint: rg the way cars go over
 //      it (cos and sin of twice its angle), a its age 0..0.3; warning plate: r its number, b 0 where uv is the plate's own (metres from its
@@ -21,8 +21,10 @@
 // A tar strip's uv is its own (roadwear.py): metres along, -1..1 across + 4 * code (0 sealed, 1 open crack, 2 broken to pieces, 3 and up the
 // sealed joint of a patch); its asphalt is laid by the world's plan as everywhere else.
 
-const GROUND_MAP0 = vec2f(670.0, 1975.0);
+const GROUND_MAP0 = vec2f(670.0, 1975.0);     // ring A's map
 const GROUND_MAP_SIZE = 320.0;
+const GROUND_CITY0 = vec2f(702.0, 2007.0);    // the corner of city tile 0, 0 (world)
+const GROUND_CITY = 256.0;
 
 struct GroundLayer { c: vec3f, n: vec2f, h: f32, r: f32 }
 
@@ -56,11 +58,19 @@ fn ground_fbm(p: vec2f, scale: f32) -> f32 { return 0.55 * noise2(p / scale) + 0
 // r tyre polish, g oil, b grime, a hollow in units of 25.5 mm, from the ground map where there is one
 fn ground_map(h: Hit, m: Material) -> vec4f {
   if (m.p[10] < 0.0) { return vec4f(0.0); }
+  let code = u32(m.p[10] + 0.5);
+  var o = GROUND_MAP0;
+  var size = GROUND_MAP_SIZE;
+  if (code >= 512u) {
+    let t = code / 512u;
+    o = GROUND_CITY0 + GROUND_CITY * (vec2f(f32(t / 128u), f32(t % 128u)) - 64.0);
+    size = GROUND_CITY;
+  }
   let w = ground_world(h);
-  let uv = (w.xz - GROUND_MAP0) / GROUND_MAP_SIZE;
+  let uv = (w.xz - o) / size;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
-  let px = vec2f(h.px / GROUND_MAP_SIZE, 0.0);
-  return tex_part_detail(m, u32(m.p[10]), uv, px, px.yx);
+  let px = vec2f(h.px / size, 0.0);
+  return tex_part_detail(m, code % 512u, uv, px, px.yx);
 }
 
 // small things lying about on a walk: chewing gum pressed flat, bits of leaves. A cell of 30 cm holds at most one.
