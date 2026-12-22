@@ -19,7 +19,7 @@ fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
   for (var i = 0; i < 64; i++) { let a = max(lo, acc); acc += bins[i]; let b = min(hi, acc); if (b > a) { m += (b - a) * ((f32(i) + 0.5) / 2.0 - 16.0); t += b - a; } }
   let mean = m / max(t, 1e-6);
   // the eye leaves evenings darker than noon
-  let key = 0.40 * exp2(clamp((mean - 10.0) * 0.17, -2.1, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
+  let key = 0.40 * exp2(clamp((mean - 10.0) * 0.19, -2.7, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
   meter[2] = select(exp2(-P.ev) / 1.2, key / exp2(mean) * exp2(-P.ev), P.auto_ > 0.5);
 }
 @compute @workgroup_size(8, 8) fn expose(@builtin(global_invocation_id) g: vec3u) {

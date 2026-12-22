@@ -76,7 +76,7 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   else if (tt.w > 0.0) { sun = base * tt.w * -nl / PI; }
   c += sun * env.sunLight.rgb * D.w; c = add.rgb + T * c * add.w;
   if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i + 2u].z / 32.0) * 5000.0; }
-  if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; }
+  if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; } else if (view == 10u) { c = add.rgb; }
   textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), t));
 }
 
@@ -96,7 +96,9 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
     // the old picture with a sharp filter (Catmull-Rom in five reads)
     let P = bu * vec2f(N); let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f); let w12 = w1 + w2; let a0 = (t1 - 1.0) / vec2f(N); let a3 = (t1 + 2.0) / vec2f(N); let a12 = (t1 + w2 / w12) / vec2f(N);
     var h = textureSampleLevel(old, smp, vec2f(a12.x, a0.y), 0.0) * (w12.x * w0.y) + textureSampleLevel(old, smp, vec2f(a0.x, a12.y), 0.0) * (w0.x * w12.y) + textureSampleLevel(old, smp, a12, 0.0) * (w12.x * w12.y) + textureSampleLevel(old, smp, vec2f(a3.x, a12.y), 0.0) * (w3.x * w12.y) + textureSampleLevel(old, smp, vec2f(a12.x, a3.y), 0.0) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
-    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 2.6, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); let hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
+    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 2.6, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
+    // while nothing moves, what isn't there in this frame may be there in the next: tubes and wires thinner than a traced pixel
+    if (still) { hc = mix(hc, hy, 0.94); }
     let len = min(h.a + 1.0, select(12.0, 40.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), len));
   } else { textureStore(to, g.xy, vec4f(max(rgb(c), vec3f(0.0)), 1.0)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);

@@ -117,7 +117,7 @@ export class Renderer {
     this.passes++;
   }
   /** Sparks: the most that light that came round corners may add in one path. In the noon sun a white wall has some 25,000. */
-  clampAt() { const day = Math.max(this.sunLight[1] * Math.max(this.sun[1], 0.05), 30); return Math.min(60000, day * 1.6 + 200); }
+  clampAt() { const day = Math.max(this.sunLight[1] * Math.max(this.sun[1], 0.05), 30); return Math.min(60000, day * 1.6 + 700); }
 
   private step(enc: GPUCommandEncoder, name: string, w: number, h: number, from: GPUTexture, add: GPUTexture, to: GPUTexture | null, done: GPUTexture | null, k = 0) {
     const d = this.device, i = this.postN++; let b = this.postBufs[i]; if (!b) this.postBufs[i] = b = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
