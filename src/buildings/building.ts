@@ -20,7 +20,10 @@ export interface Levels {
 }
 
 /** Where joinery is made, if not everywhere: around x, z as far as reach; or between lo and hi along a level direction dx, dy (0), dz (facade.ts `beyond`). */
-export type Eye = readonly [x: number, z: number, reach: number] | readonly [dx: number, dy: number, dz: number, lo: number, hi: number];
+export type Eye =
+  | readonly [x: number, z: number, reach: number]
+  | readonly [dx: number, dy: number, dz: number, lo: number, hi: number]
+  | readonly [dx: number, dy: number, dz: number, lo: number, hi: number, x: number, z: number, reach: number];
 
 export interface Ctx {
   s: Sink;
