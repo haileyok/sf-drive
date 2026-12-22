@@ -20,7 +20,7 @@ import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts"
 import { escapes, doorways, type Doorway } from "../../src/buildings/facade";
 import type { Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
-import type { Building, TileJson } from "../../src/buildings/types";
+import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
 import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
@@ -450,9 +450,14 @@ function grounded(out: Mesh, f0: number) {
 const yearStats = { houses: [0, 0, 0], drips: 0, pieces: 0 };
 /** How a house has aged: kind 0 new, 1 middling, 2 run down, and the wear of its walls (0..1) that goes with it. */
 function condOf(hk: number) {
-  const q = fh(hk * 0.731 + 0.19), d = fh(hk * 1.913 + 0.07), kind = q < 0.15 ? 0 : q < 0.82 ? 1 : 2;
-  return { kind, cond: [0.04 + 0.1 * d, 0.22 + 0.28 * d, 0.62 + 0.33 * d][kind] };
+  // Jackson Square and the Financial District are kept clean and dear; Chinatown is old, full and busy
+  const q = fh(hk * 0.731 + 0.19), d = fh(hk * 1.913 + 0.07), dst = districtNow;
+  const kind = dst === "jackson" ? (q < 0.55 ? 0 : 1) : dst === "fidi" ? (q < 0.45 ? 0 : 1) : dst === "chinatown" ? (q < 0.08 ? 0 : q < 0.7 ? 1 : 2) : q < 0.15 ? 0 : q < 0.82 ? 1 : 2;
+  const cond = [0.04 + 0.1 * d, 0.22 + 0.28 * d, 0.62 + 0.33 * d][kind];
+  return { kind, cond: dst === "jackson" ? cond * 0.6 : cond };
 }
+/** The part of town of the house being made. */
+let districtNow: District | undefined;
 /** The house being made. */
 let condNow = { kind: 1, cond: 0.35 };
 function years(out: Mesh, f0: number, hk: number) {
@@ -3916,6 +3921,50 @@ function reground(b: Building, ox: number, oz: number) {
   }
 }
 
+/**
+ * The parts of town round Columbus, by the streets that part them: south of Broadway Chinatown west of Kearny (Nob Hill as it was west of Powell), Jackson Square's brick
+ * east of it north of Washington, the edge of the Financial District south of that; north of Broadway the foot of Telegraph Hill east of Montgomery and east of Grant north
+ * of Vallejo, Chinatown going on up Stockton west of Grant to Vallejo, the clubs on Broadway between Grant and Montgomery, North Beach the rest (and the corner of Columbus and
+ * Broadway south of it, between Grant, Kearny and Pacific).
+ */
+const ROADS = (() => {
+  const m = new Map<string, number[][]>();
+  for (const e of JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; points: number[][] }[])
+    if (e.name) for (let i = 0; i + 1 < e.points.length; i++) (m.get(e.name) ?? m.set(e.name, []).get(e.name)!).push([...e.points[i], ...e.points[i + 1]]);
+  return m;
+})();
+/** Which side of a street world (x, z) lies on, by its nearest piece: 1 west of one that runs north and south, north of one that runs east and west, else -1; and how far. */
+function streetSide(name: string, x: number, z: number) {
+  let best = Infinity, s = 0;
+  for (const [ax, az, bx, bz] of ROADS.get(name) ?? []) {
+    let dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    if (l2 < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), d = Math.hypot(x - ax - t * dx, z - az - t * dz);
+    if (d >= best) continue;
+    best = d;
+    if (Math.abs(dz) > Math.abs(dx) ? dz < 0 : dx < 0) { dx = -dx; dz = -dz; }
+    s = dx * (z - az) - dz * (x - ax) > 0 ? 1 : -1;
+  }
+  return { s, d: best };
+}
+function districtOf(x: number, z: number): District | undefined {
+  if (x < 380 || x > 1290 || z < 1680 || z > 2600) return undefined;
+  const w = (st: string) => streetSide(st, x, z).s > 0;
+  if (!w("Grant Avenue") && w("Montgomery Street") && streetSide("Broadway", x, z).d < 28) return "strip";
+  if (!w("Broadway")) {
+    if (w("Powell Street")) return undefined;
+    // the corner of Columbus and Broadway, its bookshop and bars, is North Beach's
+    if (!w("Grant Avenue") && w("Kearny Street") && w("Pacific Avenue")) return "northbeach";
+    if (w("Kearny Street")) return "chinatown";
+    return w("Washington Street") ? "jackson" : "fidi";
+  }
+  if (!w("Montgomery Street") || (!w("Grant Avenue") && w("Vallejo Street"))) return "hill";
+  if (w("Grant Avenue") && !w("Vallejo Street") && !w("Powell Street")) return "chinatown";
+  return "northbeach";
+}
+const districtCount: Record<string, number> = {};
+
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
 const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
 
@@ -3947,10 +3996,15 @@ for (const tile of tiles) {
     }
     if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !TILE_MODE && !ONLY.includes(ring)) return;
     falseFront(b);
+    b.district = districtOf((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    districtCount[b.district ?? "none"] = (districtCount[b.district ?? "none"] ?? 0) + 1;
+    if (process.env.DISTRICT_LOG) console.log("district", b.id, ((bb[0] + bb[2]) / 2).toFixed(1), ((bb[1] + bb[3]) / 2).toFixed(1), b.district ?? "none", b.style, b.parts.map((p) => p.ring.map((v, k) => (v + (k % 2 ? tj : ti) * 256).toFixed(1)).join(",")).join(";"));
     want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
     if (north) northCount++;
   });
 }
+console.log("houses by part of town:", JSON.stringify(districtCount));
+if (process.env.DISTRICT_LOG) process.exit(0);
 console.log("houses by ring", count, "of them in ring C's northern rows", northCount, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
 console.log("shed roofs rising to a street front, made false fronts:", falseFronts.parts, "parts, raised by", (falseFronts.raised / Math.max(1, falseFronts.parts)).toFixed(2), "m on average");
 
@@ -4008,6 +4062,7 @@ for (const w of want) {
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
   const v0 = out.verts, f0 = out.idx.n / 3, seen: Shops = [], foot = new Foot(json.buildings![i], ox, oz);
   const hk = Number(String(json.buildings![i].id).replace(/\D/g, "")) || i;
+  districtNow = json.buildings![i].district;
   condNow = condOf(hk);
   ringNow = ring;
   const boards: Board[] = [];

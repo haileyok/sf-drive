@@ -52,6 +52,17 @@ const CONCRETE = list("b9b5ab c6c1b5 a8a49b d2cdc1 9b9890 c9beac bcb8b0 ddd8cc")
 const BRICKPAINT = list("e8e3d8 d9d3c6 b9b6ae 8e9ba3 6d7a74 c7ab8f 54606a a5503f ece9e2 3e4347");
 const TOWER_METAL = list("8d9296 3a3d40 b9bdbf 5b5347 2b2d2f c9c6bd 6f7579 a59a86");
 export const GOLD: RGB = [196, 152, 62];
+/**
+ * Chinatown's paint: cream, butter, mint, jade, salmon, pink, sky and white bodies, now and then an ochre, a red or a deep green one; trim in lacquer red, jade green, gold
+ * and white, the colours of its balconies, cornices and signs.
+ */
+const CHINA_BODY = list("f1e6c8 f2d98a b9d8c0 9fc3a3 e8a98f e9c3c0 f4f1ea bcd3dc efe1b0 d8e4cf d9a441 a63a2c 3f6f4f f0d2a8 c8d8c4");
+const CHINA_TRIM = list("a3261c 8e1f17 1f5a3a 2d6b4a c9a24b f4f1ea b8322a 245c45");
+/** Jackson Square: the brick of the 1850s and 60s bare or painted cream, grey, ochre, oxblood; iron and trim dark green, black, cream, oxblood. */
+const JACKSON_PAINT = list("e4dccb d6cfc2 b9b4aa c9a66e 7a3a2e 5f6a64 efe8d8 a58a6a");
+const JACKSON_TRIM = list("2f463a 263a30 242628 3a3d3f e4ddcc d8d2c4 581f1f 6e2c28");
+/** The cottages at the foot of Telegraph Hill: boards painted in the pale colours of the hill, white trim. */
+const HILL_BODY = list("f1ece0 e6dcc6 d9e2e0 c9d6d0 efe3c8 dfe6ea e8d8cc d4d8c4 f4f2ec c7d3da e9e0b8 d8c9b8");
 
 export interface Scheme {
   body: Mat;
@@ -233,7 +244,39 @@ export function scheme(b: Building): Scheme {
     const natural = body.layer === L.brickred || body.layer === L.brickdark || body.layer === L.brickbuff;
     if (!natural) { const same = body2 === body; body = { ...body, r: c[0], g: c[1], b: c[2] }; if (same) body2 = body; }
   }
-  if (st === "apartment_old" && q(15) < 0.8) {
+  // the part of town: Chinatown's paint, Jackson Square's bare brick and iron, the hill's boards, the granite at the foot of the Financial District
+  const dq = (k: number) => rnd(s, 3000 + k + 1000 * (b.alt ?? 0)), low = b.stories <= 4, tall = st === "office_mid" || st === "tower_glass" || st === "tower_stone" || st === "civic";
+  let wearOf = wear;
+  if (b.district === "chinatown" && !tall && st !== "modern_res" && st !== "church") {
+    const brick = BRICKS.includes(body.layer) && body.layer !== L.brickpaint;
+    // painted as in the photograph: that stays
+    if (!col && (!brick || dq(1) < 0.7)) {
+      const c = pick(CHINA_BODY, dq(2)), lay = body.layer === L.stucco || dq(3) < 0.55 ? L.stucco : brick ? L.brickpaint : body.layer === L.lap || body.layer === L.drop ? body.layer : L.stucco;
+      body = mat(lay, c, wear); body2 = body;
+    }
+    const t = pick(CHINA_TRIM, dq(4));
+    trio = [trio[0], dq(5) < 0.75 ? t : trio[1], pick(CHINA_TRIM, dq(6))];
+    wearOf = Math.min(0.85, wear + 0.12);
+  } else if (b.district === "jackson" && low && (st === "commercial_old" || st === "warehouse" || st === "storefront" || st === "apartment_old")) {
+    const k = dq(1);
+    body = k < 0.5 ? mat(L.brickred, mul([236, 226, 218], 0.82 + 0.22 * dq(2)), 0.1) : k < 0.65 ? mat(L.brickdark, [255, 246, 240], 0.1) : k < 0.9 ? mat(L.brickpaint, pick(JACKSON_PAINT, dq(3)), 0.1) : mat(L.ashlar, pick(STONE, dq(3)), 0.1);
+    body2 = body;
+    const iron = pick(JACKSON_TRIM, dq(4));
+    trio = [trio[0], dq(5) < 0.6 ? iron : pick(MASONRY_TRIM, dq(6)), iron];
+    base = mat(L.trim, iron, 0.1);
+    wearOf = 0.06 + 0.1 * dq(7);
+    sash = dq(8) < 0.6 ? 2 : 4;
+  } else if (b.district === "fidi" && (tall || st === "commercial_old")) {
+    base = mat(L.granite, pick(GRANITE, dq(1)), 0.2);
+    wearOf = 0.08 + 0.12 * dq(2);
+  } else if (b.district === "hill" && b.stories <= 3 && (st === "victorian" || st === "edwardian" || st === "marina" || st === "midcentury" || st === "apartment_old")) {
+    const c: RGB = col && col.length >= 3 ? [body.r, body.g, body.b] : pick(HILL_BODY, dq(1)), lay = dq(2) < 0.45 ? L.lap : dq(2) < 0.7 ? L.drop : L.shake;
+    body = mat(lay, lay === L.shake && dq(3) < 0.5 && !col ? [150, 120, 92] : c, wear);
+    body2 = dq(4) < 0.3 ? mat(L.shake, c, wear) : body;
+    trio = [c, dq(5) < 0.8 ? [244, 242, 236] : pick(VICTORIAN, dq(6))[1], trio[2]];
+  }
+  if (wearOf !== wear) { body = { ...body, wear: wearOf }; body2 = { ...body2, wear: body2.layer === body.layer ? wearOf : body2.wear }; }
+  if (st === "apartment_old" && q(15) < 0.8 && b.district !== "jackson") {
     // the street floor in blocks, or in a tone that hides what the street does to it
     const c: RGB = body.layer === L.stucco ? [body.r, body.g, body.b] : trio[1];
     base = q(15) < 0.42 ? mat(L.ashlar, mul(c, 0.8 + 0.18 * q(16)), wear + 0.1) : mat(L.stucco, mul(c, 0.62 + 0.28 * q(16)), wear + 0.1);
