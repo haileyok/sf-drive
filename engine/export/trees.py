@@ -1,13 +1,14 @@
-"""Part `trees`, first half: the street trees near the block (rings A and B) grown anew (trees_grow.py), ready for engine/export/trees.mjs.
+"""Part `trees@i_j` (CONTRACT, Tiles of the city), first half: every tree of one tile grown anew (trees_grow.py), ready for engine/export/trees.mjs.
 
-  python -I engine/export/trees.py [--out stage dir] [--looks 4]
+  python -I engine/export/trees.py --tile i,j        (or SF_TILE=i,j; --tile far: the park trees outside the 3 x 3 tiles)
 
-Takes over from part props (agreed with PROPS) the rows of round7's props tiles of these kinds within 120 m of the block: tree_ficus,
-tree_pittosporum, tree_olive, tree_young, tree_cherry, tree_elm, tree_brisbane, tree_magnolia, tree_plane, tree_ginkgo, tree_plum, tree_metrosideros.
-Per species 4 looks (young: 4 species), their heights at the quarters of the heights wanted near the block; a tree takes the look nearest in
-height that its neighbours within 15 m do not have, scaled 0.8 to 1.25. The pictures: leaf sheets (trees_tex.py) and the bark sets (Poly Haven,
-CC0). Writes stage.json + stage.bin (meshes, materials) and rows.json (where each tree stands, which look, its scale); trees.mjs sets them onto
-GROUND's beds and turns each so that its pruned side (+x of the look) faces the kerb.
+Trees: round7's rows of every tree and palm kind whose origin lies in the tile, and the trees of the green places (the Transamerica redwoods,
+Washington Square, Marini Plaza, Woh Hei Yuen, the hill's wood) at the tops of the lidar's canopy within OpenStreetMap's outlines.
+Looks: per species 4 heights at the quarters of the heights wanted over all 3 x 3 tiles (young: 4 staked species), fixed in the cache
+(work/items/trees/cache, by VERSION) so that a look is the same mesh in every tile. A tile takes one look a species and then more while its
+3 M triangles allow; a tree takes the nearest in height that its neighbours within 15 m do not have, scaled 0.8 to 1.25.
+Pictures: leaf sheets (trees_tex.py) and the bark sets (Poly Haven, CC0), in work/items/trees/tex. Writes stage.json, stage.bin and rows.json;
+trees.mjs sets them onto GROUND's surface and turns street trees so that their pruned side (+x of the look) faces the kerb.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ import math
 import sys
 import time
 from pathlib import Path
+
+TAU = 2 * math.pi
 
 import numpy as np
 
@@ -28,9 +31,9 @@ SF = Path.home() / "scratch-ref/sf-drive"
 R7 = SF / "round7"
 BLOCK, REACH = (700, 2010, 960, 2260), (25, 120)
 KINDS = {f"tree_{k}": k for k in ("ficus", "pittosporum", "olive", "young", "cherry", "elm", "brisbane", "magnolia", "plane", "ginkgo", "plum", "metrosideros")}
-REF = {"ginkgo": 9.0, "plum": 6.0}
+REF = {"ginkgo": 9.0, "plum": 6.0, "cypress": 14.0, "pine": 16.0}   # round7's manifest has no height for these; its others are the species' ref
 MAXH = {"plum": 7.5}                                      # a purple-leaf plum stays small, whatever the row asks
-BUDGET = 350_000                                           # triangles of one tree                         # round7's manifest has no height for these; its others are the species' ref
+BUDGET = 350_000                                           # triangles of one tree
 
 
 def ring(x, z):
@@ -89,7 +92,7 @@ class Stage:
             m = dict(name=f"trees/{name}", color=str(raw / f"{b}_diff_2k.jpg"),
                      detail=dict(normal=str(raw / f"{b}_nor_gl_2k.jpg"), gl=True, rough=[str(raw / f"{b}_rough_2k.jpg"), 0]),
                      height=str(tex / f"{b}_h.png"), base=self.bark[f"base {sp.name}"], rough=1, metal=0, bump=1)
-        elif name.endswith(" twig"):
+        elif name.endswith(" twig") or name.endswith(" frond"):
             m = dict(name=f"trees/{name}", flags=["cutout"], rough=.75, metal=0)       # cutout (no picture: all solid) lets the far levels thin twigs as leaves
         elif name.endswith(" cut"):
             m = dict(name=f"trees/{name}", rough=.85, metal=0)
@@ -127,68 +130,255 @@ class Stage:
         return len(self.meshes) - 1
 
 
+TILE, ORIGIN_X, ORIGIN_Z = 256.0, 830.0, 2135.0
+AREA = (446.0, 1751.0, 1214.0, 2519.0)                      # the first 3 x 3 tiles: world x0, z0, x1, z1
+TILE_TRIS = 3_000_000                                      # triangles of trees a tile, before slimming (CONTRACT, Tiles of the city)
+VERSION = "t2"                                             # of the looks in the cache: change it when the trees change
+WORK = SF / "work/items/trees"
+SPEC_OF = {**{f"tree_{k}": k for k in TG.SPECIES if not TG.SPECIES[k].palm}, "tree_young": "young", "palm_queen": "palm_queen",
+           "palm_canary": "palm_canary"}
+WILD = {"redwood", "cypress", "pine", "eucalyptus", "poplar"}   # grown as they stand in a park, unpruned, wherever they are
+
+
+def tile_of(x, z):
+    return math.floor((x - ORIGIN_X + TILE / 2) / TILE), math.floor((z - ORIGIN_Z + TILE / 2) / TILE)
+
+
+def street_rows():
+    """round7's rows of every tree and palm kind in the 3 x 3 tiles"""
+    man = json.loads((R7 / "assets/props/manifest.json").read_text())["kinds"]
+    out = []
+    for f in sorted((R7 / "data/props").glob("*_*.json")):
+        i, j = map(int, f.stem.split("_"))
+        if (i + 1) * 256 < AREA[0] or i * 256 > AREA[2] or (j + 1) * 256 < AREA[1] or j * 256 > AREA[3]:
+            continue
+        for kind, L in json.loads(f.read_text()).items():
+            if not (kind.startswith("tree_") or kind.startswith("palm_")):
+                continue
+            sp = SPEC_OF.get(kind, "ficus")
+            ref = man.get(f"{kind}.v0", {}).get("ref") or REF.get(sp, 7.0)
+            for n in L:
+                x, z = n[0] + i * 256, n[2] + j * 256
+                if AREA[0] <= x < AREA[2] and AREA[1] <= z < AREA[3]:
+                    out.append(dict(kind=kind, species=sp, x=x, y=n[1], z=z, heading=n[3], want=n[4] * ref))
+    return out
+
+
+def osm_parks():
+    """parks, gardens and woods round the 3 x 3 tiles from OpenStreetMap (cached in work/items/trees/parks.json)"""
+    f = WORK / "parks.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    import osmium
+    from pyproj import Transformer
+    fwd = Transformer.from_crs(4326, 26910, always_xy=True)
+    box = (AREA[0] - 60, AREA[1] - 60, AREA[2] + 60, AREA[3] + 60)
+    areas = []
+
+    class H(osmium.SimpleHandler):
+        def area(self, a):
+            t = dict(a.tags)
+            if t.get("leisure") in ("park", "garden") or t.get("landuse") == "grass" or t.get("natural") in ("wood", "scrub"):
+                for ring in a.outer_rings():
+                    e, n = fwd.transform([p.lon for p in ring], [p.lat for p in ring])
+                    P = np.column_stack([np.array(e) - 551424.0, np.array(n) - 4181376.0])
+                    if P[:, 0].max() >= box[0] and P[:, 0].min() <= box[2] and P[:, 1].max() >= box[1] and P[:, 1].min() <= box[3]:
+                        areas.append(dict(name=t.get("name"), what=t.get("leisure") or t.get("landuse") or t.get("natural"), ring=P.round(2).tolist()))
+    H().apply_file(str(SF / "raw/osm/SanFrancisco.osm.pbf"), locations=True)
+    f.write_text(json.dumps(areas))
+    return areas
+
+
+# which trees stand in which green place, by their height in the lidar (metres): [(least height, species or shares)]
+PARK_TREES = {
+    "Transamerica Redwood Park": dict(spacing=4, least=12, pick=lambda h, r, edge: "redwood", height=(22, 32)),
+    "Washington Square Park": dict(spacing=7, least=8, pick=lambda h, r, edge: ("cypress" if r < .6 else "pine") if h > 15 else ("poplar" if edge < 14 else "pine"),
+                                   height=(8, 24)),
+    "Marini Plaza": dict(spacing=6, least=6, pick=lambda h, r, edge: "cypress" if h > 12 else "olive", height=(5, 18)),
+    "Woh Hei Yuen Recreation Center": dict(spacing=6, least=5, pick=lambda h, r, edge: "brisbane" if r < .5 else "ficus", height=(5, 14)),
+    "wood": dict(spacing=7, least=7, pick=lambda h, r, edge: "eucalyptus" if h > 18 else ("cypress" if r < .5 else "pine"), height=(8, 34)),
+}
+
+
+def park_rows(street):
+    """trees in the parks and the hill's wood from the tops in the lidar's canopy, where round7's rows have none"""
+    from matplotlib.path import Path as MPath
+    from scipy.ndimage import gaussian_filter, maximum_filter
+    from scipy.spatial import cKDTree
+    X0, Z0 = -3884, -3628                                  # the canopy grid (map pipeline: work/canopy.npy, 1 m)
+    C = np.load(SF / "work/canopy.npy", mmap_mode="r")
+    st = cKDTree(np.array([[r["x"], r["z"]] for r in street])) if street else None
+    out = []
+    for a in osm_parks():
+        key = a["name"] if a["name"] in PARK_TREES else a["what"] if a["what"] in PARK_TREES else None
+        if key is None:
+            continue
+        cfg = PARK_TREES[key]
+        P = np.array(a["ring"])
+        x0, z0 = np.floor(P.min(0)).astype(int) - 3
+        x1, z1 = np.ceil(P.max(0)).astype(int) + 3
+        x0, z0, x1, z1 = max(x0, int(AREA[0])), max(z0, int(AREA[1]) - 40), min(x1, int(AREA[2]) + 40), min(z1, int(AREA[3]))
+        if x1 <= x0 or z1 <= z0:
+            continue
+        A = gaussian_filter(np.array(C[z0 - Z0:z1 - Z0, x0 - X0:x1 - X0], np.float32), 1.0)
+        top = (A == maximum_filter(A, cfg["spacing"])) & (A > cfg["least"])
+        zz, xx = np.nonzero(top)
+        X, Z, Hh = xx + x0 + .5, zz + z0 + .5, A[zz, xx]
+        poly = MPath(P)
+        inside = poly.contains_points(np.column_stack([X, Z]))
+        for x, z, h in zip(X[inside], Z[inside], Hh[inside]):
+            if st is not None and st.query([x, z])[0] < 3.5:
+                continue
+            edge = float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - z)))
+            r = (math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1.0
+            sp = cfg["pick"](h, r, edge)
+            out.append(dict(kind=f"park {key}", species=sp, x=round(float(x), 2), y=None, z=round(float(z), 2), heading=r * TAU,
+                            want=float(np.clip(h * (1.04 if sp == "redwood" else 1.0), *cfg["height"])), park=True))
+    return out
+
+
+def all_rows():
+    s = street_rows()
+    return s + park_rows(s)
+
+
+def look_plan(rows, looks=4):
+    """the looks of every species over the 3 x 3 tiles: [(key, v, species, height, young)]; fixed once in the cache (looks.json)"""
+    f = WORK / "cache" / f"looks_{VERSION}.json"
+    if f.exists():
+        return [tuple(x) for x in json.loads(f.read_text())]
+    plan = []
+    by = {}
+    for r in rows:
+        by.setdefault(r["species"], []).append(r["want"])
+    for spn in sorted(by):
+        want = np.array(by[spn])
+        key = "tree_young" if spn == "young" else spn if spn.startswith("palm") else f"tree_{spn}"
+        if spn == "young":
+            plan += [(key, v, s, float(np.clip(np.median(want) * k, 3.2, 4.8)), True) for v, (s, k) in enumerate(zip(TG.YOUNG, (1.0, .92, 1.08, .97)))]
+            continue
+        n = looks if len(want) > 6 else 2 if len(want) > 1 else 1
+        q = np.quantile(want, [.12, .4, .65, .9][:n] if n == 4 else [.3, .75][:n] if n == 2 else [.5])
+        top = MAXH.get(spn, 34 if spn in WILD else 15)
+        plan += [(key, v, spn, float(np.clip(h, 3.4, top)), False) for v, h in enumerate(q)]
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(plan))
+    return plan
+
+
+def grown(key, v, s, h, young):
+    """one look, from the cache if it is there (the same look must be the same in every tile)"""
+    f = WORK / "cache" / f"{VERSION}_{key}_{v}.npz"
+    if f.exists():
+        z = np.load(f)
+        P = {}
+        for k in z.files:
+            m, a = k.split("/")
+            P.setdefault(m, {})[a] = z[k]
+        return P
+    k = 1.0
+    seed = 1000 + 37 * v + len(key)
+    for _ in range(3):                                     # at most BUDGET triangles a tree: fewer leaves if need be
+        tree, pieces = TG.grow(s, h, seed=seed, young=young, leaf_k=k, park=s in WILD)
+        n = sum(len(d["idx"]) for d in pieces.values())
+        lv = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
+        if n <= BUDGET or not lv:
+            break
+        k *= max(.3, (BUDGET * .97 - (n - lv)) / lv)
+    np.savez(f, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
+    return pieces
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(SF / "work/items/trees/stage"))
-    ap.add_argument("--looks", type=int, default=4)
+    ap.add_argument("--tile", default=__import__("os").environ.get("SF_TILE"), help="i,j")
+    ap.add_argument("--out", default=None)
     a = ap.parse_args()
     t0 = time.time()
-    out = Path(a.out)
+    far = a.tile == "far"
+    ti, tj = (None, None) if far else map(int, a.tile.split(","))
+    name = "trees@far" if far else f"trees@{ti}_{tj}"
+    out = Path(a.out or WORK / "stage" / name)
     st = Stage(out)
-    st.tex = out / "tex"
+    st.tex = WORK / "tex"
     st.bark = TT.bark_means(st.tex)
-    R = rows()
-    print(f"{len(R)} trees in rings A and B", {k: sum(1 for r in R if r['kind'] == k) for k in KINDS})
-    looks = {}                                             # kind -> [(mesh, height)]
+    rows = all_rows()
+    plan = look_plan(rows)
+    if far:
+        R = [r for r in rows if r.get("park") and not (AREA[0] <= r["x"] < AREA[2] and AREA[1] <= r["z"] < AREA[3])]
+    else:
+        R = [r for r in rows if tile_of(r["x"], r["z"]) == (ti, tj)]
+    print(f"{name}: {len(R)} trees", dict(sorted(__import__('collections').Counter(r['species'] for r in R).items())), flush=True)
+    # the looks this tile can afford: one a species to start with (nearest its middle height), then more while there is room
+    looks = {}
+    for (key, v, s, h, young) in plan:
+        looks.setdefault("young" if young else s, []).append((key, v, s, h, young))
+    need = {}
+    for r in R:
+        need.setdefault(r["species"], []).append(r["want"])
+    tris = {}
+
+    def cost(p):
+        if p not in tris:
+            tris[p] = sum(len(d["idx"]) for d in grown(*p).values())
+        return tris[p]
+    chosen = {}
+    for spn, w in need.items():
+        L = looks[spn]
+        med = np.median(w)
+        chosen[spn] = [min(L, key=lambda p: abs(math.log(p[3] / med)))]
+    total = sum(cost(p) for c in chosen.values() for p in c)
+    while True:                                            # add the look that helps most for its triangles
+        best, gain = None, 0
+        for spn, w in need.items():
+            for p in looks[spn]:
+                if p in chosen[spn] or len(chosen[spn]) >= len(w) or total + cost(p) > TILE_TRIS:
+                    continue
+                now = sum(min(abs(math.log(x / q[3])) for q in chosen[spn]) for x in w)
+                then = sum(min(abs(math.log(x / q[3])) for q in chosen[spn] + [p]) for x in w)
+                g = (now - then + .15 * len(w) / (len(chosen[spn]) + 1)) / cost(p)   # nearer heights, and neighbours that differ
+                if g > gain:
+                    best, gain = (spn, p), g
+        if best is None:
+            break
+        chosen[best[0]].append(best[1])
+        total += cost(best[1])
+    mesh_of, trunk = {}, {}
     info = dict(kinds={})
-    for kind, spn in KINDS.items():
-        want = np.array([r["want"] for r in R if r["kind"] == kind])
-        if not len(want):
-            continue
-        if spn == "young":
-            plan = [(s, float(np.clip(np.median(want) * f, 3.2, 4.8)), True) for s, f in zip(TG.YOUNG, (1.0, .92, 1.08, .97))]
-        else:
-            q = np.quantile(want, [.12, .4, .65, .9][:a.looks]) if len(want) > 3 else np.full(min(a.looks, 2), np.median(want))
-            plan = [(spn, float(np.clip(h, 3.4, MAXH.get(spn, 15))), False) for h in q]
-        looks[kind] = []
-        for v, (s, h, young) in enumerate(plan):
-            tl = time.time()
+    for spn, L in sorted(chosen.items()):
+        for p in sorted(L, key=lambda p: p[1]):
+            key, v, s, h, young = p
+            pieces = grown(*p)
             if not (st.tex / f"leaf_{s}_c.png").exists():
                 TT.leaf_sheet(s, st.tex)
             if not (st.tex / f"{TG.SPECIES[s].bark}_h.png").exists():
                 TT.bark_height(TG.SPECIES[s].bark, st.tex)
-            k = 1.0
-            for _ in range(3):                             # at most BUDGET triangles a tree: fewer leaves if need be
-                tree, pieces = TG.grow(s, h, seed=1000 + 37 * v + len(kind), young=young, leaf_k=k)
-                n = sum(len(d["idx"]) for d in pieces.values())
-                lv = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
-                if n <= BUDGET or not lv:
-                    break
-                k *= max(.3, (BUDGET * .97 - (n - lv)) / lv)
-            m = st.mesh(f"{kind} {v} ({s} {h:.1f} m)", pieces, TG.SPECIES[s])
-            looks[kind].append((m, h))
-            info["kinds"][f"{kind}.{v}"] = dict(species=s, height=round(h, 2), tris=st.meshes[m]["tris"], seconds=round(time.time() - tl, 1))
-            print(f"  {kind}.{v} {s} {h:.1f} m: {st.meshes[m]['tris']} triangles, {time.time() - tl:.1f} s", flush=True)
-    # each tree: the nearest look in height that its neighbours of the same kind within 15 m do not have
+            m = st.mesh(f"{key} {v} ({s} {h:.1f} m)", pieces, TG.SPECIES[s])
+            mesh_of[p] = m
+            B = np.vstack([d["pos"] for mt, d in pieces.items() if mt.endswith(" bark")])
+            r = np.hypot(B[:, 0], B[:, 2])[(np.abs(B[:, 1] - 1.0) < .12)]
+            trunk[p] = float(np.percentile(r[r < 1.5], 90)) if (r < 1.5).sum() > 8 else .1
+            info["kinds"][f"{key}.{v}"] = dict(species=s, height=round(h, 2), tris=st.meshes[m]["tris"])
+            print(f"  {key}.{v} {s} {h:.1f} m: {st.meshes[m]['tris']} triangles", flush=True)
     placed = []
-    rng = np.random.default_rng(7)
-    for r in sorted(R, key=lambda r: (r["ring"], r["x"], r["z"])):
-        L = looks[r["kind"]]
-        near = {p["look"] for p in placed if p["kind"] == r["kind"] and math.hypot(p["x"] - r["x"], p["z"] - r["z"]) < 15}
-        cost = []
-        for v, (m, h) in enumerate(L):
-            off = abs(math.log(r["want"] / h))
-            cost.append((off > .223) * (off - .223) * 20 + off * 2 + (v in near) * 1.0 + rng.random() * .3)
-        v = int(np.argmin(cost))
-        m, h = L[v]
-        placed.append(dict(kind=r["kind"], look=v, mesh=m, x=round(r["x"], 3), y=round(r["y"], 3), z=round(r["z"], 3), heading=r["heading"],
-                           scale=round(float(np.clip(r["want"] / h, .8, 1.25)), 3), ring=r["ring"]))
+    rng = np.random.default_rng(7 + (0 if far else 1000 * ti + tj))
+    for r in sorted(R, key=lambda r: (r["x"], r["z"])):
+        L = chosen[r["species"]]
+        near = {p["look"] for p in placed if p["species"] == r["species"] and math.hypot(p["x"] - r["x"], p["z"] - r["z"]) < 15}
+        c = []
+        for p in L:
+            off = abs(math.log(r["want"] / p[3]))
+            c.append((off > .223) * (off - .223) * 20 + off * 2 + (p[1] in near) * 1.0 + rng.random() * .3)
+        p = L[int(np.argmin(c))]
+        placed.append(dict(kind=r["kind"], species=r["species"], look=p[1], mesh=mesh_of[p], x=round(r["x"], 3), y=None if r["y"] is None else round(r["y"], 3),
+                           z=round(r["z"], 3), heading=r["heading"], scale=round(float(np.clip(r["want"] / p[3], .8, 1.25)), 3), park=bool(r.get("park")),
+                           trunk=round(trunk[p] * float(np.clip(r["want"] / p[3], .8, 1.25)), 3)))
     st.f.close()
     info["trees"] = len(placed)
     info["unique triangles"] = int(sum(m["tris"] for m in st.meshes))
     info["drawn triangles"] = int(sum(st.meshes[p["mesh"]]["tris"] for p in placed))
     (out / "rows.json").write_text(json.dumps(placed))
-    (out / "stage.json").write_text(json.dumps(dict(part="trees", bin="stage.bin", meshes=st.meshes, materials=st.materials, info=info), indent=0))
+    (out / "stage.json").write_text(json.dumps(dict(part=name, bin="stage.bin", meshes=st.meshes, materials=st.materials, info=info), indent=0))
     print(json.dumps({k: v for k, v in info.items() if k != "kinds"}), f"{time.time() - t0:.0f} s")
 
 

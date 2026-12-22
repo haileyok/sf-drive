@@ -53,22 +53,41 @@ def profile(name, t):
         "magnolia": lambda t: (t ** .6 * (1 - t) ** .6) / .5,
         "plum": lambda t: (t ** .55 * (1 - t) ** .75) / .45,
         "metrosideros": lambda t: (t ** .45 * (1 - t) ** .5) / .51,
+        "redwood": lambda t: np.clip(t / .08, 0, 1) ** .5 * np.clip((1 - t) / .25, 0, 1) ** .6,          # a flat needle, its tip pointed
+        "pine": lambda t: np.clip(t / .03, 0, 1) * np.clip((1 - t) / .12, 0, 1) ** .7,
+        "cypress": lambda t: np.clip(t / .05, 0, 1) ** .5 * np.clip((1 - t) / .1, 0, 1) ** .4,            # a cord of scales
+        "eucalyptus": lambda t: (t ** .45 * (1 - t) ** 1.2) / .36,
+        "poplar": lambda t: (t ** .25 * (1 - t) ** .9) / .547,
+        "palmlet": lambda t: (t ** .25 * (1 - t) ** .7) / .52,
     }.get(name, lambda t: (t * (1 - t)) ** .6 / .44)
     return np.clip(f(t), 0, 1.2)
 
 
 def teeth(name):
-    return {"cherry": (34, .05), "elm": (22, .07), "plum": (26, .04), "pittosporum": (9, .06)}.get(name, (0, 0))
+    return {"cherry": (34, .05), "elm": (22, .07), "plum": (26, .04), "pittosporum": (9, .06), "cypress": (20, .35), "poplar": (30, .05)}.get(name, (0, 0))
+
+
+def _window(x, y, pts, pad):
+    """rows and columns of the grid (x across, y along; row 0 at the top) that hold the points, with pad metres round"""
+    N = x.shape[0]
+    wc, x0 = x[0, 1] - x[0, 0], x[0, 0]
+    hc, y0 = y[0, 0] - y[1, 0], y[0, 0]
+    c0 = int(max(0, math.floor((pts[:, 0].min() - pad - x0) / wc)))
+    c1 = int(min(N, math.ceil((pts[:, 0].max() + pad - x0) / wc) + 1))
+    r0 = int(max(0, math.floor((y0 - pts[:, 1].max() - pad) / hc)))
+    r1 = int(min(N, math.ceil((y0 - pts[:, 1].min() + pad) / hc) + 1))
+    return slice(r0, r1), slice(c0, c1)
 
 
 def spray_masks(sp, k, rng, x, y, poly):
-    """a twiglet with sp.spray leaves lying in the card: per pixel the coordinates of the leaf on top (across, along from its blade's foot),
-    its length and width, which leaf it is, the twig, and a little shade where one leaf lies over another"""
+    """a twiglet with its leaves lying in the card (sp.compound: side branchlets, each with its needles or scales): per pixel the coordinates of
+    the leaf on top (across, along from its blade's foot), its length and width, which leaf it is, the twig, and a little shade where one leaf
+    lies over another"""
     n = sp.spray
     lc = sp.petiole + sp.leaf_len
     sl, sw = sp.sleaf
     opp = sp.arrange == "opp"
-    tl = .8 * lc - sp.petiole
+    tl = sp.spray_twig * lc - sp.petiole
     cv = rng.normal(0, .035) * lc
     tx = lambda yy: cv * np.sin(math.pi * np.clip(yy / tl, 0, 1))
     twig = (np.abs(x - tx(y)) < .0011 * (1 - .45 * np.clip(y / tl, 0, 1))) & (y > -sp.petiole) & (y < tl)
@@ -79,35 +98,86 @@ def spray_masks(sp, k, rng, x, y, poly):
     stalk = twig.copy()
     shade = np.ones(x.shape)
     dome = np.zeros(x.shape)
-    if opp:
-        m = n // 2
-        f = np.repeat(np.linspace(.2, .97, m), 2)
-        side = np.tile([-1, 1], m)
-        a0, a1 = 42, 20
-    else:
-        f = np.linspace(.12, .97, n)
-        side = np.where(np.arange(n) % 2 == 0, -1, 1) * rng.choice([-1, 1])
-        a0, a1 = 58, 30
     pet = max(sp.petiole * .6, .002)
-    order = rng.permutation(len(f))
+    fits = lambda P: poly_inside(P[:, 0], P[:, 1], poly).all()
+    proto = None
+    if sp.compound:                                          # branchlets off the twiglet, needles (or scales) along both
+        nb, ab, gap = sp.compound
+        a0, a1 = sp.spray_ang or (70, 55)
+        proto = []
+        fb = np.linspace(.08, .9, 2 * nb)
+        for q, f in enumerate(fb):
+            sd = 1 if q % 2 else -1
+            yb = f * tl
+            b0 = np.array([tx(yb), yb])
+            ang = math.radians(ab * (1 - .35 * f) + rng.normal(0, 5))
+            d = np.array([sd * math.sin(ang), math.cos(ang)])
+            lb = .5 * sp.leaf_wid / max(math.sin(ang), .3) * (1 - .45 * f) * rng.uniform(.85, 1.05)
+            for _ in range(10):
+                if fits(np.array([b0 + d * lb])):
+                    break
+                lb *= .9
+            seg = np.linspace(0, 1, 6)[:, None] * lb
+            bend = np.array([-d[1], d[0]]) * sd * .06 * lb * np.sin(math.pi * seg / lb)
+            P = b0 + d * seg + bend
+            rr = .0008 * (1 - .5 * seg[:, 0] / lb)
+            twig |= _segments(x, y, P, rr)
+            m = max(2, int(lb / gap))
+            for i in range(m):
+                u = (i + .5) / m
+                p = b0 + d * (u * lb) + np.array([-d[1], d[0]]) * sd * .06 * lb * math.sin(math.pi * u)
+                s2 = 1 if i % 2 else -1
+                an = math.radians(a0 + (a1 - a0) * u + rng.normal(0, 6))
+                dl = np.array([d[0] * math.cos(an) - s2 * d[1] * math.sin(an), d[1] * math.cos(an) + s2 * d[0] * math.sin(an)])
+                proto.append((p, dl, sl * (1 - .4 * u) * rng.uniform(.85, 1.1), sw * rng.uniform(.9, 1.1), s2))
+        for i in range(int(tl / gap / 2)):                   # and some along the twiglet itself
+            u = (i + .5) / int(tl / gap / 2)
+            p = np.array([tx(u * tl), u * tl])
+            s2 = 1 if i % 2 else -1
+            an = math.radians(a0 * .8 + rng.normal(0, 6))
+            proto.append((p, np.array([s2 * math.sin(an), math.cos(an)]), sl * rng.uniform(.8, 1.05), sw, s2))
+        order = rng.permutation(len(proto))
+        f = side = None
+    else:
+        if opp:
+            m = n // 2
+            f = np.repeat(np.linspace(sp.spray_from or .2, .97, m), 2)
+            side = np.tile([-1, 1], m)
+            a0, a1 = sp.spray_ang or (42, 20)
+        else:
+            f = np.linspace(sp.spray_from or .12, .97 if sp.leaf != "pine" else 1.0, n)
+            side = np.where(np.arange(n) % 2 == 0, -1, 1) * rng.choice([-1, 1])
+            a0, a1 = sp.spray_ang or (58, 30)
+        order = rng.permutation(len(f))
     for j in order:
-        yb = f[j] * tl
-        xb = tx(yb)
-        ang = math.radians(a0 + (a1 - a0) * f[j] + rng.normal(0, 6) + (10 if opp and (j // 2) % 2 else 0))
-        sz = (1 - .38 * max(0, (f[j] - .72) / .28)) * (.85 + .15 * min(1, f[j] / .3))
-        Lj = sl * rng.uniform(.86, 1.08) * sz
-        Wj = sw * rng.uniform(.88, 1.08) * sz ** .5
-        d = np.array([side[j] * math.sin(ang), math.cos(ang)])
+        if proto is not None:
+            b, d, Lj, Wj, sj = proto[j]
+            for _ in range(8):
+                if fits(np.array([b + d * (pet + Lj)])):
+                    break
+                Lj *= .88
+        else:
+            yb = f[j] * tl
+            xb = tx(yb)
+            sj = side[j]
+            ang = math.radians(a0 + (a1 - a0) * f[j] + rng.normal(0, 6) + (10 if opp and (j // 2) % 2 else 0))
+            sz = (1 - .38 * max(0, (f[j] - .72) / .28)) * (.85 + .15 * min(1, f[j] / .3))
+            Lj = sl * rng.uniform(.86, 1.08) * sz
+            Wj = sw * rng.uniform(.88, 1.08) * sz ** .5
+            d = np.array([sj * math.sin(ang), math.cos(ang)])
+            b = np.array([xb, yb])
+            q = np.array([-d[1], d[0]])
+            for _ in range(12):                              # smaller until it fits in the card
+                pts = np.array([b + d * (pet + Lj), b + d * (pet + .5 * Lj) + q * Wj * .5, b + d * (pet + .5 * Lj) - q * Wj * .5, b + d * (pet + .8 * Lj) + q * Wj * .35,
+                                b + d * (pet + .8 * Lj) - q * Wj * .35])
+                if poly_inside(pts[:, 0], pts[:, 1], poly).all():
+                    break
+                Lj *= .92
+                Wj *= .95
         q = np.array([-d[1], d[0]])
-        b = np.array([xb, yb])
-        for _ in range(12):                                  # smaller until it fits in the card
-            pts = np.array([b + d * (pet + Lj), b + d * (pet + .5 * Lj) + q * Wj * .5, b + d * (pet + .5 * Lj) - q * Wj * .5, b + d * (pet + .8 * Lj) + q * Wj * .35,
-                            b + d * (pet + .8 * Lj) - q * Wj * .35])
-            if poly_inside(pts[:, 0], pts[:, 1], poly).all():
-                break
-            Lj *= .92
-            Wj *= .95
-        dx, dy = x - b[0], y - b[1]
+        R, Cc = _window(x, y, np.array([b - d * pet, b + d * (pet + Lj) + q * Wj, b + d * (pet + Lj) - q * Wj, b + q * Wj, b - q * Wj]), Wj + .002 + 3.5 * SS * (x[0, 1] - x[0, 0]))
+        xw, yw = x[R, Cc], y[R, Cc]
+        dx, dy = xw - b[0], yw - b[1]
         yl = dx * d[0] + dy * d[1] - pet
         xl = dx * q[0] + dy * q[1]
         tt = yl / Lj
@@ -118,19 +188,38 @@ def spray_masks(sp, k, rng, x, y, poly):
             nt = max(8, int(nt * .6))
             hw = hw * (1 - amp * (np.mod(tt * nt + .3 * np.sign(xl2), 1)) ** 1.5)
         if sp.leaf == "elm":
-            hw = np.where(xl2 * side[j] < 0, hw * np.where(tt < .2, .8, 1), hw)
+            hw = np.where(xl2 * sj < 0, hw * np.where(tt < .2, .8, 1), hw)
         bl = (np.abs(xl2) < hw) & (tt > 0) & (tt < 1)
         st = (np.abs(xl) < .0007) & (yl > -pet) & (yl < .02 * Lj)
         mk = bl | st
+        bw, sw_, shw = blade[R, Cc], stalk[R, Cc], shade[R, Cc]
         # the leaf throws a little shade on what lies under it, to one side
-        sh = np.roll(np.roll(mk, 3 * SS, 0), 2 * SS, 1) & ~mk & (blade | stalk)
-        shade[sh] *= .78
-        shade[mk] = 1
-        XS[mk], YL[mk], LL[mk], WW[mk], own[mk] = xl2[mk], yl[mk], Lj, Wj, j
-        dome[mk] = np.clip(1 - (xl2[mk] / np.maximum(hw[mk], 1e-4)) ** 2, 0, 1)
-        blade |= bl
-        stalk = (stalk & ~bl) | (st & ~blade)
+        sh = np.roll(np.roll(mk, 3 * SS, 0), 2 * SS, 1) & ~mk & (bw | sw_)
+        shw[sh] *= .78
+        shw[mk] = 1
+        for A_, v_ in ((XS, xl2), (YL, yl)):
+            A_[R, Cc][mk] = v_[mk]
+        LL[R, Cc][mk], WW[R, Cc][mk], own[R, Cc][mk] = Lj, Wj, j
+        dome[R, Cc][mk] = np.clip(1 - (xl2[mk] / np.maximum(hw[mk], 1e-4)) ** 2, 0, 1)
+        blade[R, Cc] = bw | bl
+        stalk[R, Cc] = (sw_ & ~bl) | (st & ~(bw | bl))
     return XS, YL, LL, WW, own, blade, stalk, shade, dome, twig & ~blade
+
+
+def _segments(x, y, P, rr):
+    """a line of segments P (k, 2) with half widths rr (k,) as a mask"""
+    out = np.zeros(x.shape, bool)
+    R, C = _window(x, y, P, rr.max() + .001)
+    xw, yw = x[R, C], y[R, C]
+    m = np.zeros(xw.shape, bool)
+    for i in range(len(P) - 1):
+        a, b = P[i], P[i + 1]
+        ab = b - a
+        t = np.clip(((xw - a[0]) * ab[0] + (yw - a[1]) * ab[1]) / max(ab @ ab, 1e-12), 0, 1)
+        dd = np.hypot(xw - a[0] - t * ab[0], yw - a[1] - t * ab[1])
+        m |= dd < rr[i] + (rr[i + 1] - rr[i]) * t
+    out[R, C] = m
+    return out
 
 
 def leaf_cell(sp, k, rng, kind="sound"):
@@ -153,7 +242,7 @@ def leaf_cell(sp, k, rng, kind="sound"):
     else:
         L, W = sp.leaf_len * rng.uniform(.94, 1.0), sp.leaf_wid * rng.uniform(.9, 1.05)
         t = y / L
-        bend = .06 * W * rng.normal() * np.sin(math.pi * np.clip(t, 0, 1))          # a little curved
+        bend = (.06 * rng.normal() if sp.leaf != "eucalyptus" else .4 * rng.choice([-1, 1]) * rng.uniform(.6, 1)) * W * np.sin(math.pi * np.clip(t, 0, 1))  # curved; a gum's sickle
         xs = x - bend
     if sp.spray:
         pass
@@ -195,7 +284,7 @@ def leaf_cell(sp, k, rng, kind="sound"):
         side = .35 * (np.cos(a * 60) * .5 + .5) ** 8
         mid = mid * 0
     else:
-        nv = {"olive": 0, "pittosporum": 9, "magnolia": 14, "elm": 10, "cherry": 9}.get(sp.leaf, 11)
+        nv = {"olive": 0, "pittosporum": 9, "magnolia": 14, "elm": 10, "cherry": 9, "redwood": 0, "pine": 0, "cypress": 0, "palmlet": 0, "poplar": 7}.get(sp.leaf, 11)
         ang = {"magnolia": .9, "elm": .75, "cherry": .8}.get(sp.leaf, .95)
         sv = np.mod(t * nv - np.abs(xs) / np.maximum(W, 1e-3) * nv * ang * 1.6, 1)
         side = np.exp(-((sv - .5) / .06) ** 2) * (np.abs(xs) > .002) * (nv > 0)
@@ -210,7 +299,7 @@ def leaf_cell(sp, k, rng, kind="sound"):
     rgb = np.where(stalk[..., None] & ~blade[..., None], rgb * np.array([1.1, .95, .7]), rgb)
     h = -.6 * mid - .3 * side + .25 * (blot - .5)
     if sp.spray:                                              # each leaf of the spray a little its own: lighter or darker, yellower or bluer
-        nl = sp.spray
+        nl = max(sp.spray, int(own.max()) + 1)
         lk = np.exp(rng.normal(0, .09, nl))[:, None] * np.exp(rng.normal(0, .035, (nl, 3)))
         lk = np.vstack([lk, np.ones((1, 3))])
         rgb = rgb * lk[own]
@@ -219,7 +308,7 @@ def leaf_cell(sp, k, rng, kind="sound"):
     if kind == "eaten" and sp.spray:
         wob = vnoise(P3, 1.5, k + 7, 2).reshape(u.shape)
         sl, sw = sp.sleaf
-        for j in rng.choice(sp.spray, max(1, sp.spray // 3), replace=False):
+        for j in rng.choice(nl, max(1, min(nl, sp.spray) // 3), replace=False):
             for _ in range(rng.integers(1, 4)):
                 cx, cy, r = rng.uniform(-.3, .3) * sw, rng.uniform(.15, .9) * sl, rng.uniform(.04, .12) * sw
                 alpha &= ~((own == j) & (np.hypot(xs - cx, y - cy) < r * (.6 + .8 * wob)))
@@ -232,7 +321,7 @@ def leaf_cell(sp, k, rng, kind="sound"):
     elif kind == "yellow" and sp.spray:                       # a spray going over: some leaves yellow, the rest the species' green
         g = leaf_top(sp)
         yel = np.array([.42, .36, .07])
-        ys = rng.random(sp.spray + 1) < .55
+        ys = rng.random(nl + 1) < .55
         ys[-1] = False
         q = np.clip((vnoise(P3, 6, k + 2, 2).reshape(u.shape) - .3) * 2 + .3 * edge, 0, 1)[..., None] * ys[own][..., None]
         rgb = (g * (1 - q) + yel * q) * (rgb / .5)
