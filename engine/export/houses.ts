@@ -91,10 +91,28 @@ function mat(name: string, m: Record<string, unknown>) {
   return matOf.get(name)!;
 }
 const pic = (file: string) => (part ? part.picture(join(TEX, file)) : file);
-/** The tiling layers: colour and detail pictures, metres per picture in p[0], how bright a white tint makes them in p[1] (the pictures are grey with a mean of 0.5). */
+/**
+ * Full-size scans with height (houses_scans.py) in place of the game's pictures for brick, stone and stucco: metres per picture, how deep the relief that wall.wgsl draws from
+ * the height is (m), and how much its hollows darken. Ashlar is drawn larger than the scan, for the big blocks of the city's stone fronts and bases.
+ */
+const SCANS: Record<string, { size: number; depth: number; cavity: number }> = {
+  brickred: { size: 2.5, depth: 0.012, cavity: 0.3 },
+  brickdark: { size: 1.9, depth: 0.012, cavity: 0.3 },
+  brickbuff: { size: 2.0, depth: 0.012, cavity: 0.3 },
+  brickpaint: { size: 1.8, depth: 0.008, cavity: 0.2 },
+  ashlar: { size: 3.2, depth: 0.02, cavity: 0.3 },
+  stucco: { size: 3.2, depth: 0.003, cavity: 0.15 },
+};
+/** Metres per picture of a layer. */
+const sizeOf = (l: number) => SCANS[LAYERS[l].name]?.size ?? LAYERS[l].size;
+/**
+ * The tiling layers: colour and detail pictures, metres per picture in p[0], how bright a white tint makes them in p[1] (the pictures are grey with a mean of 0.5), the layer in
+ * p[2]; for scans also a height, its depth in metres in p[3] and how much its hollows darken in p[4].
+ */
 const wallMats = new Set<number>();
 function layerMat(l: number): number {
-  const L = LAYERS[l];
+  const L = LAYERS[l], S = SCANS[L.name];
+  if (S) return asWall(mat(L.name, { family: "wall", color: pic(`${L.name}_sc.webp`), detail: pic(`${L.name}_sd.png`), height: pic(`${L.name}_sh.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S.size, L.gain, l, S.depth, S.cavity, 0, 0, 0, 0, 0, 0, 0] }));
   if (L.size > 0) return asWall(mat(L.name, { family: "wall", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [L.size, L.gain, l, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
   // doors, garage doors, ornament and the sheets of names: pictures over the whole thing, tinted
   return mat(L.name, { family: "pbr", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [Math.min(0.85, L.gain * 0.42)].flatMap((g) => [g, g, g]), rough: 1, metal: 0, bump: 1 });
@@ -150,7 +168,7 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
       const v = g.index[t + k];
       if (map[v] < 0) {
         map[v] = out.verts;
-        const lv = D[v * 4], size = lv < LAYERS.length ? LAYERS[lv].size : 0;
+        const lv = D[v * 4], size = lv < LAYERS.length ? sizeOf(lv) : 0;
         p[0] = P[v * 3] + ox - ORIGIN[0]; p[1] = P[v * 3 + 1] - ORIGIN[1]; p[2] = P[v * 3 + 2] + oz - ORIGIN[2];
         const nx = N[v * 4] / 127, ny = N[v * 4 + 1] / 127, nz = N[v * 4 + 2] / 127, nl = Math.hypot(nx, ny, nz) || 1;
         n[0] = nx / nl; n[1] = ny / nl; n[2] = nz / nl;
@@ -226,7 +244,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     const tint = [T[a * 4], T[a * 4 + 1], T[a * 4 + 2], D[a * 4 + 3] || 40], trimC = [TR[a * 4] * 0.75, TR[a * 4 + 1] * 0.75, TR[a * 4 + 2] * 0.75, 40].map(Math.round);
     const sashC = SASH_COLORS[(own ? 0 : TR[a * 4 + 3]) % SASH_COLORS.length].concat(30);
     const wallMat = curtain ? M.spandrel() : layerMat(Math.min(layer, LAYERS.length - 1)), wallX = layer | (seed << 8);
-    const size = !curtain && layer < LAYERS.length ? LAYERS[layer].size || 1 : 1;
+    const size = !curtain && layer < LAYERS.length ? sizeOf(layer) || 1 : 1;
     /** A flat rectangle of the pattern at depth w, facing out. */
     const flat = (u0: number, u1: number, v0: number, v1: number, w: number, c: ArrayLike<number>, m: number, x: number, s: number) =>
       out.quad([pt(u0, v0, w), pt(u0, v1, w), pt(u1, v1, w), pt(u1, v0, w)], n, [u0 * su / s, v0 * sv / s, u0 * su / s, v1 * sv / s, u1 * su / s, v1 * sv / s, u1 * su / s, v0 * sv / s], c, x, m);
@@ -1460,14 +1478,25 @@ function bladeTube(c: number[], a: number, r: number, m: number, W: (a: number, 
 
 /**
  * Houses that a landmark of part `landmarks` stands in: the generated house it replaces is marked `landmark` in the tiles only for those in landmarks.json; the others (Embarcadero
- * One to Four, Sentinel, St. Francis, the Painted Ladies, …) are found here. A house goes when 85% of the corners and edge middles of its footprint lie in the outline of a landmark
- * (its points more than 3 m above its lowest). Not under Sutro Tower, whose legs straddle the real sheds at its foot, nor under the Emporium's dome, which sits on its house.
+ * One to Four, Sentinel, St. Francis, the Painted Ladies, the Russian Hill towers, …) are found here. Each landmark mesh is split into the buildings it holds (pieces joined by its
+ * triangles, then pieces whose boxes come within 1.5 m of each other), and each such building gives an outline: the hull of its points more than 3 m above its lowest and above
+ * the ground (so nothing under the ground, like a tunnel under a hill, takes the houses over it). A part of a
+ * house goes when 85% of the corners and edge middles of its footprint lie within 1 m of an outline and it is not higher than that building, and the house goes when all its parts do or 85% of all its points lie in
+ * outlines (no 1 m here); so a tower's podium or low wing that the landmark leaves out stays. Not under tunnels, nor under Sutro Tower, whose legs straddle the real sheds at its foot, nor under the Emporium's dome, which sits on its house.
  */
 function underLandmarks() {
-  const gone = new Map<string, string>(), D = join(PARTS, "landmarks");
+  const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>(), D = join(PARTS, "landmarks");
   if (!existsSync(join(D, "part.json"))) return gone;
   const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
   const inPoly = (r: number[][], x: number, z: number) => { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; };
+  const near = (r: number[][], x: number, z: number, d: number) => {
+    if (inPoly(r, x, z)) return true;
+    for (let i = 0, k = r.length - 1; i < r.length; k = i++) {
+      const ex = r[i][0] - r[k][0], ez = r[i][1] - r[k][1], t = Math.max(0, Math.min(1, ((x - r[k][0]) * ex + (z - r[k][1]) * ez) / (ex * ex + ez * ez || 1)));
+      if (Math.hypot(x - r[k][0] - t * ex, z - r[k][1] - t * ez) < d) return true;
+    }
+    return false;
+  };
   const hull = (P: number[][]) => {
     P.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo: number[][] = [], up: number[][] = [];
@@ -1475,33 +1504,72 @@ function underLandmarks() {
     for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
     return lo.slice(0, -1).concat(up.slice(0, -1));
   };
-  const hulls: { name: string; h: number[][]; box: number[] }[] = [];
-  for (const m of j.meshes as { name: string; verts: number; pos: number }[]) {
-    if (/far land|^bay$|^bridge|sutro_tower|emporium_dome/.test(m.name)) continue;
-    const f = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), P: number[][] = [];
-    let ymin = Infinity;
-    for (let i = 1; i < f.length; i += 3) ymin = Math.min(ymin, f[i]);
-    for (let i = 0; i < f.length; i += 9) if (f[i + 1] > ymin + 3) P.push([f[i] + ORIGIN[0], f[i + 2] + ORIGIN[2]]);
-    if (P.length < 3) continue;
-    const h = hull(P);
-    hulls.push({ name: m.name, h, box: [Math.min(...h.map((p) => p[0])), Math.min(...h.map((p) => p[1])), Math.max(...h.map((p) => p[0])), Math.max(...h.map((p) => p[1]))] });
+  const area = (h: number[][]) => Math.abs(h.reduce((s, p, i) => s + p[0] * h[(i + 1) % h.length][1] - h[(i + 1) % h.length][0] * p[1], 0)) / 2;
+  const hulls: { name: string; h: number[][]; box: number[]; top: number }[] = [];
+  for (const m of j.meshes as { name: string; verts: number; tris: number; pos: number; idx: number }[]) {
+    if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name)) continue;
+    const f = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), I = new Uint32Array(bin.buffer, bin.byteOffset + m.idx, m.tris * 3);
+    // pieces joined by triangles
+    const up = new Int32Array(m.verts).map((_, i) => i), root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+    const join2 = (a: number, b: number) => { a = root(a); b = root(b); if (a !== b) up[a] = b; };
+    for (let t = 0; t < I.length; t += 3) { join2(I[t], I[t + 1]); join2(I[t], I[t + 2]); }
+    const box = new Map<number, number[]>();
+    for (let v = 0; v < m.verts; v++) {
+      const r = root(v), x = f[v * 3] + ORIGIN[0], y = f[v * 3 + 1], z = f[v * 3 + 2] + ORIGIN[2], b = box.get(r);
+      if (!b) box.set(r, [x, z, x, z, y]);
+      else { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], z); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], z); b[4] = Math.min(b[4], y); }
+    }
+    // pieces whose boxes come within 1.5 m: one building (through a grid of 1 m cells that each box, grown by 0.75 m, covers)
+    const cell = new Map<number, number>();
+    for (const [r, b] of box)
+      for (let gx = Math.floor(b[0] - 0.75); gx <= Math.floor(b[2] + 0.75); gx++)
+        for (let gz = Math.floor(b[1] - 0.75); gz <= Math.floor(b[3] + 0.75); gz++) {
+          const key = (gx + 8192) * 16384 + gz + 8192, o = cell.get(key);
+          if (o === undefined) cell.set(key, r); else join2(o, r);
+        }
+    const low = new Map<number, number>();
+    for (const [r, b] of box) { const g = root(r); low.set(g, Math.min(low.get(g) ?? Infinity, b[4])); }
+    const pts = new Map<number, number[][]>(), top = new Map<number, number>();
+    for (let v = 0; v < m.verts; v++) {
+      const g = root(v);
+      top.set(g, Math.max(top.get(g) ?? -Infinity, f[v * 3 + 1] + ORIGIN[1]));
+      if (f[v * 3 + 1] > low.get(g)! + 3 && f[v * 3 + 1] > pavement(f[v * 3], f[v * 3 + 2]) + 0.5) (pts.get(g) ?? pts.set(g, []).get(g)!).push([f[v * 3] + ORIGIN[0], f[v * 3 + 2] + ORIGIN[2]]);
+    }
+    for (const [g, P] of pts) {
+      if (P.length < 3) continue;
+      const h = hull(P);
+      if (h.length < 3 || area(h) < 4) continue;
+      hulls.push({ name: m.name, h, box: [Math.min(...h.map((p) => p[0])) - 1, Math.min(...h.map((p) => p[1])) - 1, Math.max(...h.map((p) => p[0])) + 1, Math.max(...h.map((p) => p[1])) + 1], top: top.get(g)! });
+    }
   }
+  console.log("landmark outlines:", Object.entries(hulls.reduce((o, L) => ((o[L.name] = (o[L.name] ?? 0) + 1), o), {} as Record<string, number>)).map(([n, k]) => (k > 1 ? `${n} ${k}` : n)).join(", "));
   for (const tile of readdirSync(join(R7, "data/buildings")).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5))) {
     const [ti, tj] = tile.split("_").map(Number), json = JSON.parse(readFileSync(join(R7, "data/buildings", `${tile}.json`), "utf8")) as TileJson;
     for (const b of (json.buildings ?? []) as Building[]) {
       if (b.landmark) continue;
-      const pts: number[][] = [];
-      for (const p of b.parts) for (let k = 0, r = p.ring; k < r.length; k += 2) { const k2 = (k + 2) % r.length; pts.push([r[k] + ti * 256, r[k + 1] + tj * 256], [(r[k] + r[k2]) / 2 + ti * 256, (r[k + 1] + r[k2 + 1]) / 2 + tj * 256]); }
-      for (const L of hulls) {
-        if (!pts.some((p) => p[0] >= L.box[0] && p[0] <= L.box[2] && p[1] >= L.box[1] && p[1] <= L.box[3])) continue;
-        if (pts.filter((p) => inPoly(L.h, p[0], p[1])).length >= 0.85 * pts.length) gone.set(String(b.id), L.name);
-      }
+      const id = String(b.id), parts = new Set<number>();
+      let name = "", inAll = 0, nAll = 0;
+      b.parts.forEach((p, pi) => {
+        const pts: number[][] = [];
+        for (let k = 0, r = p.ring; k < r.length; k += 2) { const k2 = (k + 2) % r.length; pts.push([r[k] + ti * 256, r[k + 1] + tj * 256], [(r[k] + r[k2]) / 2 + ti * 256, (r[k + 1] + r[k2 + 1]) / 2 + tj * 256]); }
+        let most = 0, strict = 0;
+        for (const L of hulls) {
+          if (!pts.some((q) => q[0] >= L.box[0] && q[0] <= L.box[2] && q[1] >= L.box[1] && q[1] <= L.box[3])) continue;
+          const k = p.y1 <= L.top + 3 ? pts.filter((q) => near(L.h, q[0], q[1], 1)).length : 0;
+          if (k > most) { most = k; if (!name || k >= 0.85 * pts.length) name = L.name; }
+          strict = Math.max(strict, pts.filter((q) => inPoly(L.h, q[0], q[1])).length);
+        }
+        if (most >= 0.85 * pts.length) parts.add(pi);
+        inAll += strict; nAll += pts.length;
+      });
+      if (parts.size || (nAll && inAll >= 0.85 * nAll)) gone.set(id, { name, parts, all: parts.size === b.parts.length || inAll >= 0.85 * nAll });
     }
   }
   return gone;
 }
 const UNDER = underLandmarks();
-console.log("houses left out because a landmark stands there:", [...UNDER].map(([id, n]) => `${id} (${n})`).join(", "));
+console.log("houses left out because a landmark stands there:", [...UNDER].filter(([, e]) => e.all).map(([id, e]) => `${id} (${e.name})`).join(", "));
+console.log("parts of houses left out for a landmark:", [...UNDER].filter(([, e]) => !e.all).map(([id, e]) => `${id} ${[...e.parts].join("+")} (${e.name})`).join(", "));
 
 const tiles = readdirSync(join(R7, "data/buildings")).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5));
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
@@ -1510,7 +1578,9 @@ const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
 for (const tile of tiles) {
   const json = JSON.parse(readFileSync(join(R7, "data/buildings", `${tile}.json`), "utf8")) as TileJson, [ti, tj] = tile.split("_").map(Number);
   (json.buildings ?? []).forEach((b: Building, i: number) => {
-    if (b.landmark || UNDER.has(String(b.id))) return;
+    const under = UNDER.get(String(b.id));
+    if (b.landmark || under?.all) return;
+    if (under) b.parts = b.parts.filter((_, pi) => !under.parts.has(pi));
     const bb = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of b.parts) for (let k = 0; k < p.ring.length; k += 2) { const x = p.ring[k] + ti * 256, z = p.ring[k + 1] + tj * 256; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); }
     const d = dist(bb), ring = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";

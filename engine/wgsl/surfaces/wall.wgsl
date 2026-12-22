@@ -1,6 +1,8 @@
 // Walls, roofs and trim of the houses (part houses): one of the tiling layers of the facades, tinted per vertex.
 // uv is in pictures (metres / m.p[0]), so the pictures tile as they come. The pictures are grey with a mean of 0.5 (brick and slats keep their own colour):
 // m.p[1] is how much a white tint brightens them, so that tint times picture times gain is the reflectance. m.p[2]: the layer (LAYERS in layers.ts).
+// Scans (brick, stone, stucco) also have a height, 0 deepest: m.p[3] is its depth in metres and m.p[4] how much its hollows darken. Seen close, the picture moves with the
+// eye as if it were that deep (8 steps along the ray into it), and dirt gathers in the joints.
 // col.rgb: tint. col.a: height above the pavement, col.a * 255 * 0.15 - 2 metres.
 // x, all of the triangle's first corner: layer | seed << 8 | byte 2 << 16 | wear 0..127 << 24 | under a sill << 31. Where bit 31 is set byte 2 is the height of the
 // sill's underside above the pavement (as col.a), else the height in decimetres or a sign's mark.
@@ -10,9 +12,45 @@
 /** Streaks that run down: noise drawn out up and down, k across per metre. */
 fn wall_streak(p: vec3f, k: f32) -> f32 { return noise3(vec3f(p.x * k, p.y * 0.3, p.z * k)); }
 
+/** Where the eye's ray, gone into a surface of this height, meets it: uv, and the height there. `dz`: depth in metres, `size`: metres per picture. */
+fn wall_relief(h: Hit, r: u32, dz: f32, size: f32) -> vec3f {
+  let top = tex_detail(r, h.uv, h.ddx, h.ddy).r;
+  if (dz <= 0.0 || top >= 0.999) { return vec3f(h.uv, top); }
+  let vt = vec3f(dot(h.v, h.t), dot(h.v, h.b), max(dot(h.v, h.ns), 0.25));
+  let dir = -vt.xy / vt.z * (dz / size);
+  var prev = h.uv;
+  var pd = 0.0;
+  var ph = top;
+  for (var i = 1; i <= 8; i++) {
+    let fd = f32(i) / 8.0;
+    let q = h.uv + dir * fd;
+    let hh = tex_detail(r, q, h.ddx, h.ddy).r;
+    if (1.0 - hh <= fd) {
+      let a = (1.0 - ph) - pd;
+      let b = fd - (1.0 - hh);
+      let w = a / max(a + b, 1e-5);
+      return vec3f(mix(prev, q, w), mix(ph, hh, w));
+    }
+    prev = q;
+    pd = fd;
+    ph = hh;
+  }
+  return vec3f(prev, ph);
+}
+
 fn surface_wall(h: Hit, m: Material) -> Surface {
-  let c = tex_color(m.color, h.uv, h.ddx, h.ddy);
-  let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
+  var uv = h.uv;
+  var hgt = 0.6;
+  let relief = m.height != NONE;
+  if (relief) {
+    // the relief only where a pixel is finer than about twice its depth, and only seen from the front
+    let dz = select(0.0, m.p[3] * (1.0 - smoothstep(m.p[3] * 0.7, m.p[3] * 2.0, h.px)), h.front);
+    let r = wall_relief(h, m.height, dz, m.p[0]);
+    uv = r.xy;
+    hgt = r.z;
+  }
+  let c = tex_color(m.color, uv, h.ddx, h.ddy);
+  let d = tex_detail(m.detail, uv, h.ddx, h.ddy);
   var s = default_surface(h);
   let layer = u32(m.p[2] + 0.5);
   let seed = f32((h.x >> 8u) & 255u);
@@ -29,7 +67,10 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   var rough = d.b * m.rough;
   var bump = m.bump;
   var tilt = vec3f(0.0);
-  if (layer >= 4u && layer <= 7u) { bump *= 1.6; }
+  if (layer >= 4u && layer <= 7u && !relief) { bump *= 1.6; }
+  // the hollows of a scan: joints and pits get less light than the faces (the paths do not see this relief), and hold dirt
+  let hollow = select(0.0, 1.0 - smoothstep(0.08, 0.55, hgt), relief);
+  base *= 1.0 - m.p[4] * hollow;
 
   // no coat is even: large soft blotches, a little warmer or cooler
   let big = noise3(P * 0.31) - 0.5 + 0.5 * (noise3(P * 1.3 + vec3f(5.0)) - 0.5);
@@ -78,7 +119,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
     let top = 0.4 + (noise3(hz * 1.9) - 0.5) * 0.24 + (noise3(hz * 7.0 + vec3f(3.0)) - 0.5) * 0.08 * mid;
     let band = (1.0 - smoothstep(top - 0.15, top + 0.04, hag)) * wall;
     let foot = (1.0 - smoothstep(0.0, 0.16, hag)) * wall;
-    let k = ((0.5 + 0.3 * wear) * band * (0.65 + 0.7 * noise3(P * 4.0)) + 0.3 * foot);
+    let k = ((0.5 + 0.3 * wear) * band * (0.65 + 0.7 * noise3(P * 4.0)) + 0.3 * foot) * (1.0 + 0.6 * hollow);
     base *= 1.0 - clamp(k, 0.0, 0.85) * vec3f(0.6, 0.63, 0.68);
     rough = mix(rough, 1.0, band * 0.5);
     let sp = smoothstep(0.69, 0.75, noise3(P * 41.0)) * (1.0 - smoothstep(0.05, 0.6 + 0.25 * noise3(hz * 3.0), hag)) * wall * fine;
@@ -89,7 +130,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   if ((h.x & 0x80000000u) != 0u && wall > 0.0) {
     let below = max(f32((h.x >> 16u) & 255u) * 0.15 - 2.0 - hag, 0.0);
     let st = smoothstep(0.42, 0.78, wall_streak(P, 7.0)) * exp(-below * 1.3) * (0.35 + 0.65 * wear);
-    let k = clamp(st * 0.85 + exp(-below * 7.0) * 0.15, 0.0, 0.75) * wall;
+    let k = clamp((st * 0.85 + exp(-below * 7.0) * 0.15) * (1.0 + 0.5 * hollow), 0.0, 0.75) * wall;
     base *= 1.0 - k * vec3f(0.55, 0.57, 0.6);
     rough = mix(rough, 1.0, k * 0.5);
   }
