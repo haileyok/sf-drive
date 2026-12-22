@@ -46,6 +46,7 @@ const grid = (dir: string): Grid => {
 const NORTH = join(HOME, "scratch-ref/sf-drive/work/houses/ringc/out");
 const HGT = grid(join(R7, "data")), HGT_N = existsSync(join(NORTH, "height.json")) ? grid(NORTH) : null;
 function pavement(x: number, z: number) {
+  if (GTILES.length) { const g = groundBin(x + ORIGIN[0], z + ORIGIN[2]); if (g) return g.y - ORIGIN[1]; }
   const xw = x + ORIGIN[0], zw = z + ORIGIN[2];
   const G = HGT_N && zw > HGT.z0 + (HGT.nz - 2) * HGT.step && xw >= HGT_N.x0 && zw >= HGT_N.z0 && xw <= HGT_N.x0 + (HGT_N.nx - 1) * HGT_N.step ? HGT_N : HGT;
   const fx = Math.min(G.nx - 1.001, Math.max(0, (xw - G.x0) / G.step)), fz = Math.min(G.nz - 1.001, Math.max(0, (zw - G.z0) / G.step));
@@ -61,6 +62,62 @@ const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.i
  * geometry thrown away), one file per tile in work/houses/rooms_for_items@i_j.json. Writes no part.
  */
 const ROOMS_TILES = args.includes("--rooms-tiles"), DRY = args.includes("--dry") || ROOMS_TILES;
+/**
+ * The city in tiles (CONTRACT.md, "Tiles of the city"). SF_TILE=i,j: part houses@i_j, every house whose middle (of the box round its footprint) lies in the tile, all made as
+ * ring A's, on every side one can walk along; SF_TILE=far: houses@far, everything beyond the nine tiles as rings C and D. Unset: the rings round the block as before.
+ */
+const TILE_MODE = process.env.SF_TILE ?? "", FAR_MODE = TILE_MODE === "far";
+const CELL = TILE_MODE && !FAR_MODE ? TILE_MODE.split(",").map(Number) : null;
+if (CELL && (CELL.length !== 2 || !CELL.every((v) => Number.isInteger(v) && Math.abs(v) <= 1))) throw new Error(`SF_TILE=${TILE_MODE}: i,j with i and j from -1 to 1, or far`);
+const PART_NAME = CELL ? `houses@${CELL[0]}_${CELL[1]}` : FAR_MODE ? "houses@far" : "houses";
+/** The tiles: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order they are made. */
+const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
+const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
+/**
+ * In the city's tiles the ground is GROUND's: parts/ground@i_j/ground.bin (25 cm cells, the highest flat ground in each, NaN in buildings, and its kind: 0 other ground, 1 road,
+ * 2 kerb top, 3 walk, 255 none), read from SF_GROUND_PARTS or the real parts. A height is bilinear between the four nearest cells of the kind the point lies in, as GROUND's
+ * groundAt (props_ground.mjs) has it.
+ */
+type GTile = { x0: number; z0: number; step: number; n: number; size: number; h: Float32Array; k: Uint8Array };
+const GTILES: GTile[] = (() => {
+  const out: GTile[] = [], dir = process.env.SF_GROUND_PARTS ?? join(HOME, "scratch-ref/sf-drive/engine/parts");
+  if (!TILE_MODE || FAR_MODE) return out;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const d = join(dir, `ground@${i}_${j}`);
+    if (!existsSync(join(d, "part.json"))) continue;
+    const g = JSON.parse(readFileSync(join(d, "part.json"), "utf8")).ground;
+    if (!g || !existsSync(join(d, g.file))) continue;
+    const b = readFileSync(join(d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size: g.step * g.n, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
+  }
+  if (CELL && !out.length) throw new Error("no ground@i_j/ground.bin found: GROUND's tiles are needed for SF_TILE");
+  return out;
+})();
+/** GROUND's ground at world (x, z): its height and kind, or null outside the tiles or in a building. */
+/**
+ * What LANDMARKS makes in place of houses (their word, 2026-12-22): every house whose middle lies in the Pyramid's lot (with its low annex behind), the Sentinel (46496), and
+ * the block on the Broadway tunnel's east portal (2781, outside the nine tiles).
+ */
+const LANDMARK_LOTS = [[[1192.51, 1925.49], [1192.76, 1924.11], [1221.9, 1928.97], [1223.285, 1920.308], [1219.816, 1919.829], [1229.854, 1854.996], [1230.482, 1851.249], [1230.86, 1849.53], [1194.34, 1846.79], [1132.73, 1836.47], [1131.211, 1845.432], [1129.95, 1846.36], [1120.28, 1904.63], [1120.88, 1906.26], [1120.01, 1911.39], [1122.93, 1911.87], [1123.54, 1913.52], [1180.993, 1922.783], [1181.01, 1923.04], [1183.2, 1922.88], [1183.18, 1922.52], [1190.59, 1923.75], [1190.33, 1925.13], [1192.51, 1925.49]]];
+const LANDMARK_HOUSES = new Set(["46496", "2781"]);
+function inLot(r: number[][], x: number, z: number) { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; }
+function groundBin(x: number, z: number): { y: number; kind: number } | null {
+  const t = GTILES.find((q) => x >= q.x0 && x < q.x0 + q.size && z >= q.z0 && z < q.z0 + q.size);
+  if (!t) return null;
+  const n = t.n, fx = (x - t.x0) / t.step - 0.5, fz = (z - t.z0) / t.step - 0.5;
+  const ci = Math.min(n - 1, Math.max(0, Math.floor(fx + 0.5))), cj = Math.min(n - 1, Math.max(0, Math.floor(fz + 0.5))), kind = t.k[cj * n + ci];
+  if (kind === 255) return null;
+  const i0 = Math.floor(fx), j0 = Math.floor(fz), u = fx - i0, v = fz - j0;
+  let s = 0, w = 0;
+  for (const [di, dj, wt] of [[0, 0, (1 - u) * (1 - v)], [1, 0, u * (1 - v)], [0, 1, (1 - u) * v], [1, 1, u * v]]) {
+    const i = Math.min(n - 1, Math.max(0, i0 + di)), j = Math.min(n - 1, Math.max(0, j0 + dj)), y = t.h[j * n + i];
+    if (t.k[j * n + i] !== kind || !Number.isFinite(y)) continue;
+    s += wt * y; w += wt;
+  }
+  if (w > 1e-6) return { y: s / w, kind };
+  const y = t.h[cj * n + ci];
+  return Number.isFinite(y) ? { y, kind } : null;
+}
 
 // ------------------------------------------------------------------------------------------------ growing arrays
 
@@ -102,7 +159,7 @@ class Mesh {
 
 // ------------------------------------------------------------------------------------------------ materials
 
-const part = DRY ? null : new Part("houses");
+const part = DRY ? null : new Part(PART_NAME);
 const mats: { name: string; m: Record<string, unknown> }[] = [], matOf = new Map<string, number>();
 function mat(name: string, m: Record<string, unknown>) {
   if (!matOf.has(name)) { matOf.set(name, mats.length); mats.push({ name, m: { name, ...m } }); }
@@ -1520,8 +1577,9 @@ let quadsTurned = 0;
  */
 const theirLamps = new Map<string, number[][]>();
 {
-  const f = join(PARTS, "items/part.json");
-  if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
+  // part items, and in the city's tiles theirs per tile too (items@i_j)
+  const dirs = ["items", ...(TILE_MODE && existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^items@-?\d+_-?\d+$/.test(d)) : [])];
+  for (const f of dirs.map((d) => join(PARTS, d, "part.json"))) if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
     if (!(l.lumens > 0)) continue;
     const key = `${Math.floor(l.pos[0] / 4)},${Math.floor(l.pos[2] / 4)}`;
     theirLamps.set(key, [...(theirLamps.get(key) ?? []), [...l.pos, l.lumens]]);
@@ -2717,10 +2775,15 @@ const STREETS: Street[] = (JSON.parse(readFileSync(join(R7, "data/roadgraph.json
   .filter((e) => e.name === "Columbus Avenue" || e.name === "Broadway")
   .map((e) => ({ name: e.name!, w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }))
   .filter((q) => q.p.some((v, i) => i % 2 === 0 && Math.hypot(v - CROSS[0], q.p[i + 1] - CROSS[1]) < 500));
-/** The nearest piece of either street: how far, along which way, which street. */
-function street(x: number, z: number) {
-  let best = { d: Infinity, t: [1, 0], q: [x, z], s: STREETS[0] };
-  for (const q of STREETS) for (let i = 0; i + 3 < q.p.length; i += 2) {
+/** In the city's tiles every street, lane and alley of the nine tiles and 50 m round them: wires run along all of them. */
+const ALL_STREETS: Street[] = !TILE_MODE ? [] : (JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; width: number; points: number[][] }[])
+  .filter((e) => e.points.some(([x, z]) => x > 396 && x < 1264 && z > 1701 && z < 2569))
+  .map((e) => ({ name: e.name ?? "", w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }));
+const WIRE_STREETS = TILE_MODE ? ALL_STREETS : STREETS;
+/** The nearest piece of either street (or of the list given): how far, along which way, which street. */
+function street(x: number, z: number, list = STREETS) {
+  let best = { d: Infinity, t: [1, 0], q: [x, z], s: list[0] };
+  for (const q of list) for (let i = 0; i + 3 < q.p.length; i += 2) {
     const ax = q.p[i], az = q.p[i + 1], dx = q.p[i + 2] - ax, dz = q.p[i + 3] - az, l2 = dx * dx + dz * dz;
     if (l2 < 1e-6) continue;
     const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), qx = ax + dx * u, qz = az + dz * u, d = Math.hypot(x - qx, z - qz);
@@ -2863,7 +2926,7 @@ function wiring(out: Mesh, f0: number, foot: Foot, hid: number) {
       if (L < 3) continue;
       const tx = dx / L, tz = dz / L, mx = ax + dx / 2, mz = az + dz / 2, o = foot.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1, n = [tz * o, -tx * o];
       if (foot.inside(mx + n[0] * 0.3, mz + n[1] * 0.3)) continue;
-      const st = street(mx, mz), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
+      const st = street(mx, mz, WIRE_STREETS), off = st.d - st.s.w / 2, to = [(st.q[0] - mx) / (st.d || 1), (st.q[1] - mz) / (st.d || 1)];
       if (!(off > 0.8 && off < 11 && n[0] * to[0] + n[1] * to[1] > 0.8)) continue;
       // t runs so that (t, up, n) is right-handed as seen from the street: u = 0 at the left end
       const t = [-n[1], n[0]], a = t[0] * tx + t[1] * tz > 0 ? [ax, az] : [rg[i], rg[i + 1]];
@@ -3687,9 +3750,10 @@ const tileFile = (t: string) => (R7_TILES.has(t) ? join(R7, "data/buildings", `$
  * outlines (no 1 m here); so a tower's podium or low wing that the landmark leaves out stays. Not under tunnels, nor under Sutro Tower, whose legs straddle the real sheds at its foot, nor under the Emporium's dome, which sits on its house.
  */
 function underLandmarks() {
-  const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>(), D = join(PARTS, "landmarks");
-  if (!existsSync(join(D, "part.json"))) return gone;
-  const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
+  const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>();
+  // part landmarks, and LANDMARKS' parts of the city's tiles and beyond them (landmarks@i_j, landmarks@far); a mesh once, by its name
+  const dirs = existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^landmarks(@(-?\d+_-?\d+|far))?$/.test(d) && existsSync(join(PARTS, d, "part.json"))) : [], seenMesh = new Set<string>();
+  if (!dirs.length) return gone;
   const inPoly = (r: number[][], x: number, z: number) => { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; };
   const near = (r: number[][], x: number, z: number, d: number) => {
     if (inPoly(r, x, z)) return true;
@@ -3708,8 +3772,11 @@ function underLandmarks() {
   };
   const area = (h: number[][]) => Math.abs(h.reduce((s, p, i) => s + p[0] * h[(i + 1) % h.length][1] - h[(i + 1) % h.length][0] * p[1], 0)) / 2;
   const hulls: { name: string; h: number[][]; box: number[]; top: number }[] = [];
+  for (const D of dirs.map((d) => join(PARTS, d))) {
+  const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
   for (const m of j.meshes as { name: string; verts: number; tris: number; pos: number; idx: number }[]) {
-    if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name)) continue;
+    if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name) || seenMesh.has(m.name)) continue;
+    seenMesh.add(m.name);
     const f = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), I = new Uint32Array(bin.buffer, bin.byteOffset + m.idx, m.tris * 3);
     // pieces joined by triangles
     const up = new Int32Array(m.verts).map((_, i) => i), root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
@@ -3743,6 +3810,7 @@ function underLandmarks() {
       if (h.length < 3 || area(h) < 4) continue;
       hulls.push({ name: m.name, h, box: [Math.min(...h.map((p) => p[0])) - 1, Math.min(...h.map((p) => p[1])) - 1, Math.max(...h.map((p) => p[0])) + 1, Math.max(...h.map((p) => p[1])) + 1], top: top.get(g)! });
     }
+  }
   }
   console.log("landmark outlines:", Object.entries(hulls.reduce((o, L) => ((o[L.name] = (o[L.name] ?? 0) + 1), o), {} as Record<string, number>)).map(([n, k]) => (k > 1 ? `${n} ${k}` : n)).join(", "));
   for (const tile of tiles) {
@@ -3799,11 +3867,58 @@ function falseFront(b: Building) {
   }
 }
 
+/**
+ * In a tile the walls stand on GROUND's ground: a street front gets its heights along it from ground.bin (0.6 m out, about every metre), and a side or back wall that one can
+ * walk along (road, kerb or walk before it for most of its length, as GROUND has it: an alley, a lane, a place) becomes a street front, made as one.
+ */
+const regroundStats = { fronts: 0, alleys: 0, samples: 0, moved: 0, most: 0 };
+function reground(b: Building, ox: number, oz: number) {
+  for (const p of b.parts) {
+    const r = p.ring, n = r.length / 2;
+    p.edges ??= [];
+    let area = 0;
+    for (let k = 0; k < n; k++) { const k2 = (k + 1) % n; area += r[k * 2] * r[k2 * 2 + 1] - r[k2 * 2] * r[k * 2 + 1]; }
+    for (let k = 0; k < n; k++) {
+      const e = (p.edges[k] ??= { k: "rear" });
+      if (e.k === "party") continue;
+      const k2 = (k + 1) % n, ax = r[k * 2] + ox, az = r[k * 2 + 1] + oz, bx = r[k2 * 2] + ox, bz = r[k2 * 2 + 1] + oz, L = Math.hypot(bx - ax, bz - az);
+      if (L < (e.k === "street" ? 0.5 : 3)) continue;
+      const tx = (bx - ax) / L, tz = (bz - az) / L, nx = area > 0 ? tz : -tz, nz = area > 0 ? -tx : tx;
+      const m = Math.max(1, Math.round(L)), us: number[] = [], ys: number[] = [];
+      let walk = 0;
+      for (let q = 0; q <= m; q++) {
+        const u = Math.min(L - 0.15, Math.max(0.15, (L * q) / m)), at = (w: number) => groundBin(ax + tx * u + nx * w, az + tz * u + nz * w);
+        const g = at(0.6), g2 = e.k === "street" ? null : at(1.5);
+        if ((g && g.kind >= 1 && g.kind <= 3) || (g2 && g2.kind >= 1 && g2.kind <= 3)) walk++;
+        if (g) { us.push(u); ys.push(g.y); }
+      }
+      if (e.k !== "street") {
+        if (walk < 0.6 * (m + 1) || ys.length < 0.6 * (m + 1)) continue;
+        // how far to the road, for the generator's choice of the main front
+        let d = 1.5;
+        for (let w = 0.5; w < 8; w += 0.25) { const g = groundBin(ax + tx * L * 0.5 + nx * w, az + tz * L * 0.5 + nz * w); if (g?.kind === 1) { d = w; break; } }
+        Object.assign(e, { k: "street", d, w: ys.reduce((a, v) => a + v, 0) / ys.length });
+        delete e.shop;
+        regroundStats.alleys++;
+      }
+      if (ys.length < 2) continue;
+      // the profile: the ends, and what lies more than 3 cm off the straight line between kept points
+      const keep = [0, ys.length - 1], off = (i: number, a: number, c: number) => Math.abs(ys[i] - (ys[a] + ((ys[c] - ys[a]) * (us[i] - us[a])) / (us[c] - us[a] || 1)));
+      const split = (a: number, c: number) => { let bi = -1, bd = 0.03; for (let i = a + 1; i < c; i++) { const d = off(i, a, c); if (d > bd) { bd = d; bi = i; } } if (bi >= 0) { keep.push(bi); split(a, bi); split(bi, c); } };
+      split(0, ys.length - 1);
+      keep.sort((a, c) => a - c);
+      const was = e.wa ?? e.w;
+      e.wa = ys[0]; e.wb = ys[ys.length - 1]; e.w = ys[Math.floor(ys.length / 2)];
+      e.gp = keep.slice(1, -1).flatMap((i) => [Math.round(us[i] * 100) / 100, Math.round(ys[i] * 1000) / 1000]);
+      if (was !== undefined) { const dv = Math.abs(was - e.wa); regroundStats.moved += dv; regroundStats.most = Math.max(regroundStats.most, dv); }
+      regroundStats.fronts++; regroundStats.samples += ys.length;
+    }
+  }
+}
+
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
 const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
-/** The tiles for items: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order items asked for them. */
-const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
-const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
+
 let northCount = 0;
 const northTally = [0, 0];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
@@ -3815,14 +3930,22 @@ for (const tile of tiles) {
     if (under) b.parts = b.parts.filter((_, pi) => !under.parts.has(pi));
     const bb = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of b.parts) for (let k = 0; k < p.ring.length; k += 2) { const x = p.ring[k] + ti * 256, z = p.ring[k + 1] + tj * 256; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); }
-    const d = dist(bb), ring = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";
+    const d = dist(bb), it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    let ring: "A" | "B" | "C" | "D" = d <= RING.A ? "A" : d <= RING.B ? "B" : d <= RING.C ? "C" : "D";
+    if (CELL) {
+      // a tile: all of its houses as ring A's, but what LANDMARKS makes
+      if (it !== `${CELL[0]}_${CELL[1]}` || LANDMARK_HOUSES.has(String(b.id)) || LANDMARK_LOTS.some((r) => inLot(r, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2))) return;
+      ring = "A";
+    } else if (FAR_MODE) {
+      if (ITEM_TILES.includes(it) || LANDMARK_HOUSES.has(String(b.id))) return;
+      if (ring === "A" || ring === "B") ring = "C";
+    }
     if (ring === "D" && !north) {
       const cx = (bb[0] + bb[2]) / 2 - EYE[0], cz = (bb[1] + bb[3]) / 2 - EYE[1];
       let da = Math.atan2(cx, cz) - LOOK; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > WIDE) return;
     }
-    const it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
-    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !ONLY.includes(ring)) return;
+    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !TILE_MODE && !ONLY.includes(ring)) return;
     falseFront(b);
     want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
     if (north) northCount++;
@@ -3840,7 +3963,7 @@ if (ROOMS_TILES) want.sort((a, b) => ITEM_TILES.indexOf(a.it) - ITEM_TILES.index
 let tileNow: string | null = null;
 const tilesDone = new Set<string>();
 function flushTile() {
-  if (!ROOMS_TILES || tileNow === null) return;
+  if (!(ROOMS_TILES || CELL) || tileNow === null) return;
   const [i, j] = tileNow.split("_").map(Number), f = join(HOME, `scratch-ref/sf-drive/work/houses/rooms_for_items@${tileNow}.json`);
   // what ring C draws (windows(), not near): the glass flat 6 cm behind the face of the wall, a dark plane 1.3 m behind it and 0.3 m wider all round; no ledge, nothing hung
   const asC = { glass: 0.06, backing: 1.3, backingWider: 0.3, room: false };
@@ -3849,7 +3972,7 @@ function flushTile() {
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({
     about: "shop rooms and upper windows of the houses of one tile (houses.ts --rooms-tiles, FOR_ITEMS); a house's records are all in the tile of its middle, so a few lie a little outside it",
-    rings: "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
+    rings: CELL ? "the city's tile as part houses@i_j has it: every house as ring A's, its rooms with walls, floor and ceiling" : "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
     coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: tileNow,
     scene: { x: [256 * i - 128, 256 * i + 128], z: [256 * j - 128, 256 * j + 128] }, world: { x: [ORIGIN[0] + 256 * i - 128, ORIGIN[0] + 256 * i + 128], z: [ORIGIN[2] + 256 * j - 128, ORIGIN[2] + 256 * j + 128] },
     ...FOR_ITEMS,
@@ -3859,6 +3982,7 @@ function flushTile() {
   tilesDone.add(tileNow);
   FOR_ITEMS.shops.length = 0; FOR_ITEMS.windows.length = 0;
 }
+if (CELL) tileNow = `${CELL[0]}_${CELL[1]}`;
 for (const w of want) {
   const { tile, json, i, d, north } = w;
   if (ROOMS_TILES && w.it !== tileNow) { flushTile(); tileNow = w.it; }
@@ -3878,6 +4002,7 @@ for (const w of want) {
   doorsNow = [];
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
+  if (CELL) reground(json.buildings![i], ox, oz);
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
@@ -3938,7 +4063,7 @@ for (const w of want) {
 flushTile();
 for (const t of ITEM_TILES) if (ROOMS_TILES && !tilesDone.has(t)) { tileNow = t; flushTile(); }
 for (const [key, m] of byTile) if (part) m.write(part, key);
-if (part && ONLY.includes("A") && ONLY.includes("B")) {
+if (part && !TILE_MODE && ONLY.includes("A") && ONLY.includes("B")) {
   const f = process.env.SF_ITEMS_OUT ?? join(HOME, "scratch-ref/sf-drive/work/houses/rooms_for_items.json");
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({ about: "shop rooms and upper windows of part houses, rings A and B (houses.ts, FOR_ITEMS)", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", ...FOR_ITEMS }));
@@ -3950,6 +4075,7 @@ console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats)
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));
+if (CELL) console.log("tile", PART_NAME, "fronts on GROUND's ground:", regroundStats.fronts, "of them side or back walls along an alley or lane, now fronts:", regroundStats.alleys, "mean move at their start", (regroundStats.moved / Math.max(1, regroundStats.fronts)).toFixed(3), "m, most", regroundStats.most.toFixed(2), "m");
 console.log("front doors:", JSON.stringify(entStats), "room depths given up for a door's recess:", roomsByDoors, "houses with the city's numbers:", Object.keys(ADDR).length);
 console.log("window panes:", JSON.stringify(paneStats), "dressed in other cuts:", JSON.stringify(dressCuts), "cats:", JSON.stringify(catStats), "floor lamps:", floorLamps);
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
