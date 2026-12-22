@@ -25,6 +25,8 @@ import kerbs as kb
 import covers as cv
 import gutters as gt
 import potholes as ph
+import paving as pv
+import stairs as st
 import sfm
 
 def tiles_of(box):
@@ -70,6 +72,7 @@ def main(out, box=RING_A):
     B = [b.intersection(Wa.buffer(-0.05)) for b in B if b.intersects(Wa)]
     B = [p for b in B for p in polys(b, 0.05)]
     trees = np.array([b.centroid.coords[0] for b in B]) if B else np.zeros((0, 2))
+    wells = list(B)
     print(f"{len(comps)} pieces of walk, {Wa.area:.0f} m2; {len(kerbs)} kerb runs; {len(B)} beds; {time.time() - t0:.1f} s", flush=True)
     surface = sl.Surface(Heights(walk))
     rng = np.random.default_rng(7)
@@ -77,9 +80,30 @@ def main(out, box=RING_A):
     C = cv.rows(box)
     boxes = cv.walk_boxes(C, Wa)
     print(f"covers: {len(C)}, {len(boxes)} in the walk", flush=True)
-    tops, walls, bottoms, n = sl.slabs(Wa, kerbs, B + boxes, trees, rng, surface)
+    # walks of brick and stone (Jackson Square), and walks laid as stairs where they climb too steeply (Kearny's Macchiarini Steps): the slabs
+    # keep off them
+    PZ = pv.zones(Wa, box)
+    SZ = st.zones(Wa, surface, box)
+    taken = [z for z, _, _ in PZ] + [z for z, _, _ in SZ]
+    tops, walls, bottoms, n = sl.slabs(Wa, kerbs, B + boxes + taken, trees, rng, surface)
     M = sl.meshes(tops, walls, bottoms, surface)
     print(f"{n} slabs; " + ", ".join(f"{k} {len(v[2])} t" for k, v in M.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    more, units = {}, 0
+    for z, pattern, axis in PZ:
+        got, k = pv.lay(z, pattern, kerbs, axis, B + boxes, trees, surface, rng)
+        units += k
+        for name, v in got.items():
+            more.setdefault(name, []).append(v)
+    flights, nsteps = st.build(SZ, surface, rng)
+    for name, v in flights.items():
+        more.setdefault(name, []).append(v)
+    for name, vs in more.items():
+        base, F = 0, []
+        for v in vs:
+            F.append(v[2] + base); base += len(v[0])
+        M[name] = tuple(np.concatenate([v[q] for v in vs]) if q != 2 else np.concatenate(F) for q in range(len(vs[0])))
+    print(f"paving: {len(PZ)} pieces, {units} units; stairs: {len(SZ)} flights, {nsteps} treads; "
+          + ", ".join(f"{k} {len(M[k][2])} t" for k in more) + f"; {time.time() - t0:.1f} s", flush=True)
     # beds: the soil 4 cm down, walls from the joint
     soil_V, soil_N, soil_F, side = [], [], [], []
     n0 = 0
@@ -117,7 +141,7 @@ def main(out, box=RING_A):
     x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
     x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
     gut = gt.Gutters(road, C, (x0, z0, x1, z1))
-    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0), out / "kerb_letters.png", gut=gut)
+    K, kplan, kstat, klines = kb.build(curb, road, surface, Wa.buffer(1.0), out / "kerb_letters.png", gut=gut)
     print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     GU, gchunks, gstat = gut.meshes()
     cut = gt.cut(road, gchunks)
@@ -142,6 +166,19 @@ def main(out, box=RING_A):
     cuts += [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
     conc = [p for p, k in col if k == "concrete"]
     (out / "covers.json").write_text(json.dumps({"dips": cv.dips(C, road_plan, rng)}))
+    # what the others need from the ground, in the world's frame: the wells' outlines (soil 4.5 cm under the walk), the lids' places and the
+    # heights round them, every kerb's foot with its heights and paint, the flights of steps and the walks of brick and stone
+    ring = lambda g: np.round(np.asarray(g.exterior.coords)[:-1], 3).tolist()                       # noqa: E731
+    (out / "places.json").write_text(json.dumps({
+        "frame": "world x, z, y in metres",
+        "wells": [dict(ring=ring(b), x=round(b.centroid.x, 3), z=round(b.centroid.y, 3), y_walk=round(float(surface(np.array([b.centroid.coords[0]]))[0]), 3),
+                       y_soil=round(float(surface(np.array([b.centroid.coords[0]]))[0]) - 0.045, 3)) for b in wells],
+        "lids": [dict(kind=c.kind, look=c.look, x=round(c.plan.centroid.x, 3), z=round(c.plan.centroid.y, 3), y=round(c.y, 3),
+                      where="road" if road_plan.contains(c.plan.centroid) else "walk" if Wa.contains(c.plan.centroid) else "other") for c in C],
+        "kerbs": klines,
+        "flights": [dict(ring=ring(z), up=np.round(u, 4).tolist()) for z, a, u in SZ],
+        "paving": [dict(ring=ring(z), pattern=pattern) for z, pattern, _ in PZ],
+    }))
     # potholes: in old asphalt in the wheel paths, off paint, patches, lids, rails and gutters; the open ones cut out of the road
     rails = [m for t in TILES for m in marks[t] if m.material == "rail"]
     avoid = shapely.union_all([shapely.union_all([p for v in list(cw.values()) + list(ot.values()) for p in v]).buffer(0.1),
@@ -217,7 +254,8 @@ def main(out, box=RING_A):
     print(f"collars: {len(col) - len(conc)} of asphalt, {len(conc)} of concrete", flush=True)
     print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {npv} v; {time.time() - t0:.1f} s", flush=True)
     extra += [dict(name=k, **d) for k, d in plates.items()]
-    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel",
+            "paver": "paver", "paver joint": "joint", "flag": "flag", "flag joint": "joint", "step": "walk", "step riser": "walk", "step side": "walk", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
                                  for k, v in M.items() if v is not None] + [dict(name=k, material=mats[k], **v) for k, v in K.items()]
               + [dict(name=k, material="gutter" if k == "gutter" else "asphalt", **v) for k, v in GU.items()]

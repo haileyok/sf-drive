@@ -171,6 +171,31 @@ def tone(c, rng, dirt):
     return np.array([*np.clip(rgb ** (1 / 2.2) * 255, 0, 255), dirt * 255]).round().astype(np.uint8)
 
 
+def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
+    """Some slabs broken in two by a crack: most of those beside a tree, whose roots lift them (the crack runs across the roots, round the
+    tree), and a few anywhere else (across the slab). A crack is a ragged line 3 to 8 mm wide; each half settles and lifts on its own."""
+    out = []
+    for p in pieces:
+        c = np.asarray(p.centroid.coords[0])
+        d, k = tk.query(c) if tk is not None else (np.inf, 0)
+        if p.area < 0.25 or rng.random() > (near if d < LIFT else far):
+            out.append(p)
+            continue
+        if d < LIFT:
+            r = (c - trees[k]) / max(d, 1e-6)
+            u = np.array([-r[1], r[0]])                     # round the tree
+        else:
+            a = rng.uniform(0, np.pi)
+            u = np.array([np.cos(a), np.sin(a)])
+        n = np.array([-u[1], u[0]])
+        t = np.linspace(-1.0, 1.0, 7)
+        line = c + rng.uniform(-0.15, 0.15) * n + np.outer(t, u) + np.outer(rng.normal(0, 0.025, len(t)), n)
+        g = p.difference(shapely.LineString(line).buffer(rng.uniform(0.0015, 0.004), cap_style="flat", join_style="mitre"))
+        parts = polys(g, 0.01)
+        out += parts if len(parts) >= 2 else [p]
+    return out
+
+
 def slabs(walk, kerb_lines, holes, trees, rng, surface):
     """walk: (Multi)Polygon of the sidewalk; kerb_lines: [(a, b)] runs of the kerb's foot; holes: [Polygon]; trees: (n, 2)."""
     hole = shapely.union_all(holes) if holes else shapely.Polygon()
@@ -200,6 +225,7 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
             pieces += [p for c in cells for p in polys(c, 0.003)]
         if not pieces:
             continue
+        pieces = crack(pieces, tk, trees, rng)
         # every slab: its own triangles, lifted beside a tree
         for p in pieces:
             V2, F = triangulate(p)

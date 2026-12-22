@@ -11,7 +11,7 @@ From roadwear.py's wear strips (uv.x = metres from the middle of the lane, + 16 
 and from the heights of the rebuilt ground. Its noise hangs on the world (a pixel's noise is the same in every picture that holds it).
 
 For a tile also the heights for whoever walks (--bin): 1024 x 1024 cells of 25 cm over the tile, row 0 at the south edge, f32 heights (world y of
-the highest flat ground in the cell's middle, NaN where there is none: in buildings), then u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk,
+the highest flat ground in the cell's middle, bridges' decks and walls' tops left out, NaN where there is none: in buildings), then u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk,
 255 none).
 
   python map.py <out.png> [fine dir] [--tile i,j [--bin ground.bin]]
@@ -131,8 +131,9 @@ def main(out, fine, bin_out=None):
         ij = f.stem.split("_")
         off = [int(ij[0]) * TILE, 0, int(ij[1]) * TILE] if len(ij) == 2 and f.stem != "fine" else [0, 0, 0]
         for m in sfm.read(f):
-            # the floors of the boxes under ITEMS' lids hold no water that shows: the lid lies over them
-            if m["material"] in ("rail",) or m["material"].startswith("paint") or m["name"] == "box floor":
+            # the floors of the boxes under ITEMS' lids hold no water that shows: the lid lies over them. Bridges' decks and the tops of walls
+            # are no ground for whoever walks or drives under or beside them
+            if m["material"] in ("rail",) or m["material"].startswith("paint") or m["name"] in ("box floor", "deck", "girder", "parapet", "column", "retaining"):
                 continue
             V = np.asarray(m["position"], float) + off
             F = np.asarray(m["index"], np.int64).reshape(-1, 3)
@@ -141,7 +142,7 @@ def main(out, fine, bin_out=None):
             T = T[(hi[:, 0] >= X0) & (lo[:, 0] <= X0 + SIZE) & (hi[:, 2] >= Z0) & (lo[:, 2] <= Z0 + SIZE)]
             n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
             up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
-            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk") else 0.0
+            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk", "paver", "flag") else 0.0
             A = np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)
             tops.append((T[up][:, :, [0, 2]], A))
     print(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
