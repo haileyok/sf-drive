@@ -4,7 +4,7 @@
  * buses that halt at their stops. Cut down to some fifty cars within 250 m of the block that come and go out of sight.
  *
  * Time: every car looks around and moves 15 times a second, a quarter of them at a time, so that every frame does about as much. What is drawn lies one such step behind
- * and glides between the last two: the body, the two front wheels (they steer) and the rear wheels as one (rolling).
+ * and glides between the last two: the body, the two front wheels (they steer), the rear wheels as one (rolling), and within 100 m its driver.
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl).
  */
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
@@ -16,7 +16,7 @@ export interface Mover {
 
 // ---------------------------------------------------------------- moves.json
 
-interface BodyJ { key: string; kind: string; body: string; wheel: string; rear: string; length: number; width: number; height: number; base: number; front: number; hubs: number[][]; radius: number; share: number; own: boolean }
+interface BodyJ { key: string; kind: string; body: string; wheel: string; rear: string; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][]; radius: number; share: number; own: boolean }
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
 interface LaneJ { name: string; street: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; entry: boolean; halts: number[] | null }
 interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[] }
@@ -62,7 +62,7 @@ function yOn(p: Path, s: number, k: number): number {
 
 // ---------------------------------------------------------------- cars
 
-interface Body { mesh: string; wheel: string; rear: string; length: number; base: number; share: number; radius: number; bus: boolean; hubs: number[][]; lamp: number[] }
+interface Body { mesh: string; wheel: string; rear: string; driver: number[] | null; length: number; base: number; share: number; radius: number; bus: boolean; hubs: number[][]; lamp: number[] }
 interface Car {
   slot: number; live: boolean; id: number; body: Body; path: Path; s: number; v: number; a: number; length: number; base: number;
   next: Path | null; go: boolean; since: number; stood: number; stuck: number; prev: Path | null; tail: Path[]; tailLeft: number[];
@@ -143,7 +143,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   const isRoute = (p: Path): boolean => routes.has(p.lane!.street);
 
   // ---- bodies and their looks
-  const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, length: b.length, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
+  const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, driver: b.driver, length: b.length, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
     lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12] }));
   let paintSum = 0;
   for (const [, w] of data.paints) paintSum += w;
@@ -156,7 +156,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   for (let i = 0; i < N; i++) pool.push({
     slot: i, live: false, id: 0, body: bodies[0], path: lanes[0], s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, word: 0, dusk: 18, beat: 0,
-    p0: new Float64Array(8), p1: new Float64Array(8), t1: 0, y: 0, pitch: 0, roll: 0, pv: 0, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
+    p0: new Float64Array(8), p1: new Float64Array(8), t1: 0, y: 0, pitch: 0, roll: 0, pv: 0, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
   });
   let count = 0, live = 0, buses = 0, now = 0;
   const first = new Int16Array(ROW * ROW), after = new Int16Array(N);
@@ -477,7 +477,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   // ---- lenses
   const carL = data.carLenses.map((l) => ({ plan: data.plans.find((p) => p.id === l.plan)!, segs: l.segs }));
   const pedL = data.pedLenses.map((l) => ({ ...l, g: groups.get(l.group) ?? null }));
-  const slots = N * 4 + carL.length + pedL.length;
+  const slots = N * 5 + carL.length + pedL.length;
   let lamps = false, hour = 12, lastHour = -1;
   const beams = Array.from({ length: LAMPS * 2 }, () => ({ pos: [0, 0, 0], dir: [0, 0, 1], lumens: LAMP.lumens, color: LAMP.color, angle: LAMP.angle })), best: Car[] = [];
 
@@ -506,7 +506,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
         M[0] = X0; M[1] = Y0; M[2] = Z0; M[3] = x; M[4] = X1; M[5] = Y1; M[6] = Z1; M[7] = y; M[8] = X2; M[9] = Y2; M[10] = Z2; M[11] = z;
         const lit = lamps && hour > 16.9 + c.dusk || lamps && hour < 7.2 - c.dusk, blinkOn = c.blink !== 0 && (flash + c.beat) % 1 < 0.5;
         const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && c.blink < 0 ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
-        const b = c.body, slot = i * 4;
+        const b = c.body, slot = i * 5;
         put(slot, b.mesh, M, word);
         // wheels: spin about the axle; the front ones steer about their hub (beyond 150 m nobody sees them turn: they stand still in the body)
         const near = c.d2 < 22500, cs = near ? Math.cos(sp0) : 1, ss = near ? Math.sin(sp0) : 0, ct = near ? Math.cos(st) : 1, sn = near ? Math.sin(st) : 0;
@@ -525,9 +525,17 @@ export default function start(raw: unknown, clock: () => number): Mover {
         W[2] = -ss * Y0 + cs * Z0; W[6] = -ss * Y1 + cs * Z1; W[10] = -ss * Y2 + cs * Z2;
         W[3] = hub[1] * Y0 + hub[2] * Z0 + x; W[7] = hub[1] * Y1 + hub[2] * Z1 + y; W[11] = hub[1] * Y2 + hub[2] * Z2 + z;
         put(slot + 3, b.rear, W, word);
+        // the driver, where a window lets one see in
+        const at = b.driver;
+        if (at && c.d2 < 10000) {
+          const D = c.m[4];
+          D[0] = X0; D[1] = Y0; D[2] = Z0; D[4] = X1; D[5] = Y1; D[6] = Z1; D[8] = X2; D[9] = Y2; D[10] = Z2;
+          D[3] = at[0] * X0 + at[1] * Y0 + at[2] * Z0 + x; D[7] = at[0] * X1 + at[1] * Y1 + at[2] * Z1 + y; D[11] = at[0] * X2 + at[1] * Y2 + at[2] * Z2 + z;
+          put(slot + 4, 'driver', D);
+        }
       }
       // lenses: the car heads of each plan as its cycle says, the hands and figures for people on foot as their group's green
-      let s = N * 4;
+      let s = N * 5;
       for (const l of carL) {
         const p = l.plan, u = (((T + p.offset) % p.cycle) + p.cycle) % p.cycle;
         let mesh: string | null = null;

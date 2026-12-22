@@ -357,7 +357,7 @@ if (RINGS >= 2 && existsSync(CROWNS)) {
   // what grows on Telegraph Hill: tall blue gums and Monterey pines, wide cypresses, and small trees under them
   const kindOf = (h, r, u) => (h >= 20 ? (u < 0.7 ? 'tree_eucalyptus' : 'tree_pine') : h >= 9 ? (r / h > 0.38 ? 'tree_cypress' : u < 0.5 ? 'tree_pine' : u < 0.75 ? 'tree_eucalyptus' : 'tree_cypress')
     : ['tree_pittosporum', 'tree_metrosideros', 'tree_olive'][Math.floor(u * 3)]);
-  const tally = new Map();
+  const tally = new Map(), hill = groundAt([TOWER[0] - 90, TOWER[1] - 90, TOWER[0] + 90, TOWER[1] + 90]);   // GROUND's far tiles there, once they come
   for (const [cx, cz, gy, top, cr] of JSON.parse(readFileSync(CROWNS, 'utf8')).crowns) {
     const dx = cx - TOWER[0], dz = cz - TOWER[1], along = dx * fx + dz * fz, across = dx * fz - dz * fx;
     if (Math.hypot(dx, dz) < 12.1 || (along > 0 && along < 32 && Math.abs(across) < 7.2)) { bump(tally, 'on the base or the terraces: left out'); continue; }
@@ -387,8 +387,10 @@ if (RINGS >= 2 && existsSync(CROWNS)) {
     used.add(t.key);
     const [file, node] = await form(t.key, 2), m = await mesh(file, node);
     if (m === undefined) continue;
-    part.instance(m, matrix(got.x, (ground(got.x, got.z, gy) ?? gy) - 0.2, got.z, (u * 43.98) % 6.2832, t.scale));
+    const y = hill(got.x, got.z, gy);
+    part.instance(m, matrix(got.x, y ?? gy - 0.2, got.z, (u * 43.98) % 6.2832, t.scale));
     bump(tally, got.why);
+    if (y === null) bump(tally, 'on the lidar\'s ground (no part ground there)');
     bump(count, `${kind} by Coit Tower`);
     tris += part.json.meshes[m].tris;
   }
