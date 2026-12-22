@@ -418,10 +418,9 @@ def hotel(B):
     w = Wall(B, (XE, YS), (XW, YS))             # California Street
     ends(B, w)
     street_(B, w, 1)
-    w = Wall(B, (XW, YN), (XE, YN))
+    w = Wall(B, (XW, YN), (XE, YN))             # the plain corner by the arcade: cast in lifts and bays like the foot of the street walls
     ends(B, w)
-    with B.paint(K1, .02):
-        w.rect(0, w.L, -1, H0, CON())
+    cast(B, w, (-1, 2.6, 5.2, 6.1, 8.9, 11.5, 13.8, H0), [w.L * i / 3 for i in range(4)])
     blind(B, Wall(B, (XW, YS), (XW, 42.6)), -1, TOP + 1, CON())
     w = Wall(B, (XW, 42.6), M0)                 # beside the core
     blind(B, w, -1, TOP + 1, EC.PRE())
