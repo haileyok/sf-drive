@@ -4042,6 +4042,7 @@ function chinatown(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fi
     const pr = new Probe(out, f0, f1, F.a, F.t, F.n, F.L, gF + 1.5, top + 2);
     const mine = wins.map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1] }; })
       .filter((q) => Math.abs(q.w) < 0.6 && q.dn > 0.9 && q.u > -0.3 && q.u < F.L + 0.3).sort((a, b) => a.sill - b.sill);
+    const recs = new Map(mine.map((q) => [q, wins.find((w) => { const dx = w.c[0] - F.a[0], dz = w.c[2] - F.a[1]; return Math.abs(dx * F.t[0] + dz * F.t[1] - q.u) < 1e-6 && w.sill === q.sill; }) as unknown as Record<string, unknown>]));
     const floors: (typeof mine)[] = [];
     // a storey's windows: sills within 2 m of its lowest (a high small window or a transom is on the same floor)
     for (const q of mine) { const f = floors[floors.length - 1]; if (f && q.sill - f[0].sill < 2) f.push(q); else floors.push([q]); }
@@ -4098,7 +4099,7 @@ function chinatown(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fi
           for (let y = ys - 0.1; good && y <= ys + 1.1; y += 0.15) if (pr.face(u, y, 0.15, 1.2, () => true) !== null) good = false;
         }
         if (good && ESCAPES.some((e) => [e.a, e.b].some((p) => { const dx = p[0] - F.a[0], dz = p[1] - F.a[1], u = dx * F.t[0] + dz * F.t[1]; return Math.abs(dx * F.n[0] + dz * F.n[1]) < 1 && u > u0 - 2 && u < u1 + 2; }))) good = false;
-        if (good) balcony(out, F, u0, u1, ys, D, kind, rail, slab, fine);
+        if (good) { balcony(out, F, u0, u1, ys, D, kind, rail, slab, fine); for (const q of f) if (q.u > u0 && q.u < u1) { const rc = recs.get(q); if (rc) rc.balcony = { floorTop: r3(ys), depth: r3(D), railTop: r3(ys + 0.98) }; } }
         if (good && process.env.CHINA_LOG) { const p = cAt(F, (u0 + u1) / 2, ys, 0); console.log("balcony", (p[0] + ORIGIN[0]).toFixed(1), p[1].toFixed(1), (p[2] + ORIGIN[2]).toFixed(1), "n", F.n.map((v) => v.toFixed(2)).join(" ")); }
       }
     }
@@ -4282,10 +4283,10 @@ const DM = {
   granite: (k: string) => mat(`polished granite ${k}`, { family: "pbr", color: pic(`granite_${k}_c.webp`), detail: pic("granite_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 1, p: [0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
 };
 const districtStats = { shutters: 0, shut: 0, folded: 0, swung: 0, arches: 0, plinthM: 0, tris: 0 };
-type Win = { u: number; w: number; half: number; sill: number; top: number; dn: number };
+type Win = { u: number; w: number; half: number; sill: number; top: number; dn: number; rec: Record<string, unknown> };
 /** The windows of a house (FOR_ITEMS from w0 on) in front F, by u. */
 const winsOn = (F: SFront, w0: number): Win[] => (FOR_ITEMS.windows.slice(w0) as { c: number[]; w: number; sill: number; top: number; n: number[] }[])
-  .map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, top: q.top, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1] }; })
+  .map((q) => { const dx = q.c[0] - F.a[0], dz = q.c[2] - F.a[1]; return { u: dx * F.t[0] + dz * F.t[1], w: dx * F.n[0] + dz * F.n[1], half: q.w / 2, sill: q.sill, top: q.top, dn: q.n[0] * F.n[0] + q.n[1] * F.n[1], rec: q as unknown as Record<string, unknown> }; })
   .filter((q) => Math.abs(q.w) < 0.6 && q.dn > 0.9 && q.u > -0.3 && q.u < F.L + 0.3).sort((a, b) => a.u - b.u);
 
 /**
@@ -4319,13 +4320,14 @@ function jackson(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fine
         districtStats.arches++;
       }
       if (!shutters) return;
-      const shut = r(10 + k) < 0.08;
+      const shut = r(10 + k) < 0.08, sides: string[] = [];
+      q.rec.shutters = { state: shut ? "shut" : "open", sides };
       for (const sg of [-1, 1]) {
         const uj = q.u + sg * (q.half + 0.02);
         let c: number[], ax: number[], az: number[], hx: number, hz: number;
-        if (shut) { c = cAt(F, q.u + sg * (lw / 2), yc, 0.035); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.shut++; }
-        else if (flat(uj + sg * 0.03, uj + sg * (lw + 0.04), q.sill + 0.05, q.top - 0.05)) { c = cAt(F, uj + sg * (0.03 + lw / 2), yc, 0.016); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.folded++; }
-        else { c = cAt(F, uj, yc, 0.03 + lw / 2); ax = nv3; az = tv; hx = lw / 2; hz = 0.012; districtStats.swung++; }
+        if (shut) { c = cAt(F, q.u + sg * (lw / 2), yc, 0.035); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.shut++; sides.push("shut"); }
+        else if (flat(uj + sg * 0.03, uj + sg * (lw + 0.04), q.sill + 0.05, q.top - 0.05)) { c = cAt(F, uj + sg * (0.03 + lw / 2), yc, 0.016); ax = tv; az = nv3; hx = lw / 2; hz = 0.012; districtStats.folded++; sides.push(`folded flat on the wall, ${r3(lw)} m wide beside the window`); }
+        else { c = cAt(F, uj, yc, 0.03 + lw / 2); ax = nv3; az = tv; hx = lw / 2; hz = 0.012; districtStats.swung++; sides.push(`swung open square to the wall at the jamb, ${r3(lw + 0.03)} m out`); }
         fbox(out, c, ax, [0, 1, 0], az, hx, H / 2, hz, iron, DM.shutter());
         if (fine) {
           // the face away from the wall: a frame and two straps standing 6 mm off the plate
