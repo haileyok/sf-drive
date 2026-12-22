@@ -22,6 +22,7 @@
 | Trees from scans: island_tree_01 (leaves), searsia_burchellii (dead twigs), chinese_hackberry_bark, brown_mud_03 (soil on the foot and in the beds); cut out, recoloured and grown on our own skeletons | polyhaven.com | CC0 |
 | Leaves on the trees: LeafSet001, 010, 011, 013, 014, 019, 022, 024; cut out and recoloured | ambientCG.com | CC0 |
 | Tree bark and wood: palm_bark, palm_tree_bark, sakura_bark, bark_willow_02, japanese_zelkova_bark, bark_bluegum, trident_maple_bark, bark_brown_01, chinese_cedar_bark, pine_bark, metasequoia_bark, moss_wood (stakes); weeds on the ground: brown_mud_leaves_01; paving round the beds: granular_concrete, gravel_concrete | polyhaven.com | CC0 |
+| Street trees near the block (part trees), grown by our own program with leaves painted by it: barks chinese_hackberry_bark, bark_willow_02, sakura_bark, japanese_zelkova_bark, bark_bluegum, japanese_sycamore, trident_maple_bark (relief drawn from their colour) | polyhaven.com | CC0 |
 | Wood of the utility poles: modular_electricity_poles. Cloth covers of parked cars and motorcycles: covered_car (texture; its shape is laid over our own bodies) | polyhaven.com | CC0 |
 | Flag of California on flagpoles | commons.wikimedia.org | public domain |
 | Lettering on vehicles, street signs, shelters and pay stations, drawn into textures or cut from outlines (the fonts themselves are not shipped): Abril Fatface, Archivo Black, Barlow Condensed, Bebas Neue, Bungee, Lobster, Oswald, Pacifico, Poppins, Righteous, Shrikhand | Google Fonts | SIL Open Font Licence |
