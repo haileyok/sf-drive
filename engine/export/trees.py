@@ -427,6 +427,54 @@ def grown(key, v, s, h, young):
     return pieces
 
 
+def wells():
+    """GROUND's wells round the trees (places.json of its tiles ground@i_j, over the nine tiles; the region's older file beyond them)"""
+    import re
+    W, seen = [], set()
+    for f in sorted((SF / "engine/parts").glob("ground@*/places.json")):
+        if re.fullmatch(r"ground@-?\d+_-?\d+", f.parent.name):
+            for w in json.loads(f.read_text())["wells"]:
+                if (k := (round(w["x"], 2), round(w["z"], 2))) not in seen:
+                    seen.add(k)
+                    W.append(w)
+    f = SF / "engine/cache/tiles_r2/places.json"
+    if f.exists():
+        W += [w for w in json.loads(f.read_text())["wells"] if not (AREA[0] <= w["x"] < AREA[2] and AREA[1] <= w["z"] < AREA[3])]
+    return W
+
+
+def stand(R, ti, tj):
+    """Each tree of tile ti, tj on GROUND's ground (ground.bin: 1024 x 1024 heights of 25 cm cells from the tile's corner, rows along z, none
+    under houses; then a kind a cell: 1 road): in a well on its soil, else on the ground there; a street tree's look turned so that its +x,
+    pruned high, points to the nearest road within 6 m. Without the tile's ground the trees keep round7's heights (trees.mjs)."""
+    gb = SF / f"engine/parts/ground@{ti}_{tj}/ground.bin"
+    if not gb.exists():
+        return
+    from scipy.ndimage import distance_transform_edt
+    x0, z0 = ORIGIN_X + TILE * (ti - .5), ORIGIN_Z + TILE * (tj - .5)
+    raw = np.fromfile(gb, dtype=np.uint8)
+    G = raw[:1024 * 1024 * 4].view(np.float32).reshape(1024, 1024)
+    K = raw[1024 * 1024 * 4:1024 * 1024 * 5].reshape(1024, 1024)
+    G = G[tuple(distance_transform_edt(np.isnan(G), return_distances=False, return_indices=True))]
+    ry, rx = np.nonzero(K == 1)
+    roads = __import__("scipy.spatial", fromlist=["cKDTree"]).cKDTree(np.column_stack([x0 + (rx + .5) / 4, z0 + (ry + .5) / 4])) if len(rx) else None
+    for r in R:
+        w = r.pop("well", None)
+        if w is not None and math.hypot(w["x"] - r["x"], w["z"] - r["z"]) < .01:
+            y = float(w["y_soil"])
+        else:
+            fx, fz = (r["x"] - x0) * 4 - .5, (r["z"] - z0) * 4 - .5
+            c, q = min(1022, max(0, int(math.floor(fx)))), min(1022, max(0, int(math.floor(fz))))
+            tx, tz = min(1, max(0, fx - c)), min(1, max(0, fz - q))
+            y = float((G[q, c] * (1 - tx) + G[q, c + 1] * tx) * (1 - tz) + (G[q + 1, c] * (1 - tx) + G[q + 1, c + 1] * tx) * tz)
+        r["y"], r["ground"], r["kerb"] = round(y, 3), "tile", None
+        if not r.get("park") and roads is not None:
+            d, i = roads.query([r["x"], r["z"]])
+            if .05 < d < 6:
+                v = roads.data[i] - [r["x"], r["z"]]
+                r["kerb"] = [round(float(v[0] / d), 4), round(float(v[1] / d), 4)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tile", default=__import__("os").environ.get("SF_TILE"), help="i,j")
@@ -442,21 +490,35 @@ def main():
     st.bark = TT.bark_means(st.tex)
     rows = all_rows()
     plan = look_plan(rows)
+    W = wells()                                           # GROUND's wells round the street trees: a trunk within 0.6 m of a well's middle stands in it
+    if W:
+        from scipy.spatial import cKDTree
+        S = [r for r in rows if not r.get("park")]
+        made = [w for w in W if w.get("tree")]            # wells GROUND made or widened for a tree, moved back from the kerb by up to 1 m:
+        took = set()                                      # the tree stands in the middle, even past 0.6 m ("tree" is where it stood)
+        if made and S:
+            kt = cKDTree(np.array([w["tree"] for w in made], float))
+            ks = cKDTree(np.array([[r["x"], r["z"]] for r in S]))
+            for n, r in enumerate(S):
+                d, k = kt.query([r["x"], r["z"]])
+                if d < .6 and ks.query(made[k]["tree"])[1] == n:
+                    r["x"], r["z"], r["well"] = round(float(made[k]["x"]), 3), round(float(made[k]["z"]), 3), made[k]
+                    took.add(n)
+        WP = np.array([[w["x"], w["z"]] for w in W], float)
+        kd = cKDTree(WP)
+        for n, r in enumerate(S):
+            if n in took:
+                continue
+            d, i = kd.query([r["x"], r["z"]])
+            if d < .6:
+                r["x"], r["z"], r["well"] = round(float(WP[i][0]), 3), round(float(WP[i][1]), 3), W[i]
+        print(f"wells: {len(W)}, {len(took)} trees moved into wells made for them, {sum(1 for r in S if r.get('well')) - len(took)} more in a well", flush=True)
     if far:
         R = [r for r in rows if r.get("park") and not (AREA[0] <= r["x"] < AREA[2] and AREA[1] <= r["z"] < AREA[3])]
     else:
         R = [r for r in rows if tile_of(r["x"], r["z"]) == (ti, tj)]
-    wf = SF / "engine/cache/tiles_r2/places.json"         # GROUND's wells round the street trees: a trunk within 0.6 m of a well's middle stands in it
-    if wf.exists():
-        from scipy.spatial import cKDTree
-        W = json.loads(wf.read_text())["wells"]
-        if W:
-            kd, WP = cKDTree(np.array([[w["x"], w["z"]] for w in W])), np.array([[w["x"], w["z"]] for w in W])
-            for r in R:
-                if not r.get("park"):
-                    d, i = kd.query([r["x"], r["z"]])
-                    if .005 < d < .6:
-                        r["x"], r["z"] = round(float(WP[i][0]), 3), round(float(WP[i][1]), 3)
+    if not far:
+        stand(R, ti, tj)
     print(f"{name}: {len(R)} trees", dict(sorted(__import__('collections').Counter(r['species'] for r in R).items())), flush=True)
     # the looks this tile can afford: one a species to start with (nearest its middle height), then more while there is room
     looks = {}
@@ -520,7 +582,7 @@ def main():
             c.append((off > .223) * (off - .223) * 20 + off * 2 + (p[1] in near) * 1.0 + rng.random() * .3)
         p = L[int(np.argmin(c))]
         placed.append(dict(kind=r["kind"], species=r["species"], look=p[1], mesh=mesh_of[p], x=round(r["x"], 3), y=None if r["y"] is None else round(r["y"], 3),
-                           z=round(r["z"], 3), heading=r["heading"], scale=round(float(np.clip(r["want"] / p[3], .8, 1.25)), 3), park=bool(r.get("park")),
+                           z=round(r["z"], 3), heading=r["heading"], scale=round(float(np.clip(r["want"] / p[3], .8, 1.25)), 3), park=bool(r.get("park")), **({"ground": r["ground"], "kerb": r["kerb"]} if r.get("ground") else {}),
                            trunk=round(trunk[p] * float(np.clip(r["want"] / p[3], .8, 1.25)), 3)))
     st.f.close()
     info["trees"] = len(placed)

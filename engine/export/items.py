@@ -133,6 +133,69 @@ def in_area(x, z):
     return AREA[0] <= x < AREA[1] and AREA[2] <= z < AREA[3]
 
 
+TREES = SF / "work/items/trees/stage"                       # trees@i_j/rows.json: where the trees stand, their trunks (radius at 1 m)
+
+
+def hashed(*k):
+    """a number in [0, 1) that stays the same for the same key"""
+    h = 2166136261
+    for c in repr(k).encode():
+        h = ((h ^ c) * 16777619) % 2 ** 32
+    return h / 2 ** 32
+
+
+GRATES = {.9: ((2, .20), (6, .28)), 1.0: ((3, .30),), 1.2: ((0, .20), (4, .32)), 1.4: ((5, .36),)}     # side: (look, radius of the opening) of tree_grate
+
+
+def grates(rows, tile):
+    """The iron grates round the street trees lie on GROUND's wells (places.json of its tiles): the placement's grates near a well go (they were
+    laid round round7's trunks, before there were wells), and a square well with a tree at its middle takes the library's grate of its size
+    (GRATES: 0.9, 1.0, 1.2 or 1.4 m, when the well is as large or up to 12 cm larger) with the smallest opening that leaves the trunk 3 cm:
+    most wells downtown and in Chinatown, fewer elsewhere. -> (rows, [what was laid])"""
+    import shapely
+    from scipy.spatial import cKDTree
+    W = {}
+    for f in sorted((SF / "engine/parts").glob("ground@*/places.json")):
+        if re.fullmatch(r"ground@-?\d+_-?\d+", f.parent.name):
+            for w in json.loads(f.read_text())["wells"]:
+                W[(round(w["x"], 2), round(w["z"], 2))] = w
+    T = [r for f in sorted(TREES.glob("trees@*_*/rows.json")) for r in json.loads(f.read_text()) if not r.get("park")]
+    if not W or not T:
+        return rows, []
+    W = list(W.values())
+    kw = cKDTree(np.array([[w["x"], w["z"]] for w in W]))
+    rows = [q for q in rows if q[0] != "tree_grate" or kw.query([q[1], q[3]])[0] > 1.3]
+    kt = cKDTree(np.array([[r["x"], r["z"]] for r in T]))
+    laid = []
+    for w in W:
+        X, Z = float(w["x"]), float(w["z"])
+        if tile_of(X, Z) != tile:
+            continue
+        d, i = kt.query([X, Z])
+        if d > .05:
+            continue
+        g = shapely.Polygon(w["ring"])
+        m = g.minimum_rotated_rectangle
+        c = np.asarray(m.exterior.coords)[:4]
+        e = np.hypot(*(np.roll(c, -1, 0) - c).T)
+        if e.max() - e.min() > .08 or g.area / m.area < .97:
+            continue
+        side = float(e.mean())
+        size = max((g for g in GRATES if g - .02 <= side <= g + .12), default=None)
+        fit = [(o, n) for n, o in GRATES.get(size, ()) if o >= (T[i].get("trunk") or 1) + .03]
+        busy = X > 960 or (X < 990 and Z < 2150)               # downtown and Jackson Square; Chinatown (south of Broadway)
+        if not fit or hashed("grate", round(X, 1), round(Z, 1)) > (.85 if busy else .35):
+            continue
+        look = min(fit)[1]
+        if look == 0:                                          # the two patterns of the first 1.2 m grate: the same along a street
+            look = int(hashed("look", int(X // 150), int(Z // 150)) * 2)
+        u = c[1] - c[0]
+        h = math.atan2(-u[1], u[0])                            # the grate's x along a side of the well
+        laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(float(w["y_walk"]), 3), look=look, heading=round(h, 4), well=round(side, 2), tree=T[i]["species"]))
+        rows.append(("tree_grate", X, float(w["y_walk"]), Z, [None, look, X % 256, float(w["y_walk"]), Z % 256, h, 1.0, 0.0, 0.0, 0]))
+    return rows, laid
+
+
 def lin(c):
     c = np.asarray(c, float) / 255
     return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
@@ -582,6 +645,11 @@ class Export:
         elif tile == "far":                      # outside the tiles: ring B and C round them
             rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
         else:                                    # in the tile: ring A, whose origin is in it
+            before = sum(1 for q in rows if q[0] == "tree_grate")
+            rows, laid = grates(rows, (ti, tj))
+            self.n["grates of the placement gone for GROUND's wells"] = before - sum(1 for q in rows if q[0] == "tree_grate") + len(laid)
+            self.n["grates laid on GROUND's wells"] = len(laid)
+            (self.st.out / "grates.json").write_text(json.dumps(laid))
             rg = np.array([0 if tile_of(r[1], r[3]) == (ti, tj) else 3 for r in rows], int)
         st = self.st
         seen = Counter()

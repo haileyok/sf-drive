@@ -1,7 +1,8 @@
 /** Part `trees@i_j`, second half: writes what engine/export/trees.py made ready (stage.json, stage.bin, rows.json, pictures) as a part of the scene.
  *    node engine/export/trees.mjs <stage folder of the tile>        SF_PARTS=<folder> writes elsewhere
  * Each tree stands on GROUND's surface at its foot (its bed in ring A) and is turned so that the look's +x, where it is pruned high over the road,
- * points over the kerb: the direction in which the ground steps down by more than 7 cm within 3.5 m of the trunk. */
+ * points over the kerb: the direction in which the ground steps down by more than 7 cm within 3.5 m of the trunk. In a tile whose ground GROUND
+ * has made, trees.py has done both from the tile's ground.bin (rows with ground: 'tile', y and kerb). */
 import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
@@ -53,14 +54,16 @@ function kerb(x, z, y0) {
   const l = Math.hypot(sx, sz);
   return l > 1e-6 ? [sx / l, sz / l] : null;
 }
-const tally = { kerb: 0, 'no kerb found': 0, park: 0, 'on the ground part': 0, 'off it': 0 };
+const tally = { kerb: 0, 'no kerb found': 0, park: 0, "on the tile's ground": 0, 'on the ground part': 0, 'off it': 0 };
 let drawn = 0;
 for (const r of rows) {
-  const g = r.y === null ? ground(r.x, r.z) : ground(r.x, r.z, r.y);
-  const on = g !== null && (r.y === null || Math.abs(g - r.y) < 0.6);   // a park tree has no height of its own: it takes the ground's
+  // trees.py stood a tree of a tile on GROUND's ground.bin (in its well on the soil) and found the way to the road there: r.ground = 'tile'
+  const own = r.ground === 'tile';
+  const g = own ? r.y : r.y === null ? ground(r.x, r.z) : ground(r.x, r.z, r.y);
+  const on = own || (g !== null && (r.y === null || Math.abs(g - r.y) < 0.6));   // a park tree has no height of its own: it takes the ground's
   const y = on ? g : r.y ?? 0;
-  tally[on ? 'on the ground part' : 'off it']++;
-  let k = r.park ? null : kerb(r.x, r.z, y);
+  tally[own ? "on the tile's ground" : on ? 'on the ground part' : 'off it']++;
+  let k = r.park ? null : own ? r.kerb : kerb(r.x, r.z, y);
   tally[k ? 'kerb' : r.park ? 'park' : 'no kerb found']++;
   if (!k) k = [Math.cos(r.heading), -Math.sin(r.heading)];
   const s = r.scale, [kx, kz] = k;
