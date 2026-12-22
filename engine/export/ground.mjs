@@ -60,7 +60,8 @@ const KINDS = {
   joint: { kind: 5, scan: 'dirty_concrete', refl: 0.14, vary: 0.1, soak: 0.4 },
   rock: { kind: 0, scan: 'granular_concrete', refl: 0.20, vary: 0.1, soak: 0.3 },
   concrete: { kind: 0, scan: 'concrete_wall_008', refl: 0.35, b: ['dirty_concrete', 0.3], vary: 0.08, soak: 0.4 },
-  tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08 },
+  collar: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['concrete_floor_02', 0.18], vary: 0.1, soak: 0.4 },
+  tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
   water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
   terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
   paint_white: { kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
@@ -76,7 +77,7 @@ const BY_NAME = {
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
-  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch', domes: 'tactile', 'kerb steel': 'kerb_steel',
+  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';

@@ -77,6 +77,83 @@ def layout(region, a, b):
     return shapely.intersection(rects[keep], region)
 
 
+def arcs(R):
+    """Chains of short kerb runs that turn the same way, a corner's curve cut into chords: [(run numbers, centre, radius)]. Their slabs are
+    laid round the curve's centre."""
+    out, i = [], 0
+    L = [np.hypot(*(b - a)) for a, b in R]
+    U = [(b - a) / max(l, 1e-9) for (a, b), l in zip(R, L)]
+
+    def turn(i):                                            # signed turn from run i to run i + 1, None if they don't meet
+        if i + 1 >= len(R) or np.hypot(*(R[i][1] - R[i + 1][0])) > 1e-6:
+            return None
+        return float(np.arctan2(U[i][0] * U[i + 1][1] - U[i][1] * U[i + 1][0], U[i] @ U[i + 1]))
+
+    while i < len(R):
+        if L[i] > 3.5:
+            i += 1
+            continue
+        j, sg, tot = i, 0.0, 0.0
+        while True:
+            t = turn(j)
+            if t is None or not (np.radians(4) < abs(t) < np.radians(50)) or (sg and np.sign(t) != sg) or L[j + 1] > 3.5:
+                break
+            sg = np.sign(t); tot += abs(t); j += 1
+        if j > i and tot > np.radians(25):
+            P = np.array([R[i][0]] + [R[k][1] for k in range(i, j + 1)])
+            A = np.column_stack([2 * P, np.ones(len(P))])
+            cx, cz, k = np.linalg.lstsq(A, (P ** 2).sum(1), rcond=None)[0]
+            r = float(np.sqrt(max(k + cx * cx + cz * cz, 0)))
+            if 0.8 < r < 30:
+                out.append((list(range(i, j + 1)), np.array([cx, cz]), r))
+        i = j + 1
+    return out
+
+
+def layout_arc(region, c, r0, a0, a1):
+    """Slab outlines of the walk along a kerb's curve (foot of radius r0 round c, from angle a0 to a1): joints along radii about S apart at
+    the kerb, and arcs at the distances from the kerb that the straight walks' long joints keep; the last piece round the centre whole."""
+    q = np.concatenate([np.asarray(rr.coords) for p in polys(region) for rr in (p.exterior, *p.interiors)])
+    d = np.hypot(*(q - c).T)
+    mid = (a0 + a1) / 2
+    ang = mid + (np.arctan2(q[:, 1] - c[1], q[:, 0] - c[0]) - mid + np.pi) % (2 * np.pi) - np.pi
+    inside = np.hypot(*(np.asarray(region.representative_point().coords[0]) - c)) < r0
+    n = max(1, int(round(abs(a1 - a0) * r0 / S)))
+    step = (a1 - a0) / n
+    k0 = int(np.floor((ang.min() - a0) / step)) if step > 0 else int(np.floor((ang.max() - a0) / step))
+    k1 = int(np.ceil((ang.max() - a0) / step)) if step > 0 else int(np.ceil((ang.min() - a0) / step))
+    th = a0 + np.arange(min(k0, k1) - 1, max(k0, k1) + 2) * step
+    th = np.sort(th)
+    if inside:
+        rad = [d.max() + 1]
+        k = 0
+        while r0 - KERB_W - k * S > 1.6:
+            rad.append(r0 - KERB_W - k * S); k += 1
+        rad.append(0.0)
+    else:
+        rad = [max(d.min() - 1, 0.0)]
+        k = 0
+        while r0 + KERB_W + k * S < d.max():
+            rad.append(r0 + KERB_W + k * S); k += 1
+        rad.append(d.max() + 1)
+    rad = np.sort(rad)
+    cells = []
+    for t0, t1 in zip(th[:-1], th[1:]):
+        m = max(2, int(np.ceil((t1 - t0) / np.radians(3))) + 1)
+        tt = np.linspace(t0, t1, m)
+        e = np.column_stack([np.cos(tt), np.sin(tt)])
+        for j, (ra, rb) in enumerate(zip(rad[:-1], rad[1:])):
+            if ra <= 0 and inside:
+                continue                                     # the piece round the centre: one cell, below
+            cells.append(shapely.Polygon(np.concatenate([c + ra * e, c + rb * e[::-1]])))
+    if inside and rad[1] > 0:
+        tt = np.linspace(th[0], th[-1], max(3, int(np.ceil((th[-1] - th[0]) / np.radians(3))) + 1))
+        cells.append(shapely.Polygon(np.concatenate([[c], c + rad[1] * np.column_stack([np.cos(tt), np.sin(tt)])])))
+    cells = shapely.make_valid(np.array(cells))
+    keep = shapely.intersects(cells, region)
+    return shapely.intersection(cells[keep], region)
+
+
 def tone(c, rng, dirt):
     """A slab's tint (sRGB bytes) and dirt: each a little different, and now and then a few together that were poured again later (lighter,
     cooler) or are older than the rest (darker, warmer), decided by 2.7 m cells of the plan so that they come in groups."""
@@ -104,9 +181,20 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
         near = [(a, b) for a, b in kerb_lines if shapely.distance(comp, shapely.LineString([a, b])) < 0.6]
         open_ = comp.difference(hole)
         pieces = []
-        for k, reg in regions(comp, near).items():
-            a, b = near[k]
-            cells = layout(reg, a, b)
+        regs = regions(comp, near)
+        # a corner's curve: its runs' regions as one, laid round its centre
+        done = {}
+        for ks, c, r0 in arcs(near):
+            g = shapely.union_all([regs[k] for k in ks if k in regs])
+            if g.is_empty:
+                continue
+            a0 = np.arctan2(near[ks[0]][0][1] - c[1], near[ks[0]][0][0] - c[0])
+            a1 = a0 + (np.arctan2(near[ks[-1]][1][1] - c[1], near[ks[-1]][1][0] - c[0]) - a0 + np.pi) % (2 * np.pi) - np.pi
+            for k in ks:
+                regs.pop(k, None)
+            done[len(done)] = layout_arc(g, c, r0, a0, a1)
+        lays = list(done.values()) + [layout(reg, *near[k]) for k, reg in regs.items()]
+        for cells in lays:
             cells = shapely.difference(cells, hole)
             cells = shapely.buffer(cells, -W / 2, join_style="mitre")
             pieces += [p for c in cells for p in polys(c, 0.003)]

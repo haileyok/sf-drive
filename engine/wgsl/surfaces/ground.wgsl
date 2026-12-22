@@ -11,8 +11,9 @@
 //   m.p[9]  how much the reflectance strays at large (share)
 //   m.p[10] the ground map's number in the textures, -1 for none
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
-// col: rgb tint (per slab, per patch, the colour of a painted kerb, paint's age), a: per kind (walk: dirt, kerb: paint 0..1, paint: wear 0..0.3,
-//      warning plate: 1 on the plate and at a dome's foot, 0 on its top)
+// col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1); paint: rg the way cars go over
+//      it (cos and sin of twice its angle), a its age 0..0.3; warning plate: r its number, b 0 where uv is the plate's own (metres from its
+//      middle), a 1 on the plate and at a dome's foot, 0 on its top
 // A tar strip's uv is its own (roadwear.py): metres along, -1..1 across + 4 * code (0 sealed, 1 open crack, 2 broken to pieces, 3 and up the
 // sealed joint of a patch); its asphalt is laid by the world's plan as everywhere else.
 
@@ -175,12 +176,29 @@ fn ground_paint(h: Hit, m: Material, mp: vec4f) -> Surface {
   var ma = m; ma.base = vec3f(1.0); ma.rough = 1.0;
   var ha = h; ha.col = vec4f(1.0);
   let a = ground_asphalt_dry(ha, ma, mp);
-  // wear: its age (col.a, 0..0.3), tyres in the wheel paths, feet and weather everywhere, patchy; paint goes first from the tips of the stones
-  let wear = clamp(0.06 + 0.7 * mp.r + 0.4 * (ground_fbm(w + 3.0, 1.6) - 0.5) + 0.15 * (ground_fbm(w * 3.1 + 7.0, 0.5) - 0.5) + h.col.a, 0.0, 1.0);
-  let cover = 1.0 - smoothstep(1.0 - wear - 0.06, 1.0 - wear + 0.06, a.h);
-  var paint = m.base * h.col.rgb * (0.94 + 0.08 * ground_fbm(w, 0.35));
-  // rubber off the tyres darkens what is left, most in the wheel paths and where cars brake; dust greys it a little everywhere
-  paint *= mix(vec3f(1.0), vec3f(0.66, 0.64, 0.62), clamp(mp.r * 0.8 + mp.g * 0.5, 0.0, 1.0));
+  // col: rg the way cars go over it (cos and sin of twice its angle), a its age (0..0.3)
+  let age = h.col.a; let k = age / 0.3;
+  let d2 = h.col.rg * 2.0 - 1.0; let th = 0.5 * atan2(d2.y, d2.x);
+  let along = vec2f(cos(th), sin(th));
+  let q = vec2f(dot(w, along), dot(w, vec2f(-along.y, along.x)));
+  // wear, from large to small: patches that weather and feet wear (a few metres), the wheel paths (the map's polish), streaks that tyres rub
+  // along the way they go (1 to 3 cm wide, a metre long), flakes of 2 to 10 cm that let go each at its own time (cells of a warped Voronoi),
+  // and last the tips of the stones, where paint goes first
+  let large = ground_fbm(w + 3.0, 1.6) - 0.5;
+  let mid = ground_fbm(w * 3.1 + 7.0, 0.5) - 0.5;
+  let streak = noise2(vec2f(q.x / 0.9, q.y / 0.021)) * 0.6 + noise2(vec2f(q.x / 0.3, q.y / 0.008) + 13.1) * 0.4 - 0.5;
+  let fw = w / 0.055 + vec2f(noise2(w * 6.0), noise2(w * 6.0 + 3.7)) * 1.3;
+  let f1 = ground_cells(fw);
+  let f2 = ground_cells(w / 0.021 + vec2f(5.3, 1.1));
+  var wear = 0.06 + 0.55 * mp.r + 0.2 * large + 0.1 * mid + age;
+  wear += streak * (0.1 + 0.5 * mp.r) + (f1.y - 0.5) * 0.3 + (f2.y - 0.5) * 0.12;
+  wear = clamp(wear, 0.0, 1.0);
+  let cover = 1.0 - smoothstep(1.0 - wear - 0.035, 1.0 - wear + 0.035, a.h * 0.8 + 0.2 * noise2(w * 90.0));
+  // the paint: older a little greyer and yellower; rubber off the tyres darkens what is left in streaks, most in the wheel paths and where cars
+  // brake; dust greys it everywhere
+  var paint = m.base * vec3f(1.0 - 0.05 * k, 1.0 - 0.07 * k, 1.0 - 0.14 * k) * (0.94 + 0.08 * ground_fbm(w, 0.35));
+  let rub = clamp((mp.r * 0.8 + mp.g * 0.5) * (0.6 + 1.2 * max(streak, 0.0)) + 0.12 * max(streak, 0.0), 0.0, 1.0);
+  paint *= mix(vec3f(1.0), vec3f(0.62, 0.6, 0.58), rub);
   paint = mix(paint, paint * vec3f(0.86, 0.83, 0.78), mp.b * 0.8 + 0.08);
   var s = a.s;
   s.base = clamp(mix(a.s.base, paint, cover), vec3f(0.02), vec3f(0.85));
@@ -257,22 +275,43 @@ fn ground_steel(h: Hit, m: Material) -> Surface {
 }
 
 // the yellow warning plates: cast polymer with grit in it, its domes as geometry (col.a 1 at their feet and on the plate, 0 on their tops).
-// Dirt settles on the plate between the domes and round their feet; shoes scuff and grey the tops and polish them a little.
+// In ring A each plate (2 by 4 ft) brings uv in metres from its middle, x along its long side, its number in col.r and col.b 0: the sun has
+// faded some more than others, dirt settles between the domes and round their feet, along the plate's edges and most in its corners, and
+// now and then one has cracked across. Shoes scuff and grey the tops and polish them a little.
 fn ground_tactile(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h).xz;
+  let own = h.col.b < 0.5;
+  let rr = hash3(vec3f(h.col.r * 255.0, 3.0, select(floor(w.x * 0.5), 7.0, own)));
   let l = ground_layer(h, m.color, m.detail, m.p[1] * 0.5, 1.0, 0.7, vec2f(0.3, 0.6));
   let top = 1.0 - h.col.a;
-  let n1 = ground_fbm(w + 3.0, 0.7); let n2 = ground_fbm(w * 1.7 + 11.0, 0.12);
-  var col = m.base * (0.93 + 0.12 * n2);
-  let dirt = clamp(0.2 + 0.6 * mp.b + 0.5 * (n1 - 0.5) + 0.25 * (0.5 - l.h), 0.0, 1.0) * (1.0 - top);
-  col = mix(col, col * vec3f(0.5, 0.46, 0.4) + vec3f(0.02, 0.018, 0.015), dirt);
-  let scuff = top * clamp(0.35 + 0.5 * (n2 - 0.5) + 0.3 * (n1 - 0.5), 0.0, 1.0);
+  let n1 = ground_fbm(w + 3.0, 0.7); let n2 = ground_fbm(w * 1.7 + 11.0, 0.12); let n3 = ground_fbm(w + 17.0, 0.05);
+  // faded: from the new yellow to a pale, greyish mustard, unevenly
+  let fade = clamp(rr.x * 0.9 + 0.3 * (n1 - 0.5), 0.0, 1.0);
+  var col = mix(m.base, vec3f(0.42, 0.34, 0.16), fade * 0.6) * (0.93 + 0.12 * n2);
+  var edge = 0.0; var corner = 0.0; var crack = 0.0;
+  if (own) {
+    let ex = 0.61 - abs(h.uv.x); let ey = 0.305 - abs(h.uv.y);
+    edge = 1.0 - smoothstep(0.0, 0.035 + 0.05 * n3, min(ex, ey));
+    corner = (1.0 - smoothstep(0.0, 0.12 + 0.08 * n1, ex)) * (1.0 - smoothstep(0.0, 0.1 + 0.06 * n2, ey));
+    if (rr.y < 0.22) {
+      // a crack across, from one long side to the other, wandering; a few millimetres of dirt in it and its rims chipped
+      let x0 = (rr.z - 0.5) * 0.9; let sl = (fract(rr.y * 41.3) - 0.5) * 1.2;
+      let d = h.uv.x - x0 - sl * h.uv.y - 0.012 * (noise2(vec2f(h.uv.y * 30.0, rr.z * 9.0)) - 0.5) - 0.004 * (noise2(vec2f(h.uv.y * 140.0, 3.0)) - 0.5);
+      let hw = 0.0007 + 0.0012 * noise2(vec2f(h.uv.y * 20.0, 5.0));
+      crack = ground_cover(d, hw, max(h.px, 1e-4));
+      edge = max(edge, (1.0 - smoothstep(hw, hw + 0.006, abs(d))) * 0.6);
+    }
+  }
+  let dirt = clamp((0.2 + 0.6 * mp.b + 0.5 * (n1 - 0.5) + 0.25 * (0.5 - l.h) + 0.25 * fade) * (1.0 - top) + 0.65 * edge + 0.9 * corner, 0.0, 1.0);
+  col = mix(col, col * vec3f(0.42, 0.39, 0.34) + vec3f(0.018, 0.016, 0.013), dirt);
+  let scuff = top * clamp(0.35 + 0.5 * (n2 - 0.5) + 0.3 * (n1 - 0.5) + 0.2 * fade, 0.0, 1.0);
   col = mix(col, vec3f(lum(col)) * vec3f(0.92, 0.9, 0.86), scuff * 0.45);
+  col = mix(col, vec3f(0.015, 0.014, 0.012), crack);
   var s = default_surface(h);
   s.base = clamp(col, vec3f(0.02), vec3f(0.85));
   s.n = normal_from(h, l.n, 0.35 * m.bump);
-  s.rough = clamp(mix(m.rough, m.rough * 0.78, scuff) + 0.12 * dirt, 0.25, 1.0);
-  let depth = mp.a * 25.5 - 0.8 - 5.0 * top + (n2 - 0.5) * 0.6;
+  s.rough = clamp(mix(m.rough, m.rough * 0.78, scuff) + 0.12 * dirt + 0.1 * fade + crack, 0.25, 1.0);
+  let depth = mp.a * 25.5 - 0.8 - 5.0 * top + (n2 - 0.5) * 0.6 + 2.0 * corner;
   return ground_wet(s, h, m.p[11], depth);
 }
 
