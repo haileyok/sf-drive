@@ -19,6 +19,7 @@ import { buildTile } from "../../src/buildings/index";
 import { shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, TileJson } from "../../src/buildings/types";
+import { shapeOf } from "../../src/buildings/roof";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
 
@@ -1756,6 +1757,31 @@ console.log("tiles of ring C's northern rows:", tiles.filter((t) => tileFile(t).
 console.log("houses left out because a landmark stands there:", [...UNDER].filter(([, e]) => e.all).map(([id, e]) => `${id} (${e.name})`).join(", "));
 console.log("parts of houses left out for a landmark:", [...UNDER].filter(([, e]) => !e.all).map(([id, e]) => `${id} ${[...e.parts].join("+")} (${e.name})`).join(", "));
 
+/**
+ * A shed roof that rises to a street front is a false front: the flats and shops of San Francisco stand behind a front as high as the top of their roof's slope, which falls to
+ * the back behind it. The data has the eaves at the low side, so the front stood bare above them, a storey high and more: a windowless floor over the cornice. Such a part gets
+ * a flat roof under a parapet, its top as high as the slope over its street fronts, and the floors go up to it.
+ */
+const FALSE_FRONT = new Set(["victorian", "edwardian", "apartment_old", "commercial_old", "storefront"]);
+const falseFronts = { parts: 0, raised: 0 };
+function falseFront(b: Building) {
+  if (!FALSE_FRONT.has(b.style)) return;
+  for (const p of b.parts) {
+    const r = p.roof, n = p.ring.length / 2;
+    if (r?.type !== "shed" || !(r.ridge! > p.y1 + 1.2)) continue;
+    const at = shapeOf(p, p.ring).at;
+    let hi = -Infinity;
+    for (let e = 0; e < n; e++) {
+      const e2 = (e + 1) % n, x0 = p.ring[e * 2], z0 = p.ring[e * 2 + 1], x1 = p.ring[e2 * 2], z1 = p.ring[e2 * 2 + 1];
+      if (p.edges?.[e]?.k !== "street" || Math.hypot(x1 - x0, z1 - z0) < 2) continue;
+      hi = Math.max(hi, at(x0, z0), at(x1, z1));
+    }
+    if (!(hi >= p.y1 + 1.2)) continue;
+    falseFronts.parts++; falseFronts.raised += hi - 0.6 - p.y1;
+    p.y1 = hi - 0.6; p.roof = { type: "flat", parapet: 0.6 };
+  }
+}
+
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
 const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean }[] = [];
 let northCount = 0;
@@ -1776,11 +1802,13 @@ for (const tile of tiles) {
       if (Math.abs(da) > WIDE) return;
     }
     if (!ONLY.includes(ring)) return;
+    falseFront(b);
     want.push({ tile, json, i, ring, d, north }); count[ring]++;
     if (north) northCount++;
   });
 }
 console.log("houses by ring", count, "of them in ring C's northern rows", northCount, `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+console.log("shed roofs rising to a street front, made false fronts:", falseFronts.parts, "parts, raised by", (falseFronts.raised / Math.max(1, falseFronts.parts)).toFixed(2), "m on average");
 
 const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, number[]>;
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
