@@ -15,7 +15,7 @@ async function main() {
   const { device, adapter } = await openCard(); const errors: string[] = [];
   device.addEventListener("uncapturederror", (e) => { const m = (e as GPUUncapturedErrorEvent).error.message; if (errors.length < 8) { errors.push(m); console.error("card:", m.slice(0, 1200)); } });
   void device.lost.then((i) => { console.error("card lost:", i.message); $("what").textContent = `The graphics card stopped: ${i.message}. Reload the page.`; $("load").hidden = false; });
-  const base = q.get("scene")?.includes("/") ? q.get("scene")! : `scene/${q.get("scene") ?? "columbus"}`, t0 = performance.now(), scene = await loadScene(device, base, (s, w) => bar(s * 0.97, w));
+  const named = q.get("scene"), base = named ? (named.includes("/") ? named : `scene/${named}`) : import.meta.env.PROD ? "columbus" : "scene/columbus", t0 = performance.now(), scene = await loadScene(device, base, (s, w) => bar(s * 0.97, w));
   const r = new Renderer(device, scene); await r.start((w) => bar(0.98, w)); const live = new Live(r); await live.start(); live.share = num("share", 0.667);
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");
   const size = () => { const w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * devicePixelRatio) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * devicePixelRatio); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
@@ -46,12 +46,18 @@ async function main() {
   canvas.addEventListener("pointermove", (e) => { if (e.buttons) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
   canvas.addEventListener("wheel", (e) => { v.hour = (v.hour + e.deltaY * 0.002 + 24) % 24; e.preventDefault(); }, { passive: false });
   let last = performance.now(), busy = false, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") reference = !reference; if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
+  // as many pixels are traced as the card can do in time: watched for a while, changed seldom, for each change starts the picture's memory anew
+  const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
+  const suit = () => {
+    if (fixed || reference || ++since < 90 || !live.times.all) return; const t = live.times.all, now = live.share; if (t < target * 1.2 && t > target * 0.65) { since = 0; return; }
+    const next = Math.max(0.3, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; }
+  };
   const frame = () => {
     requestAnimationFrame(frame); const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
     v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
-    if (busy) return; busy = true; r.look(v); if (reference) r.pass(); else live.draw(true); r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy = false; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
-    $("info").textContent = `${reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms`}  ·  ${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}  ·  W A S D walk, drag to look, wheel for the hour, R for the reference`;
+    if (busy) return; busy = true; r.look(v); if (reference) r.pass(); else { live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy = false; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
+    $("info").textContent = `${reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced`}  ·  ${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}  ·  W A S D walk, drag to look, wheel for the hour, R for the reference`;
   };
   frame();
   // tells the server how it runs here: numbers only
