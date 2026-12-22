@@ -782,6 +782,8 @@ def shut(h):
     for name, _, u in outlines():
         i0, k0, i1, k1 = (int(np.floor(v - o)) for v, o in zip(u.buffer(14).bounds, (X0, Z0, X0, Z0)))
         i0, k0 = i0 - 14, k0 - 14
+        if i0 < 0 or k0 < 0 or i1 + 15 > h.shape[1] or k1 + 15 > h.shape[0]:
+            continue                                         # not in this core (SF_CORE)
         zz, xx = np.mgrid[k0:k1 + 15, i0:i1 + 15]
         near = lambda r: shapely.contains_xy(u.buffer(r), xx.ravel() + X0, zz.ravel() + Z0).reshape(zz.shape)
         c = np.array(h[k0:k1 + 15, i0:i1 + 15], float)

@@ -2,7 +2,8 @@
  * Part `ground`: the round7 tiles, ring A rebuilt at its finest by fine/build.py, all in the `ground` surface program (engine/wgsl/surfaces/ground.wgsl)
  * with full-size scans laid at their real size in metres of the world.
  *   ring A and B (tiles within 120 m of the block): the near tiles and their markings (paint, rails), in ring A fine/build.py's tiles and fine.sfm
- *   ring C and D: the far tiles; beyond the city's tiles the land and sea of far_land.sfm
+ *   ring C and D: the far tiles (where engine/export/tunnel.py mended one, its copy), north of the city's tiles those of engine/export/north
+ *   ($SF_GROUND_NORTH); beyond them the land and sea of far_land.sfm
  * Pictures come from engine/export/ground_tex.py (run it first, into $SF_GROUND_TEX), far_land unfolded by ground_land.py (into $SF_GROUND_LAND),
  * the ground map of ring A from fine/map.py (into the fine folder).
  *
@@ -19,6 +20,7 @@ const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
 const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
+const PATCH = process.env.SF_GROUND_PATCH ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/patch');  // far tiles mended for the engine (tunnel.py)
 
 /** SFM1: [{name, material, attrs: {position, normal, uv, ...}: {data, size}, index}] */
 function readSfm(file) {
@@ -158,24 +160,96 @@ for (const [i, j] of tiles) {
     const m = merge(`ground ${i}_${j} near`, list, off);
     if (m !== null) { part.instance(m); near++; }
   } else {
-    const f = join(R7, `data/ground/${i}_${j}_far.sfm`);
+    const patched = join(PATCH, `${i}_${j}_far.sfm`), f = existsSync(patched) ? patched : join(R7, `data/ground/${i}_${j}_far.sfm`);
     if (!existsSync(f)) continue;
     const m = merge(`ground ${i}_${j} far`, readSfm(f), off);
     if (m !== null) { part.instance(m); far++; }
   }
 }
+// north of the city's tiles (z 2560 on: Telegraph Hill, Washington Square, North Beach down to the wharves) ring C and D from the same pipeline
+// run on a core of its own (engine/export/north): far tiles like the others, cut out of far_land below
+const NORTH = process.env.SF_GROUND_NORTH ?? join(homedir(), 'scratch-ref/sf-drive/engine/north/data/ground');
+const north = [];
+for (const f of existsSync(NORTH) ? readdirSync(NORTH).sort() : []) {
+  const g = /^(-?\d+)_(-?\d+)_far\.sfm$/.exec(f);
+  if (!g) continue;
+  const r = [+g[1] * TILE, +g[2] * TILE, (+g[1] + 1) * TILE, (+g[2] + 1) * TILE];
+  if (r[0] >= grid[0] && r[2] <= grid[2] && r[1] >= grid[1] && r[3] <= grid[3]) continue;     // the city's own tiles win
+  const m = merge(`ground ${g[1]}_${g[2]} far`, readSfm(join(NORTH, f)), [r[0], 0, r[1]]);
+  if (m !== null) { part.instance(m); far++; north.push(r); }
+}
+
+/** A mesh of far_land with the rectangle r = [x0, z0, x1, z1] cut out: triangles across its edge clipped to the four pieces round it, and from
+ *  the cut a skirt `skirt` m down, as the land there may stand higher than the tiles' edge (at x 0 by 0.75 m). */
+function cutOut(m, r, skirt = 3) {
+  const P = m.attrs.position.data, N = m.attrs.normal.data, ns = m.attrs.normal.size, I = m.index;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+  if (x1 <= r[0] || x0 >= r[2] || z1 <= r[1] || z0 >= r[3]) return m;
+  const V = [], T = [];                                     // the mesh's own corners first, then those the cut makes
+  for (let i = 0; i < m.verts; i++) V.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * ns], N[i * ns + 1], N[i * ns + 2]);
+  const put = (v) => { V.push(...v); return V.length / 6 - 1; };
+  const clip = (poly, axis, at, keep) => {                  // keep: +1 the side >= at, -1 the side <= at; v = [x, y, z, nx, ny, nz]
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k], b = poly[(k + 1) % poly.length], da = keep * (a[axis] - at), db = keep * (b[axis] - at);
+      if (da >= 0) out.push(a);
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) { const t = da / (da - db); out.push(a.map((v, c) => v + (b[c] - v) * t)); }
+    }
+    return out;
+  };
+  for (let t = 0; t < I.length; t += 3) {
+    const tri = [0, 1, 2].map((c) => { const i = I[t + c]; return [P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * ns], N[i * ns + 1], N[i * ns + 2]]; });
+    const xs = tri.map((v) => v[0]), zs = tri.map((v) => v[2]);
+    const out = Math.max(...xs) <= r[0] || Math.min(...xs) >= r[2] || Math.max(...zs) <= r[1] || Math.min(...zs) >= r[3];
+    const inside = Math.min(...xs) >= r[0] && Math.max(...xs) <= r[2] && Math.min(...zs) >= r[1] && Math.max(...zs) <= r[3];
+    if (inside) continue;
+    if (out) { T.push(I[t], I[t + 1], I[t + 2]); continue; }
+    const pieces = [
+      clip(tri, 0, r[0], -1),
+      clip(tri, 0, r[2], 1),
+      clip(clip(clip(tri, 0, r[0], 1), 0, r[2], -1), 2, r[1], -1),
+      clip(clip(clip(tri, 0, r[0], 1), 0, r[2], -1), 2, r[3], 1),
+    ];
+    for (const q of pieces) {
+      if (q.length < 3) continue;
+      const ids = q.map(put);
+      for (let k = 1; k + 1 < ids.length; k++) {
+        const a = q[0], b = q[k], c = q[k + 1];
+        if (Math.abs((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) < 1e-6) continue;
+        T.push(ids[0], ids[k], ids[k + 1]);
+      }
+      const on = (v, w) => (Math.abs(v[0] - r[0]) < 1e-4 && Math.abs(w[0] - r[0]) < 1e-4) || (Math.abs(v[0] - r[2]) < 1e-4 && Math.abs(w[0] - r[2]) < 1e-4)
+        ? Math.min(v[2], w[2]) >= r[1] - 1e-4 && Math.max(v[2], w[2]) <= r[3] + 1e-4
+        : ((Math.abs(v[2] - r[1]) < 1e-4 && Math.abs(w[2] - r[1]) < 1e-4) || (Math.abs(v[2] - r[3]) < 1e-4 && Math.abs(w[2] - r[3]) < 1e-4))
+          && Math.min(v[0], w[0]) >= r[0] - 1e-4 && Math.max(v[0], w[0]) <= r[2] + 1e-4;
+      for (let k = 0; k < q.length; k++) {
+        const a = q[k], b = q[(k + 1) % q.length];
+        if (Math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-3 || !on(a, b)) continue;
+        const ia = ids[k], ib = ids[(k + 1) % q.length], ja = put([a[0], a[1] - skirt, a[2], ...a.slice(3)]), jb = put([b[0], b[1] - skirt, b[2], ...b.slice(3)]);
+        T.push(ia, ja, ib, ib, ja, jb);                       // (the engine draws both sides)
+      }
+    }
+  }
+  const nv = V.length / 6, pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3);
+  for (let i = 0; i < nv; i++) for (let c = 0; c < 3; c++) { pos[i * 3 + c] = V[i * 6 + c]; nrm[i * 3 + c] = V[i * 6 + 3 + c]; }
+  return { name: m.name, material: m.material, verts: nv, index: new Uint32Array(T), attrs: { position: { data: pos, size: 3 }, normal: { data: nrm, size: 3 } } };
+}
+
 // what fine/build.py rebuilt in ring A, in world coordinates
 if (existsSync(join(FINE, 'fine.sfm'))) {
   const f = readSfm(join(FINE, 'fine.sfm'));
   for (const m of f) { const k = merge(`ring A ${m.name}`, [m], [0, 0, 0]); if (k !== null) part.instance(k); }
 }
-// the land and the sea around the city, but not what lies wholly over its tiles
+// the land and the sea around the city, but not what lies wholly over its tiles, and with the north tiles cut out (in one if they make a rectangle)
+const nb = north.reduce((b, r) => [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[2]), Math.max(b[3], r[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+const holes = north.length && north.length * TILE * TILE === (nb[2] - nb[0]) * (nb[3] - nb[1]) ? [nb] : north;
 const land = readSfm(process.env.SF_GROUND_LAND ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/far_land_plain.sfm')).filter((m) => {
   const P = m.attrs.position.data;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
   return !(x0 >= grid[0] && x1 <= grid[2] && z0 >= grid[1] && z1 <= grid[3]);
-});
+}).map((m) => holes.reduce((a, r) => cutOut(a, r), m)).filter((m) => m.index.length);
 for (let k = 0; k < land.length; k += 64) { const m = merge(`far land ${k / 64}`, land.slice(k, k + 64), [0, 0, 0]); if (m !== null) part.instance(m); }
-console.log(`near tiles ${near}, far tiles ${far}, far land pieces ${land.length}`);
+console.log(`near tiles ${near}, far tiles ${far} (${north.length} of them north), far land pieces ${land.length}`);
 part.done();
