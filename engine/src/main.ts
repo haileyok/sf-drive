@@ -126,6 +126,7 @@ async function main() {
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
     if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
+    if (stream) stream.spare = Math.min(3.5, 12 - cost());      // a card with time to spare takes in more
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (sound.on) timed("sound", () => sound.step(dt, [v.x, v.y, v.z], v.yaw, coupe.driving ? coupe.car : null, road, { hour: v.hour, mist: v.mist, rain: v.wet, wind: 3, foot: onFoot() ? her!.foot : 0 }));
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;

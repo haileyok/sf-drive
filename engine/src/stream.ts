@@ -96,7 +96,8 @@ export class Stream {
     const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 + (sees || d < 40 ? 0 : 13) : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 340) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.strayed && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
-  get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
+  get gentle(): number { return Math.max(2e5, Math.min(12e6, this.gauge.room("unpack", Math.max(GENTLE, this.spare), 5e5))); }
+  /** milliseconds of the card that a frame leaves over (main.ts) */ spare = 0;
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
     const a = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; if (a[0] * this.ahead[0] + a[1] * this.ahead[1] < 0.85) { this.ahead = a; if (this.want.size) this.changed = true; }
@@ -125,7 +126,7 @@ export class Stream {
   private way = new Map<number, number>(); private ahead = [0, 0];
 
   private send() {
-    const most = this.opening ? 12e6 : 40e6; if (!this.want.size || this.flying > most || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
+    const most = this.opening && !this.strayed ? 24e6 : 40e6; if (!this.want.size || this.flying > most || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
     for (const [u, p] of list) { if (this.flying > most) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
     for (const [p, us] of packs) this.fetchPack(p, us);
   }
