@@ -9,7 +9,7 @@ const args = soft ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--us
 const [w, h] = arg('size', '1600x900').split('x'), out = arg('out', '.'), passes = Number(arg('passes', 64)); mkdirSync(out, { recursive: true });
 const b = await chromium.launch({ channel: 'chromium', headless: true, args }), p = await b.newPage({ viewport: { width: 800, height: 600 } });
 p.on('console', (m) => /Context Provider|\[vite\]/.test(m.text()) || console.log('  ', m.text().slice(0, 1500))); p.on('pageerror', (e) => console.log('[pageerror]', e.message));
-await p.goto(`${arg('url', 'http://127.0.0.1:5200')}/?still&scene=${arg('scene', 'columbus')}&w=${w}&h=${h}`);
+await p.goto(`${arg('url', 'http://127.0.0.1:5200')}/?still&scene=${arg('scene', 'columbus')}&w=${w}&h=${h}${arg('also', '')}`);
 await p.waitForFunction(() => window.__engine || window.__failed, null, { timeout: 400000 }); const bad = await p.evaluate(() => window.__failed); if (bad) { console.log(bad); await b.close(); process.exit(1); }
 for (const s of arg('shots', 'view:x=797').split(';').filter(Boolean)) {
   const [name, rest] = s.split(/:(.*)/), v = Object.fromEntries([...new URLSearchParams(rest)].map(([k, x]) => [k, Number(x)])); if ('x' in v) v.x -= 830; if ('z' in v) v.z -= 2135; const n = v.passes ?? passes; delete v.passes; if ('auto' in v) v.auto = !!v.auto;

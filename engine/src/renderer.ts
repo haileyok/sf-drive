@@ -42,7 +42,7 @@ export class Renderer {
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
-  private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0 }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
+  private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number] }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
   private postN = 0; private postBufs: GPUBuffer[] = [];
   constructor(readonly device: GPUDevice, readonly scene: Scene) {}
 
@@ -92,7 +92,7 @@ export class Renderer {
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
-    u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n], 28);
+    u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
     e.set([v.hour, this.night, v.wet, 0, ...this.air, 1 / 26000, 0, v.bounces, 0, 0], 40);
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];

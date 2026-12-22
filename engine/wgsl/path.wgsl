@@ -28,7 +28,7 @@
     if ((m.flags & GLASS) != 0u) {                                        // a thin pane: both sides reflect
       let c = clamp(dot(s.n, v), 0.0, 1.0); let r1 = 0.04 + 0.96 * pow(1.0 - c, 5.0); let r = 2.0 * r1 / (1.0 + r1); let u = rnd1(); let pr = clamp(r, 0.1, 0.9);
       if (u < pr) { T *= r / pr; d = reflect(d, s.n); if (dot(d, h.ng) <= 0.0) { d = normalize(d - h.ng * (dot(d, h.ng) - 0.01)); } o = away(h.p, h.ng); if (s.rough > 0.03) { let q = rnd2(); d = normalize(d + basis(d) * vec3f((q - 0.5) * s.rough * s.rough * 2.0, 0.0)); } }
-      else { T *= s.through * (1.0 - r) / (1.0 - pr); o = away(h.p, -h.ng); }
+      else { T *= s.through * (1.0 - r) / (1.0 - pr); o = away(h.p, -h.ng); indoors = !indoors; }
       first = false; if (pdf < 0.0) { pdf = -1.0; } continue;
     }
     if (bounces > 0u && soft) { s.rough = max(s.rough, 0.3); }           // mirrors seen from matt walls make sparks that never settle

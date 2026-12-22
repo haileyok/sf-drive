@@ -13,8 +13,8 @@ struct Env {
   sunLight: vec4f,     // lux on a plane that faces it, at the ground; w: 1 / its solid angle
   size: vec4u,         // width, height, first line of this strip, lines
   at0: vec4u,          // where in `words`: instances, materials, records, texrefs
-  at1: vec4u,          // tree of instances, lights, light grid, number of lights
-  grid: vec4f,         // light grid: low x, low z, 1 / cell, cells per side
+  at1: vec4u,          // tree of instances, lights, trees of lights, number of lights
+  trees: vec4u,        // lights in the open: root, how many; lights in rooms: root, how many
   hour: f32, night: f32, wet: f32, time: f32,
   haze: vec4f,         // rgb: colour of far air, w: 1 / metres
   clamp_: f32, bounces: f32, mode: f32, frame: f32,

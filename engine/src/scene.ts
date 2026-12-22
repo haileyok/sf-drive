@@ -1,5 +1,5 @@
 /** Loads a packed scene (engine/tools/pack.ts) into the card's memory. */
-export interface LightJson { kind: "point" | "spot" | "rect"; pos: number[]; dir?: number[]; radius?: number; size?: number[]; right?: number[]; angle?: number[]; lumens: number; color?: number[]; kelvin?: number; when?: string | number[]; why?: string }
+export interface LightJson { kind: "point" | "spot" | "rect"; pos: number[]; dir?: number[]; radius?: number; size?: number[]; right?: number[]; angle?: number[]; lumens: number; color?: number[]; kelvin?: number; when?: string | number[]; why?: string; /** in a room, behind glass */ inside?: boolean }
 export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; lights: LightJson[] }
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
@@ -61,9 +61,9 @@ export function kelvin(k: number): number[] {
 }
 const on = (l: LightJson, hour: number, night: number) => l.when === undefined || l.when === "always" || (l.when === "night" ? night > 0.35 : Array.isArray(l.when) && (l.when[0] <= l.when[1] ? hour >= l.when[0] && hour < l.when[1] : hour >= l.when[0] || hour < l.when[1]));
 
-/** Puts the lights of this hour into `words`. Returns how many burn. */
-export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { n: number } {
-  const burn = s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
+/** Puts the lights of this hour into `words`. Returns how many burn, and where the trees over those in the open and those in rooms begin, with their numbers. */
+export function placeLights(device: GPUDevice, s: Scene, hour: number, night: number): { n: number; trees: [number, number, number, number] } {
+  const none = new URLSearchParams(location.search).has("nolamps"), burn = none ? [] : s.json.lights.filter((l) => on(l, hour, night)).slice(0, MOST_LIGHTS), n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n);
   burn.forEach((l, i) => {
     const o = i * 16, col = l.color ?? kelvin(l.kelvin ?? 3000), sum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2], kind = l.kind === "rect" ? 2 : l.kind === "spot" ? 1 : 0, d = l.dir ?? [0, -1, 0], dl = Math.hypot(d[0], d[1], d[2]) || 1;
     const [a0, a1] = (l.angle ?? [30, 60]).map((a) => Math.cos((a * Math.PI) / 180)); let k: number;
@@ -73,19 +73,26 @@ export function placeLights(device: GPUDevice, s: Scene, hour: number, night: nu
     power[i] = kind === 2 ? k * l.size![0] * l.size![1] : k;
   });
   device.queue.writeBuffer(s.words, s.at.lights * 16, f);
-  // a tree over them: every branch knows where its lamps are and how strong they are together, so that one can be drawn by chance without looking at the others
-  const u = new Uint32Array(Math.max(1, 2 * n) * 8), g = new Float32Array(u.buffer), ids = Array.from({ length: n }, (_, i) => i); let used = 1;
-  const stack: [number, number, number][] = n ? [[0, 0, n]] : [];
-  while (stack.length) {
-    const [k, a, b] = stack.pop()!, o = k * 8, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let w = 0;
-    for (let i = a; i < b; i++) { const p = burn[ids[i]].pos; w += power[ids[i]]; for (let c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; } }
-    g.set([...lo, w, ...hi], o);
-    if (b - a === 1) { u[o + 7] = (0x80000000 | ids[a]) >>> 0; continue; }
-    const e = hi.map((v, c) => v - lo[c]), ax = e[0] > e[1] ? (e[0] > e[2] ? 0 : 2) : e[1] > e[2] ? 1 : 2, mid = (lo[ax] + hi[ax]) / 2; let i = a, j = b - 1;
-    while (i <= j) if (burn[ids[i]].pos[ax] < mid) i++; else { const t = ids[i]; ids[i] = ids[j]; ids[j--] = t; }
-    if (i === a || i === b) i = (a + b) >> 1;
-    u[o + 7] = used; stack.push([used + 1, i, b], [used, a, i]); used += 2;
-  }
+  // two trees over them, those in the open and those in rooms: every branch knows where its lamps are and how strong they are together, so that one can be drawn by chance
+  // without looking at the others, and a wall in the street doesn't ask the lamps behind it
+  const u = new Uint32Array(Math.max(1, 2 * n) * 8), g = new Float32Array(u.buffer); let used = 0;
+  const grow = (ids: number[]) => {
+    const root = used++, stack: [number, number, number][] = [[root, 0, ids.length]];
+    while (stack.length) {
+      const [k, a, b] = stack.pop()!, o = k * 8, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let w = 0;
+      for (let i = a; i < b; i++) { const p = burn[ids[i]].pos; w += power[ids[i]]; for (let c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; } }
+      g.set([...lo, w, ...hi], o);
+      if (b - a === 1) { u[o + 7] = (0x80000000 | ids[a]) >>> 0; continue; }
+      const e = hi.map((v, c) => v - lo[c]), ax = e[0] > e[1] ? (e[0] > e[2] ? 0 : 2) : e[1] > e[2] ? 1 : 2, mid = (lo[ax] + hi[ax]) / 2; let i = a, j = b - 1;
+      while (i <= j) if (burn[ids[i]].pos[ax] < mid) i++; else { const t = ids[i]; ids[i] = ids[j]; ids[j--] = t; }
+      if (i === a || i === b) i = (a + b) >> 1;
+      u[o + 7] = used; stack.push([used + 1, i, b], [used, a, i]); used += 2;
+    }
+    return s.at.grid + root * 2;
+  };
+  const open: number[] = [], rooms: number[] = []; burn.forEach((l, i) => (l.inside ?? /^(flat|hotel room|office|shop|room|pendant|ceiling|table_lamp)/.test(l.why ?? "") ? rooms : open).push(i));
+  // the shader takes branch numbers from the start of `u`
+  const trees: [number, number, number, number] = [open.length ? grow(open) : 0, open.length, rooms.length ? grow(rooms) : 0, rooms.length];
   device.queue.writeBuffer(s.words, s.at.grid * 16, u);
-  return { n };
+  return { n, trees };
 }

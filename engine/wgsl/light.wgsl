@@ -45,8 +45,8 @@ fn lamp_light(l: Lamp, at: vec3f, u: vec2f, to: ptr<function, vec4f>) -> vec3f {
   return l.c * k;
 }
 /** Draws one lamp of all by its strength and distance, walking down their tree. x: its number, y: the chance it had. */
-fn draw_lamp(at: vec3f, n: vec3f, both: bool, r0: f32) -> vec2f {
-  var k = 0u; var r = r0; var chance = 1.0;
+fn draw_lamp(root: u32, at: vec3f, n: vec3f, both: bool, r0: f32) -> vec2f {
+  var k = (root - env.at1.z) / 2u; var r = r0; var chance = 1.0;
   for (var i = 0; i < 48; i++) {
     let w = words[env.at1.z + k * 2u + 1u].w; if ((w & 0x80000000u) != 0u) { return vec2f(f32(w & 0x7fffffffu), chance); }
     let a = reach(w, at, n, both); let b = reach(w + 1u, at, n, both); let s = a + b; if (!(s > 0.0)) { return vec2f(0.0); }
@@ -59,17 +59,23 @@ fn reach(k: u32, at: vec3f, n: vec3f, both: bool) -> f32 {
   if (!both && dot(v, n) + dot(half_, abs(n)) <= -0.05) { return 0.0; }                       // all of it lies behind the surface
   let d2 = dot(v, v); let r2 = dot(half_, half_); return a.w / max(d2, max(r2, 0.04));
 }
+/** Which of the two trees is asked, and one over the chance of that: mostly the one on this side of the glass. x: root + 1 or 0, y: weight */
+var<private> indoors: bool;
+fn which_tree(r: f32) -> vec2f {
+  if (env.trees.y == 0u && env.trees.w == 0u) { return vec2f(0.0); } if (env.trees.w == 0u) { return vec2f(f32(env.trees.x) + 1.0, 1.0); } if (env.trees.y == 0u) { return vec2f(f32(env.trees.z) + 1.0, 1.0); }
+  let q = select(0.18, 0.85, indoors); if (r < q) { return vec2f(f32(env.trees.z) + 1.0, 1.0 / q); } return vec2f(f32(env.trees.x) + 1.0, 1.0 / (1.0 - q));
+}
 /** Light from the lamps: eight drawn, one of them taken by what it would give, one ray to it. */
 fn lamps(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f) -> vec3f {
-  if (env.at1.w == 0u) { return vec3f(0.0); } let both = k.pt > 0.0; const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
+  let tree = which_tree(rnd1()); if (tree.x == 0.0) { return vec3f(0.0); } let root = u32(tree.x) - 1u; let both = k.pt > 0.0; const M = 8u; var ws = 0.0; var best = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
-    let c = draw_lamp(at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
+    let c = draw_lamp(root, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
     let f = eval(s, k, v, to.xyz, false).f * e; let w = lum(f) / c.y; if (!(w > 0.0)) { continue; }
     ws += w; let q = w / ws; if (pick < q) { best = f / lum(f); bt = to; bw = w; pick = pick / q; } else { pick = (pick - q) / (1.0 - q); }
   }
   if (!(bw > 0.0)) { return vec3f(0.0); }
   passed = vec3f(1.0); let o = away(at, select(-ng, ng, dot(ng, bt.xyz) > 0.0)); if (shadow(o, bt.xyz, bt.w - 0.02).tri != NONE) { return vec3f(0.0); }
-  return best * (ws / f32(M)) * passed;
+  return best * (ws / f32(M)) * passed * tree.y;
 }
 fn away(p: vec3f, n: vec3f) -> vec3f { return p + n * (2e-4 + 2e-6 * max(abs(p.x), max(abs(p.y), abs(p.z)))); }
 fn sun_way(u: vec2f) -> vec3f { let c = 1.0 - u.x * (1.0 - env.sun.w); let s = sqrt(max(0.0, 1.0 - c * c)); let p = 2.0 * PI * u.y; return basis(env.sun.xyz) * vec3f(s * cos(p), s * sin(p), c); }

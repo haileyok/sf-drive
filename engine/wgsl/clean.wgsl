@@ -1,7 +1,7 @@
 // The live picture, second half: remembers what the last frames found (settle), smooths what is still rough along surfaces but not across edges (smooth_, after Schied et al.
 // 2017, "Spatiotemporal Variance-Guided Filtering"), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
-  eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, grid: vec4f, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
+  eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f,
 }
 struct Step { step_: u32, w: u32, h: u32, last: u32 }
@@ -28,13 +28,15 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   if (t > 9e5) { o[i] = vec4f(0.0); o[i + 1u] = vec4f(0.0); o[i + 2u] = vec4f(0.0); return; }
   // sparks: nothing may outshine all its neighbours by far
   var hiD = 0.0; var hiM = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; hiD = max(hiD, lum(a[k].rgb)); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
-  D = vec4f(D.rgb * min(1.0, (hiD + 1e-6) / max(lum(D.rgb), 1e-9)), D.w); M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
   let nn = from_oct(s.y); let p = env.eye.xyz + ray(vec2f(g.xy)) * t; let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
   var hd = vec4f(0.0); var hm = vec4f(0.0); var hx = vec4f(0.0); var w = 0.0;
   if (env.live.y < 0.5) { for (var k = 0; k < 4; k++) {
     let q = vec2i(c0) + vec2i(k & 1, k >> 1); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let j = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seenWas[j]; let tz = bitcast<f32>(z.x);
     if (abs(tz - b.z) > 0.04 * b.z + 0.02 || dot(from_oct(z.y), nn) < 0.8) { continue; } let k2 = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, k > 1); hd += was[j] * k2; hm += was[j + 1u] * k2; hx += was[j + 2u] * k2; w += k2;
   } }
+  // a rare bright find is real light when it keeps coming: the more this place remembers, the more of it is believed
+  if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, lum(hd.rgb) / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
+  D = vec4f(D.rgb * min(1.0, (hiD + 1e-6) / max(lum(D.rgb), 1e-9)), D.w); M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
   let l1 = vec2f(lum(D.rgb), lum(M.rgb)); var len = 1.0;
   if (w > 0.02) { hd /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { hd = D; hm = M; hx = vec4f(l1.x, l1.x * l1.x, 1.0, D.w); }
   // mirrored light moves with the eye, so it may remember less the smoother the surface and the faster the eye
@@ -75,7 +77,7 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), t));
 }
 
-fn soft(c: vec3f, k: f32) -> vec3f { return c * k / (1.0 + lum(c) * k); }
+fn soft(c0: vec3f, k: f32) -> vec3f { let l = lum(c0) * k; let c = c0 * min(1.0, 80.0 / max(l, 1e-9)); return c * k / (1.0 + min(l, 80.0)); }
 fn hard(c: vec3f, k: f32) -> vec3f { return c / max(k * (1.0 - min(lum(c), 0.9999)), 1e-9); }
 fn ycc(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, vec3f(0.5, 0.0, -0.5)), dot(c, vec3f(-0.25, 0.5, -0.25))); }
 fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
