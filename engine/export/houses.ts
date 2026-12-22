@@ -12,10 +12,11 @@
  * in front of shops are left out: the engine makes its own light. Houses that a landmark of part `landmarks` replaces are left out.
  * No baked occlusion: the vertex colour's alpha is the wear, not shade.
  */
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
+import { shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, TileJson } from "../../src/buildings/types";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
@@ -275,10 +276,14 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         const lo = together ? (x0 + x1) / 2 - off - wide / 2 : Math.max(i * cw, x0 - 1.2), hi = together ? lo + wide : Math.min((i + 1) * cw, x1 + 1.2);
         // the panes of one shop share its room: the first of them makes it (or finds that none fits), the others look it up
         const s0 = pt(lo, 0, 0), was = together ? seen.find((q) => Math.abs(q.x - s0[0]) < 0.4 && Math.abs(q.z - s0[2]) < 0.4 && Math.abs(q.wide - wide) < 0.3 && Math.abs(q.y0 - look.y0) < 0.3) : undefined;
+        if (was?.k !== undefined) shopRoomsNow[was.k].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
         if (was?.room) continue;
         const o = pt((x0 + x1) / 2, 0, -R), hw = (x1 - x0) / 2;
         const got = was ? null : room(out, foot, [o[0], o[2]], t, n, lo - (x0 + x1) / 2 + 0.03, hi - (x0 + x1) / 2 - 0.03, -0.12, look, probe, -hw, hw, [pt(x0, y0, 0)[1], pt(x0, y1, 0)[1]]), made = !!got;
-        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made });
+        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, k: got && shop && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [] }) - 1 : undefined });
+        // the shop's first pane, for items: where its glass runs
+        const sk = together && !was ? seen[seen.length - 1]?.k : undefined;
+        if (sk !== undefined) shopRoomsNow[sk].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
         // what hangs behind it
         const Pw = (q: number, y: number, w: number) => [o[0] + t[0] * q + n[0] * w, y, o[2] + t[2] * q + n[2] * w];
         if (!shop) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh);
@@ -296,7 +301,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
 }
 
 type Edge = { o: number[]; t: number[]; n: number[]; k: number };
-type Shops = { x: number; z: number; wide: number; y0: number; room: boolean }[];
+type Shops = { x: number; z: number; wide: number; y0: number; room: boolean; k?: number }[];
 type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number };
 const bays: { pane: number[][]; n: number[]; e: Edge; a: number[]; d: number[]; look: Look; shop: { mid: number; wide: number } | null }[] = [];
 
@@ -319,6 +324,9 @@ let darks = 0;
  * ceiling, from and to along the wall, of the room behind; null where there is none (a dark wall at 0.6 m) and for a bay's panes: then only what hangs right behind the glass.
  */
 const DRESS = { none: 0, sheer: 1, roller: 2, venetian: 3, curtains: 4, curtainsSheer: 5, heavy: 6 };
+const DRESS_NAMES = ["none", "sheer", "roller", "venetian", "curtains", "curtains and sheer", "heavy curtains"];
+/** How far behind the glass the first thing that hangs there is, metres (none: nothing). drawn: rollers and blinds down from the top by that share, curtains closed by it. */
+const DRESS_AT = [null, 0.13, 0.045, 0.06, 0.16, 0.13, 0.16];
 // dyes, linear reflectance before the pictures: linen and cotton, greys, sand, slate blue, sage, oxblood, ochre, charcoal, white
 const DYES = [[0.78, 0.74, 0.66], [0.62, 0.6, 0.56], [0.5, 0.52, 0.5], [0.58, 0.5, 0.4], [0.33, 0.39, 0.48], [0.42, 0.47, 0.39], [0.36, 0.14, 0.12], [0.6, 0.47, 0.2], [0.24, 0.23, 0.22], [0.83, 0.82, 0.79]];
 const SHADES = [[0.84, 0.82, 0.76], [0.78, 0.73, 0.62], [0.7, 0.7, 0.68], [0.58, 0.55, 0.5], [0.86, 0.85, 0.83], [0.32, 0.31, 0.3]];
@@ -327,6 +335,14 @@ const SLATS = [[0.84, 0.84, 0.82], [0.62, 0.63, 0.64], [0.42, 0.29, 0.18], [0.8,
 const dye = (c: number[]) => [...c.map((v) => srgb(Math.min(1, v / 0.78))), 255];
 const dressed = [0, 0, 0, 0, 0, 0, 0];
 let ringNow = "A";
+/**
+ * For part items, who puts goods in the shops and things on the inner sills (rings A and B): the shop rooms as made, with their glass, door and free walls, and the upper
+ * windows with their sills and what hangs behind them. Scene coordinates (world minus ORIGIN), y up. Written to work/houses/rooms_for_items.json.
+ */
+const FOR_ITEMS = { shops: [] as Record<string, unknown>[], windows: [] as Record<string, unknown>[] };
+type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number };
+let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
 function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room) {
   if (use === USE.shop || use === USE.service || use === USE.church || use === USE.lobby || yt - yb < 0.3) return;
   const office = use === USE.office, hotel = use === USE.hotel, hh = fh(house * 0.731 + 0.17), fl = fh(house * 1.7 + floor * 3.3 + 0.41), fine = ringNow === "A";
@@ -340,6 +356,19 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   const drawn = hide ? 0.8 + 0.2 * h : kind === DRESS.heavy ? 0.3 + 0.7 * h : 0.05 + 0.9 * h * h;
   const x = (Math.round(drawn * 1000) | (kind << 16)) >>> 0;
   dressed[kind]++;
+  // the stool inside: a board at the foot of the opening, from the glass to the face of the wall inside, its top 2 cm over the bottom of the glass
+  const ledge = room && (ringNow === "A" || ringNow === "B") ? 0.115 : 0;
+  if (ledge) {
+    const sc = [214, 208, 196, 255], sm = M.sash(), a0 = -half - 0.04, a1 = half + 0.04;
+    out.quad([P(a0, yb + 0.02, -0.002), P(a0, yb + 0.02, -ledge), P(a1, yb + 0.02, -ledge), P(a1, yb + 0.02, -0.002)], [0, 1, 0], [0, 0, 0, 1, 1, 1, 1, 0], sc, 0, sm);
+    out.quad([P(a0, yb - 0.01, -ledge), P(a0, yb + 0.02, -ledge), P(a1, yb + 0.02, -ledge), P(a1, yb - 0.01, -ledge)], [-n[0], 0, -n[2]], [0, 0, 0, 1, 1, 1, 1, 0], sc, 0, sm);
+    out.quad([P(a0, yb - 0.01, -0.002), P(a0, yb - 0.01, -ledge), P(a1, yb - 0.01, -ledge), P(a1, yb - 0.01, -0.002)], [0, -1, 0], [0, 0, 0, 1, 1, 1, 1, 0], sc, 0, sm);
+  }
+  if (ringNow === "A" || ringNow === "B") {
+    const c = P(0, (yb + yt) / 2, 0);
+    FOR_ITEMS.windows.push({ house: houseNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
+      dress: DRESS_NAMES[kind], drawn: r3(drawn), hangsAt: DRESS_AT[kind] });
+  }
   if (kind === DRESS.none) return;
   const lo = room ? Math.max(room[2] + 0.03, -half - 0.16) : -half + 0.005, hi = room ? Math.min(room[3] - 0.03, half + 0.16) : half - 0.005;
   const bar = (a0: number, a1: number, y0: number, y1: number, w0: number, w1: number, c: number[], m: number) => {
@@ -350,7 +379,7 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   const H = yt - yb;
   if (kind === DRESS.roller) {
     // a roller shade in the opening, 4.5 cm behind the glass: pulled down by `drawn`, a bar at its hem, the roll in its case at the top
-    const c = dye(SHADES[Math.floor(fh(house * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), yh = yt - 0.06 - (H - 0.06) * drawn, a0 = -half + 0.01, a1 = half - 0.01;
+    const c = dye(SHADES[Math.floor(fh(house * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), yh = Math.max(yb + (ledge ? 0.04 : 0), yt - 0.06 - (H - 0.06) * drawn), a0 = -half + 0.01, a1 = half - 0.01;
     out.quad([P(a0, yh, -0.045), P(a0, yt - 0.03, -0.045), P(a1, yt - 0.03, -0.045), P(a1, yh, -0.045)], n, [a0 / 0.27, (yt - yh) / 0.27, a0 / 0.27, 0.1, a1 / 0.27, 0.1, a1 / 0.27, (yt - yh) / 0.27], c, x, M.roller());
     bar(a0, a1, yh - 0.018, yh, -0.055, -0.04, dye([0.7, 0.7, 0.7]), M.metal());
     bar(-half + 0.005, half - 0.005, yt - 0.06, yt - 0.005, -0.08, -0.03, c, M.slat());
@@ -359,7 +388,7 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   if (kind === DRESS.venetian) {
     // slats 5 cm wide every 4.5 cm, turned as the household likes, from the head rail down by `drawn`; those drawn up lie stacked under the head
     const c = dye(SLATS[Math.floor(fh(house * 5.3) * SLATS.length)]), tilt = office ? 0.35 : 0.15 + 1.1 * fh(house * 2.9 + fl), cs = Math.cos(tilt) * 0.025, sn = Math.sin(tilt) * 0.025, m = M.slat();
-    const top = yt - 0.05, low = top - (H - 0.08) * drawn, wc = -0.06, nrm = [n[0] * Math.sin(tilt), Math.cos(tilt), n[2] * Math.sin(tilt)], a0 = -half + 0.012, a1 = half - 0.012;
+    const top = yt - 0.05, low = Math.max(yb + (ledge ? 0.04 : 0.02), top - (H - 0.08) * drawn), wc = -0.06, nrm = [n[0] * Math.sin(tilt), Math.cos(tilt), n[2] * Math.sin(tilt)], a0 = -half + 0.012, a1 = half - 0.012;
     bar(-half + 0.005, half - 0.005, top, yt - 0.005, -0.09, -0.03, c, m);
     for (let y = top - 0.03; y > low; y -= 0.045) out.quad([P(a0, y + sn, wc - cs), P(a0, y - sn, wc + cs), P(a1, y - sn, wc + cs), P(a1, y + sn, wc - cs)], nrm, [0, 0, 0, 1, 1, 1, 1, 0], c, x, m);
     if (drawn < 0.97) bar(a0, a1, top - 0.02 - 0.12 * (1 - drawn), top, -0.085, -0.035, c, m);
@@ -576,6 +605,7 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
       got = room(out, foot, e.o, e.t, e.n, b0 + 0.03, b1 - 0.03, w0, k, probe, A0(sub[0]), A1(sub[len - 1]), win);
       if (got) keep = sub;
     }
+    if (sh && got && (ringNow === "A" || ringNow === "B")) shopRoomsNow.push({ o: [e.o[0], 0, e.o[1]], t: e.t, n: e.n, got, w0, panes: keep.map((p) => [...p.pane[0], ...p.pane[3], p.pane[1][1]]) });
     // a pane left over (the slanted one of a bay on a corner): a room of its own against the other wall it faces, else dark
     for (const p of g) {
       if (got && keep.includes(p)) continue;
@@ -826,6 +856,27 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
     signTrisBy[kind] += (out.idx.n - tk) / 3;
   }
   signTris += (out.idx.n - t0) / 3;
+}
+
+/** What is behind a shop's glass (SHOP_ROOMS in layers.ts). */
+const SHOP_KIND_NAMES = ["shelves", "clothes", "cafe", "restaurant", "laundromat", "barber", "gallery", "corner store", "bar", "records and books", "empty"];
+/** The shop rooms of this house as entries for items: the room as a box, its glass, its door from the generator's shop front nearest to it. */
+function shopsForItems() {
+  for (const r of shopRoomsNow) {
+    const [y0, y1, a0, a1, w1] = r.got, w0 = r.w0 ?? -0.12, mid = (a0 + a1) / 2, fr = [r.o[0] + r.t[0] * mid, r.o[2] + r.t[2] * mid];
+    let best: (typeof spotsNow)[number] | null = null, bd = 3;
+    const at = (q: (typeof spotsNow)[number], u: number) => [q.spot.F.x(u, 0) + q.ox - ORIGIN[0], q.spot.F.z(u, 0) + q.oz - ORIGIN[2]];
+    for (const q of spotsNow) { const p = at(q, (q.spot.u0 + q.spot.u1) / 2), d = Math.hypot(p[0] - fr[0], p[1] - fr[1]); if (d < bd) { bd = d; best = q; } }
+    const sp = best?.spot, dw = sp?.dw ?? 1.05;
+    FOR_ITEMS.shops.push({
+      house: houseNow, kind: sp ? sp.kind : null, kindName: sp ? SHOP_KIND_NAMES[sp.kind] : null, name: sp ? (SIGN_NAMES[sp.name] ?? null) : null,
+      floor: r3(y0), ceiling: r3(y1), centre: [r3(fr[0] + r.n[0] * ((w0 + w1) / 2)), r3(fr[1] + r.n[2] * ((w0 + w1) / 2))], width: r3(a1 - a0), depth: r3(w0 - w1),
+      normal: [r3(r.n[0]), r3(r.n[2])], along: [r3(r.t[0]), r3(r.t[2])], front: r3(w0),
+      glass: r.panes.map((p) => ({ from: [r3(p[0]), r3(p[2])], to: [r3(p[3]), r3(p[5])], sill: r3(p[1]), head: r3(p[6]) })),
+      door: best && sp && sp.door > 0 ? { from: at(best, sp.door - dw / 2).map(r3), to: at(best, sp.door + dw / 2).map(r3), width: r3(dw), recess: r3(sp.recess ?? 0) } : null,
+      fixed: [], free: { back: r3(a1 - a0), left: r3(w0 - w1), right: r3(w0 - w1) },
+    });
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ blade signs on Columbus and Broadway
@@ -1192,6 +1243,8 @@ const byFar: Record<string, number> = {};
 for (const { tile, json, i, ring, d } of want) {
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
+  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = [];
+  shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
   const out = near ? new Mesh() : (byTile.get(key) ?? byTile.set(key, new Mesh()).get(key)!);
@@ -1225,6 +1278,7 @@ for (const { tile, json, i, ring, d } of want) {
     for (const [k, g] of [...groups].sort((a, b) => b[1].out - a[1].out).slice(0, 40)) console.log("out:", k, g.n, g.box.map((x) => x.toFixed(2)).join(" "), "col", g.col.join(","), "n", g.nrm.join(","), "x", g.x & 255, g.x >> 8);
   }
   if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
+  if (shopRoomsNow.length) shopsForItems();
   if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
   if (probe) {
     const b = json.buildings![i], outside = probe;
@@ -1236,6 +1290,12 @@ for (const { tile, json, i, ring, d } of want) {
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
 }
 for (const [key, m] of byTile) if (part) m.write(part, key);
+if (part && ONLY.includes("A") && ONLY.includes("B")) {
+  const f = process.env.SF_ITEMS_OUT ?? join(HOME, "scratch-ref/sf-drive/work/houses/rooms_for_items.json");
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({ about: "shop rooms and upper windows of part houses, rings A and B (houses.ts, FOR_ITEMS)", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", ...FOR_ITEMS }));
+  console.log("for items:", FOR_ITEMS.shops.length, "shop rooms,", FOR_ITEMS.windows.length, "windows, in", f);
+}
 if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
 console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
