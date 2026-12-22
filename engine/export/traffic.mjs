@@ -114,6 +114,12 @@ function axle(g, l, r) {
   return { pos, nrm, uv, col, idx, ...(one ? { mat: mats[0] } : { mats }) };
 }
 const bodies = [], moving = [], thinned = [];
+// somebody at the wheel: the driver modelled for car.v11, moved in every body so that the hands lie where its steering wheel is (driverSeat finds it the same way in each)
+for (const k of ['car.v11', 'car.v11.driver']) { const e = man.kinds[k]; for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const file = join(man.dir, f); if (existsSync(file) && !nodeSets.has(file)) nodeSets.set(file, new Set((await openGlb(file)).json.nodes.map((n) => n.name))); } }
+const [df, dn] = formOf('car.v11.driver'), [sf, sn] = formOf('car.v11'), sat = driverSeat(await carShape(sf, sn)).wheel;
+const dr = await addGlb(part, df, { nodes: [dn], materials: man.materials, override });
+part.json.meshes[dr.meshes.get(dn)].name = 'driver';
+moving.push('driver');
 for (const [key, kind] of BODIES) {
   const e = man.kinds[key], [file, node] = formOf(key);
   const r = await addGlb(part, file, { nodes: [node], materials: man.materials, override, reshape: simplify(KEEP[kind], thinned) });
@@ -130,6 +136,7 @@ for (const [key, kind] of BODIES) {
   bodies.push({
     key, kind, body: `${key} body`, wheel: `${key} wheel`, rear: `${key} rear`, length: r2(e.size[2]), width: r2(e.size[0]), height: r2(e.size[1]), base: r2(Math.abs(hubs[0][2] - hubs[2][2])), front: r2(e.max[2]), back: r2(-e.min[2]),
     hubs, radius: e.radius ?? 0.33, share: SHARE[kind], own: e.lods[0].slots.some((s) => s.startsWith('paint_')), seat, lamp: [0, r2(e.size[1] * 0.42), r2(e.max[2] - 0.15)],
+    driver: seat ? seat.wheel.map((v, i) => r2(v - sat[i])) : null,
     tris: part.json.meshes[body].tris, wheelTris: part.json.meshes[wheel].tris,
   });
 }
@@ -301,7 +308,7 @@ const data = {
   bodies, paints: PAINT, plans: planList, clear: CLEAR, carLenses, pedLenses, paths,
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
   start: 26.6,
-  /** how many cars drive at a time (each takes 4 places: body, two front wheels, rear wheels) */
+  /** how many cars drive at a time (each takes 5 places: body, two front wheels, rear wheels, driver) */
   cars: 56,
 };
 writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
