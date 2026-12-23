@@ -28,8 +28,8 @@ function lumpOf(which: ArrayLike<number>): Lump {
 }
 
 // --- the cells: what lies in which. What hangs over the tile's border stays in the cell at the border.
-interface Cell { level: number; x: number; z: number; tris: number[]; things: number[]; kids: Cell[]; map: Map<string, Cell>; lump: Lump; stay: number[]; unit: number }
-const cell = (level: number, x: number, z: number): Cell => ({ level, x, z, tris: [], things: [], kids: [], map: new Map(), lump: none(), stay: [], unit: -1 }), root = cell(TILE, 0, 0), box = (c: Cell) => { if (c.level === TILE) return [X0, Z0, X1, Z1]; const s = LEVELS[c.level].size; return [c.x * s, c.z * s, (c.x + 1) * s, (c.z + 1) * s]; };
+interface Cell { level: number; x: number; z: number; tris: number[]; things: number[]; kids: Cell[]; map: Map<string, Cell>; /** what stands still in it at its level; and with it the things that are built in, as it is drawn */ base: Lump; lump: Lump; /** things that stand by themselves here */ stay: number[]; unit: number }
+const cell = (level: number, x: number, z: number): Cell => ({ level, x, z, tris: [], things: [], kids: [], map: new Map(), base: none(), lump: none(), stay: [], unit: -1 }), root = cell(TILE, 0, 0), box = (c: Cell) => { if (c.level === TILE) return [X0, Z0, X1, Z1]; const s = LEVELS[c.level].size; return [c.x * s, c.z * s, (c.x + 1) * s, (c.z + 1) * s]; };
 const find = (px: number, pz: number): Cell => { const x = Math.min(X1 - 1e-3, Math.max(X0, px)), z = Math.min(Z1 - 1e-3, Math.max(Z0, pz)); let c = root; for (let l = TILE - 1; l >= 0; l--) { const s = LEVELS[l].size, a = Math.floor(x / s), b = Math.floor(z / s), key = `${a},${b}`; let k = c.map.get(key); if (!k) c.map.set(key, (k = cell(l, a, b))); c = k; } return c; };
 // Triangles that reach over a border between two cells are cut there, so that cells don't overlap and a ray goes from one to the next. Both sides of an edge get the same new corner.
 const cuts = new Map<string, number>();
@@ -52,12 +52,12 @@ for (let i = 0; i < still; i++) give([T[i * 4], T[i * 4 + 1], T[i * 4 + 2]], T[i
 interface Kind { hash: string; dir: string; mesh: number; uses: number; scale: number; /** metres across */ size: number; shapes: Lump[]; made: { bytes: number; n: number[]; box: number[]; at: number; pack: string }[]; wordy: boolean; units: number[] }
 /** how large a shape is */ const across = (l: Lump) => { const f = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < f.length; i += 8) for (let c = 0; c < 3; c++) { if (f[i + c] < lo[c]) lo[c] = f[i + c]; if (f[i + c] > hi[c]) hi[c] = f[i + c]; } return Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); };
 /** How many triangles a thing may have at a level: by how many of the steps one can still see there it is long. Below two of them it isn't there at all. */
-const may = (l: number, size: number) => { if (l < 2) return 0; const r = size / tolAt(l); return r < 2 ? -1 : Math.max(8, Math.round(r * r * 1.2)); };
+const may = (l: number, size: number) => { if (l < 2) return 0; const r = size / tolAt(l); return r < 2 ? -1 : Math.max(8, Math.round(r * r * 0.35)); };
 const kinds: Kind[] = [], kindOf = new Map<number, number>(), things: { k: number; at: Float32Array; x: number; tint: number }[] = [], scaleOf = (o: number) => Math.hypot(PF[o], PF[o + 4], PF[o + 8]), largest = new Map<number, number>();
 for (let i = still ? 1 : 0; i < P.length / 16; i++) { const m = P[i * 16 + 12]; largest.set(m, Math.max(largest.get(m) ?? 0, scaleOf(i * 16))); }
 for (let i = still ? 1 : 0; i < P.length / 16; i++) {
   const o = i * 16, m = P[o + 12]; let k = kindOf.get(m);
-  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp('kind 3', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, size: across(l), shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
+  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp('kind 5', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, size: across(l), shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
   kinds[k].uses++; find(PF[o + 3], PF[o + 11]).things.push(things.length); things.push({ k, at: PF.slice(o, o + 12), x: P[o + 13], tint: P[o + 14] });
 }
 say(`${(still / 1e6).toFixed(2)} M triangles that stand still, ${things.length} things of ${kinds.length} kinds`);
@@ -77,13 +77,13 @@ say(`${fresh.length} kinds made anew`);
 /** the most triangles a whole tile has from 400 m on, and from 1200 m on */ const FAR = [90000, 9000];
 const all: Cell[] = [], walk = (c: Cell) => { c.kids = [...c.map.values()]; for (const k of c.kids) walk(k); all.push(c); }; walk(root);
 for (let l = 0; l <= TILE; l++) await Promise.all(all.filter((c) => c.level === l).map(async (c) => {
-  const own = c.kids.length ? c.kids.flatMap((k) => k.stay) : c.things, built: Lump[] = [];
-  // things too small or too plain to stand by themselves from here on are built in; from 400 m on all are
-  for (const i of own) { const t = things[i], k = kinds[t.k], nt = l < 2 ? k.made[l].n[1] : k.shapes[l].mats.length; if (!nt) continue; if (l === TILE || (l >= 2 && !(k.wordy && t.x !== 0) && nt <= (k.uses > 2 ? 1200 : 30000))) built.push(placed(k.shapes[l], t.at, t.tint)); else c.stay.push(i); }
-  const base = c.kids.length ? joined(c.kids.map((k) => k.lump)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const o = { lock: LEVELS[l].size, off: (l === TILE ? [X0, Z0] : [0, 0]) as [number, number] };
+  if (c.kids.length) c.things = c.kids.flatMap((k) => k.things); const built: Lump[] = [];
+  // things too small or too plain to stand by themselves from here on are built in, each in its own shape for this level, for grown into the ground they would never get coarser; from 400 m on all are
+  for (const i of c.things) { const t = things[i], k = kinds[t.k], nt = l < 2 ? k.made[l].n[1] : k.shapes[l].mats.length; if (!nt) continue; if (l >= PAINTED || (l >= 2 && !(k.wordy && t.x !== 0) && nt <= (k.uses > 2 ? 1200 : 30000))) built.push(placed(k.shapes[l], t.at, t.tint)); else c.stay.push(i); }
+  const under = c.kids.length ? joined(c.kids.map((k) => k.base)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const o = { lock: LEVELS[l].size, off: (l === TILE ? [X0, Z0] : [0, 0]) as [number, number] };
   // far off all is one material with its colours in the corners, things and all, and grows together
-  if (l >= PAINTED) { c.lump = await coarser.make(welded(painter.paint(joined([base, ...built].filter((q) => q.mats.length).concat(base.mats.length || built.length ? [] : [none()])))), l, { ...o, paint: 2.5, most: FAR[0] }); return; }
-  const thin = l === 0 ? base : await coarser.make(c.kids.length > 1 ? welded(base) : base, l, o); c.lump = built.length ? joined([thin, ...built]) : thin;
+  if (l >= PAINTED) { const l_ = [under, ...built].filter((q) => q.mats.length); c.lump = l_.length ? await coarser.make(welded(painter.paint(joined(l_))), l, { ...o, paint: 2.5, most: FAR[0] }) : none(); return; }
+  c.base = l === 0 ? under : await coarser.make(c.kids.length > 1 ? welded(under) : under, l, o); const l_ = [c.base, ...built].filter((q) => q.mats.length); c.lump = l_.length ? joined(l_) : none();
 }));
 const top6 = await coarser.make(root.lump, TOP, { lock: 256, off: [X0, Z0], paint: 2.5, most: FAR[1] }); coarser.end(); say(`M triangles by level: ${LEVELS.slice(0, TILE + 1).map((_, l) => (all.filter((c) => c.level === l).reduce((a, c) => a + c.lump.mats.length, 0) / 1e6).toFixed(2)).join(', ')}`);
 saveLump(join(WORK, 'top.lump'), top6);

@@ -50,12 +50,12 @@ export class Coarser {
   /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones; `paint`: it has its colours in its
    *  corners (painted); `most`: no more triangles than that, however coarse it gets. */
   async make(lump: Lump, level: number, o: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; most?: number } = {}): Promise<Lump> {
-    let l = lump; for (let by = 1; ; by *= 1.5) { l = await this.once(l, level, by, o); if (!o.most || l.mats.length <= o.most * 1.15 || by > 12) return l; }
+    let l = lump; for (let by = 1; ; by *= 1.5) { l = await this.once(l, level, by, o); if (!o.most || l.mats.length <= o.most * 1.15) return l; if (by > 5) return this.once(l, level, 1, { ...o, share: o.most / l.mats.length }); }
   }
-  private once(lump: Lump, level: number, by: number, { scale: size = 1, lock = 0, off = [0, 0], bends = false, paint = 0 }: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number }): Promise<Lump> {
+  private once(lump: Lump, level: number, by: number, { scale: size = 1, lock = 0, off = [0, 0], bends = false, paint = 0, share = 0 }: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; share?: number }): Promise<Lump> {
     if (!lump.mats.length) return Promise.resolve(lump); const k = this.k, l = level, scale = size / by;
     return new Promise<Lump>((done) => {
-      this.waiting.push({ t: { id: this.n++, lump, lock, off, paint, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l] / by, corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l] * by, stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
+      this.waiting.push({ t: { id: this.n++, lump, lock, off, paint, share, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l] / by, corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l] * by, stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
       this.waiting.sort((a, b) => a.t.lump.mats.length - b.t.lump.mats.length); this.push();
     });
   }
