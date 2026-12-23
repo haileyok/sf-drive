@@ -6,7 +6,7 @@ import { AtmosphereModel, RB } from "../../src/core/atmosphere";
 import tablesUrl from "../../src/core/atmosphere.bin?url";
 import { shared } from "./programs";
 import { AIR, placeLights, type Scene } from "./scene";
-import { burning, type Burning } from "./burning";
+import { burning, nearby, type Burning, type Lamps } from "./burning";
 import type { Job } from "./tree.worker";
 import { moonAt, sunAt } from "./sun";
 
@@ -101,6 +101,7 @@ export class Renderer {
   /** The city has come: what the programs read is bound to them. */
   place(s: Scene) {
     this.scene = s; this.begin[0] = s.top;
+    if (s.stream) { for (const [l, at] of s.lampTiles ?? []) this.moreLamps(l, at); s.stream.lamps = (l, at) => this.moreLamps(l, at); }
     const d = this.device, res = (b: GPUBuffer) => ({ buffer: b });
     this.g0 = d.createBindGroup({ layout: this.l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
     const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
@@ -130,7 +131,7 @@ export class Renderer {
     this.late = false; if (this.found) { this.lamps = placeLights(this.device, this.scene, this.found); this.found = null; this.lampHour = ++this.lampTimes; }
     if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) {
       const at: [number, number, number] = [v.x, v.z, v.hour];
-      if (!this.aside || !this.lampTimes) { this.lamps = placeLights(this.device, this.scene, burning(this.scene.lamps, v.hour, this.night, [v.x, v.z])); this.lampAt = at; this.lampHour = ++this.lampTimes; }
+      if (!this.aside || !this.lampTimes) { this.lamps = placeLights(this.device, this.scene, burning(nearby([{ lamps: this.scene.lamps }, ...this.tileLamps], [v.x, v.z]), v.hour, this.night, [v.x, v.z])); this.lampAt = at; this.lampHour = ++this.lampTimes; }
       else if (this.seeking) this.late = true; else { this.seeking = true; this.lampAt = at; this.aside.postMessage({ hour: v.hour, night: this.night, eye: [v.x, v.z] } satisfies Job); }
     }
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
@@ -187,7 +188,8 @@ export class Renderer {
   }
 
   /** While one plays, a worker looks for the lamps round here, and they burn a few pictures later. */
-  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); void this.scene.lampsLater?.then((l) => { this.scene.lamps = l; w.postMessage({ lamps: l } satisfies Job); this.lampAt = [NaN, 0, NaN]; }); }
+  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); for (const l of this.tileLamps) w.postMessage(l satisfies Job); void this.scene.lampsLater?.then((l) => { this.scene.lamps = l; w.postMessage({ lamps: l } satisfies Job); this.lampAt = [NaN, 0, NaN]; }); }
+  private tileLamps: Lamps[] = []; /** A tile of the city has come: its lamps. */ moreLamps(lamps: Float32Array<ArrayBuffer>, at: [number, number]) { this.tileLamps.push({ lamps, at }); this.aside?.postMessage({ lamps, at } satisfies Job); this.lampAt = [NaN, 0, NaN]; this.late = true; }
   private aside: Worker | null = null; private found: Burning | null = null; private seeking = false; private late = false;
   /** another number whenever the list of lamps is another */
   get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;

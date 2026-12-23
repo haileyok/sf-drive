@@ -47,7 +47,7 @@ export class Coarser {
   }
   private push() { for (const f of this.pool) { if (f.busy) continue; const j = this.waiting.pop(); if (!j) return; f.busy = true; this.open.set(j.t.id, j.done); f.w.postMessage(j.t); } }
   /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones. */
-  make(lump: Lump, level: number, scale = 1, lock = 0, off = 0, bends = false): Promise<Lump> {
+  make(lump: Lump, level: number, scale = 1, lock = 0, off: [number, number] = [0, 0], bends = false): Promise<Lump> {
     if (!lump.mats.length) return Promise.resolve(lump); const k = this.k, l = level;
     return new Promise<Lump>((done) => {
       this.waiting.push({ t: { id: this.n++, lump, lock, off, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l], corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l], stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
