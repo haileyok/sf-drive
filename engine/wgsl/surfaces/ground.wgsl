@@ -12,7 +12,9 @@
 //           (ring A's kerbs instead: the stencils' picture, its width and the height of a row in metres; their uv is their own, metres along
 //           the line and up the profile from the foot, and x says what is stencilled: id << 18 | reads backwards << 17 | start in cm)
 //   m.p[9]  how much the reflectance strays at large (share)
-//   m.p[10] the ground map's number in the textures, -1 for none; a city tile's map (256 m, CONTRACT.md) adds 512 ((i + 64) 128 + j + 64)
+//   m.p[10] -1: no ground map; else which map: a city tile's (256 m, CONTRACT.md) 512 ((i + 64) 128 + j + 64), ring A's less than 512. The map is
+//           the material's own picture (m.height), so that the materials that read none are the same in every tile; in parts made before that
+//           (m.height none) it is a picture of the part's, its number p[10] % 512
 //   m.p[11] wetness that soaks in: how much darker the scan gets when wet (porous concrete 0.45, asphalt 0.3, paint 0.1)
 // col: rgb tint (per slab, per patch, the colour of a painted kerb), a: per kind (walk: dirt, kerb: paint 0..1); paint: rg the way cars go over
 //      it (cos and sin of twice its angle), a its age 0..0.3; warning plate: r its number, b 0 where uv is the plate's own (metres from its
@@ -86,6 +88,7 @@ fn ground_map(h: Hit, m: Material) -> vec4f {
   let uv = (w.xz - o) / size;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
   let px = vec2f(h.px / size, 0.0);
+  if (m.height != NONE) { return tex_detail(m.height, uv, px, px.yx); }
   return tex_part_detail(m, code % 512u, uv, px, px.yx);
 }
 
