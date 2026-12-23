@@ -34,6 +34,7 @@ import split as sp  # noqa: E402
 import decks  # noqa: E402
 import cutout  # noqa: E402
 import squares  # noqa: E402
+import lots  # noqa: E402
 import markers  # noqa: E402
 
 gm = importlib.import_module("map")
@@ -47,7 +48,7 @@ ROUND = (-14, 8, -13, 9)                     # the round's near tiles: i0, i1, j
 TAKE = {
     "ground": lambda m: True,
     "markings": lambda m: True,
-    "wear": lambda m: m["name"] in ("tar", "patch", "bed") or (m["name"] == "bays" and m["material"].startswith("paint_")),
+    "wear": lambda m: m["name"] in ("tar", "patch", "bed"),          # (the bays' paint: fine/lots.py lays it anew)
 }
 LANDMARKS = {"deck", "girder", "parapet", "column"}     # the decks' structure: LANDMARKS' in the map's tiles (decks.py makes the slab)
 
@@ -229,6 +230,7 @@ def tile(out, i, j, paint):
     slabs, tops = decks.slabs(box)
     pieces += slabs
     ms = merge(squares.dress(merge(pieces)))     # squares, paths, beds and lots by what they are made of, edges at the lawns (fine/squares.py)
+    ms = lots.dress(ms, box=box)                 # car parks: the bays' paint, arrows, wheel stops; filling stations' forecourts (fine/lots.py)
     ms += markers.street(ms, box=box)            # raised markers: yellow on the double yellow lines, blue at hydrants (fine/markers.py)
     holes = decks.site_holes(box)
     if holes is not None:                        # the landmarks' own ground: a hole in ours

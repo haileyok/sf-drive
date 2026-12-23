@@ -138,11 +138,11 @@ LOAD = float(os.environ.get("SF_FINE_LOAD", 96.0))     # m round the box whose r
 
 def plain(out, TILES, G, marks, Wr, t0):
     """A box without a kerb in it (the bay, the middle of a park, the far land): nothing to rebuild, so its tiles go as the round has them, as
-    the plain finish takes them (the paint, and of roadwear's the cracks, patches, beds and bays too: ground_plain.TAKE), with an empty fine.sfm
+    the plain finish takes them (the paint, and of roadwear's the cracks, patches and beds too: ground_plain.TAKE), with an empty fine.sfm
     and nothing for the others to place."""
     for t in TILES:
         keep = []
-        wear = [m for m in Wr[t] if m.name in ("tar", "patch", "bed") or (m.name == "bays" and m.material.startswith("paint_"))]
+        wear = [m for m in Wr[t] if m.name in ("tar", "patch", "bed")]          # (the bays' paint: lots.py lays it anew in split.py)
         for m in G[t] + marks[t] + wear:
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
             if m.uv is not None:

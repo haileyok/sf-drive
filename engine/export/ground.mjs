@@ -87,6 +87,13 @@ const KINDS = {
   scored: { map: true, kind: 10, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45, ownUv: true },
   kerb: { map: true, kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
   kerb_a: { map: true, kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
+  // car parks and the yards that are mostly car park (fine/squares.py `lot asphalt`): the road's asphalt, more of it older and greyer; their
+  // oil in the bays is in the ground map (fine/map.py, roadwear's `bays` strips), their paint fine/lots.py's
+  lot_asphalt: { map: true, kind: 1, scan: 'asphalt_02c', refl: 0.105, b: ['clean_asphalt', 0.098], c: 'aerial_asphalt_01', vary: 0.16, soak: 0.3 },
+  // a filling station's forecourt (fine/lots.py): poured concrete in fields of 16 ft, stained, spotted with drips
+  forecourt: { map: true, kind: 13, scan: 'gravel_concrete', refl: 0.29, tint: [0.97, 0.97, 0.98], b: ['granular_concrete', 0.27], c: 'dirty_concrete', vary: 0.08, soak: 0.45, ownUv: true },
+  // wheel stops at the bays' heads (fine/lots.py): precast concrete, a kerb's program (col: the paint of some, yellow)
+  wheel_stop: { kind: 4, scan: 'granular_concrete', refl: 0.3, b: ['dirty_concrete', 0.26], vary: 0.1, soak: 0.45 },
   // lots and yards of concrete: in fields of slabs where the round's uv.y says so (their direction + 4 * their size), drawn by the program
   lot: { kind: 11, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4, ownUv: true },
   // the round's plain paths, yards, stairs and pitches: poured concrete (floor_pavement's tiles a hand wide made them a bathroom floor)
@@ -105,7 +112,10 @@ const KINDS = {
   pothole: { map: true, kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['gravel_concrete', 0.18], vary: 0.12, soak: 0.45 },
   gutter: { map: true, kind: 9, scan: 'dirty_concrete', refl: 0.25, b: ['concrete_floor_02', 0.22], vary: 0.08, soak: 0.4, ownUv: true },
   tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
-  water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
+  // the bay and the ponds: their own program (wgsl/surfaces/water.wgsl): waves by the wind, colour by how near the shore is (the ground map's b
+  // on water), foam at the shore; p: wind (0: by the hour), the waves' way (east), colour deep, colour by the shore, foam, 0, map, fetch
+  water: { family: 'water', map: true, p: [0, 1.65, 0.014, 0.024, 0.022, 0.045, 0.055, 0.04, 0.8, 0, 0, 1] },
+  pond: { family: 'water', map: true, p: [0, 1.65, 0.012, 0.02, 0.012, 0.035, 0.04, 0.025, 0.25, 0, 0, 0.15] },
   terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
   // the freeways' decks: the ground map is of the streets below them, so their asphalt and lane lines (fine/decklines.py) read none
   deck_asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
@@ -115,6 +125,7 @@ const KINDS = {
   paint_yellow: { map: true, kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
   paint_red: { map: true, kind: 3, paint: [0.36, 0.034, 0.024], rough: 0.6 },              // the transit lanes' red (ground_paint: it wears less)
   paint_green: { map: true, kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
+  paint_blue: { map: true, kind: 3, paint: [0.03, 0.09, 0.33], rough: 0.5 },              // the places for wheelchairs in the car parks
   // squares, paths, play, beds (fine/squares.py): units the program lays (kind 12: uv.x the pattern, uv.y direction + 4 * variant, ground_units),
   // concrete in fields with the walk's look (kind 13, ground_fields), the rest scans as they are
   granite: { kind: 12, scan: 'granular_concrete', refl: 0.34, tint: [0.95, 0.965, 1.0], b: ['gravel_concrete', 0.32], vary: 0.05, soak: 0.3, ownUv: true },
@@ -141,14 +152,17 @@ const KINDS = {
   marker_yellow: { plain: [0.72, 0.5, 0.05], rough: 0.3 },
   marker_blue: { plain: [0.02, 0.08, 0.4], rough: 0.3 },
   steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1 },
+  stair: { kind: 2, scan: 'granular_concrete', refl: 0.3, tint: [0.97, 0.97, 0.99], b: ['gravel_concrete', 0.3], c: 'concrete_floor_02', vary: 0.08, soak: 0.45 },
+  // the handrails of public stairs: galvanised pipe, its zinc grey (col, the steel program's paint) worn to the steel on top where hands go
+  rail_galv: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1, rough: 0.9, vary: 0.5, col: [150, 153, 152, 230] },
   kerb_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.25, metal: 1, rough: 0.9, vary: 0.6 },
 };
 const BY_NAME = {
   road: 'asphalt', parking: 'asphalt', sidewalk: 'scored', median: 'scored', ramp: 'walk', curb: 'kerb', kerb: 'kerb_a', tactile: 'tactile',
   brick: 'brick', path: 'paving', pitch: 'paving', grass: 'grass', meadow: 'grass', ivy: 'wild', weeds: 'wild', dirt: 'dirt', mulch: 'dirt',
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
-  water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
-  rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water', 'deck road': 'deck_asphalt',
+  water: 'water', pond: 'pond', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
+  rail: 'steel', stairs_rail: 'rail_galv', well_rail: 'steel', terrain: 'terrain', sea: 'water', 'deck road': 'deck_asphalt',
   slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', seam: 'tar', patch: 'patch', 'patch new': 'patch_new', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
   paver: 'paver', 'paver joint': 'joint', flag: 'flag', 'flag joint': 'joint', step: 'walk', 'step riser': 'walk', 'step side': 'walk',
   bed: 'soil',
@@ -156,11 +170,14 @@ const BY_NAME = {
   'path asphalt': 'path_asphalt', 'path dg': 'dg', 'path earth': 'dirt', 'path pavers': 'pavers', 'path brick': 'brick_pavers', 'path setts': 'setts',
   'path granite': 'granite', 'path mulch': 'mulch', 'path rubber': 'rubber', 'play rubber': 'rubber', 'play sand': 'sand', 'yard mulch': 'mulch',
   'yard ivy': 'ivy', 'yard gravel': 'gravel', 'yard weeds': 'weeds', 'edge concrete': 'edge_concrete', 'edge stone': 'edge_stone', 'edge steel': 'edge_steel',
+  'lot asphalt': 'lot_asphalt', forecourt: 'forecourt', 'wheel stop': 'wheel_stop',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
+// the round's public stairs: their flights poured as the walks are (worn, stained, gum on the treads), their landings and the rest by material
+const STAIRS = { ...BY_MATERIAL, structure: 'stair' };
 // (paint goes by its material: roadwear's parking bays are `bays` of paint_white and paint_yellow; lots, yards and stairs by theirs)
 const kindOf = (m) => (m.material.startsWith('marker_') ? m.material : m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
-  : m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
+  : m.name === 'stairs' ? STAIRS[m.material] : m.name === 'lot' || m.name === 'yard' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
 
 /** col.a of a mesh that brings none, by kind (a missing col reads as white with a = 1): a walk some dirt, a kerb no paint, paint little wear. */
 const NO_COL_A = { 2: 64, 3: 26, 4: 0, 10: 64 };
@@ -206,6 +223,11 @@ function begin(name, map, cell, letters) {
     if (matId[k] !== undefined) return matId[k];
     const d = KINDS[k];
     if (d.plain) return (matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }));
+    if (d.family) {
+      const reads = d.map && mapCode >= 0, p = [...d.p];
+      p[10] = reads ? mapCode : -1;
+      return (matId[k] = part.material({ name: k, family: d.family, base: [1, 1, 1], rough: 1, metal: 0, ...(reads ? { height: mapPic } : {}), p }));
+    }
     const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan], reads = d.map && mapCode >= 0;
     const p = [d.kind, s.metres * (own.scale ?? 1), own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, reads ? mapCode : -1, d.paint ? 0.1 : own.soak ?? 0.3];
     if (own.b) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
@@ -223,12 +245,13 @@ function begin(name, map, cell, letters) {
     for (const m of list) { nv += m.verts; nt += m.index.length / 3; }
     if (!nt) return null;
     const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(nt * 3), mats = new Uint16Array(nt);
-    const hasCol = list.some((m) => m.attrs.color || NO_COL_A[KINDS[kindOf(m)].kind] !== undefined), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
+    const hasCol = list.some((m) => m.attrs.color || KINDS[kindOf(m)].col || NO_COL_A[KINDS[kindOf(m)].kind] !== undefined), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
     const xw = list.some((m) => m.attrs.word) ? new Uint32Array(nv) : undefined;           // the vertex word (kerbs: what is stencilled there)
     let v0 = 0, t0 = 0;
     for (const m of list) {
       const k = kindOf(m), id = matOf(k), s = 1;               // uv in metres: the ground program lays each scan at its size
       if (col && m.attrs.color) { const C = m.attrs.color.data, cs = m.attrs.color.size; for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = c < cs ? C[i * cs + c] : 255; }
+      else if (col && KINDS[k].col) for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = KINDS[k].col[c];
       else if (col && NO_COL_A[KINDS[k].kind] !== undefined) for (let i = 0; i < m.verts; i++) col[(v0 + i) * 4 + 3] = NO_COL_A[KINDS[k].kind];
       if (xw && m.attrs.word) { const X = m.attrs.word.data; for (let i = 0; i < m.verts; i++) xw[v0 + i] = Math.round(X[i]); }
       const P = m.attrs.position.data, N = m.attrs.normal?.data, ns = m.attrs.normal?.size ?? 0, nq = N instanceof Float32Array ? 1 : 127;
