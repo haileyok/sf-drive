@@ -27,6 +27,7 @@ import { outline } from "../../src/buildings/outline";
 import { bare, plates, rears, type Anchor, type BareWall, type RearWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs";
 import { TRADES, nameStats, shopTitle } from "./houses_names";
+import { kelvin as kelvinRgb } from "../src/lamp";
 import earcut from "earcut";
 import LANDMARKS_PLAN from "./landmarks_plan.json";
 import { spawnSync } from "node:child_process";
@@ -1531,7 +1532,9 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const off = (W2[a * 4 + 1] - 128) * 0.1, wide = W2[a * 4 + 2] * 0.1, together = shop && wide >= x1 - x0 - 0.05 && Math.abs(off) <= wide / 2 + 0.05;
       if (shop) { ry0 = y0 - (bare ? 0.05 : 0.6); ry1 = Math.max(y1 + 0.4, y0 + 3.2); }
       const C = pt((x0 + x1) / 2, (y0 + y1) / 2, -R), b0 = pt(x0, ry0, -R), b1 = pt(x1, ry0, -R);
-      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: shop ? 7 + 6 * hh : 3 + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j, fl: floorOf((y0 + y1) / 2), side };
+      // (a gym only behind big windows: one sees into it from the street)
+      const fl = floorOf((y0 + y1) / 2), gym = gymHere(use, fl) && pt(x0, y1, 0)[1] - pt(x0, y0, 0)[1] >= 1.4 && (x1 - x0) * su >= 0.9;
+      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: shop ? 7 + 6 * hh : gym ? 4.5 + 2 * hh : 3 + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j, fl, side, gym };
       if (foot.inside(C[0] - n[0] * 0.3, C[2] - n[2] * 0.3) && !own) {
         // a window in a wall: the room square to it, as wide as its cell (or the shop), as deep as the house lets it be
         const lo = together ? (x0 + x1) / 2 - off - wide / 2 : Math.max(i * cw, x0 - 1.2), hi = together ? lo + wide : Math.min((i + 1) * cw, x1 + 1.2);
@@ -1557,7 +1560,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         if (sk !== undefined) shopRoomsNow[sk].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
         // what hangs behind it
         const Pw = (q: number, y: number, w: number) => [o[0] + t[0] * q + n[0] * w, y, o[2] + t[2] * q + n[2] * w];
-        if (!shop) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh, !got, lift > 0);
+        if (!shop && !(gym && got)) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh, !got, lift > 0);
         mk("dress");
         if (made) continue;
         if (!was || alone) roomsLeft++;
@@ -1575,7 +1578,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
 
 type Edge = { o: number[]; t: number[]; n: number[]; k: number };
 type Shops = { x: number; z: number; wide: number; y0: number; room: boolean; k?: number; fr?: FrontRoom | null; cover?: ShopRoom }[];
-type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number; fl?: number; side?: number };
+type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number; fl?: number; side?: number; /** a gym's window (gymHere) */ gym?: boolean; /** the trade whose light the room gets (TRADE_LIGHT) */ trade?: number };
 const bays: { pane: number[][]; n: number[]; e: Edge; a: number[]; d: number[]; look: Look; shop: { mid: number; wide: number } | null }[] = [];
 
 /** Where no room fits behind a pane: a dark wall 0.6 m behind it, closed at the sides, all within the pane's own outline. Corners lower left, upper left, upper right, lower right. */
@@ -1926,6 +1929,8 @@ const VCT_TINTS = [[1, 1, 1], [0.96, 0.92, 0.82], [0.86, 0.9, 0.84], [0.84, 0.88
 const DOOR_PAINT = [[0.06, 0.14, 0.09], [0.04, 0.04, 0.04], [0.28, 0.05, 0.04], [0.78, 0.78, 0.74], [0.38, 0.4, 0.4], [0.12, 0.2, 0.32]];
 const COUNTER_FRONT = ["in_bead", "in_beadp", "in_subway", "paint", "in_bead"];
 let lastInside: Inside | null = null;
+/** Over a bar's counter (shopInside), where its pendants hang (lamps): across at a, from wA to wB. */
+let barLineNow: { a: number; wA: number; wB: number } | null = null;
 /** The floor and wall finish of the room made last (material, picture for planar uv or null, tint): what closes the space between it and its panes (closeFront) is made of. */
 let lastFinish: { floor: [number, string | null, number[]]; wall: [number, string | null, number[]] } | null = null;
 const insideCount = { rooms: 0, counters: 0, doors: 0, second: 0, tris: 0 }, insideFloors: Record<string, number> = {};
@@ -2004,6 +2009,8 @@ function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[],
   const dw = 0.86, dh = Math.min(2.05, y1 - y0 - 0.25);
   da = Math.min(a1 - dw / 2 - 0.25, Math.max(a0 + dw / 2 + 0.25, da));
   const inside: Inside = { kind, fixed: [], backDoor: null, floor, walls: brickWall >= 0 ? `brick ${["back", "left", "right"][brickWall]}, ${wain ?? "plain"}` : wain ?? "plain", ceiling: tin ? "pressed tin" : "plaster", second };
+  let doorSpan: number[] | null = null, ctrInfo: FitCtx["ctr"] = null;
+  barLineNow = null;
   if (!second && W > dw + 0.6 && D > 2.5) {
     // the door at the back: a leaf with two raised panels, its casing, a knob and a kick plate
     const dc = tint(pick(DOOR_PAINT, 11)), cas = 0.07, l0 = da - dw / 2, l1 = da + dw / 2;
@@ -2015,12 +2022,14 @@ function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[],
     box(ka - 0.025, ka + 0.025, y0 + 0.93, y0 + 0.98, w1 + 0.09, w1 + 0.03, IM.brass(), null, white, "b");
     const g = P(da, 0, w1);
     inside.backDoor = { centre: [r3(g[0]), r3(g[2])], width: r3(dw + 2 * cas), height: r3(dh), keepClear: 0.9 };
+    doorSpan = [l0 - cas, l1 + cas];
     insideCount.doors++;
   }
   // the counter: along the side away from the street door, by kind
   const kindC = second ? null : L.counter, cd = kindC === "desk" ? 0.55 : kindC === "fold" ? 0.7 : 0.64;
   if (kindC && W >= 2.6 && D >= 3.5) {
-    const right = da < (a0 + a1) / 2, ca0 = right ? a1 - cd : a0, ca1 = right ? a1 : a0 + cd;
+    // a bar's counter stands out from the wall where the room is wide enough: a back bar (tradeFit) and an aisle behind it, 1.35 m
+    const bb = kindC === "bar" && W >= 3.4 ? 1.35 : 0, right = da < (a0 + a1) / 2, ca0 = right ? a1 - bb - cd : a0 + bb, ca1 = right ? a1 - bb : a0 + bb + cd, ws = bb > 0 ? "" : right ? "r" : "l";
     const span: Record<string, number[]> = {
       front: [w0 - 1.0, w0 - 1.0 - Math.min(2.2, D * 0.3)], desk: [w0 - 1.2, w0 - 1.2 - Math.min(1.4, D * 0.22)], cafe: [w0 - 1.4, w0 - 1.4 - Math.min(4.2, D * 0.5)],
       bar: [w0 - 1.8, Math.max(w1 + 1.0, w0 - 1.8 - 9)], back: [w1 + 0.9 + Math.min(3.2, D * 0.35), w1 + 0.9], fold: [w1 + 0.9 + Math.min(3, D * 0.4), w1 + 0.9],
@@ -2032,15 +2041,18 @@ function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[],
       const tm = top === "granite" ? IM.granite() : top === "laminate" ? IM.laminate() : top === "steel" ? IM.steel() : RM(top), tcol = top === "laminate" ? tint(pick([[0.8, 0.8, 0.76], [0.5, 0.12, 0.1], [0.3, 0.3, 0.3]], 15)) : white;
       // body (a kick recessed 7 cm at the foot on the customer's side), then the top overhanging 3 cm
       const inner = right ? ca0 : ca1, s = right ? 1 : -1;
-      box(right ? ca0 + 0.07 : ca0, right ? ca1 : ca1 - 0.07, y0, y0 + 0.1, cw0, cw1, IM.paint(), null, tint([0.06, 0.06, 0.06]), "tu" + (right ? "r" : "l"));
-      box(ca0, ca1, y0 + 0.1, y0 + ch - 0.04, cw0, cw1, fm, front === "paint" ? null : front, fcol, "tu" + (right ? "r" : "l"));
-      box(right ? inner - 0.03 : ca0, right ? ca1 : inner + 0.03, y0 + ch - 0.04, y0 + ch, cw0 + 0.03, cw1 - 0.03, tm, tm === IM.granite() || tm === IM.laminate() || tm === IM.steel() ? null : top, tcol, right ? "r" : "l");
+      box(right ? ca0 + 0.07 : ca0, right ? ca1 : ca1 - 0.07, y0, y0 + 0.1, cw0, cw1, IM.paint(), null, tint([0.06, 0.06, 0.06]), "tu" + ws);
+      box(ca0, ca1, y0 + 0.1, y0 + ch - 0.04, cw0, cw1, fm, front === "paint" ? null : front, fcol, "tu" + ws);
+      box(right ? inner - 0.03 : ca0 - (bb ? 0.03 : 0), right ? ca1 + (bb ? 0.03 : 0) : inner + 0.03, y0 + ch - 0.04, y0 + ch, cw0 + 0.03, cw1 - 0.03, tm, tm === IM.granite() || tm === IM.laminate() || tm === IM.steel() ? null : top, tcol, ws);
       if (kindC === "bar") box(right ? inner - 0.22 : inner + 0.18, right ? inner - 0.18 : inner + 0.22, y0 + 0.2, y0 + 0.24, cw0, cw1, IM.brass(), null, white, "");
       const c = P((ca0 + ca1) / 2, 0, (cw0 + cw1) / 2);
       inside.fixed.push({ what: kindC === "bar" ? "bar counter" : kindC === "fold" ? "folding counter" : kindC === "desk" ? "desk" : "counter", centre: [r3(c[0]), r3(c[2])], along: [r3(n[0]), r3(n[2])], width: r3(cw0 - cw1), depth: r3(cd + 0.03), height: r3(ch), customerSide: [r3(-s * t[0]), r3(-s * t[2])] });
       insideCount.counters++;
+      ctrInfo = { right, a0: ca0, a1: ca1, w0: cw0, w1: cw1, bb };
+      if (kindC === "bar") barLineNow = { a: (ca0 + ca1) / 2, wA: cw0 - 0.3, wB: cw1 + 0.3 };
     }
   }
+  if (!second && (kind === 4 || kind === 8 || kind === 9)) tradeFit({ out, P, t, n, a0, a1, w0, w1, y0, y1, kind, key: k.key, ctr: ctrInfo, door: doorSpan, fixed: inside.fixed });
   insideCount.rooms++; if (second) insideCount.second++;
   insideCount.tris += (out.idx.n - tri0) / 3;
   return inside;
@@ -2130,7 +2142,9 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
   }
   // back, sides, floor, ceiling, all facing into the room; a shop near the block gets floor, walls, ceiling, a counter and a door at the back of its own (shopInside)
   lastInside = null;
+  const gym = !!k.gym && w0 - w1 >= 2;
   if (k.use === USE.shop && (ringNow === "A" || ringNow === "B")) lastInside = shopInside(out, P, t, n, a0, a1, w0, w1, y0, y1, k);
+  else if (gym) gymInside(out, P, t, n, a0, a1, w0, w1, y0, y1, k);
   else {
     lastFinish = { floor: [M.roomFloor(), null, fc], wall: [M.roomWall(), null, pc] };
     // lit, its back wall shines a little in its lamps' hours: one flat quad that the far levels keep (tools/lumps.ts keeps what shines), and seen through the glass from afar
@@ -2144,7 +2158,9 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     out.quad([P(a0, y1, w1), P(a1, y1, w1), P(a1, y1, w0), P(a0, y1, w0)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], cc, 0, M.roomCeiling());
   }
   // an empty shop stays dark
-  if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 }, glowLm);
+  // its lamps by its trade: a shop's kind, a gym
+  const trade = k.use === USE.shop ? lastInside?.kind ?? undefined : gym ? GYM : undefined;
+  if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1, trade }, glowLm);
   glowLm = 0;
   if (lastFinish) frontsNow.push((lastFront = { o: [o[0], o[1]], t, n, got: [y0, y1, a0, a1, w1], w0, fin: lastFinish, low: k.y0 + 0.3, panes: [] }));
   return [y0, y1, a0, a1, w1];
@@ -2245,24 +2261,45 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
   const why = office ? "office" : shop ? "shop" : hotel ? "hotel room" : "flat", hours = (Math.round(r2(when[0]) * 100) | (Math.round(r2(when[1]) * 100) << 16)) >>> 0;
   if (shop && litByItems(P, a0, a1, w0, w1, k.y0, k.y1)) { shopsLitByItems++; return; }
   if (office || shop) {
-    // panels in the ceiling, one for every three metres or so of the room's width, and of a shop's depth one row for every four and a half
-    const n = Math.max(1, Math.round((a1 - a0) / 3)), rows = shop ? Math.max(1, Math.round((w0 - w1) / 4.5)) : 1, m = M.panel(), y = k.y1 - 0.01, s = 0.3;
-    // one light for each row of panels, as long as the row (a tile holds some 4,000 lights at most: an office floor of panels would be thousands alone)
-    const t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
+    // by trade (TRADE_LIGHT) where the room has one (a shop's kind, a gym): its fixtures, colour and hours; else panels in the ceiling, one for every three metres or so of the
+    // room's width, and of a shop's depth one row for every four and a half
+    const TL = k.trade !== undefined ? tradeLit(k.trade, k.key) : null, fix: Fixture = TL?.fix ?? "panel", kel = TL?.kelvin ?? kelvin, wh = TL ? TL.when : when.map(r2), hrs = TL?.hours ?? hours, gain = TL?.gain ?? 1;
+    const Wd = a1 - a0, Dp = w0 - w1, step = fix === "panel" ? 3 : fix === "tube" ? 2 : 1.6, n = Math.max(1, Math.round(Wd / step));
+    // rows of fixtures (panels every 4.5 m of a shop's depth, tubes every 2.6, the small ones every 2.4) and of lights (one for every 4.5 m)
+    const lrows = shop || TL ? Math.max(1, Math.round(Dp / 4.5)) : 1, frows = shop || TL ? Math.max(lrows, Math.round(Dp / (fix === "panel" ? 4.5 : fix === "tube" ? 2.6 : 2.4))) : 1, y = k.y1 - 0.01;
+    // one light for each row of lights, as long as its fixtures (a tile holds some 4,000 lights at most: an office floor of panels would be thousands alone)
+    const t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]], n3 = [P(0, 0, 1)[0] - P(0, 0, 0)[0], 0, P(0, 0, 1)[2] - P(0, 0, 0)[2]];
     // offices over the ground floor keep their panels and the glowing back wall but no lamp: from the pavement one sees their ceiling and back wall, not the floor the lamp
-    // lights, and they were half of a tile's lights downtown
-    const out1 = P(am, 0, w0 + 1), lampless = office && k.y0 - pavement(out1[0], out1[2]) > 4.5;
+    // lights, and they were half of a tile's lights downtown (a gym keeps its lamps)
+    const out1 = P(am, 0, w0 + 1), lampless = office && !TL && k.y0 - pavement(out1[0], out1[2]) > 4.5;
     if (lampless) officeLampless++;
-    for (let j = 0; j < rows; j++) {
-      const wq = rows > 1 ? w0 + ((w1 - w0) * (j + 0.5)) / rows : wm, c = P(am, y, wq);
-      let lm = 0;
+    const tone = Math.floor(h[2] * 4), bar = shop && k.trade === 8 ? barLineNow : null;
+    const lms = new Array<number>(lrows).fill(0), ys = new Array<number>(lrows).fill(y);
+    for (let j = 0; j < frows; j++) {
+      const wq = frows > 1 ? w0 + ((w1 - w0) * (j + 0.5)) / frows : wm, li = Math.min(lrows - 1, Math.floor(((j + 0.5) / frows) * lrows));
+      if (fix === "track") trackRail(out, P, a0, a1, wq, k.y1);
       for (let q = 0; q < n; q++) {
-        const a = a0 + ((a1 - a0) * (q + 0.5)) / n;
-        out.quad([P(a - s, y, wq - s), P(a + s, y, wq - s), P(a + s, y, wq + s), P(a - s, y, wq + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
-        lm += 2600 + 1200 * h[(q + j + 1) % 4];
+        const a = a0 + (Wd * (q + 0.5)) / n;
+        // over a bar's counter its own row of pendants hangs (below): none of the room's there
+        if (bar && Math.abs(a - bar.a) < 0.6 && wq < bar.wA + 0.3 && wq > bar.wB - 0.3) continue;
+        const f = fixtureAt(out, P, t, n3, fix, a, wq, a0, a1, k.y0, k.y1, kel, hrs, h[(q + j + 1) % 4], tone);
+        lms[li] += f.lm; ys[li] = Math.min(ys[li], f.y);
       }
-      if (!lampless) part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [r2(((a1 - a0) * (n - 1)) / n + 2 * s), 2 * s], right: t.map(r2), lumens: less(lm, 1 / rows), kelvin, when: when.map(r2), inside: true, why });
     }
+    const along = fix === "tube" ? 1.22 : fix === "panel" ? 0.6 : 0.4, across = Math.max(0.4, (Wd * (n - 1)) / n + along * (fix === "tube" ? 0.15 : 1));
+    for (let li = 0; li < lrows && !lampless; li++) {
+      if (lms[li] <= 0) continue;
+      const wq = lrows > 1 ? w0 + ((w1 - w0) * (li + 0.5)) / lrows : wm, c = P(am, ys[li] - 0.005, wq), len = Math.max(along, (Dp / lrows) * (frows > lrows ? 0.7 : 0.15) + along * 0.5);
+      part.light({ kind: "rect", pos: c.map(r2), dir: [0, -1, 0], size: [r2(across), r2(Math.min(len, Dp - 0.2))], right: t.map(r2), lumens: less(lms[li] * gain, 1 / lrows), kelvin: kel, when: wh, inside: true, why });
+    }
+    // a bar's pendants in a row over its counter, warm and low, one light along them
+    if (bar && TL) {
+      const nb = Math.max(1, Math.floor((bar.wA - bar.wB) / 1.1));
+      let lm = 0, yb = y;
+      for (let q = 0; q < nb; q++) { const f = fixtureAt(out, P, t, n3, "pendant", bar.a, bar.wA - ((bar.wA - bar.wB) * (q + 0.5)) / nb, a0, a1, k.y0, k.y1, kel, hrs, h[q % 4], tone + 1); lm += f.lm; yb = f.y; }
+      part.light({ kind: "rect", pos: P(bar.a, yb - 0.005, (bar.wA + bar.wB) / 2).map(r2), dir: [0, -1, 0], size: [0.4, r2(Math.max(0.4, bar.wA - bar.wB - 0.6))], right: t.map(r2), lumens: Math.round(lm * 0.6), kelvin: kel, when: wh, inside: true, why: "bar pendants" });
+    }
+    if (shop) barLineNow = null;
     return;
   }
   // in some flats a floor lamp by the window instead: a drum shade on a stem, a round foot
@@ -5557,6 +5594,481 @@ function chinaBlade(sp: { n: number[]; t: number[] }, E: number[], S: number, Pw
   return zh;
 }
 
+// ------------------------------------------------------------------------------------------------ trades: their light, and what laundromats, bars, bookshops and gyms have built in
+
+/** A gym on a floor over the shops: the trade after the eleven kinds of shop (SHOP_KIND_NAMES). */
+const GYM = 11;
+type Fixture = "panel" | "tube" | "pendant" | "globe" | "track";
+/**
+ * Light by trade (SHOP_KIND_NAMES, then GYM): colour temperature from..to, hours (h: four numbers 0..1 of the room), light against a plain shop's panels, and what hangs in the
+ * ceiling. Laundromats and corner stores burn cold and bright under tubes, some all night; bars warm and dim under pendants till past midnight; cafes and restaurants under
+ * pendants; bookshops warm under globes; galleries and clothes under spots on a track; gyms cold under tubes from half past five in the morning.
+ */
+const TRADE_LIGHT: { k: [number, number]; when: (h: number[]) => [number, number]; gain: number; fix: Fixture }[] = [
+  { k: [3500, 4000], when: (h) => [9 + h[2], 18.5 + 2 * h[3]], gain: 1, fix: "panel" },
+  { k: [3000, 3500], when: (h) => [10 + h[2], 19 + 2 * h[3]], gain: 1.1, fix: "track" },
+  { k: [2700, 3000], when: (h) => [6.5 + h[2], 16 + 4 * h[3]], gain: 0.85, fix: "pendant" },
+  { k: [2400, 2800], when: (h) => [11 + 0.5 * h[2], 22 + 1.5 * h[3]], gain: 0.6, fix: "pendant" },
+  { k: [4500, 5500], when: (h) => (h[2] < 0.2 ? [0, 0] : [6 + h[3], 22.5 + h[2]]), gain: 1.5, fix: "tube" },
+  { k: [4000, 4500], when: (h) => [9 + h[2], 19 + 1.5 * h[3]], gain: 1.2, fix: "tube" },
+  { k: [3000, 3500], when: (h) => [11, 18 + 1.5 * h[3]], gain: 1, fix: "track" },
+  { k: [4500, 6000], when: (h) => (h[2] < 0.3 ? [0, 0] : [7 + h[3], 23 + 0.9 * h[2]]), gain: 1.5, fix: "tube" },
+  { k: [2200, 2500], when: (h) => [15 + 2 * h[2], 1.5 + 0.5 * h[3]], gain: 0.35, fix: "pendant" },
+  { k: [2700, 3000], when: (h) => [10 + h[2], 20.5 + 1.5 * h[3]], gain: 0.9, fix: "globe" },
+  { k: [3500, 3500], when: () => [0, 0], gain: 0, fix: "panel" },
+  { k: [5000, 5700], when: (h) => [5.5, 22 + h[3]], gain: 1.4, fix: "tube" },
+];
+/** A room's light by its trade: colour temperature, hours (from, to; and packed as the x of timed vertices), gain, fixture, and the room's four numbers. */
+function tradeLit(trade: number, key: number) {
+  const T = TRADE_LIGHT[trade] ?? TRADE_LIGHT[0], h = [fh(key), fh(key * 1.37 + 5.1), fh(key * 0.71 + 9.3), fh(key * 2.3 + 1.7)], r2 = (v: number) => Math.round(v * 100) / 100;
+  const kel = Math.round((T.k[0] + (T.k[1] - T.k[0]) * h[1]) / 100) * 100, when = T.when(h).map(r2) as [number, number];
+  return { kelvin: kel, when, hours: (Math.round(when[0] * 100) | (Math.round(when[1] * 100) << 16)) >>> 0, gain: T.gain, fix: T.fix, h };
+}
+/** What shines in a trade's room, by colour temperature (in steps of 250 K) and luminance (cd/m2); lit: its light stands in `lights` (a lamp's diffuser), else it only glows. */
+function glowMat(what: string, K: number, cd: number, lit = true) {
+  const q = Math.round(K / 250) * 250, c = kelvinRgb(q), l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  return mat(`${what} ${q}`, { family: "pbr", flags: lit ? ["lit", "nocast", "timed"] : ["nocast", "timed"], base: [0.8, 0.8, 0.8], rough: 0.4, metal: 0, emit: c.map((v) => Math.round((v / l) * cd)) });
+}
+/** A screen or a little display glowing in a colour (linear, brightest 1) at so many cd/m2, in the room's hours. */
+const screenMat = (what: string, c: number[], cd: number) => mat(what, { family: "pbr", flags: ["nocast", "timed"], base: [0.02, 0.02, 0.02], rough: 0.15, metal: 0, emit: c.map((v) => Math.round(v * cd * 10) / 10) });
+const coat = (c: number) => [0, c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const TM = {
+  bottle: () => mat("bottle glass", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.06, metal: 0, p: coat(0.9) }),
+  mirror: () => mat("mirror", { family: "pbr", base: [0.8, 0.8, 0.78], rough: 0.02, metal: 1 }),
+  shelfGlass: () => mat("shelf glass", { family: "pbr", base: [0.5, 0.58, 0.54], rough: 0.05, metal: 0, p: coat(0.8) }),
+  vinyl: () => mat("booth vinyl", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.42, metal: 0, p: coat(0.25) }),
+  drum: () => mat("drum glass", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.04, metal: 0, p: coat(1) }),
+  books: () => mat("book spines", { family: "pbr", color: bookPic(), base: [0.85, 0.85, 0.85], rough: 0.75, metal: 0 }),
+  rubber: () => mat("gym rubber", { family: "pbr", color: pic("in_terrazzo_c.webp"), detail: pic("in_terrazzo_d.png"), base: [0.85, 0.85, 0.85], rough: 1, metal: 0, bump: 0.5 }),
+  plastic: () => mat("machine plastic", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0 }),
+  black: () => mat("black steel", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.45, metal: 0.7 }),
+};
+/** Spines of books on a shelf, 2.4 m across and 0.3 m up (1024 by 128, sRGB): cloth, paper and leather in many colours, widths and heights, bands, labels and titles; the dark case above. */
+function bookPic() {
+  return madePic("book_spines.png", () => {
+    const W = 1024, H = 128, px = new Uint8Array(W * H * 4), back = [30, 24, 20];
+    for (let i = 0; i < W * H; i++) px.set([back[0], back[1], back[2], 255], i * 4);
+    const PAL = [[120, 30, 28], [28, 38, 72], [30, 62, 40], [170, 120, 40], [220, 210, 180], [25, 25, 25], [225, 222, 210], [200, 90, 30], [30, 100, 105], [95, 60, 35], [120, 118, 112], [90, 25, 40], [110, 150, 180], [210, 180, 60], [60, 40, 80], [180, 60, 70], [235, 232, 222], [48, 52, 58]];
+    let x = 0, q = 0;
+    while (x < W) {
+      q++;
+      const r = (k: number) => fh(q * 13.37 + k * 0.731 + 0.5);
+      if (r(2) < 0.025) { x += 4 + Math.floor(r(3) * 18); continue; }
+      const w = 6 + Math.floor(r(1) ** 1.5 * 16), h = Math.floor(H * (0.6 + 0.38 * r(4))), c = PAL[Math.floor(r(5) * PAL.length)], band = r(6) < 0.45, label = r(7) < 0.35, gold = r(8) < 0.5;
+      const lc = r(9) < 0.5 ? [228, 222, 200] : [22, 20, 18], ink = gold ? [190, 150, 70] : c[0] + c[1] + c[2] > 400 ? [30, 28, 26] : [215, 210, 196];
+      for (let i = 0; i < w && x + i < W; i++) {
+        const sh = 0.7 + 0.3 * Math.sin(((i + 0.5) / w) * Math.PI);
+        for (let y = H - h; y < H; y++) {
+          const f = (y - (H - h)) / h;
+          let col = c;
+          if (band && (Math.abs(f - 0.07) < 0.012 || Math.abs(f - 0.91) < 0.012)) col = gold ? [190, 150, 70] : [228, 222, 206];
+          else if (label && f > 0.3 && f < 0.52 && i > 1 && i < w - 2) col = lc;
+          else if (w > 8 && f > 0.16 && f < 0.72 && Math.abs(i - (w - 1) / 2) < 1 && fh(q * 3.1 + y * 0.37) < 0.62) col = ink;
+          const dust = 0.93 + 0.07 * fh(x * 7.1 + i * 3.3 + y * 0.913);
+          px.set([...col.map((v) => Math.round(Math.min(255, v * sh * dust))), 255], (y * W + x + i) * 4);
+        }
+      }
+      x += w + (r(10) < 0.15 ? 1 : 0);
+    }
+    return png(W, H, px);
+  });
+}
+type RoomP = (a: number, y: number, w: number) => number[];
+/**
+ * A frame along a wall of a room (P: a across, y up, w outwards; t along a and n outwards as 3-vectors): from (a, w) on the floor, s along e and d out of the wall along f, both
+ * given as (a, w). box: from s0 to s1, y0 to y1, d0 (at the wall) to d1, uv in metres; skip any of t(op) u(nder) o(ut, the face at d1) w(all side) s (the s0 end) e (the s1 end).
+ */
+function wallFrame(out: Mesh, P: RoomP, t: number[], n: number[], a: number, w: number, e: number[], f: number[]) {
+  const W3 = (v: number[]) => [t[0] * v[0] + n[0] * v[1], 0, t[2] * v[0] + n[2] * v[1]], E = W3(e), F = W3(f);
+  const Q = (s: number, y: number, d: number) => P(a + e[0] * s + f[0] * d, y, w + e[1] * s + f[1] * d);
+  const box = (s0: number, s1: number, y0: number, y1: number, d0: number, d1: number, col: number[], m: number, skip = "", x = 0) => {
+    const S = s1 - s0, Y = y1 - y0, D = d1 - d0, q = (cs: number[][], nrm: number[], u: number, v: number) => out.quad(cs.map((c) => Q(c[0], c[1], c[2])), nrm, [0, 0, u, 0, u, v, 0, v], col, x, m);
+    if (!skip.includes("t")) q([[s0, y1, d0], [s1, y1, d0], [s1, y1, d1], [s0, y1, d1]], [0, 1, 0], S, D);
+    if (!skip.includes("u")) q([[s0, y0, d0], [s1, y0, d0], [s1, y0, d1], [s0, y0, d1]], [0, -1, 0], S, D);
+    if (!skip.includes("o")) q([[s0, y0, d1], [s1, y0, d1], [s1, y1, d1], [s0, y1, d1]], F, S, Y);
+    if (!skip.includes("w")) q([[s0, y0, d0], [s1, y0, d0], [s1, y1, d0], [s0, y1, d0]], F.map((v) => -v), S, Y);
+    if (!skip.includes("s")) q([[s0, y0, d0], [s0, y0, d1], [s0, y1, d1], [s0, y1, d0]], E.map((v) => -v), D, Y);
+    if (!skip.includes("e")) q([[s1, y0, d0], [s1, y0, d1], [s1, y1, d1], [s1, y1, d0]], E, D, Y);
+  };
+  return { Q, E, F, box };
+}
+/** A round thing on a face: a disc of radius r at c in the plane of e1, e2 facing nrm, or with r0 > 0 a ring from r0 to r. */
+function roundel(out: Mesh, c: number[], e1: number[], e2: number[], nrm: number[], r: number, r0: number, seg: number, col: number[], m: number, x = 0) {
+  const p = (i: number, rr: number) => { const a = (i / seg) * Math.PI * 2; return at3(c, e1, Math.cos(a) * rr, e2, Math.sin(a) * rr); };
+  if (r0 > 0) { for (let i = 0; i < seg; i++) out.quad([p(i, r0), p(i, r), p(i + 1, r), p(i + 1, r0)], nrm, [0, 0, 1, 0, 1, 1, 0, 1], col, x, m); return; }
+  const v0 = out.verts;
+  out.vert(c, nrm, 0.5, 0.5, col, x);
+  for (let i = 0; i <= seg; i++) { const a = (i / seg) * Math.PI * 2; out.vert(p(i, r), nrm, 0.5 + Math.cos(a) / 2, 0.5 + Math.sin(a) / 2, col, x); }
+  for (let i = 0; i < seg; i++) faceTri(out, v0, v0 + 1 + i, v0 + 2 + i, m);
+}
+/** An upright prism of seg sides (a bottle, its neck, a bag): the middle of its foot c, radius r, height h, with its top. */
+function prism(out: Mesh, c: number[], r: number, h: number, seg: number, col: number[], m: number, x = 0, top = true) {
+  const p = (a: number, y: number) => [c[0] + Math.cos(a) * r, c[1] + y, c[2] + Math.sin(a) * r];
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2, am = (a0 + a1) / 2;
+    out.quad([p(a0, 0), p(a1, 0), p(a1, h), p(a0, h)], [Math.cos(am), 0, Math.sin(am)], [0, 0, 1, 0, 1, 1, 0, 1], col, x, m);
+  }
+  if (top) roundel(out, [c[0], c[1] + h, c[2]], [1, 0, 0], [0, 0, 1], [0, 1, 0], r, 0, seg, col, m, x);
+}
+/** A bar from p0 to p1 (a rail, a stile, a cord, a post), hw across and hh up its side. */
+function beam(out: Mesh, p0: number[], p1: number[], hw: number, hh: number, col: number[], m: number) {
+  const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]);
+  if (L < 1e-4) return;
+  const e = d.map((v) => v / L), s0 = cross3(e, [0, 1, 0]), side = Math.hypot(s0[0], s0[1], s0[2]) < 1e-3 ? [1, 0, 0] : unit3(s0), up = cross3(side, e);
+  fbox(out, p0.map((v, k) => v + d[k] / 2), e, up, side, L / 2, hh, hw, col, m);
+}
+const tradeStats = { gymAt: [] as number[][], washers: 0, dryers: 0, backBars: 0, bottles: 0, booths: 0, rails: 0, bookcases: 0, ladders: 0, tables: 0, tvs: 0, gyms: 0, treadmills: 0, bikes: 0, racks: 0, bags: 0, fixtures: {} as Record<string, number>, tris: 0 };
+/**
+ * The fixture of a trade's ceiling at (a, w) of a room under its ceiling y1 (floor y0), in its hours: a ceiling panel; a tray of two fluorescent tubes running front to back
+ * behind a diffuser; a pendant (an enamel shade on a cord, the bulb glowing inside, its foot 2.3 m over the floor or higher); a milk-glass schoolhouse globe on a stem; a
+ * spot on a track turned to the nearer side wall. Returns its lumens and the height its light hangs at.
+ */
+function fixtureAt(out: Mesh, P: RoomP, t: number[], n3: number[], fix: Fixture, a: number, w: number, a0: number, a1: number, y0: number, y1: number, K: number, hours: number, hq: number, tone: number) {
+  const dn = [0, -1, 0], up = [0, 1, 0], c = P(a, 0, w), T3 = [t[0], 0, t[2]], N3 = [n3[0], 0, n3[2]];
+  tradeStats.fixtures[fix] = (tradeStats.fixtures[fix] ?? 0) + 1;
+  if (fix === "panel") {
+    const s = 0.3;
+    out.quad([P(a - s, y1 - 0.01, w - s), P(a + s, y1 - 0.01, w - s), P(a + s, y1 - 0.01, w + s), P(a - s, y1 - 0.01, w + s)], dn, [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, glowMat("ceiling panel", K, 2500));
+    return { lm: 2600 + 1200 * hq, y: y1 - 0.015 };
+  }
+  if (fix === "tube") {
+    fbox(out, [c[0], y1 - 0.035, c[2]], T3, up, N3, 0.085, 0.035, 0.62, [232, 232, 228, 255], IM.paint(), 1 << 3);
+    out.quad([P(a - 0.07, y1 - 0.072, w - 0.6), P(a + 0.07, y1 - 0.072, w - 0.6), P(a + 0.07, y1 - 0.072, w + 0.6), P(a - 0.07, y1 - 0.072, w + 0.6)], dn, [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, glowMat("tube diffuser", K, 4500));
+    return { lm: 3000 + 800 * hq, y: y1 - 0.08 };
+  }
+  if (fix === "pendant") {
+    const yb = Math.max(y0 + 2.3, y1 - 0.9), yt = yb + 0.19, seg = 10, col = [[16, 40, 26, 255], [14, 14, 14, 255], [150, 80, 40, 255], [200, 196, 186, 255]][tone % 4], m = IM.gloss(), inner = [235, 230, 220, 255];
+    beam(out, [c[0], y1, c[2]], [c[0], yt, c[2]], 0.004, 0.004, [20, 20, 20, 255], IM.paint());
+    for (let i = 0; i < seg; i++) {
+      const p = (k: number, y: number, r: number) => { const an = (k / seg) * Math.PI * 2; return [c[0] + Math.cos(an) * r, y, c[2] + Math.sin(an) * r]; }, am = ((i + 0.5) / seg) * Math.PI * 2, nr = unit3([Math.cos(am), 0.55, Math.sin(am)]);
+      const cs = [p(i, yb, 0.17), p(i + 1, yb, 0.17), p(i + 1, yt, 0.06), p(i, yt, 0.06)];
+      out.quad(cs, nr, [0, 0, 1, 0, 1, 1, 0, 1], col, 0, m);
+      out.quad(cs, nr.map((v) => -v), [0, 0, 1, 0, 1, 1, 0, 1], inner, 0, m);
+    }
+    roundel(out, [c[0], yt - 0.03, c[2]], T3, N3, dn, 0.055, 0, 8, [255, 255, 255, 255], glowMat("pendant bulb", K, 6000), hours);
+    return { lm: 650 + 300 * hq, y: yb };
+  }
+  if (fix === "globe") {
+    const R = 0.14, cy = Math.max(y0 + 2.45, y1 - 0.55), seg = 10, rings = 6, m = glowMat("milk globe", K, 1500), v0 = out.verts;
+    beam(out, [c[0], y1, c[2]], [c[0], cy + R + 0.05, c[2]], 0.008, 0.008, [150, 110, 50, 255], IM.brass());
+    prism(out, [c[0], cy + R - 0.02, c[2]], 0.06, 0.07, 8, [150, 110, 50, 255], IM.brass());
+    for (let j = 0; j <= rings; j++) for (let i = 0; i <= seg; i++) {
+      const th = (j / rings) * Math.PI, ph = (i / seg) * Math.PI * 2, d = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+      out.vert([c[0] + d[0] * R, cy + d[1] * R, c[2] + d[2] * R], d, i / seg, j / rings, [255, 255, 255, 255], hours);
+    }
+    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) { const q = v0 + j * (seg + 1) + i; faceTri(out, q, q + seg + 1, q + seg + 2, m); faceTri(out, q, q + seg + 2, q + 1, m); }
+    return { lm: 800 + 300 * hq, y: cy };
+  }
+  // a spot on a track: a short arm, the can turned 30 degrees towards the nearer side wall, its lens glowing
+  const side = a - a0 < a1 - a ? -1 : 1, dir = unit3([T3[0] * side * 0.5, -0.87, T3[2] * side * 0.5]), e1 = unit3(cross3(dir, N3)), hub = [c[0], y1 - 0.12, c[2]];
+  beam(out, [c[0], y1 - 0.03, c[2]], hub, 0.008, 0.008, [20, 20, 20, 255], IM.paint());
+  fcyl(out, hub, dir, e1, 0.04, 0.13, 8, [24, 24, 24, 255], TM.black());
+  roundel(out, at3(hub, dir, 0.132), e1, cross3(dir, e1), dir, 0.032, 0, 8, [255, 255, 255, 255], glowMat("track lens", K, 9000), hours);
+  return { lm: 600 + 250 * hq, y: y1 - 0.2 };
+}
+/** The track a row of spots hangs from, across a room at depth w under the ceiling. */
+function trackRail(out: Mesh, P: RoomP, a0: number, a1: number, w: number, y1: number) {
+  const p0 = P(a0 + 0.25, y1 - 0.02, w), p1 = P(a1 - 0.25, y1 - 0.02, w);
+  beam(out, p0, p1, 0.015, 0.015, [22, 22, 22, 255], TM.black());
+}
+
+/** Context of a shop's room for what its trade builds in (shopInside): frame, extent, floor and ceiling, the counter, the back door's span across, the light's hours. */
+type FitCtx = {
+  out: Mesh; P: RoomP; t: number[]; n: number[]; a0: number; a1: number; w0: number; w1: number; y0: number; y1: number; kind: number; key: number;
+  ctr: { right: boolean; a0: number; a1: number; w0: number; w1: number; bb: number } | null; door: number[] | null; fixed: Record<string, unknown>[];
+};
+/** What ITEMS stands behind a shop's glass reaches this far into the room (its window, its till and what stands farther in): nothing built in stands on the floor before it. */
+const ITEMS_DEEP = 3;
+/**
+ * What a laundromat, a bar and a bookshop have built in, people-sized, so that their trade reads through the glass at night:
+ * - laundromat: front loaders on a plinth along one side wall (port doors of chrome and dark glass, a lit display each), dryers two high across the back wall, a television high up;
+ * - bar: the counter stands out from the wall where the room is wide enough, a back bar behind it (cabinet, mirror, glass shelves lit from below, bottles), taps on the counter,
+ *   high-backed booths with tables along the other wall (or a drink rail where it is narrow), a television over the end of the bar;
+ * - bookshop: bookcases on both side walls and the back (to the ceiling with a rolling ladder where it is high), a table of books in the middle where there is room.
+ * Only deeper than ITEMS_DEEP behind the glass, beside the counter and clear of the back door. Listed in the room's fixed things for ITEMS.
+ */
+function tradeFit(c: FitCtx) {
+  const { out, P, t, n, a0, a1, w0, w1, y0, y1, kind } = c, tri0 = out.idx.n, r = (q: number) => fh(c.key * 0.4471 + q * 3.17), W = a1 - a0, deep = w0 - ITEMS_DEEP, fine = !PLAIN;
+  const tint = (v: number[]) => [...v.map((x) => srgb(Math.min(1, x))), 255], lit = tradeLit(kind, c.key), white = [255, 255, 255, 255];
+  const record = (what: string, F: ReturnType<typeof wallFrame>, s0: number, s1: number, d: number, h: number) => {
+    const m = F.Q((s0 + s1) / 2, 0, d / 2);
+    c.fixed.push({ what, centre: [r3(m[0]), r3(m[2])], along: [r3(F.E[0]), r3(F.E[2])], width: r3(s1 - s0), depth: r3(d), height: r3(h), out: [r3(F.F[0]), r3(F.F[2])] });
+  };
+  // the side walls as frames, s from the back wall towards the street; the back wall, s across from a0
+  const leftF = wallFrame(out, P, t, n, a0, w1, [0, 1], [1, 0]), rightF = wallFrame(out, P, t, n, a1, w1, [0, 1], [-1, 0]), backF = wallFrame(out, P, t, n, a0, w1, [1, 0], [0, 1]);
+  const tv = (F: ReturnType<typeof wallFrame>, s: number, y: number) => {
+    F.box(s - 0.5, s + 0.5, y - 0.3, y + 0.3, 0.02, 0.07, tint([0.02, 0.02, 0.02]), TM.plastic());
+    F.box(s - 0.47, s + 0.47, y - 0.27, y + 0.27, 0.07, 0.072, white, screenMat("television", [0.55, 0.7, 1], 140), "w", lit.hours);
+    tradeStats.tvs++;
+  };
+  /** Free stretches of the back wall from u0 to u1 across (s of backF), clear of the back door. */
+  const backFree = (u0: number, u1: number) => {
+    if (!c.door) return [[u0, u1]];
+    const d0 = c.door[0] - a0 - 0.1, d1 = c.door[1] - a0 + 0.1;
+    return [[u0, Math.min(u1, d0)], [Math.max(u0, d1), u1]].filter(([p, q]) => q - p > 0.3);
+  };
+  if (kind === 4) {
+    // ---- laundromat: washers along the wall away from the folding counter, dryers across the back
+    const onRight = c.ctr ? !c.ctr.right : r(1) < 0.5, F = onRight ? rightF : leftF, steel = r(2) < 0.6, body = steel ? [0.62, 0.62, 0.6] : [0.82, 0.82, 0.8], bm = steel ? IM.steel() : IM.gloss();
+    const base = tint([[0.18, 0.2, 0.24], [0.5, 0.5, 0.48], [0.12, 0.22, 0.4]][Math.floor(r(3) * 3)]), dark = tint([0.03, 0.03, 0.03]);
+    const s0 = 0.9, s1 = deep - w1, ww = 0.7, nW = Math.floor((s1 - s0) / ww);
+    if (nW >= 2) {
+      const sa = s0 + (s1 - s0 - nW * ww) / 2;
+      F.box(sa, sa + nW * ww, y0, y0 + 0.3, 0, 0.78, base, IM.paint(), "uw");
+      for (let i = 0; i < nW; i++) {
+        const s = sa + i * ww + ww / 2, yb = y0 + 0.3;
+        F.box(s - 0.33, s + 0.33, yb, yb + 0.92, 0.02, 0.74, tint(body), bm, "uw");
+        F.box(s - 0.33, s + 0.33, yb + 0.78, yb + 0.92, 0.74, 0.755, tint([0.1, 0.1, 0.11]), TM.plastic(), "w");
+        const disp = F.Q(s + 0.15, yb + 0.85, 0.756), dc = r(10 + i) < 0.5 ? [1, 0.1, 0.05] : [0.1, 1, 0.3];
+        out.quad([at3(disp, F.E, -0.05, [0, 1, 0], -0.018), at3(disp, F.E, 0.05, [0, 1, 0], -0.018), at3(disp, F.E, 0.05, [0, 1, 0], 0.018), at3(disp, F.E, -0.05, [0, 1, 0], 0.018)], F.F, [0, 0, 1, 0, 1, 1, 0, 1], white, lit.hours, screenMat(dc[0] > 0.5 ? "display red" : "display green", dc, 60));
+        const pc = F.Q(s, yb + 0.42, 0.745), seg = fine ? 16 : 10;
+        roundel(out, at3(pc, F.F, 0.02), F.E, [0, 1, 0], F.F, 0.2, 0.155, seg, tint([0.7, 0.7, 0.7]), IM.steel());
+        roundel(out, at3(pc, F.F, 0.012), F.E, [0, 1, 0], F.F, 0.155, 0, seg, r(20 + i) < 0.4 ? tint([[0.1, 0.12, 0.2], [0.25, 0.08, 0.06], [0.2, 0.2, 0.18]][i % 3]) : dark, TM.drum());
+        tradeStats.washers++;
+      }
+      record("washers", F, sa, sa + nW * ww, 0.78, 1.22);
+    }
+    // dryers, two high, across the back wall (their fronts 0.78 m out), clear of the door
+    // (the washers begin 0.9 m from the back wall: the dryers' fronts stand 0.78 m out of it, so they take the whole width)
+    for (const [u0, u1] of backFree(0.05, W - 0.05)) {
+      const dw = 0.8, nD = Math.floor((u1 - u0) / dw);
+      if (nD < 1) continue;
+      const ua = u0 + (u1 - u0 - nD * dw) / 2;
+      for (let i = 0; i < nD; i++) for (const lv of [0, 1]) {
+        const s = ua + i * dw + dw / 2, yb = y0 + 0.05 + lv * 0.86;
+        backF.box(s - 0.39, s + 0.39, yb, yb + 0.85, 0, 0.78, tint([0.6, 0.6, 0.58]), IM.steel(), lv ? "w" : "uw");
+        backF.box(s - 0.39, s + 0.39, yb + 0.7, yb + 0.85, 0.78, 0.79, tint([0.12, 0.12, 0.13]), TM.plastic(), "w");
+        const pc = backF.Q(s, yb + 0.36, 0.78), run = r(40 + i * 2 + lv) < 0.45;
+        roundel(out, at3(pc, backF.F, 0.02), backF.E, [0, 1, 0], backF.F, 0.27, 0.22, fine ? 16 : 10, tint([0.72, 0.72, 0.7]), IM.steel());
+        roundel(out, at3(pc, backF.F, 0.01), backF.E, [0, 1, 0], backF.F, 0.22, 0, fine ? 16 : 10, run ? tint([[0.3, 0.1, 0.08], [0.1, 0.14, 0.3], [0.32, 0.3, 0.26], [0.1, 0.2, 0.12]][(i + lv) % 4]) : dark, TM.drum());
+        tradeStats.dryers++;
+      }
+      record("dryers", backF, ua, ua + nD * dw, 0.79, 1.77);
+    }
+    if (y1 - y0 > 2.6) tv(onRight ? leftF : rightF, Math.max(0.8, Math.min(deep - w1 - 0.6, 1.5)), Math.min(y1 - 0.4, y0 + 2.3));
+  } else if (kind === 8 && c.ctr) {
+    // ---- bar: the back bar behind the counter (when the counter stands out from the wall), taps, booths or a rail on the other side
+    const { right, w0: cw0, w1: cw1 } = c.ctr, F = right ? rightF : leftF, sa = cw1 - w1 + 0.05, sb = cw0 - w1 - 0.05, wood = tint([[0.22, 0.13, 0.08], [0.12, 0.08, 0.06], [0.3, 0.2, 0.12]][Math.floor(r(1) * 3)]);
+    if (c.ctr.bb > 0 && sb - sa > 1) {
+      F.box(sa, sb, y0, y0 + 0.9, 0, 0.45, wood, RM("in_oak"), "uw");
+      F.box(sa - 0.02, sb + 0.02, y0 + 0.9, y0 + 0.93, 0, 0.47, tint([0.03, 0.03, 0.03]), IM.granite(), "w");
+      const ym = Math.min(y1 - 0.25, y0 + 2.45), mm = TM.mirror();
+      out.quad([F.Q(sa + 0.1, y0 + 1.0, 0.006), F.Q(sb - 0.1, y0 + 1.0, 0.006), F.Q(sb - 0.1, ym, 0.006), F.Q(sa + 0.1, ym, 0.006)], F.F, [0, 0, 1, 0, 1, 1, 0, 1], white, 0, mm);
+      F.box(sa + 0.05, sb - 0.05, ym, ym + 0.08, 0, 0.05, wood, RM("in_oak"), "w");
+      for (const s of [sa + 0.05, sb - 0.1]) F.box(s, s + 0.05, y0 + 0.93, ym, 0, 0.05, wood, RM("in_oak"), "w");
+      const levels: number[] = [];
+      for (let y = y0 + 1.18; y + 0.36 < ym; y += 0.32) levels.push(y);
+      const glow = glowMat("back bar strip", 2300, 700, false), colours = [[0.45, 0.2, 0.04], [0.08, 0.25, 0.1], [0.7, 0.72, 0.7], [0.15, 0.07, 0.03], [0.05, 0.12, 0.4], [0.4, 0.03, 0.05], [0.8, 0.8, 0.75], [0.55, 0.4, 0.1]];
+      levels.forEach((y, li) => {
+        F.box(sa + 0.12, sb - 0.12, y - 0.012, y, 0.01, 0.26, tint([0.55, 0.62, 0.58]), TM.shelfGlass(), "w");
+        const g0 = F.Q(sa + 0.12, y - 0.013, 0.24), g1 = F.Q(sb - 0.12, y - 0.013, 0.24);
+        out.quad([g0, g1, at3(g1, F.F, 0.018), at3(g0, F.F, 0.018)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], white, lit.hours, glow);
+        // bottles: bodies, and in fine their necks and caps
+        for (let s = sa + 0.17, q = 0; s < sb - 0.17; q++) {
+          const rq = (k: number) => fh(c.key * 0.31 + li * 17.7 + q * 1.93 + k * 0.57), rr = 0.028 + 0.018 * rq(1), hh = 0.17 + 0.13 * rq(2);
+          s += rr;
+          if (rq(3) > 0.08) {
+            const col = tint(colours[Math.floor(rq(4) * colours.length)]), p = F.Q(s, y, 0.11 + 0.05 * rq(5));
+            // (a bottle is some 26 triangles in fine: a bar has a hundred of them)
+            prism(out, p, rr, hh, fine ? 6 : 4, col, TM.bottle());
+            if (fine) prism(out, [p[0], p[1] + hh, p[2]], 0.012, 0.08 + 0.03 * rq(6), 4, rq(7) < 0.3 ? tint([0.6, 0.5, 0.2]) : col, TM.bottle(), 0, false);
+            tradeStats.bottles++;
+          }
+          s += rr + 0.012 + 0.03 * rq(8);
+        }
+      });
+      record("back bar", F, sa, sb, 0.47, ym - y0);
+      tradeStats.backBars++;
+      // taps on the counter, a little over a third of the way in, their handles towards the bar
+      const cm = (c.ctr.a0 + c.ctr.a1) / 2, tw = cw0 - Math.min(1.6, (cw0 - cw1) * 0.35), yt = y0 + 1.07;
+      const tower = P(cm, yt, tw), T3 = [t[0], 0, t[2]], N3 = [n[0], 0, n[2]], toBar = right ? 1 : -1;
+      fbox(out, [tower[0], yt + 0.2, tower[2]], N3, [0, 1, 0], T3, 0.25, 0.2, 0.04, tint([0.65, 0.65, 0.63]), IM.steel());
+      for (let q = 0; q < 5; q++) {
+        const hp = at3(tower, N3, -0.2 + q * 0.1, [0, 1, 0], 0.36, T3, toBar * 0.05);
+        fbox(out, at3(hp, [0, 1, 0], 0.07), T3, [0, 1, 0], N3, 0.013, 0.07, 0.013, tint([[0.05, 0.05, 0.05], [0.6, 0.1, 0.05], [0.8, 0.7, 0.4], [0.1, 0.25, 0.5], [0.75, 0.75, 0.72]][Math.floor(r(30 + q) * 5)]), IM.gloss());
+      }
+      fbox(out, at3([tower[0], yt + 0.012, tower[2]], T3, toBar * 0.12), N3, [0, 1, 0], T3, 0.28, 0.012, 0.08, tint([0.6, 0.6, 0.58]), IM.steel());
+    }
+    // the other wall: booths where there is room beside the bar, else a rail to stand drinks on
+    const G = right ? leftF : rightF, free = W - (c.ctr.bb + (c.ctr.a1 - c.ctr.a0)) - 1.0, g0 = 0.35, g1 = deep - w1;
+    if (free >= 1.25 && g1 - g0 >= 1.7) {
+      const nB = Math.floor((g1 - g0) / 1.75), vin = tint([[0.32, 0.03, 0.03], [0.04, 0.12, 0.07], [0.03, 0.03, 0.03], [0.3, 0.16, 0.06]][Math.floor(r(5) * 4)]), dl = Math.min(1.2, free - 0.05);
+      for (let i = 0; i < nB; i++) {
+        const s = g0 + i * 1.75;
+        for (const [b0, b1, back] of [[s, s + 0.55, s], [s + 1.2, s + 1.75, s + 1.67]]) {
+          G.box(b0, b1, y0, y0 + 0.2, 0.02, dl, wood, RM("in_oak"), "uw");
+          G.box(b0, b1, y0 + 0.2, y0 + 0.46, 0.02, dl, vin, TM.vinyl(), "uw");
+          G.box(back, back + 0.08, y0 + 0.46, y0 + 1.2, 0.02, dl, vin, TM.vinyl(), "w");
+          G.box(back - 0.01, back + 0.09, y0 + 1.2, y0 + 1.24, 0.02, dl + 0.01, wood, RM("in_oak"), "w");
+        }
+        G.box(s + 0.58, s + 1.17, y0 + 0.73, y0 + 0.77, 0.02, dl - 0.1, wood, RM("in_oak"), "w");
+        const pc = G.Q(s + 0.875, y0, dl * 0.6);
+        prism(out, pc, 0.035, 0.73, 8, tint([0.1, 0.1, 0.1]), TM.black(), 0, false);
+        tradeStats.booths++;
+      }
+      record("booths", G, g0, g0 + nB * 1.75, dl, 1.24);
+    } else if (free >= 0.4 && g1 - g0 >= 1) {
+      G.box(g0, g1, y0 + 1.03, y0 + 1.07, 0, 0.26, wood, RM("in_oak"), "w");
+      for (let s = g0 + 0.3; s < g1 - 0.1; s += 1.2) G.box(s, s + 0.03, y0 + 0.85, y0 + 1.03, 0, 0.2, tint([0.05, 0.05, 0.05]), TM.black(), "w");
+      record("drink rail", G, g0, g1, 0.26, 1.07);
+      tradeStats.rails++;
+    }
+    if (y1 - y0 > 2.7) tv(backF, right ? W - 0.9 : 0.9, Math.min(y1 - 0.4, y0 + 2.35));
+  } else if (kind === 9) {
+    // ---- bookshop: cases along the walls, a table of books in the middle
+    const tall = y1 - y0 >= 3.3, hc = tall ? y1 - 0.12 : Math.min(y1 - 0.08, y0 + 2.3), cd = 0.32, wood = r(1) < 0.6, cm = wood ? RM("in_oak") : IM.paint();
+    const caseC = wood ? tint([[0.62, 0.48, 0.34], [0.4, 0.28, 0.18], [0.75, 0.62, 0.46]][Math.floor(r(2) * 3)]) : tint([[0.82, 0.82, 0.8], [0.05, 0.05, 0.05], [0.12, 0.2, 0.15]][Math.floor(r(2) * 3)]);
+    const bm = TM.books(), backC = tint([0.08, 0.06, 0.05]);
+    const bookcase = (F: ReturnType<typeof wallFrame>, s0: number, s1: number, ladder: boolean) => {
+      if (s1 - s0 < 0.6) return;
+      F.box(s0, s1, y0, y0 + 0.09, 0, cd - 0.03, caseC, cm, "uw");
+      F.box(s0, s1, hc - 0.03, hc, 0, cd + 0.01, caseC, cm, "w");
+      out.quad([F.Q(s0, y0, 0.005), F.Q(s1, y0, 0.005), F.Q(s1, hc, 0.005), F.Q(s0, hc, 0.005)], F.F, [0, 0, 1, 0, 1, 1, 0, 1], backC, 0, cm);
+      const bays = Math.max(1, Math.round((s1 - s0) / 0.9));
+      for (let b = 0; b <= bays; b++) { const s = s0 + ((s1 - s0) * b) / bays; F.box(Math.max(s0, s - 0.01), Math.min(s1, s + 0.01), y0 + 0.09, hc - 0.03, 0.005, cd, caseC, cm, "w" + (b === 0 ? "" : "s") + (b === bays ? "" : "e")); }
+      for (let y = y0 + 0.09, li = 0; y + 0.3 < hc - 0.02; y += 0.3, li++) {
+        if (li > 0) F.box(s0, s1, y, y + 0.02, 0.005, cd, caseC, cm, "w");
+        const yb = y + (li > 0 ? 0.02 : 0), yt = Math.min(y + 0.3, hc - 0.03), u0 = fh(c.key * 0.77 + li * 0.41 + s0 * 0.13) * 2, u1 = u0 + (s1 - s0) / 2.4;
+        out.quad([F.Q(s0, yb, cd - 0.04), F.Q(s1, yb, cd - 0.04), F.Q(s1, yt, cd - 0.04), F.Q(s0, yt, cd - 0.04)], F.F, [u0, 1, u1, 1, u1, 1 - (yt - yb) / 0.3, u0, 1 - (yt - yb) / 0.3], white, 0, bm);
+      }
+      record("bookcase", F, s0, s1, cd, hc - y0);
+      tradeStats.bookcases++;
+      if (ladder && hc - y0 > 2.6 && s1 - s0 > 2) {
+        const yr = hc - 0.3, brass = tint([0.8, 0.6, 0.3]), ls = s0 + (s1 - s0) * (0.3 + 0.4 * r(7));
+        beam(out, F.Q(s0 + 0.1, yr, cd + 0.08), F.Q(s1 - 0.1, yr, cd + 0.08), 0.014, 0.014, brass, IM.brass());
+        const foot = 0.75, wood2 = tint([0.4, 0.26, 0.14]);
+        for (const ds of [-0.22, 0.22]) beam(out, F.Q(ls + ds, yr + 0.05, cd + 0.1), F.Q(ls + ds, y0, cd + foot), 0.025, 0.04, wood2, RM("in_oak"));
+        for (let k = 1; k * 0.3 < yr - y0; k++) { const f = (k * 0.3) / (yr - y0), d = cd + foot + (0.1 - foot) * f, y = y0 + (yr - y0) * f; beam(out, F.Q(ls - 0.22, y, d), F.Q(ls + 0.22, y, d), 0.02, 0.015, wood2, RM("in_oak")); }
+        tradeStats.ladders++;
+      }
+    };
+    const ctrS = c.ctr ? c.ctr.w1 - w1 - 0.15 : deep - w1, lEnd = c.ctr && !c.ctr.right ? ctrS : deep - w1, rEnd = c.ctr && c.ctr.right ? ctrS : deep - w1;
+    bookcase(leftF, 0, lEnd, tall);
+    bookcase(rightF, 0, rEnd, false);
+    for (const [u0, u1] of backFree(cd + 0.01, W - cd - 0.01)) bookcase(backF, u0, u1, false);
+    // a table of books in the middle
+    const tw1 = w1 + cd + 1.0, tw0 = Math.min(deep, tw1 + 1.6);
+    if (W - 2 * cd >= 2.8 && tw0 - tw1 >= 1.2) {
+      const am = (a0 + a1) / 2, ty = y0 + 0.74, tc = wood ? caseC : tint([0.4, 0.28, 0.18]);
+      rbox(out, P, t, n, am - 0.42, am + 0.42, ty, ty + 0.04, tw0, tw1, tc, RM("in_oak"));
+      for (const [da, dw] of [[-0.38, 0.06], [0.38, 0.06], [-0.38, -0.06], [0.38, -0.06]]) rbox(out, P, t, n, am + da - 0.025, am + da + 0.025, y0, ty, (dw > 0 ? tw0 - 0.04 : tw1 + 0.09), (dw > 0 ? tw0 - 0.09 : tw1 + 0.04), tc, RM("in_oak"), "tu");
+      const covers = [[0.7, 0.12, 0.1], [0.1, 0.2, 0.45], [0.85, 0.82, 0.74], [0.12, 0.35, 0.2], [0.85, 0.6, 0.15], [0.05, 0.05, 0.05], [0.6, 0.62, 0.66]];
+      for (let q = 0; q < 8; q++) {
+        const qa = am - 0.3 + 0.6 * ((q % 2) + 0.5) / 2 + (r(50 + q) - 0.5) * 0.08, qw = tw1 + 0.15 + ((tw0 - tw1 - 0.3) * (Math.floor(q / 2) + 0.5)) / 4;
+        let y = ty + 0.04;
+        for (let b = 0, nb = 1 + Math.floor(r(60 + q) * 4); b < nb; b++) {
+          const bw = 0.13 + 0.06 * r(70 + q * 5 + b), bd = 0.09 + 0.05 * r(80 + q * 5 + b), bh = 0.025 + 0.025 * r(90 + q * 5 + b), o = (r(100 + q * 5 + b) - 0.5) * 0.02;
+          rbox(out, P, t, n, qa - bd + o, qa + bd + o, y, y + bh, qw + bw, qw - bw, tint(covers[Math.floor(r(110 + q * 5 + b) * covers.length)]), IM.laminate(), "u");
+          y += bh;
+        }
+      }
+      tradeStats.tables++;
+    }
+  }
+  tradeStats.tris += (out.idx.n - tri0) / 3;
+}
+/** A box in a room's frame: a0..a1 across, y0..y1, from wf (front) back to wb; uv in metres; skip any of t(op) u(nder) f(ront) b(ack) l(eft) r(ight). */
+function rbox(out: Mesh, P: RoomP, t: number[], n: number[], a0: number, a1: number, y0: number, y1: number, wf: number, wb: number, col: number[], m: number, skip = "", x = 0) {
+  const A = a1 - a0, Y = y1 - y0, D = wf - wb, q = (cs: number[][], nrm: number[], u: number, v: number) => out.quad(cs.map((c) => P(c[0], c[1], c[2])), nrm, [0, 0, u, 0, u, v, 0, v], col, x, m);
+  if (!skip.includes("t")) q([[a0, y1, wb], [a1, y1, wb], [a1, y1, wf], [a0, y1, wf]], [0, 1, 0], A, D);
+  if (!skip.includes("u")) q([[a0, y0, wf], [a1, y0, wf], [a1, y0, wb], [a0, y0, wb]], [0, -1, 0], A, D);
+  if (!skip.includes("f")) q([[a0, y0, wf], [a1, y0, wf], [a1, y1, wf], [a0, y1, wf]], [n[0], 0, n[2]], A, Y);
+  if (!skip.includes("b")) q([[a1, y0, wb], [a0, y0, wb], [a0, y1, wb], [a1, y1, wb]], [-n[0], 0, -n[2]], A, Y);
+  if (!skip.includes("l")) q([[a0, y0, wb], [a0, y0, wf], [a0, y1, wf], [a0, y1, wb]], [-t[0], 0, -t[2]], D, Y);
+  if (!skip.includes("r")) q([[a1, y0, wf], [a1, y0, wb], [a1, y1, wb], [a1, y1, wf]], [t[0], 0, t[2]], D, Y);
+}
+
+/** Whether a window looks into a gym: in a tile's cell, near the block, one house in three of those with offices on their first floor up has a gym there (behind its big windows). */
+function gymHere(use: number, fl: number | undefined) {
+  return !!CELL && use === USE.office && fl === 1 && (ringNow === "A" || ringNow === "B") && fh(houseKeyNow * 5.31 + 0.77) < 0.35;
+}
+/**
+ * A gym's room on a floor over the shops, seen from the street at night: a floor of speckled rubber, walls white or grey (black in a boxing gym), a mirror along one side wall,
+ * treadmills facing the window (their consoles lit), spinning bikes behind them, a rack of dumbbells by the back wall or heavy bags hanging in a boxing gym, a television high
+ * on the back wall. Its light is the trade's (tradeLit: tubes, cold, from half past five).
+ */
+function gymInside(out: Mesh, P: RoomP, t: number[], n: number[], a0: number, a1: number, w0: number, w1: number, y0: number, y1: number, k: Look) {
+  const tri0 = out.idx.n, r = (q: number) => fh(houseKeyNow * 0.917 + q * 5.13), W = a1 - a0, D = w0 - w1, lit = tradeLit(GYM, k.key), fine = !PLAIN;
+  const tint = (v: number[]) => [...v.map((x) => srgb(Math.min(1, x))), 255], white = [255, 255, 255, 255], up = [0, 1, 0], T3 = [t[0], 0, t[2]], N3 = [n[0], 0, n[2]];
+  const boxing = r(1) < 0.3, wallC = tint(boxing ? [0.06, 0.06, 0.065] : r(2) < 0.7 ? [0.8, 0.8, 0.78] : [0.55, 0.57, 0.58]), ceilC = tint(boxing || r(3) < 0.5 ? [0.08, 0.08, 0.09] : [0.82, 0.82, 0.8]), rub = tint([0.17, 0.17, 0.18]);
+  const q = (cs: number[][], nrm: number[], col: number[], m: number, u = 1, v = 1) => out.quad(cs.map((c) => P(c[0], c[1], c[2])), nrm, [0, 0, u, 0, u, v, 0, v], col, 0, m);
+  q([[a0, y0, w0], [a1, y0, w0], [a1, y0, w1], [a0, y0, w1]], up, rub, TM.rubber(), W / 1.2, D / 1.2);
+  q([[a0, y1, w1], [a1, y1, w1], [a1, y1, w0], [a0, y1, w0]], [0, -1, 0], ceilC, M.roomCeiling());
+  q([[a0, y0, w1], [a1, y0, w1], [a1, y1, w1], [a0, y1, w1]], N3, wallC, M.roomWall());
+  q([[a0, y0, w0], [a0, y0, w1], [a0, y1, w1], [a0, y1, w0]], T3, wallC, M.roomWall());
+  q([[a1, y0, w1], [a1, y0, w0], [a1, y1, w0], [a1, y1, w1]], T3.map((v) => -v), wallC, M.roomWall());
+  lastFinish = { floor: [TM.rubber(), null, rub], wall: [M.roomWall(), null, wallC] };
+  // the mirror along one side wall (the same side through the floor), and a black skirting
+  const mside = r(4) < 0.5 ? 0 : 1, am = mside ? a1 - 0.004 : a0 + 0.004, ym = Math.min(y1 - 0.3, y0 + 2.2);
+  if (D > 1.2) q([[am, y0 + 0.25, w0 - 0.15], [am, y0 + 0.25, w1 + 0.1], [am, ym, w1 + 0.1], [am, ym, w0 - 0.15]], mside ? T3.map((v) => -v) : T3, white, TM.mirror());
+  rbox(out, P, t, n, a0, a1, y0, y0 + 0.1, w1 + 0.012, w1, tint([0.03, 0.03, 0.03]), IM.gloss(), "tub");
+  // treadmills facing the window, their consoles lit
+  const blk = tint([0.04, 0.04, 0.045]), grey = tint([0.2, 0.2, 0.21]), silver = tint([0.6, 0.6, 0.6]), scr = screenMat("treadmill console", [0.45, 0.7, 1], 90);
+  const wF = w0 - 0.45, nT = D >= 2.6 ? Math.max(0, Math.floor((W - 0.2) / 0.95)) : 0;
+  for (let i = 0; i < nT; i++) {
+    const ac = a0 + (W - nT * 0.95) / 2 + 0.475 + i * 0.95;
+    rbox(out, P, t, n, ac - 0.4, ac + 0.4, y0, y0 + 0.3, wF, wF - 0.32, grey, TM.plastic(), "u");
+    rbox(out, P, t, n, ac - 0.4, ac + 0.4, y0, y0 + 0.17, wF - 0.32, wF - 1.85, blk, TM.plastic(), "u");
+    q([[ac - 0.25, y0 + 0.172, wF - 0.35], [ac + 0.25, y0 + 0.172, wF - 0.35], [ac + 0.25, y0 + 0.172, wF - 1.8], [ac - 0.25, y0 + 0.172, wF - 1.8]], up, tint([0.02, 0.02, 0.02]), IM.paint());
+    for (const s of [-1, 1]) {
+      beam(out, P(ac + s * 0.36, y0 + 0.25, wF - 0.15), P(ac + s * 0.33, y0 + 1.25, wF - 0.06), 0.025, 0.035, silver, IM.steel());
+      beam(out, P(ac + s * 0.33, y0 + 1.05, wF - 0.1), P(ac + s * 0.33, y0 + 1.0, wF - 0.6), 0.015, 0.015, blk, TM.black());
+    }
+    // (the console leans back towards the window, its screen turned up to whoever runs)
+    const cc = P(ac, y0 + 1.32, wF - 0.08), tilt = unit3([N3[0] * 0.5, 0.87, N3[2] * 0.5]), face = unit3(cross3(T3, tilt));
+    fbox(out, cc, T3, tilt, face, 0.36, 0.16, 0.04, grey, TM.plastic());
+    const sc = at3(cc, face, 0.042);
+    out.quad([at3(sc, T3, -0.13, tilt, -0.08), at3(sc, T3, 0.13, tilt, -0.08), at3(sc, T3, 0.13, tilt, 0.08), at3(sc, T3, -0.13, tilt, 0.08)], face, [0, 0, 1, 0, 1, 1, 0, 1], white, lit.hours, scr);
+    tradeStats.treadmills++;
+  }
+  // spinning bikes behind them
+  const wB = wF - 2.45, nB = D >= 4 ? Math.max(0, Math.floor((W - 0.2) / 0.8)) : 0;
+  for (let i = 0; i < nB; i++) {
+    const ac = a0 + (W - nB * 0.8) / 2 + 0.4 + i * 0.8;
+    beam(out, P(ac, y0 + 0.04, wB + 0.45), P(ac, y0 + 0.04, wB - 0.45), 0.03, 0.03, blk, TM.black());
+    for (const dw of [0.42, -0.42]) beam(out, P(ac - 0.26, y0 + 0.03, wB + dw), P(ac + 0.26, y0 + 0.03, wB + dw), 0.03, 0.03, blk, TM.black());
+    beam(out, P(ac, y0 + 0.05, wB - 0.3), P(ac, y0 + 0.82, wB - 0.12), 0.025, 0.035, silver, IM.steel());
+    beam(out, P(ac, y0 + 0.05, wB + 0.32), P(ac, y0 + 1.0, wB + 0.22), 0.025, 0.035, silver, IM.steel());
+    fbox(out, P(ac, y0 + 0.86, wB - 0.14), T3, up, N3, 0.08, 0.03, 0.13, blk, TM.vinyl());
+    beam(out, P(ac - 0.24, y0 + 1.02, wB + 0.26), P(ac + 0.24, y0 + 1.02, wB + 0.26), 0.015, 0.015, blk, TM.black());
+    for (const s of [-1, 1]) roundel(out, P(ac + s * 0.03, y0 + 0.36, wB + 0.27), N3, up, T3.map((v) => v * s), 0.21, 0, fine ? 14 : 8, silver, IM.steel());
+    tradeStats.bikes++;
+  }
+  // by the back wall: dumbbells on a rack of two tiers, or in a boxing gym heavy bags on chains
+  if (boxing && D >= 3) {
+    const nb = Math.max(1, Math.min(3, Math.floor(W / 1.4)));
+    for (let i = 0; i < nb; i++) {
+      const ac = a0 + (W * (i + 0.5)) / nb, c = P(ac, y0 + 0.7, w1 + 0.8);
+      prism(out, c, 0.17, 1.05, fine ? 12 : 8, tint(r(20 + i) < 0.5 ? [0.3, 0.02, 0.02] : [0.03, 0.03, 0.03]), TM.vinyl());
+      beam(out, [c[0], c[1] + 1.05, c[2]], [c[0], y1, c[2]], 0.006, 0.006, silver, IM.steel());
+      tradeStats.bags++;
+    }
+  } else if (W >= 1.8 && D >= 3.2) {
+    const rw = Math.min(2.4, W - 0.4), ra = (a0 + a1) / 2 - rw / 2, wr = w1 + 0.15;
+    for (const a of [ra, ra + rw - 0.05]) rbox(out, P, t, n, a, a + 0.05, y0, y0 + 0.85, wr + 0.55, wr, blk, TM.black());
+    for (const [y, wf, wb] of [[y0 + 0.42, wr + 0.55, wr + 0.3], [y0 + 0.8, wr + 0.32, wr + 0.07]]) {
+      rbox(out, P, t, n, ra, ra + rw, y - 0.03, y, wf, wb, blk, TM.black());
+      const nd = Math.floor(rw / (fine ? 0.2 : 0.3));
+      for (let d = 0; d < nd; d++) {
+        const ac = ra + (rw * (d + 0.5)) / nd, s = 0.045 + 0.04 * (d / nd), wm = (wf + wb) / 2;
+        rbox(out, P, t, n, ac - s, ac + s, y, y + 2 * s, wm + 0.17, wm + 0.09, grey, TM.black());
+        rbox(out, P, t, n, ac - s, ac + s, y, y + 2 * s, wm - 0.09, wm - 0.17, grey, TM.black());
+        if (fine) rbox(out, P, t, n, ac - 0.015, ac + 0.015, y + s - 0.015, y + s + 0.015, wm + 0.09, wm - 0.09, silver, IM.steel(), "tu");
+      }
+    }
+    tradeStats.racks++;
+  }
+  if (y1 - y0 > 2.6 && D >= 2.5) {
+    const ty = Math.min(y1 - 0.45, y0 + 2.35), ac = (a0 + a1) / 2;
+    rbox(out, P, t, n, ac - 0.55, ac + 0.55, ty - 0.32, ty + 0.32, w1 + 0.07, w1 + 0.01, tint([0.02, 0.02, 0.02]), TM.plastic(), "b");
+    out.quad([P(ac - 0.52, ty - 0.29, w1 + 0.072), P(ac + 0.52, ty - 0.29, w1 + 0.072), P(ac + 0.52, ty + 0.29, w1 + 0.072), P(ac - 0.52, ty + 0.29, w1 + 0.072)], N3, [0, 0, 1, 0, 1, 1, 0, 1], white, lit.hours, screenMat("television", [0.55, 0.7, 1], 140));
+    tradeStats.tvs++;
+  }
+  tradeStats.gyms++;
+  if (tradeStats.gymAt.length < 6) { const f = P((a0 + a1) / 2, y0, w0); tradeStats.gymAt.push([r3(f[0] + ORIGIN[0]), r3(y0), r3(f[2] + ORIGIN[2]), r3(n[0]), r3(n[2])]); }
+  tradeStats.tris += (out.idx.n - tri0) / 3;
+}
+
 // ------------------------------------------------------------------------------------------------ yards
 
 /** Every house's outline in the tiles read (world x, z rings), in cells of 16 m: to know where a yard ends. */
@@ -6422,6 +6934,7 @@ console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats)
 if (TUNNEL) console.log("houses cut for the Broadway tunnel's bores:", JSON.stringify(tunnelStats));
 console.log("chinatown:", JSON.stringify(chinaStats), "jackson square and the financial district:", JSON.stringify(districtStats));
 console.log("yards behind houses of flats:", JSON.stringify(yardStats));
+console.log("built in by trade, and gyms:", JSON.stringify(tradeStats));
 console.log("shop names (asked, made, tries, none found):", JSON.stringify(nameStats), "on glass and small blades:", JSON.stringify(glassStats));
 console.log("street floors by part of town: roll-down shutters", JSON.stringify(shutStats), "murals on garage doors, alley walls, other Mission walls", JSON.stringify(artStats));
 if (CELL && !DRY && DATA && want.length) {
