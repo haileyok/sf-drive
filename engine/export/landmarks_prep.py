@@ -6,8 +6,8 @@
 - the far land and the bay: round7/data/far_land.sfm (terrain with backdrop.jpg, sea), the bridge: round7/data/bridge.sfm
 - materials: round7's landmark sheets (the one the script names, else the manifest's by the material's name); normal + orm of a sheet become one
   `detail` picture (r, g normal with y along +v, b roughness, a metal), the occlusion channel is left out. What the dump says for the engine
-  (landmarks_engine.py: glass, rooms, lamps with lights) goes on top. Other glows give no light (emit 0); other panes with pictures of rooms
-  are dark polished glass on a wall.
+  (landmarks_engine.py: glass, rooms, lamps with lights) goes on top. Other glows shine at night with lamps that stand for them
+  (landmarks_glow.py), with floodlights where the building has them; other panes with pictures of rooms are dark polished glass on a wall.
 - normals: smooth across edges under 32 degrees, sharp elsewhere, as the game's builder makes them (lkit finish: corners closer than 0.2 mm are
   one, Blender's sharp-by-angle); faces with a normal of their own (carved relief) keep it. The bridge the same way.
 - the bridge's ropes and lamps are drawn by the game as ribbons and discs that face the eye; here they become tubes and small glowing balls.
@@ -31,6 +31,9 @@ LWT = H / "worktrees/sf-drive/landmarks/public/assets/landmarks/tex"     # sheet
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 sys.path.insert(0, str(H / "worktrees/sf-drive/landmarks/pipeline"))
 import sfm  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parent))
+import landmarks_glow  # noqa: E402
 
 SHEETS = json.loads((LMA / "manifest.json").read_text())["sheets"]
 (OUT / "tex").mkdir(parents=True, exist_ok=True)
@@ -123,6 +126,9 @@ def material(name, info=None):
             m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
         if "files" in e:                                     # a sheet of the engine's own (colour, normal, orm), e.g. lm_mosaic.py's
             m["color"], m["detail"], m["rough"] = "src:" + e["files"]["color"], detail(e["files"]), 1.0
+    elif name.endswith("glass"):                          # the scripts' clear panes (canopies, rails, skylights): real glass, one sheet
+        m.update(flags=["glass"], base=[.86, .88, .87], rough=.03, metal=0)
+        m.pop("color", None), m.pop("detail", None)
     MATS.append(m)
     MIDX[key] = len(MATS) - 1
     return MIDX[key]
@@ -199,6 +205,7 @@ def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None, at
 
 # ------------------------------------------------------------------ the landmarks
 total, LIGHTS = 0, []
+FRESH = set(range(10 ** 5))          # materials landmarks_glow.py may still give their light at night (each once, the first time it meets one)
 for f in sorted(DUMP.glob("*.json")):
     j = json.loads(f.read_text())
     if j.get("mid"):
@@ -240,7 +247,11 @@ for f in sorted(DUMP.glob("*.json")):
     N = smooth(P, fn, fixed) @ Lm.T                                 # in the model's frame, where float32 is fine to 0.2 mm
     UV = np.column_stack([UV[:, 0], 1.0 - UV[:, 1]])
     col = np.column_stack([srgb8(C), np.full(len(C), 255, np.uint8)])
-    gm = np.array([material(mi["name"], mi) for mi in j["mats"]], np.uint16)[M]
+    mi_of = [material(mi["name"], mi) for mi in j["mats"]]
+    gm = np.array(mi_of, np.uint16)[M]
+    for L in landmarks_glow.glow(j["name"], W, gm, MATS, {k: mi for k, mi in zip(mi_of, j["mats"])}, FRESH):      # light at night (landmarks_glow.py)
+        L["inside"] = False
+        LIGHTS.append(L)
     Xc = np.repeat(X, 3)
     key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col, Xc.view(np.uint8).reshape(-1, 4)], axis=1))
     _, first, inv = np.unique(key.view(np.dtype((np.void, key.shape[1]))).ravel(), return_index=True, return_inverse=True)
