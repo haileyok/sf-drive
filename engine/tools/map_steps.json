@@ -5,7 +5,7 @@
     {"name": "landmarks", "version": 3, "threads": 1, "minutes": 5, "cmd": "node engine/export/landmarks.mjs"},
     {"name": "houses", "version": 4, "threads": 1, "minutes": 6, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=8000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs"},
     {"name": "items", "version": 2, "threads": 1, "minutes": 6, "cmd": "$HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/items.py"},
-    {"name": "props", "version": 5, "threads": 1, "minutes": 6, "cmd": "SF_LENSES=card node --max-old-space-size=8000 engine/export/props_plain.mjs"},
+    {"name": "props", "version": 6, "threads": 1, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
     {"name": "wires", "version": 2, "threads": 1, "minutes": 4, "cmd": "node engine/export/wires.mjs"},
     {"name": "walk", "version": 6, "threads": 1, "minutes": 4, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
     {"name": "tile", "version": 1, "single": true, "threads": 3, "minutes": 12, "cmd": "sh engine/tools/onetile.sh {city} {tile}"}
@@ -15,6 +15,7 @@
     {"name": "ground", "version": 1, "single": true, "threads": 2, "minutes": 20, "cmd": "mkdir -p $HOME/scratch-ref/sf-drive/engine/cache/ground_fine && (cd engine/export/fine && NUMBA_NUM_THREADS=2 OMP_NUM_THREADS=2 $HOME/scratch-ref/sf-drive/venv/bin/python tile.py $HOME/scratch-ref/sf-drive/engine/cache/ground_fine \"$SF_TILES\") && SF_GROUND_REGION=$HOME/scratch-ref/sf-drive/engine/cache/ground_fine SF_TILE={tile} node --max-old-space-size=8000 engine/export/ground.mjs"},
     {"name": "houses", "version": 1, "single": true, "threads": 1, "minutes": 15, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=16000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs"},
     {"name": "items", "version": 1, "threads": 1, "minutes": 10, "cmd": "SF_NINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/items.py"},
+    {"name": "props", "version": 1, "threads": 1, "minutes": 10, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
     {"name": "walk", "version": 1, "threads": 1, "minutes": 5, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
     {"name": "tile", "version": 1, "single": true, "threads": 4, "minutes": 25, "cmd": "sh engine/tools/onetile.sh {city} {tile}"}
   ]
