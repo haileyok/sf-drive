@@ -63,7 +63,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
   var o = o0; var T = vec3f(1.0); var r: Far; var t = 0.0;
   for (var i = 0u; i < 4u; i++) {
     spread = vec2f(w0 + fan * t, fan); through_ = i > 0u; let f = closest(o, d, select(REACH, 1e30, sharp)); through_ = false; if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { indoors = !indoors; } }
-    if (f.tri == NONE) { r.L += T * select(mix(env.haze.rgb * 0.6, sky(d), smoothstep(0.02, 0.35, d.y)), sky(d), sharp); r.t = 1e4; return r; } if (stirs(f.inst)) { stirred = true; }
+    if (f.tri == NONE) { r.L += T * select(mix(air_of(d) * 0.6, sky(d), smoothstep(0.02, 0.35, d.y)), sky(d), sharp); r.t = 1e4; return r; } if (stirs(f.inst)) { stirred = true; }
     t += f.t; var h: Hit; var m: Material; var s: Surface; let mean = words[env.at0.y + tris[f.tri].w * 8u + 4u].w;
     if (PLAIN && !sharp && mean != 0u && (words[env.at0.y + tris[f.tri].w * 8u].y & GLASS) == 0u) {
       let q = tris[f.tri]; let ii = env.at0.x + f.inst * 8u; let v = verts[q.x * 2u + 1u]; let go = cross(bitcast<vec3f>(btris[f.tri * 3u].xyz), bitcast<vec3f>(btris[f.tri * 3u + 1u].xyz)); let g = go * mat3x3f(bitcast<vec3f>(words[ii + 3u].xyz), bitcast<vec3f>(words[ii + 4u].xyz), bitcast<vec3f>(words[ii + 5u].xyz));
@@ -119,7 +119,7 @@ fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside:
       if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } note_mirror(g.xy, n, t, h.ng, l, T * R, inside); n++; pane = true; }
       T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; continue;
     }
-    let air = exp(-t * env.haze.w); known = T * (env.haze.rgb * (1.0 - air) + air * s.emit); add += known; T *= air; add += glow_of_air(env.eye.xyz, d, t); under = 1.0;
+    let air = exp(-t * env.haze.w); known = T * (air_of(d) * (1.0 - air) + air * s.emit); add += known; T *= air; add += glow_of_air(env.eye.xyz, d, t); under = 1.0;
     if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
     A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
