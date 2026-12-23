@@ -4,7 +4,20 @@ import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 
 export const ORIGIN = [830, 0, 2135];
-export const PARTS = process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts');
+/** The finish a run makes (CONTRACT.md, "The whole map"): `SF_FINISH=plain` or `fine` (the default). */
+export const FINISH = process.env.SF_FINISH === 'plain' ? 'plain' : 'fine';
+const ENGINE = join(homedir(), 'scratch-ref/sf-drive/engine');
+/** Where fine parts lie and where plain ones do; SF_PARTS, when it is set, names one folder for both. */
+export const FINE_PARTS = process.env.SF_PARTS ?? join(ENGINE, 'parts'), PLAIN_PARTS = process.env.SF_PARTS ?? join(ENGINE, 'parts_plain');
+/** Where this run writes. */
+export const PARTS = FINISH === 'plain' ? PLAIN_PARTS : FINE_PARTS;
+/** The tiles a run makes: `SF_TILES="i,j i,j ..."` or `SF_TILE=i,j` -> [[i, j], ...]; [] when neither is set ('far' and other words are left to the exporter). */
+export function tilesOf(env = process.env) {
+  const words = (env.SF_TILES ?? env.SF_TILE ?? '').trim().split(/\s+/).filter((w) => /^-?\d+,-?\d+$/.test(w));
+  return words.map((w) => w.split(',').map(Number));
+}
+/** The box of tile (i, j) in world metres [x0, z0, x1, z1]: 256 m squares, the middle of (0, 0) at world (830, 2135). */
+export const tileBox = (i, j) => [830 + 256 * i - 128, 2135 + 256 * j - 128, 830 + 256 * i + 128, 2135 + 256 * j + 128];
 
 const bytes = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
