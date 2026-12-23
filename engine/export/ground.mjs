@@ -89,7 +89,8 @@ const KINDS = {
   kerb_a: { map: true, kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
   // lots and yards of concrete: in fields of slabs where the round's uv.y says so (their direction + 4 * their size), drawn by the program
   lot: { kind: 11, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4, ownUv: true },
-  paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
+  // the round's plain paths, yards, stairs and pitches: poured concrete (floor_pavement's tiles a hand wide made them a bathroom floor)
+  paving: { kind: 0, scan: 'gravel_concrete', refl: 0.28, b: ['granular_concrete', 0.28], vary: 0.07, soak: 0.45 },
   brick: { kind: 0, scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42], vary: 0.08, soak: 0.4 },
   grass: { kind: 0, scan: 'Grass004', refl: 0.08, vary: 0.15, soak: 0.2 },               // (rough and colour: ground.wgsl ground_what)
   wild: { kind: 0, scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7], vary: 0.2, soak: 0.2 },
