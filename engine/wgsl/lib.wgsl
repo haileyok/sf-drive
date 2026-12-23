@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres
@@ -253,7 +253,16 @@ fn burns(m: Material, x: u32) -> bool {
 fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0)); }
 fn top_of(s: Surface) -> vec3f { return select(s.n, s.top, dot(s.top, s.top) > 0.5); }
 fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
+/** Bark: a trunk is ten and more pictures high, and one sees each knot of it come again and again, and a seam where one ends. So it is woven from two looks at the picture, the second mirrored, stretched and
+ *  shifted (its way round the trunk still closes), the one or the other by a noise over the trunk, never where it ends. */
+fn surface_bark(h: Hit, m: Material) -> Surface {
+  var s = default_surface(h); let u1 = h.uv; let u2 = vec2f(0.5 - h.uv.x, h.uv.y * 0.71 + 0.37); let turn = vec2f(-1.0, 0.71); let q = vec2f(h.p.y, h.p.x + h.p.z);
+  let e = vec2f(abs(fract(u1.y + 0.5) - 0.5), abs(fract(u2.y + 0.5) - 0.5)); let a = smoothstep(0.38, 0.62, noise2(q * vec2f(1.7, 2.6)) * 0.7 + noise2(q * vec2f(6.1, 9.0) + 7.3) * 0.3); let k = vec2f(a, 1.0 - a) * smoothstep(vec2f(0.0), vec2f(0.12), e) + 1e-4; let w = k.x / (k.x + k.y);
+  let c = mix(tex_color(m.color, u2, h.ddx * turn, h.ddy * turn).rgb, tex_color(m.color, u1, h.ddx, h.ddy).rgb, w); let d1 = tex_detail(m.detail, u1, h.ddx, h.ddy); var d2 = tex_detail(m.detail, u2, h.ddx * turn, h.ddy * turn); d2.x = 1.0 - d2.x; let d = mix(d2, d1, w);
+  s.base = c * m.base * h.col.rgb * (0.78 + 0.44 * noise2(q * vec2f(0.45, 0.8) + 31.7)); s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump * 0.75); s.rough = clamp(d.z * m.rough, 0.02, 1.0); return s;
+}
 fn surface_pbr(h: Hit, m: Material) -> Surface {
+  if ((m.flags & BARK) != 0u) { return surface_bark(h, m); }
   var s = default_surface(h);
   s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;
   let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
