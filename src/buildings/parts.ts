@@ -257,9 +257,15 @@ export function door(k: Look, F: Frame, u: number, v: number, w: number, kind: n
   s.decal(F, u - width / 2, u + width / 2, v, v + height, w, c * 0.25 + 0.002, r === 0 ? 0.501 : 0.001, c * 0.25 + 0.248, r === 0 ? 0.999 : 0.499, ao);
 }
 
+/**
+ * For tools that paint garage doors (engine/export/houses.ts: murals in the Mission's alleys): told of each door, its frame, edges and the plane of its face (w); true when it
+ * will be painted over, and the door is then drawn flat, without the joinery of the fine finish, for the paint to lie on.
+ */
+export const garageArt: { on: ((F: Frame, u0: number, u1: number, v0: number, v1: number, w: number) => boolean) | null } = { on: null };
+
 export function garageDoor(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, rev: number, kind: number, color: readonly number[], frame: Mat): void {
-  const { s } = k;
-  if (k.fine) { garageF(k, F, u0, u1, v0, v1, rev, kind, color, frame); return; }
+  const { s } = k, art = garageArt.on?.(F, u0, u1, v0, v1, -rev) ?? false;
+  if (k.fine && !art) { garageF(k, F, u0, u1, v0, v1, rev, kind, color, frame); return; }
   s.layer = L.garage; s.r = color[0]; s.g = color[1]; s.b = color[2]; s.wear = 0.35;
   const c = kind & 1, r = kind >> 1;
   s.decal(F, u0, u1, v0, v1, -rev, c * 0.5 + 0.002, r === 0 ? 0.502 : 0.002, c * 0.5 + 0.498, r === 0 ? 0.998 : 0.498, 0.88);
