@@ -64,6 +64,9 @@ SCRUB_BODY = (.8, .8)
 # Forms built anew since the library (blender/items/build.py with ITEMS_BUILT): taken from here before --built, their meshes named with " e1"
 # so that no tile made before mixes them up. cable_coil: every cable clipped to the wall or into it (no loose ends that read as legs).
 NEW_FORMS = SF / "work/items/built_e1"
+LIB_NOW = SF / "work/items/stage_e1"     # the catalogue: stage18's and the kinds made since (built_e1); stage18 stays as the running jobs read it
+MORE = os.environ.get("SF_MORE", "1") != "0"   # more.py: plants on the fronts, litter by district and street, the sites (SF_MORE=0: as before)
+BOXES_OF = {}            # (kind, look): the box of its finest form, for more.py
 
 # Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
 THIN = {"paper": .25, "canvas": .2, "film": .55, "fleece": .06, "quilt": .06, "leaf": .35, "blade": .3}
@@ -549,6 +552,7 @@ class Export:
     def begin(self, out):
         """a new stage (one part); what was made of the forms stays for the next"""
         self.st = Stage(out)
+        self.more = None
         self.mesh_of, self.lamps_of = {}, {}
         self.n = Counter()
 
@@ -711,6 +715,16 @@ class Export:
             z = np.load(NEW_FORMS / f"{kind}.npz" if (NEW_FORMS / f"{kind}.npz").exists() else self.built / f"{kind}.npz", allow_pickle=True)
             self.npz[kind] = {k: z[k] for k in z.files}
         return self.npz[kind]
+
+    def box(self, kind, look):
+        """(min, max) of the finest form of a look, its own frame (x, y up, z front)"""
+        key = (kind, int(look))
+        if key not in BOXES_OF:
+            z = self.form(kind)
+            ps = [z[f"{look}.0.{part}.position"] for part in ("item", "item_cut", "glow") if f"{look}.0.{part}.position" in z and len(z[f"{look}.0.{part}.position"])]
+            P = np.concatenate(ps).astype(np.float64) if ps else np.zeros((1, 3))
+            BOXES_OF[key] = (P.min(0), P.max(0))
+        return BOXES_OF[key]
 
     def thick(self, kind, look):
         """height of the finest form of a look, metres"""
@@ -986,6 +1000,12 @@ class Export:
             rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
         else:                                    # in the tile: what has its origin in it
             rows = [q for q in rows if tile_of(q[1], q[3]) == (ti, tj)]
+            G0 = ground_cells((ti, tj))
+            mo = None
+            if MORE:
+                from more import More
+                mo = More((ti, tj), self.finish, self.cat, self.box, ground_part, G0, SET_IN)
+                rows = mo.before(rows)            # litter by district and street (fine): sorted by fronts and doors as the placement's is
             rows, gone = fronts(rows, (ti, tj), self.cat)
             for k, v in gone.items():
                 self.n[f"gone for BUILDINGS' fronts: {k}"] = v
@@ -996,14 +1016,22 @@ class Export:
             self.n["grates of the placement gone for GROUND's wells"] = before - sum(1 for q in rows if q[0] == "tree_grate") + len(laid)
             self.n["grates laid on GROUND's wells"] = len(laid)
             (self.st.out / "grates.json").write_text(json.dumps(laid))
+            if mo is not None:
+                t_more = time.time()
+                rows = mo.after(rows)             # a site if the tile has one, plants on the fronts
+                self.more = mo.report()
+                self.more["seconds"] = round(time.time() - t_more, 1)
+                (self.st.out / "more.json").write_text(json.dumps(self.more, indent=1))
+                print(f"more ({self.more['version']}): {sum(mo.added.values())} rows in {self.more['seconds']} s; {', '.join(p['what'] for p in self.more['places']) or 'no site'}", flush=True)
             rg = np.array([0 if tile_of(r[1], r[3]) == (ti, tj) else 3 for r in rows], int)
         st = self.st
         seen = Counter()
         lods, remap = {}, {}
-        G0 = None
-        if tile not in (None, "far"):
+        if tile in (None, "far"):
+            G0 = None
+        else:
             # the ground of the tile (GROUND's ground.bin: 1024 x 1024 cells of 25 cm from the tile's corner, rows along z; none under houses)
-            G = G0 = ground_cells((ti, tj))
+            G = G0
             if G0 is not None:
                 from scipy.ndimage import distance_transform_edt
                 ii = distance_transform_edt(np.isnan(G0), return_distances=False, return_indices=True)
@@ -1063,7 +1091,8 @@ class Export:
             sx = r[7] if len(r) > 7 else 0.0
             sz = r[8] if len(r) > 8 else 0.0
             s, c = math.sin(h), math.cos(h)
-            if G0 is not None and kind not in SET_IN:       # standing on round7's ground: on GROUND's now (its slabs lifted by roots, its kerbs)
+            if G0 is not None and kind not in SET_IN and not (len(r) > 10 and r[10] == "more"):   # standing on round7's ground: on GROUND's now (its slabs
+                # lifted by roots, its kerbs); more.py's rows stand on GROUND's already, the flat ones lifted over the slabs' steps
                 gy = ground(X, Z)
                 if gy is not None and abs(Y - gy) < .12:
                     self.n["on GROUND's ground"] += 1
@@ -1103,7 +1132,7 @@ class Export:
         most = PLAIN_TRIS if self.finish == "plain" else TILE_TRIS
         if tile not in (None, "far") and tris > most:
             print(f"over the budget of a tile: {tris / 1e6:.2f} M unique triangles of {most / 1e6:.1f} M")
-        info = dict(part=name, finish=self.finish, placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
+        info = dict(part=name, finish=self.finish, placed=str(placed), more=getattr(self, "more", None), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
                     materials=len(st.materials), labels=sum(1 for m in st.materials if "/lab/" in str(m.get("color", ""))), bin_mb=round(st.at / 1e6),
                     kinds={R: sorted({k for (g, k) in seen if "ABC"[g] == R}) for R in "ABC"})
         (st.out / "stage.json").write_text(json.dumps(dict(part=name, bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
@@ -1125,7 +1154,7 @@ def main():
     a.add_argument("--dressed-r", type=float, default=225, help="what lies within so many metres of the origin comes from --dressed: the radius of its run --near, round the origin")
     a.add_argument("--dressed-at", type=lambda v: [float(t) for t in v.split(",")], default=[ORIGIN[0], ORIGIN[2]], help="x,z: the middle of the run --near, if not the origin")
     a.add_argument("--built", default=str(SF / "work/items/built"))
-    a.add_argument("--lib", default=str(SF / "work/items/stage18"))
+    a.add_argument("--lib", default=str(LIB_NOW))
     a.add_argument("--surf", default=str(SF / "work/items/engine/surf2k"))
     a.add_argument("--out", default=str(SF / "work/items/engine/stage"))
     a.add_argument("--tile", help="i,j: part items@i_j, what has its origin in that tile, all as ring A; far: part items@far, what lies outside the 3 x 3 tiles")
@@ -1137,7 +1166,7 @@ def many(tiles):
     fin = "plain" if os.environ.get("SF_FINISH") == "plain" else "fine"
     work = Path(os.environ.get("SF_ITEMS_STAGE") or SF / "work/items/engine") / ("plain" if fin == "plain" else "")   # (a test's elsewhere)
     args = argparse.Namespace(placed=str(SF / "round7/data/items"), dressed=None, dressed_r=225.0, dressed_at=[ORIGIN[0], ORIGIN[2]], built=str(SF / "work/items/built"),
-                              lib=str(SF / "work/items/stage18"), surf=str(SF / "work/items/engine/surf2k"), out=str(work / f"stage@{tiles[0].replace(',', '_')}"), tile=tiles[0])
+                              lib=str(LIB_NOW), surf=str(SF / "work/items/engine/surf2k"), out=str(work / f"stage@{tiles[0].replace(',', '_')}"), tile=tiles[0])
     if fin == "fine" and os.environ.get("SF_DRESSED", "1") != "0":   # the hand-dressed run round Columbus (pipeline/items_dress.py), as the nine tiles had it
         args.dressed, args.dressed_at, args.dressed_r = str(SF / "work/items/tl3"), [830.0, 2135.0], 560.0
     E, bad = None, []
