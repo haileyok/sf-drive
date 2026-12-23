@@ -1,11 +1,11 @@
 """The lights across the bay at dusk, as small emitters that face the block: street lamps of Oakland, Emeryville, Berkeley, Alameda and
-Piedmont along their streets, windows of the houses beside them, the high masts of the port and its cranes, Treasure Island's and Yerba Buena's
-lamps, and the towers of downtown Oakland as plain blocks with lit windows on the faces that look west.
+Piedmont along their streets, and of Sausalito, Mill Valley, Tiburon and Belvedere across the Golden Gate, windows of the houses beside
+them, the high masts of the port and its cranes, Treasure Island's and Yerba Buena's lamps, and the towers of downtown Oakland as plain blocks with lit windows on the faces that look west.
 
-  ~/scratch-ref/sf-drive/venv/bin/python -I far_lights.py <eastbay.json> <port.json> <out.npz>
+  ~/scratch-ref/sf-drive/venv/bin/python -I far_lights.py <eastbay.json> <port.json> <out.npz> [marin.json]
 
-The streets and towers come from OpenStreetMap (East Bay: an Overpass extract; the islands: raw/osm/SanFrancisco.osm.pbf), the ground under them
-from round7's far_land.sfm (the far land as the game draws it, the earth's fall included), so that each lamp stands on what is drawn.
+The streets and towers come from OpenStreetMap (East Bay and southern Marin: Overpass extracts, Marin's of its streets only; the islands:
+raw/osm/SanFrancisco.osm.pbf), the ground under them from round7's far_land.sfm (the far land as the game draws it, the earth's fall included), so that each lamp stands on what is drawn.
 Every lamp has an intensity towards the block (cd); landmarks_prep.py gives each group (kind of lamp, band of distance) one luminance and makes
 each emitter's square as large as its intensity asks, so that far away a lamp is about a pixel wide and the light that reaches the eye is right."""
 import json
@@ -38,7 +38,8 @@ def xz(lon, lat):
 
 # the ground as drawn, and the sea
 land = sfm.read(R7 / "data/far_land.sfm")
-box = lambda p: (p[:, 0] > 1500) & (p[:, 0] < 17000) & (p[:, 2] > -8000) & (p[:, 2] < 13000)
+box = lambda p: (((p[:, 0] > 1500) & (p[:, 0] < 17000) & (p[:, 2] > -8000) & (p[:, 2] < 13000))           # the East Bay
+                 | ((p[:, 0] > -12000) & (p[:, 0] < 2500) & (p[:, 2] > 4300) & (p[:, 2] < 17000)))           # southern Marin
 T = np.concatenate([np.asarray(m["position"], float) for m in land if m["name"].startswith("terrain")])
 S = np.concatenate([np.asarray(m["position"], float) for m in land if m["name"].startswith("sea")])
 T, S = T[box(T)], S[box(S)]
@@ -193,6 +194,11 @@ for e in d["elements"]:
     g = e["geometry"]
     line = xz([q["lon"] for q in g], [q["lat"] for q in g])
     (bs if "building" in e["tags"] else ways).append(dict(tags=e["tags"], line=line))
+if len(sys.argv) > 4:                                                       # southern Marin: Sausalito, Marin City, Mill Valley, Tiburon, Belvedere
+    for e in json.load(open(sys.argv[4]))["elements"]:
+        if e["type"] == "way" and "geometry" in e and "highway" in e["tags"]:
+            g = e["geometry"]
+            ways.append(dict(tags=e["tags"], line=xz([q["lon"] for q in g], [q["lat"] for q in g])))
 pd = json.load(open(sys.argv[2]))
 ind = [dict(tags=e["tags"], line=xz([q["lon"] for q in e["geometry"]], [q["lat"] for q in e["geometry"]])) for e in pd["elements"] if e["type"] == "way" and "geometry" in e]
 cranes = xz([e["lon"] for e in pd["elements"] if e["type"] == "node"], [e["lat"] for e in pd["elements"] if e["type"] == "node"])
