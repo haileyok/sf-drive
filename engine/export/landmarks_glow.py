@@ -27,6 +27,7 @@ RULES = [
     (r"bulb_glow", 1500, 2600, True, 1),
     (r"sign_glow|letters_glow|name_glow|board_glow|posters_glow", 300, 4000, True, 1),
     (r"ceiling_glow", 200, 3500, True, 1),
+    (r"lens_glow", 20000, 3000, False, 1),                     # lamp heads whose light the landmark gives itself (landmarks_decks.py)
     (r"lamp_glow|globe_glow|lantern_glow|can_glow|spot_glow|light_glow", 1500, 2900, True, 1),
 ]
 

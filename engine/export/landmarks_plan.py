@@ -71,7 +71,7 @@ def built():
     raw = np.memmap(PREP / "prep.bin", dtype=np.uint8, mode="r")
     out = []
     for m in j["meshes"]:
-        if not m.get("at"):
+        if not m.get("at") or m["name"].startswith("decks_"):      # what carries the decks (landmarks_decks.py) is no landmark
             continue
         P = np.frombuffer(raw, np.float32, m["verts"] * 3, m["pos"]).reshape(-1, 3).astype(np.float64)
         T = np.frombuffer(raw, np.uint32, m["tris"] * 3, m["idx"]).reshape(-1, 3)
@@ -320,7 +320,7 @@ def main():
         houses="ids of round7/data/buildings and ring C's northern rows; replaces.flagged are houses round7 marked as the landmark itself; houses_overlapping: kept by the rule but more than 4 m2 under an outline (m2 of `of`): BUILDINGS please look",
         sites="the landmark's own ground, also within its outlines (faces looking up within 1.5 m of the ground: paving, lawn, steps, plaza): GROUND keeps its surface just under them or leaves a hole",
         always="landmarks kept on the card coarsely wherever one stands, since they are seen from all over town; Bay Bridge, Alcatraz, Treasure Island, Marin, the east bay and the Golden Gate in landmarks@far too",
-        decks="freeway and other decks from the survey (map/pipeline ground_decks.py): GROUND the roadway on top (height ground_h_deck.npy), LANDMARKS the girders, columns at `columns` and parapets",
+        decks="freeway and other decks from the survey (map/pipeline ground_decks.py): GROUND the roadway on top (its slab, 25 cm, flush with the outline; tops in work/ground/deck_tops.npz from fine/decks.py), LANDMARKS the girders, columns at `columns`, bent caps, parapets, retaining walls and lamp posts (landmarks_decks.py, parts decks_i_j in landmarks@i_j)",
         landmarks=marks,
         houses_gone={h: {k: v for k, v in e.items()} for h, e in sorted(gone.items())},
         houses_overlapping=dict(sorted(over.items())),
