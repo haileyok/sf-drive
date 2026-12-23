@@ -5,7 +5,7 @@
 - each outline cut again as a saw leaves it: roughly straight, with small steps where the cut was begun anew, a slight wander, corners broken
   out (the patch then bulges into the hole) or crumbled away;
 - each its own seam along the cut: a band of poured sealer, a joint that has opened again or a rim crumbled to pieces, drawn by the ground
-  program's tar strips (their codes 0, 1 and 2), some saw cuts running on past a corner as a thin open kerf;
+  program's tar strips (their codes 0, 1 and 2);
 - its tone by age, neutral to warm: new ones nearly black, old ones hardly different from the road, most within a quarter of it.
 
   thin(cuts, rng) -> cuts                          the outlines kept, (polygon, tone 0 new .. 7 as old as the road)
@@ -28,7 +28,6 @@ KEEP_SMALL, KEEP_LONG, SMALL = 0.65, 0.18, 2.5
 STEP = (0.012, 0.022)       # m: spread and largest of the step where a saw cut was begun anew
 RUN = (0.5, 1.8)            # m: how long a cut runs before the next step
 CORNER = 0.6                # share of the corners broken
-OVERCUT = 0.35              # share of the corners a cut runs past
 
 
 def thin(cuts, rng):
@@ -152,12 +151,11 @@ def tint(tone, rng):
     return np.array([g, g * (1 - warm * 0.4), g * (1 - warm)]), tone < 1.5
 
 
-def _strip(path, hw, code, rgb, closed):
-    """Two half strips (inner with the patch's colour, outer with the road's) along `path`, the tar program's uv: metres along, -1..1
-    across + 4 code. Triangles (m, 3, 2) and attributes (m, 3, 5): uv, rgb."""
-    P = np.asarray(path, float)
-    if closed:
-        P = np.vstack([P, P[:1]])
+def _strip(ring, hw, code, rgb):
+    """Two half strips (inner with the patch's colour, outer with the road's) along a ring that turns left, the tar program's uv: metres
+    along, -1..1 across + 4 code. Triangles (m, 3, 2) and attributes (m, 3, 5): uv, rgb."""
+    P = np.asarray(ring, float)
+    P = np.vstack([P, P[:1]])
     d = np.diff(P, axis=0)
     L = np.linalg.norm(d, axis=1)
     ok = L > 1e-4
@@ -167,17 +165,10 @@ def _strip(path, hw, code, rgb, closed):
     d = np.diff(P, axis=0)
     L = np.linalg.norm(d, axis=1)
     nrm = np.column_stack([d[:, 1], -d[:, 0]]) / L[:, None]          # to the right of the way: out of a ring that turns left
-    if closed:
-        prev = np.roll(nrm, 1, axis=0)
-        m = prev + nrm
-        m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
-        k = 1.0 / np.clip(np.sum(m * nrm, axis=1), 0.5, 1.0)
-        N = np.vstack([m * k[:, None], (m * k[:, None])[:1]])
-    else:
-        m = np.vstack([nrm[:1], nrm[:-1] + nrm[1:], nrm[-1:]])
-        m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
-        k = 1.0 / np.clip(np.sum(m * np.vstack([nrm, nrm[-1:]]), axis=1), 0.5, 1.0)
-        N = m * k[:, None]
+    m = np.roll(nrm, 1, axis=0) + nrm                                 # mitred at the corners
+    m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+    k = 1.0 / np.clip(np.sum(m * nrm, axis=1), 0.5, 1.0)
+    N = np.vstack([m * k[:, None], (m * k[:, None])[:1]])
     s = np.concatenate([[0.0], np.cumsum(L)])
     T, A = [], []
     road = np.array([1.0, 1.0, 1.0])
@@ -193,7 +184,8 @@ def _strip(path, hw, code, rgb, closed):
 
 def seam(p, rgb, rng, new=False):
     """The seam along a patch's cut, as tar strips: poured sealer (most), an opened joint, a rim crumbled to pieces (the old ones); a few new
-    ones none yet. Some cuts run on past a corner: an open kerf, a thin dark line (sealed, so short a band reads pale in sun)."""
+    ones none yet. (No saw cuts running on past a corner: a strip that narrow and short reads as a pale dash in sun, whatever is drawn on it,
+    the tar program's rims tilting all of it.)"""
     q = shapely.orient_polygons(_main(p), exterior_cw=False)
     c = np.asarray(q.exterior.coords)[:-1]
     if len(c) < 3:
@@ -207,13 +199,4 @@ def seam(p, rgb, rng, new=False):
         code, hw = 1, rng.uniform(0.02, 0.03)
     else:
         code, hw = 2, rng.uniform(0.06, 0.1)
-    parts = [_strip(c, hw, code, rgb, True)]
-    for i in range(len(c)):
-        if rng.random() < OVERCUT:
-            a, b = c[i - 1], c[i]
-            u = (b - a) / max(np.linalg.norm(b - a), 1e-9)
-            parts.append(_strip([b + u * 0.01, b + u * rng.uniform(0.05, 0.2)], rng.uniform(0.01, 0.014), 1, np.ones(3), False))
-    parts = [t for t in parts if t is not None]
-    if not parts:
-        return None
-    return np.concatenate([t[0] for t in parts]), np.concatenate([t[1] for t in parts])
+    return _strip(c, hw, code, rgb)
