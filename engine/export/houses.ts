@@ -56,6 +56,9 @@ const triBy: Record<string, number> = {};
 const tb = (k: string, n: number) => { triBy[k] = (triBy[k] ?? 0) + n; };
 // NO_SLIM=1: the trim as it was before SLIM, to compare
 if (process.env.NO_SLIM) SLIM.on = false;
+// plain is good from 6 m on: mouldings over the eyes may lose what lies within 1.5 cm of a line (6 mm between 3 m and SLIM.high), not 5 and 3 mm
+const PLAIN_EARLY = process.env.SF_FINISH === "plain";
+if (PLAIN_EARLY && !process.env.NO_SLIM) { SLIM.tol = Number(process.env.SLIM_TOL ?? 0.015); SLIM.tolMid = Number(process.env.SLIM_TOL_MID ?? 0.006); }
 if (process.env.SINK_PROFILE) {
   const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   type B = { m: number; sorts: number[] };
@@ -270,8 +273,35 @@ class Mesh {
     const f = (e1[1] * e2[2] - e1[2] * e2[1]) * n[0] + (e1[2] * e2[0] - e1[0] * e2[2]) * n[1] + (e1[0] * e2[1] - e1[1] * e2[0]) * n[2];
     if (f < 0) { this.tri(a, a + 2, a + 1, mat); this.tri(a, a + 3, a + 2, mat); quadsTurned++; } else { this.tri(a, a + 1, a + 2, mat); this.tri(a, a + 2, a + 3, mat); }
   }
+  /**
+   * Puts the triangles in the order of a curve through space (Morton, 10 bits a side over the mesh's box, cubic cells), so that a block of 128 that the card hides at once lies
+   * together: wall by wall, and in a tile's shared meshes house by house (CONTRACT.md: triangles side by side in a part lie side by side in space). Triangles larger than
+   * 1.5 m come after the small ones, in the same order among themselves.
+   */
+  inOrder() {
+    const T = this.idx.n / 3, P = this.pos.a, I = this.idx.a, V = this.verts;
+    if (T < 2) return;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let v = 0; v < V; v++) for (let k = 0; k < 3; k++) { const c = P[v * 3 + k]; if (c < lo[k]) lo[k] = c; if (c > hi[k]) hi[k] = c; }
+    const sc = 1023 / Math.max(1e-6, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    const spread = (q: number) => { let v = Math.max(0, Math.min(1023, q | 0)); v = (v | (v << 16)) & 0x030000ff; v = (v | (v << 8)) & 0x0300f00f; v = (v | (v << 4)) & 0x030c30c3; v = (v | (v << 2)) & 0x09249249; return v; };
+    const code = new Uint32Array(T);
+    for (let t = 0; t < T; t++) {
+      const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+      const q = (k: number) => ((P[a + k] + P[b + k] + P[c + k]) / 3 - lo[k]) * sc, ext = (k: number) => Math.max(P[a + k], P[b + k], P[c + k]) - Math.min(P[a + k], P[b + k], P[c + k]);
+      // large triangles (walls between the windows, roofs) after all the small ones, else one of them in a block makes its box as large as itself
+      code[t] = spread(q(0)) + spread(q(1)) * 2 + spread(q(2)) * 4 + (Math.max(ext(0), ext(1), ext(2)) > 1.5 ? 1 << 30 : 0);
+    }
+    let order: ArrayLike<number>;
+    if (T < 1 << 22) { const key = new Float64Array(T); for (let t = 0; t < T; t++) key[t] = code[t] * 4194304 + t; key.sort(); order = Uint32Array.from(key, (k) => k % 4194304); }
+    else order = Uint32Array.from({ length: T }, (_, t) => t).sort((a, b) => code[a] - code[b] || a - b);
+    const idx = new Uint32Array(T * 3), mats = new Uint16Array(T), M0 = this.mats.a;
+    for (let r = 0; r < T; r++) { const t = order[r]; idx[r * 3] = I[t * 3]; idx[r * 3 + 1] = I[t * 3 + 1]; idx[r * 3 + 2] = I[t * 3 + 2]; mats[r] = M0[t]; }
+    this.idx.a.set(idx); this.mats.a.set(mats);
+  }
   write(part: Part, name: string) {
     if (!this.idx.n) return -1;
+    if (!process.env.NO_ORDER) this.inOrder();
     return part.mesh({ name, pos: this.pos.out(), nrm: this.nrm.out(), uv: this.uv.out(), col: this.col.out(), x: this.x.out(), idx: this.idx.out(), mats: this.mats.out() });
   }
 }
@@ -327,6 +357,14 @@ const M = {
   roomFloor: () => mat("room floor", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.45, metal: 0 }),
   roomCeiling: () => mat("room ceiling", { family: "pbr", base: [0.82, 0.82, 0.82], rough: 0.9, metal: 0 }),
   behind: () => mat("behind", { family: "pbr", base: [0.12, 0.11, 0.1], rough: 0.9, metal: 0 }),
+  // the back of a plain window's box where its room would be lit: dark by day, in the hours of its lamps (timed, x) as bright as a lit room seen through the glass, warm in flats,
+  // cooler in offices. No light stands for it: it lights what is near by itself
+  // plain's windows laid on the wall (plainWindow, level 2): the pane as glass with nothing lit behind it looks from afar, glossy and dark; lit in the hours of its room's lamps;
+  // a blind pulled down over its upper part, opaque
+  pane: () => mat("pane far", { family: "pbr", base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0 }),
+  paneLit: (warm: boolean) => mat(warm ? "pane far lit warm" : "pane far lit cool", { family: "pbr", flags: ["timed"], base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0, emit: warm ? [30, 22, 14] : [40, 40, 36] }),
+  shadeFar: () => mat("blind far", { family: "pbr", color: pic("linen_c.webp"), detail: pic("linen_d.png"), base: [0.8, 0.8, 0.8], rough: 0.9, metal: 0, bump: 0.3 }),
+  glow: (warm: boolean) => mat(warm ? "window glow warm" : "window glow cool", { family: "pbr", flags: ["timed"], base: [0.12, 0.11, 0.1], rough: 0.9, metal: 0, emit: warm ? [34, 25, 16] : [44, 44, 40] }),
   // what glows where a lamp burns: it has its light in `lights`, so it is `lit`. emit in cd/m² (the shade of a lamp, a panel in a shop's ceiling)
   shade: () => mat("lamp shade", { family: "pbr", flags: ["lit", "thin", "nocast", "timed"], base: [0.8, 0.74, 0.62], rough: 0.8, metal: 0, emit: [900, 700, 430], p: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
   // behind the panes (thin: light comes through, p[0] of it): curtains of linen or jacquard, sheers, roller shades, the slats of blinds. The pictures are grey with a mean of
@@ -919,8 +957,42 @@ const FLOOR = [[0.32, 0.2, 0.12], [0.42, 0.3, 0.18], [0.22, 0.15, 0.1], [0.35, 0
  * A wall with windows (Sink.window): the pattern of cells the shader drew, as geometry. Corners a .. a+3: lower left, upper left, upper right, lower right.
  * `fine`: rooms and sashes (rings A and B); without, a pane and a dark wall behind it.
  */
+/**
+ * Plain (SF_FINISH=plain): how a window is made. 0: in full as ring B has it (room, sash, what hangs behind), where a street sees it from near: its outward line meets a
+ * street's middle within half the street's width and PLAIN_REACH m, and its sill is at most PLAIN_LOW m over the pavement in front. 1: a street sees it, higher up: reveal, the
+ * sash's face, one pane, a closed box behind that glows when its lamps would burn. 2: what no street sees (yards, light wells, walls towards neighbours) and what is over
+ * PLAIN_HIGH m: as ring C (the glass, a sheet behind it), the sheet glowing the same way.
+ */
+const PLAIN_REACH = 22, PLAIN_LOW = 12, PLAIN_HIGH = 40;
+let streetSegs: Float64Array | null = null;
+const plainCount = [0, 0, 0];
+function plainLevel(c: number[], n: number[], sill: number): number {
+  if (!streetSegs) {
+    const a: number[] = [];
+    for (const q of ALL_STREETS) for (let k = 0; k + 3 < q.p.length; k += 2) a.push(q.p[k], q.p[k + 1], q.p[k + 2], q.p[k + 3], q.w / 2 + PLAIN_REACH);
+    streetSegs = Float64Array.from(a);
+  }
+  const over = sill - pavement(c[0] + n[0], c[2] + n[2]);
+  let lvl = 2;
+  if (over <= PLAIN_HIGH) {
+    const S = streetSegs, px = c[0], pz = c[2], dx = n[0], dz = n[2];
+    for (let k = 0; k < S.length; k += 5) {
+      const ax = S[k], az = S[k + 1], ex = S[k + 2] - ax, ez = S[k + 3] - az, den = dx * ez - dz * ex;
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((ax - px) * ez - (az - pz) * ex) / den;
+      if (t < 0 || t > S[k + 4]) continue;
+      const u = ((ax - px) * dz - (az - pz) * dx) / den;
+      if (u < 0 || u > 1) continue;
+      lvl = over <= PLAIN_LOW ? 0 : 1;
+      break;
+    }
+  }
+  plainCount[lvl]++;
+  return lvl;
+}
 function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: boolean, seen: Shops, foot: Foot, far = false) {
   const P = at("position", g), N = at("normal", g), U = at("fuv", g), T = at("ftint", g), D = at("fdat", g), TR = at("ftrim", g), W = at("fwin", g), W2 = at("fwin2", g);
+  const slim = PLAIN && fine;
   for (let a = 0; a + 3 < g.vertexCount; a += 4) {
     const use = W2[a * 4 + 3];
     if (use === USE.spill) continue;
@@ -950,13 +1022,63 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     const flat = (u0: number, u1: number, v0: number, v1: number, w: number, c: ArrayLike<number>, m: number, x: number, s: number) =>
       out.quad([pt(u0, v0, w), pt(u0, v1, w), pt(u1, v1, w), pt(u1, v0, w)], n, [u0 * su / s, v0 * sv / s, u0 * su / s, v1 * sv / s, u1 * su / s, v1 * sv / s, u1 * su / s, v0 * sv / s], c, x, m);
     /** A box standing out of the pattern between w0 and w1 (w1 nearer the street): its front and four sides. */
-    const box = (u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, c: ArrayLike<number>, m: number) => {
-      flat(u0, u1, v0, v1, w1, c, m, 0, 1);
+    // which faces (plain leaves out those that lie against the reveal, the frame or the wall): 1 front, 2 top, 4 bottom, 8 left, 16 right
+    const box = (u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, c: ArrayLike<number>, m: number, faces = 31) => {
+      if (!slim) faces = 31;
+      if (faces & 1) flat(u0, u1, v0, v1, w1, c, m, 0, 1);
       const up = [0, 1, 0], dn = [0, -1, 0], lt = [-t[0], 0, -t[2]], rt = t;
-      out.quad([pt(u0, v1, w0), pt(u0, v1, w1), pt(u1, v1, w1), pt(u1, v1, w0)], up, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
-      out.quad([pt(u0, v0, w1), pt(u0, v0, w0), pt(u1, v0, w0), pt(u1, v0, w1)], dn, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
-      out.quad([pt(u0, v0, w0), pt(u0, v0, w1), pt(u0, v1, w1), pt(u0, v1, w0)], lt, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
-      out.quad([pt(u1, v0, w1), pt(u1, v0, w0), pt(u1, v1, w0), pt(u1, v1, w1)], rt, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
+      if (faces & 2) out.quad([pt(u0, v1, w0), pt(u0, v1, w1), pt(u1, v1, w1), pt(u1, v1, w0)], up, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
+      if (faces & 4) out.quad([pt(u0, v0, w1), pt(u0, v0, w0), pt(u1, v0, w0), pt(u1, v0, w1)], dn, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
+      if (faces & 8) out.quad([pt(u0, v0, w0), pt(u0, v0, w1), pt(u0, v1, w1), pt(u0, v1, w0)], lt, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
+      if (faces & 16) out.quad([pt(u1, v0, w1), pt(u1, v0, w0), pt(u1, v1, w0), pt(u1, v1, w1)], rt, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, m);
+    };
+    /**
+     * A window of plain that the street sees only from afar or not at all (plainLevel). 1: the reveal, the sash's face flat, one pane, a box 0.6 m deep behind it; 2: the glass
+     * 6 cm in and a sheet 0.7 m behind it, wider by 0.3 m all round. The back glows in the hours its room's lamps would burn (roomLight, the same as a room's), and in some
+     * a blind or a sheer hangs behind the glass, as one sheet.
+     */
+    const plainWindow = (x0: number, x1: number, y0: number, y1: number, hh: number, R: number, lvl: number) => {
+      const j = Math.floor(((y0 + y1) / 2) / ch), lit = roomLight({ key: seed * 7.13 + hh * 131.7 + j * 3.1, use } as Look);
+      const hours = lit ? (Math.round(lit.when[0] * 100) | (Math.round(lit.when[1] * 100) << 16)) >>> 0 : 0, back = lit ? M.glow(lit.kelvin < 3300) : M.behind(), white = [255, 255, 255, 255];
+      let gw = -0.06;
+      if (lvl === 1) {
+        const rc = cas > 0 ? trimC : tint, rm = cas > 0 ? layerMat(3) : wallMat;
+        out.quad([pt(x0, y0, 0), pt(x0, y0, -R), pt(x0, y1, -R), pt(x0, y1, 0)], t, [0, 0, R, 0, R, (y1 - y0), 0, (y1 - y0)], rc, wallX, rm);
+        out.quad([pt(x1, y0, -R), pt(x1, y0, 0), pt(x1, y1, 0), pt(x1, y1, -R)], [-t[0], 0, -t[2]], [0, 0, R, 0, R, (y1 - y0), 0, (y1 - y0)], rc, wallX, rm);
+        out.quad([pt(x0, y1, 0), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y1, 0)], [0, -1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
+        out.quad([pt(x0, y0, -R), pt(x0, y0, 0), pt(x1, y0, 0), pt(x1, y0, -R)], [0, 1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
+        if (!bare && !curtain) {
+          const S = SASH_TABLE[k] ?? SASH_TABLE[0], fw = Math.min(S[5], (x1 - x0) / 4, (y1 - y0) / 4), ym = S[4] > 0 && S[4] < 1 ? y0 + (y1 - y0) * S[4] : -1, d1 = -R + 0.045, sm = M.sash();
+          flat(x0, x1, y0, y0 + fw, d1, sashC, sm, 0, 1); flat(x0, x1, y1 - fw, y1, d1, sashC, sm, 0, 1);
+          flat(x0, x0 + fw, y0 + fw, y1 - fw, d1, sashC, sm, 0, 1); flat(x1 - fw, x1, y0 + fw, y1 - fw, d1, sashC, sm, 0, 1);
+          if (ym > 0) flat(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d1 + 0.01, sashC, sm, 0, 1);
+        }
+        flat(x0, x1, y0, y1, -R, white, M.glass(), 0, 1);
+        gw = -R;
+        const c = [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], bk = c.map((q) => [q[0] - n[0] * 0.6, q[1], q[2] - n[2] * 0.6]), uv = [0, 0, 0, 1, 1, 1, 1, 0], dk = M.behind();
+        out.quad(bk, n, uv, white, hours, back);
+        out.quad([c[0], bk[0], bk[1], c[1]], t, uv, white, 0, dk);
+        out.quad([bk[3], c[3], c[2], bk[2]], [-t[0], 0, -t[2]], uv, white, 0, dk);
+        out.quad([c[0], c[3], bk[3], bk[0]], [0, 1, 0], uv, white, 0, dk);
+        out.quad([bk[1], bk[2], c[2], c[1]], [0, -1, 0], uv, white, 0, dk);
+      } else {
+        // laid on the uncut wall: the casing as one plate 1 cm out, the pane 1.5 cm out, dark and glossy (lit in its hours); a blind that is down covers its upper part
+        if (cas > 0 && !curtain) flat(x0 - cas, x1 + cas, y0 - cas * 0.8, y1 + cas * 1.5, 0.01, trimC, layerMat(3), 0, 1);
+        const pw = 0.015, hq = fh(seed * 0.731 + 0.17), fl = fh(seed * 1.7 + j * 3.3 + 0.41), office = use === USE.office;
+        const blind = use !== USE.service && use !== USE.church && use !== USE.lobby && (office ? hq >= 0.35 : use === USE.hotel || fl >= 0.3), drawn = 0.05 + 0.9 * hh * hh;
+        const yb = blind ? y1 - (y1 - y0) * drawn : y1;
+        if (yb > y0 + 0.02) flat(x0, x1, y0, yb, pw, white, lit ? M.paneLit(lit.kelvin < 3300) : M.pane(), hours, 1);
+        if (blind) flat(x0, x1, Math.max(y0, yb), y1, pw, dye(SHADES[Math.floor(fh(seed * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), M.shadeFar(), 0, 0.27);
+        return;
+      }
+      // what hangs behind the glass, chosen as dress() chooses it for a window without a room (one household, one floor, one way)
+      if (use === USE.shop || use === USE.service || use === USE.church || use === USE.lobby || y1 - y0 < 0.3) return;
+      const office = use === USE.office, hq = fh(seed * 0.731 + 0.17), fl = fh(seed * 1.7 + j * 3.3 + 0.41);
+      const kind = office ? (hq < 0.35 ? DRESS.none : DRESS.roller) : use === USE.hotel ? DRESS.roller : fl < 0.14 ? DRESS.none : fl < 0.3 ? DRESS.sheer : DRESS.roller;
+      if (kind === DRESS.none) return;
+      const drawn = 0.05 + 0.9 * hh * hh, xw = (Math.round(drawn * 1000) | (kind << 16)) >>> 0, w = gw - 0.045;
+      if (kind === DRESS.sheer) flat(x0 + 0.01, x1 - 0.01, y0 + 0.01, y1 - 0.01, w, dye([0.86, 0.85, 0.82]), M.sheer(), xw, 0.27);
+      else flat(x0 + 0.01, x1 - 0.01, y1 - 0.03 - (y1 - y0 - 0.06) * drawn, y1 - 0.03, w, dye(SHADES[Math.floor(fh(seed * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), M.roller(), xw, 0.27);
     };
     if (far) {
       // far away (ring D) one sheet: the wall, darker by the share of glass in it
@@ -972,14 +1094,17 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const x0 = Math.max(U0, i * cw + (cw - ow) / 2), x1 = Math.min(U1, i * cw + (cw + ow) / 2), y0 = Math.max(V0, j * ch + sill), y1 = Math.min(V1, j * ch + sill + oh);
       if (x1 - x0 > 0.08 && y1 - y0 > 0.08) ops.push([x0, x1, y0, y1, fh(i * 3.7 + j * 11.3 + seed * 1.31)]);
     }
+    // plain: how near a street sees each (plainLevel); those of level 2 are laid on the wall, which runs on behind them uncut
+    for (const o of ops) o.push(PLAIN && fine && !shop && !own ? plainLevel(pt((o[0] + o[1]) / 2, o[2], 0), n, pt(o[0], o[2], 0)[1]) : 0);
+    const cut = (o: number[]) => o[5] < 2;
     // the wall around them, in bands. Under a window (not in shop fronts) the wall is marked for the streaks that rain washes off its sill: bit 31 of x, and the height of the
     // sill's underside above the pavement in place of the height byte (wall.wgsl)
-    const ys = [...new Set([V0, V1, ...ops.flatMap((o) => [o[2], o[3]])])].sort((p, q) => p - q), xs = [...new Set([U0, U1, ...ops.flatMap((o) => [o[0], o[1]])])].sort((p, q) => p - q);
+    const ys = [...new Set([V0, V1, ...ops.filter(cut).flatMap((o) => [o[2], o[3]])])].sort((p, q) => p - q), xs = [...new Set([U0, U1, ...ops.filter(cut).flatMap((o) => [o[0], o[1]])])].sort((p, q) => p - q);
     /** A piece of wall that boards may replace (siding, ring A). */
     const sided = (f: () => void) => { const t0 = out.idx.n / 3; f(); if (sidingNow && !curtain && (layer === LAP || layer === DROP)) for (let q = t0; q < out.idx.n / 3; q++) sidingNow.push(q); };
     const drips = !shop && !curtain && fine, under = (xm: number, yt: number) => {
       let best = -1;
-      if (drips) for (let q = 0; q < ops.length; q++) { const o = ops[q]; if (xm > o[0] && xm < o[1] && o[2] >= yt - 1e-4 && o[2] - yt < 3.5 && (best < 0 || o[2] < ops[best][2])) best = q; }
+      if (drips) for (let q = 0; q < ops.length; q++) { const o = ops[q]; if (cut(o) && xm > o[0] && xm < o[1] && o[2] >= yt - 1e-4 && o[2] - yt < 3.5 && (best < 0 || o[2] < ops[best][2])) best = q; }
       return best;
     };
     const xOf = (q: number, xm: number) => {
@@ -993,17 +1118,18 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const ym = (ys[j] + ys[j + 1]) / 2;
       let run = -1, owner = -1;
       for (let i = 0; i + 1 < xs.length; i++) {
-        const xm = (xs[i] + xs[i + 1]) / 2, hole = ops.some((o) => xm > o[0] && xm < o[1] && ym > o[2] && ym < o[3]), q = hole ? -1 : under(xm, ys[j + 1]);
+        const xm = (xs[i] + xs[i + 1]) / 2, hole = ops.some((o) => cut(o) && xm > o[0] && xm < o[1] && ym > o[2] && ym < o[3]), q = hole ? -1 : under(xm, ys[j + 1]);
         if (run >= 0 && (hole || q !== owner)) { sided(() => flat(xs[run], xs[i], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[i]) / 2), size)); run = -1; }
         if (!hole && run < 0) { run = i; owner = q; }
       }
       if (run >= 0) sided(() => flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size));
     }
     mk("wall");
-    for (const [x0, x1, y0, y1, hh] of ops) {
+    for (const [x0, x1, y0, y1, hh, lvl] of ops) {
       const R = rev > 0 ? rev : shop ? 0.02 : 0.05;
+      if (lvl === 2) { plainWindow(x0, x1, y0, y1, hh, R, 2); mk("plain unseen"); continue; }
       // casing: a flat frame standing 2.5 cm out
-      if (cas > 0 && !curtain && !fine) {
+      if (cas > 0 && !curtain && (!fine || lvl)) {
         // from 120 m on a band on the wall is enough
         const m = layerMat(3);
         flat(x0 - cas, x0, y0 - cas * 0.8, y1 + cas * 1.5, 0.012, trimC, m, 0, 1); flat(x1, x1 + cas, y0 - cas * 0.8, y1 + cas * 1.5, 0.012, trimC, m, 0, 1);
@@ -1011,12 +1137,12 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       } else if (cas > 0 && !curtain) {
         const m = layerMat(3);
         box(x0 - cas, x0, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m); box(x1, x1 + cas, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m);
-        box(x0, x1, y0 - cas * 0.8, y0, 0, 0.025, trimC, m); box(x0, x1, y1, y1 + cas * 1.5, 0, 0.025, trimC, m);
+        box(x0, x1, y0 - cas * 0.8, y0, 0, 0.025, trimC, m, 7); box(x0, x1, y1, y1 + cas * 1.5, 0, 0.025, trimC, m, 7);
       }
       mk("casing");
       // hairline cracks from the corners of the opening, out and up from the head or down from the sill, in stucco and concrete; more on worn houses. Laid once the house
       // is whole (cracks), where the wall is there to hold them
-      if (fine && !shop && !curtain && (layer === STUCCO || layer === CONCRETE) && fh(hh * 7.31 + seed * 0.13) < 0.04 + 0.42 * condNow.cond) {
+      if (fine && !lvl && !shop && !curtain && (layer === STUCCO || layer === CONCRETE) && fh(hh * 7.31 + seed * 0.13) < 0.04 + 0.42 * condNow.cond) {
         const ck = hh * 13.7 + seed * 0.71, cc = [Math.round(tint[0] * 0.42), Math.round(tint[1] * 0.42), Math.round(tint[2] * 0.42), tint[3]];
         const corners = [[x0 - cas, y1 + cas * 1.5, -1, 1], [x1 + cas, y1 + cas * 1.5, 1, 1], [x0 - cas, y0 - cas * 0.8, -1, -1], [x1 + cas, y0 - cas * 0.8, 1, -1]];
         corners.forEach(([cu, cv, du, dv], ci) => {
@@ -1042,6 +1168,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         mk("glass and behind");
         continue;
       }
+      if (lvl) { plainWindow(x0, x1, y0, y1, hh, R, lvl); mk(lvl === 1 ? "plain street high" : "plain unseen"); continue; }
       // reveal: the sides of the hole, to the pane
       const rc = cas > 0 ? trimC : tint, rm = cas > 0 ? layerMat(3) : wallMat;
       out.quad([pt(x0, y0, 0), pt(x0, y0, -R), pt(x0, y1, -R), pt(x0, y1, 0)], t, [0, 0, R, 0, R, (y1 - y0), 0, (y1 - y0)], rc, wallX, rm);
@@ -1081,8 +1208,8 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         for (let a2 = 0; a2 < cols; a2++) for (let b2 = 0; b2 < rows; b2++) pane(xs2[a2], xs2[a2 + 1], ys2[b2], ys2[b2 + 1], w);
       };
       const bars = (cols: number, rows: number, b0: number, b1: number, w: number) => {
-        for (let q = 1; q < cols; q++) { const u = x0 + fw + ((x1 - x0 - 2 * fw) * q) / cols; box(u - mw / 2, u + mw / 2, b0, b1, w, w + 0.03, sashC, sm); }
-        for (let q = 1; q < rows; q++) { const v = b0 + ((b1 - b0) * q) / rows; box(x0 + fw, x1 - fw, v - mw / 2, v + mw / 2, w, w + 0.03, sashC, sm); }
+        for (let q = 1; q < cols; q++) { const u = x0 + fw + ((x1 - x0 - 2 * fw) * q) / cols; box(u - mw / 2, u + mw / 2, b0, b1, w, w + 0.03, sashC, sm, 25); }
+        for (let q = 1; q < rows; q++) { const v = b0 + ((b1 - b0) * q) / rows; box(x0 + fw, x1 - fw, v - mw / 2, v + mw / 2, w, w + 0.03, sashC, sm, 7); }
       };
       if (!drawSash) pane(x0, x1, y0, y1, -R);
       else if (lift) {
@@ -1104,10 +1231,10 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         bars(S[2], S[3], l0 + fw, lt - fw / 2, b0);
         panesOf(S[2], S[3], l0 + fw * 0.5, lt, l0 + fw, lt - fw / 2, b0);
       } else {
-        box(x0, x1, y0, y0 + fw, d0, d1, sashC, sm); box(x0, x1, y1 - fw, y1, d0, d1, sashC, sm);
-        box(x0, x0 + fw, y0 + fw, y1 - fw, d0, d1, sashC, sm); box(x1 - fw, x1, y0 + fw, y1 - fw, d0, d1, sashC, sm);
+        box(x0, x1, y0, y0 + fw, d0, d1, sashC, sm, 3); box(x0, x1, y1 - fw, y1, d0, d1, sashC, sm, 5);
+        box(x0, x0 + fw, y0 + fw, y1 - fw, d0, d1, sashC, sm, 17); box(x1 - fw, x1, y0 + fw, y1 - fw, d0, d1, sashC, sm, 9);
         if (ym > 0) {
-          box(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d0, d1 + 0.01, sashC, sm);
+          box(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d0, d1 + 0.01, sashC, sm, 7);
           bars(S[0], S[1], ym + fw / 2, y1 - fw, d0); bars(S[2], S[3], y0 + fw, ym - fw / 2, d0);
           panesOf(S[0], S[1], ym, y1, ym + fw / 2, y1 - fw, d0); panesOf(S[2], S[3], y0, ym, y0 + fw, ym - fw / 2, d0);
         } else { bars(S[0], S[1], y0 + fw, y1 - fw, d0); panesOf(S[0], S[1], y0, y1, y0 + fw, y1 - fw, d0); }
@@ -1179,6 +1306,8 @@ let darks = 0;
  * from the pane's middle, y the scene's height, w towards the street from the pane (negative: indoors); `half` its half width, yb and yt its bottom and top. `room`: floor and
  * ceiling, from and to along the wall, of the room behind; null where there is none (a dark wall at 0.6 m) and for a bay's panes: then only what hangs right behind the glass.
  */
+/** Plain hangs its curtains in folds this much wider than ring B's. */
+const FOLD = PLAIN ? 1.6 : 1;
 const DRESS = { none: 0, sheer: 1, roller: 2, venetian: 3, curtains: 4, curtainsSheer: 5, heavy: 6 };
 const DRESS_NAMES = ["none", "sheer", "roller", "venetian", "curtains", "curtains and sheer", "heavy curtains"];
 /** How far behind the glass the first thing that hangs there is, metres (none: nothing). drawn: rollers and blinds down from the top by that share, curtains closed by it. */
@@ -1282,7 +1411,7 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   if (kind === DRESS.sheer || kind === DRESS.curtainsSheer) {
     // a sheer over the whole opening, gathered a little, from the rod to under the sill
     const yr = room ? Math.min(yt + 0.1, room[1] - 0.05) : yt - 0.01, y0 = room ? Math.max(yb - 0.08, room[0] + 0.02) : yb + 0.01, w = room ? -0.14 : -0.04;
-    pleats(out, P, n, t, room ? lo : -half + 0.01, room ? hi : half - 0.01, y0, yr, w, 0.022, fine ? 0.2 : 0.32, dye([0.86, 0.85, 0.82]), M.sheer(), x, yt);
+    pleats(out, P, n, t, room ? lo : -half + 0.01, room ? hi : half - 0.01, y0, yr, w, 0.022, fine ? 0.2 : 0.32 * FOLD, dye([0.86, 0.85, 0.82]), M.sheer(), x, yt);
     if (kind === DRESS.sheer) return;
   }
   // two curtains on a rod above the opening: each from its end of the rod in towards the middle, the further the less they are drawn open; to the floor or the sill
@@ -1305,8 +1434,8 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
     // cafe curtains: the lower half on a rod across the middle of the window, the top left open or with a valance
     const ymid = yb + H * (0.45 + 0.1 * cut2), yl = Math.max(yb - 0.02, room![0] + 0.02);
     bar(-half - 0.03, half + 0.03, ymid + 0.01, ymid + 0.025, -0.07, -0.055, dye([0.5, 0.48, 0.45]), M.metal());
-    pleats(out, P, n, t, -half, half, yl, ymid, -0.065, 0.025, fine ? 0.11 : 0.18, c, m, x, yt);
-    if (cut2 < 0.5) pleats(out, P, n, t, lo, hi, yt - 0.02, yt + 0.22, -0.2, 0.035, fine ? 0.09 : 0.15, c, m, x, yt);
+    pleats(out, P, n, t, -half, half, yl, ymid, -0.065, 0.025, fine ? 0.11 : 0.18 * FOLD, c, m, x, yt);
+    if (cut2 < 0.5) pleats(out, P, n, t, lo, hi, yt - 0.02, yt + 0.22, -0.2, 0.035, fine ? 0.09 : 0.15 * FOLD, c, m, x, yt);
     dressCuts.cafe++;
     if (process.env.WALL_LOG) { const q = P(0, yb, 1.2); console.log("cafe", (q[0] + ORIGIN[0]).toFixed(1), yb.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "H", H.toFixed(2)); }
     return;
@@ -1315,16 +1444,16 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   if (flat && cut < 0.3 && yr - y0 > 1.3) {
     // tied back: each curtain gathered at a tie a third of the way up, to its side, and flaring below
     const yTie = Math.min(yr - 0.5, Math.max(y0 + 0.5, yb + H * (0.3 + 0.15 * cut2)));
-    tied(out, P, n, t, lo, lo + Math.max(each, reach * 0.8), lo + 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2, c, m, x, yt);
-    tied(out, P, n, t, hi, hi - Math.max(each, reach * 0.8), hi - 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2, c, m, x, yt);
+    tied(out, P, n, t, lo, lo + Math.max(each, reach * 0.8), lo + 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2 * FOLD, c, m, x, yt);
+    tied(out, P, n, t, hi, hi - Math.max(each, reach * 0.8), hi - 0.1, y0, yr, yTie, -0.19, fine ? 0.13 : 0.2 * FOLD, c, m, x, yt);
     dressCuts.tied++;
     if (process.env.WALL_LOG) { const q = P(0, yb, 1.2); console.log("tied", (q[0] + ORIGIN[0]).toFixed(1), yb.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "H", H.toFixed(2)); }
   } else {
-    pleats(out, P, n, t, lo, lo + each, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
-    pleats(out, P, n, t, hi - each, hi, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2, c, m, x, yt);
+    pleats(out, P, n, t, lo, lo + each, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2 * FOLD, c, m, x, yt);
+    pleats(out, P, n, t, hi - each, hi, y0, yr, -0.19, 0.03 + 0.03 * open, fine ? 0.13 : 0.2 * FOLD, c, m, x, yt);
   }
   // a valance over it all in some
-  if (flat && cut >= 0.45 && cut < 0.6) { pleats(out, P, n, t, lo - 0.03, hi + 0.03, yr - 0.26 - 0.08 * cut2, yr + 0.03, -0.215, 0.04, fine ? 0.08 : 0.14, c, m, x, yt); dressCuts.valance++; }
+  if (flat && cut >= 0.45 && cut < 0.6) { pleats(out, P, n, t, lo - 0.03, hi + 0.03, yr - 0.26 - 0.08 * cut2, yr + 0.03, -0.215, 0.04, fine ? 0.08 : 0.14 * FOLD, c, m, x, yt); dressCuts.valance++; }
 }
 
 /**
@@ -1773,14 +1902,23 @@ function litByItems(P: (a: number, y: number, w: number) => number[], a0: number
  * The lamps of a room, when it has any: in a flat a pendant under the ceiling with its shade, on from dusk until bedtime by household; in an office panels that burn through the working
  * day and, in some, late; in a shop panels in the ceiling while it is open. The light stands in `lights`, the shade or panel glows as `lit`.
  */
+/** Whether the lamps of a room burn at all, and when and how warm (lamps; plain windows without a room glow by the same). */
+function roomLight(k: Look): { kelvin: number; when: [number, number] } | null {
+  const h = [fh(k.key), fh(k.key * 1.37 + 5.1), fh(k.key * 0.71 + 9.3), fh(k.key * 2.3 + 1.7)];
+  const office = k.use === USE.office || k.use === USE.lobby, shop = k.use === USE.shop, hotel = k.use === USE.hotel;
+  if (!office && !shop && h[0] < 0.3) return null;   // nobody lives here, or they are away
+  if (k.use === USE.service || k.use === USE.church) return null;
+  const kelvin = Math.round((office || shop ? 3500 + 500 * h[1] : 2700 + 800 * h[1] * h[1]) / 50) * 50;
+  const when: [number, number] = office ? (h[2] < 0.25 ? [7.5, 22 + 1.5 * h[3]] : [7 + h[3], 17.5 + 2 * h[2]]) : shop ? [8 + 2 * h[2], Math.min(23.9, 18 + 4 * h[3])] : [Math.max(16.5, 17.2 + 1.6 * h[2] - 0.6), Math.min(23.9, 21.5 + 2.8 * h[3] + (hotel ? 0.5 : 0))];
+  return { kelvin, when };
+}
 function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: number, a1: number, w0: number, w1: number, k: Look) {
   if (!part || k.y1 - k.y0 < 2) return;
   const h = [fh(k.key), fh(k.key * 1.37 + 5.1), fh(k.key * 0.71 + 9.3), fh(k.key * 2.3 + 1.7)], am = (a0 + a1) / 2, wm = (w0 + w1) / 2;
   const office = k.use === USE.office || k.use === USE.lobby, shop = k.use === USE.shop, hotel = k.use === USE.hotel;
-  if (!office && !shop && h[0] < 0.3) return;   // nobody lives here, or they are away
-  if (k.use === USE.service || k.use === USE.church) return;
-  const kelvin = Math.round((office || shop ? 3500 + 500 * h[1] : 2700 + 800 * h[1] * h[1]) / 50) * 50, r2 = (v: number) => Math.round(v * 100) / 100;
-  const when: [number, number] = office ? (h[2] < 0.25 ? [7.5, 22 + 1.5 * h[3]] : [7 + h[3], 17.5 + 2 * h[2]]) : shop ? [8 + 2 * h[2], Math.min(23.9, 18 + 4 * h[3])] : [Math.max(16.5, 17.2 + 1.6 * h[2] - 0.6), Math.min(23.9, 21.5 + 2.8 * h[3] + (hotel ? 0.5 : 0))];
+  const lit = roomLight(k);
+  if (!lit) return;
+  const { kelvin, when } = lit, r2 = (v: number) => Math.round(v * 100) / 100;
   const why = office ? "office" : shop ? "shop" : hotel ? "hotel room" : "flat", hours = (Math.round(r2(when[0]) * 100) | (Math.round(r2(when[1]) * 100) << 16)) >>> 0;
   if (shop && litByItems(P, a0, a1, w0, w1, k.y0, k.y1)) { shopsLitByItems++; return; }
   if (office || shop) {
@@ -5033,7 +5171,7 @@ function streetSide(name: string, x: number, z: number) {
   return { s, d: best };
 }
 function districtOf(x: number, z: number): District | undefined {
-  if (x < 380 || x > 1290 || z < 1680 || z > 2600) return undefined;
+  if (x < 380 || x > 1290 || z < 1680 || z > 2600) return districtBeyond(x, z);
   const w = (st: string) => streetSide(st, x, z).s > 0;
   if (!w("Grant Avenue") && w("Montgomery Street") && streetSide("Broadway", x, z).d < 28) return "strip";
   if (!w("Broadway")) {
@@ -5047,6 +5185,21 @@ function districtOf(x: number, z: number): District | undefined {
   if (!w("Montgomery Street") || (!w("Grant Avenue") && w("Vallejo Street"))) return "hill";
   if (w("Grant Avenue") && !w("Vallejo Street") && !w("Powell Street")) return "chinatown";
   return "northbeach";
+}
+/**
+ * The parts of town the palette knows (palette.ts) outside the box round Columbus that districtOf was made for: Chinatown on to Bush Street; downtown (granite at the foot of the
+ * offices and old commercial blocks) east of Kearny between Market and Broadway, round Union Square east of Taylor and south of Bush, and south of Market east of Third up to Folsom;
+ * the hill's boards on the small houses of Russian and Nob Hill (east of Van Ness, west of Powell, north of California). Elsewhere a house is what its style makes it.
+ */
+function districtBeyond(x: number, z: number): District | undefined {
+  if (x < -1000 || x > 2000 || z < 300 || z > 2900) return undefined;
+  const w = (st: string) => streetSide(st, x, z).s > 0;
+  const market = w("Market Street");
+  if (z < 1680 && x > 380 && x < 1290 && w("Kearny Street") && !w("Powell Street") && w("Bush Street") && !w("Broadway")) return "chinatown";
+  if (market && !w("Broadway") && (!w("Kearny Street") || (!w("Taylor Street") && !w("Bush Street")))) return "fidi";
+  if (!market && !w("3rd Street") && w("Folsom Street")) return "fidi";
+  if (!w("Van Ness Avenue") && w("Powell Street") && w("California Street")) return "hill";
+  return undefined;
 }
 const districtCount: Record<string, number> = {};
 
@@ -5119,7 +5272,7 @@ function flushTile() {
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({
     about: "shop rooms and upper windows of the houses of one tile (houses.ts --rooms-tiles, FOR_ITEMS); a house's records are all in the tile of its middle, so a few lie a little outside it",
-    rings: CELL ? "the city's tile as part houses@i_j has it: every house as ring A's, its rooms with walls, floor and ceiling" : "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
+    rings: CELL ? (PLAIN ? "the city's tile as part houses@i_j has it in plain: every house as ring B's; rooms with walls, floor and ceiling only behind windows that a street sees from near (sill at most 12 m over the pavement, the street within 22 m of the wall past its half width); the others have no room and no record here" : "the city's tile as part houses@i_j has it: every house as ring A's, its rooms with walls, floor and ceiling") : "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
     coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: tileNow,
     scene: { x: [256 * i - 128, 256 * i + 128], z: [256 * j - 128, 256 * j + 128] }, world: { x: [ORIGIN[0] + 256 * i - 128, ORIGIN[0] + 256 * i + 128], z: [ORIGIN[2] + 256 * j - 128, ORIGIN[2] + 256 * j + 128] },
     ...FOR_ITEMS,
@@ -5270,6 +5423,7 @@ console.log("shop fronts closed down to their panes:", closedFronts, "panes part
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
+if (PLAIN) console.log("plain windows (in full near a street, a street's upper floors, unseen or over 40 m):", plainCount.join(", "));
 if (process.env.TRI_PROFILE) console.log("triangles by what made them:", JSON.stringify(Object.entries(triBy).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, Math.round(v)])));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
