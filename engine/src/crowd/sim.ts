@@ -43,6 +43,8 @@ export interface Person {
   /** what they do; the edge they are on, which way (1 or -1), the place ahead they walk to: distance along the edge, step to the left of it */
   does: number; e: number; dir: number; s: number; off: number;
   next: number; x: number; y: number; z: number; yaw: number; v: number; grade: number;
+  /** how the ground rises under them to x and to z (metres a metre; kept for those near by, for their feet: wgsl/figure.wgsl legs()) */
+  gx: number; gz: number;
   /** a step ago */
   x0: number; y0: number; z0: number; yaw0: number;
   walk: number; walk0: number; stand: number; stand0: number; mix: number; mix0: number; clip: number;
@@ -185,7 +187,7 @@ export class Crowd {
 
   private blank(slot: number): Person {
     return {
-      slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0,
+      slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, gx: 0, gz: 0,
       x0: 0, y0: 0, z0: 0, yaw0: 0, walk: 0, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, clip: 0, aim: 0, since: 0, until: 0, face: NaN, waitAt: 0, friend: null, side: 1,
       mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
     };
@@ -404,7 +406,7 @@ export class Crowd {
     const at = this.net.spot(e, s, this.p), g = this.guise(hour, at.x, at.z), look = g >> 4, l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
     const p = this.pool[slot], o = this.net.spot(e, s, this.p);
     p.live = true; p.veiled = false; p.id = this.ids++; p.look = look; p.tall = tall; p.set = g & 15; p.pace = l.pace * (0.88 + 0.26 * this.rnd()); p.bold = this.rnd(); p.keep = 0.08 + 0.5 * this.rnd();
-    p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
+    p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.gx = 0; p.gz = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
     p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length)); p.since = this.time; p.until = 0; p.face = NaN; p.waitAt = 0; p.friend = null; p.side = 1; p.mate = null; p.behind = 0;
     p.turns = 0; p.stop = -1; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
     p.stand = this.rnd() * l.stands[p.clip].frames;
@@ -883,8 +885,11 @@ export class Crowd {
     p.y += clamp(y - p.y, -0.09 * k, 0.09 * k);
     // how steep their way is (they lean into it) and where they look: not for those far off (steps of three STEP or more), who are a few pixels high
     if (k < 3) {
-      const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
+      const tilt = o.tilt, ox = o.dx, oz = o.dz, s2 = clamp(s + 0.8 * p.dir, 0, n.len[p.e]), o2 = n.spot(p.e, s2, this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (ox * Math.sin(p.yaw) + oz * Math.cos(p.yaw));
       p.grade += (g - p.grade) * GRADE[k];
+      // the ground's slope as a whole: along the edge (rising to its end) and across it (o.tilt, rising to the left)
+      const ds = s2 - s, along = Math.abs(ds) > 0.2 ? clamp((o2.y - o.y) / ds, -0.6, 0.6) : 0;
+      p.gx += (along * ox - tilt * oz - p.gx) * GRADE[k]; p.gz += (along * oz + tilt * ox - p.gz) * GRADE[k];
     }
     // the clips: a stride of the walk as long as the legs and the speed have it (longer a little when faster than the walk was made for), standing by the clock
     const scale = p.tall / l.height, v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0));

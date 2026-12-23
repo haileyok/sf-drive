@@ -17,7 +17,8 @@ import { fetchPacked } from "../packed.ts";
 import { Net, SIDEWALK, type City } from "../crowd/net.ts";
 import { Crowd, type Look, type Clip, type World, GAZE, CAR } from "../crowd/sim.ts";
 
-export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
+/** figures.ts Pose: `ground` is the ground under the figure for its feet (how it rises to x and to z, its height under the figure's place less that place's, how much the legs follow) */
+export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[]; ground?: number[] }
 export interface Put {
   (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void;
   /** the card's own: body and head of `person` placed by m (rows of 3x4, scene) and bent by the pose; `slot` counts figures by themselves (below figures.ts MOST) and
@@ -32,6 +33,9 @@ export interface Data { bones: { name: string; parent: number }[]; head: number;
 
 /** At most so many people (figures.ts MOST less her). */
 const MOST_PEOPLE = 140;
+/** Metres from the eye within which their feet follow sloping ground (all of it to the first, none beyond the second), and the slope (metres a metre) from which it
+ * fades out to none at the second: steps and stairs, which a plane under the feet cannot follow, stay as the clips have them. */
+const FEET = [12, 16], STEEP = [0.38, 0.5];
 
 /** The people of moves_walkers.json who can be in the crowd, as crowd/sim.ts knows them. */
 export function looksOf(data: Data): Look[] {
@@ -86,7 +90,7 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   for (let i = 0; i < N; i++) { const s = L[i]; if (mark[s] === now) order[n++] = s; }
   lastN = N;
   for (let i = 1; i < N; i++) { const s = order[i], d = P[s].d2; let j = i - 1; while (j >= 0 && P[order[j]].d2 > d) { order[j + 1] = order[j]; j--; } order[j + 1] = s; }
-  const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look;
+  const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look, ground = (pose.ground ??= [0, 0, 0, 0]);
   // what is the same for everybody (put.figure only reads them): model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy); no third clip
   m[1] = 0; m[4] = 0; m[6] = 0; m[9] = 0; at[2] = 0; share[2] = 0; look[1] = 0;
   let folk = 0;
@@ -106,6 +110,9 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
     const bend = -turn * v * 0.2;
     lean[0] = mix * (0.03 + 0.3 * p.grade); lean[1] = bend < -0.1 ? -0.1 : bend > 0.1 ? 0.1 : bend;
     look[0] = gaze < -GAZE ? -GAZE : gaze > GAZE ? GAZE : gaze;
+    // their feet on the slope, near by
+    const d = Math.sqrt(p.d2), g = Math.hypot(p.gx, p.gz), near = d <= FEET[0] ? 1 : d >= FEET[1] ? 0 : (FEET[1] - d) / (FEET[1] - FEET[0]);
+    ground[0] = p.gx; ground[1] = p.gz; ground[2] = 0; ground[3] = near * (g <= STEEP[0] ? 1 : g >= STEEP[1] ? 0 : (STEEP[1] - g) / (STEEP[1] - STEEP[0]));
     put.figure(p.slot, l.name, m, p.set, pose);
     // the nearest of them, as drawn, for her and the camera behind her (her.ts)
     if (folk < most) { const o = folk++ * 4; FD[o] = x; FD[o + 1] = z; FD[o + 2] = sy * v; FD[o + 3] = cy * v; }
@@ -170,7 +177,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       } else crowd = new Crowd(new Net(await (await fetchPacked(`${files}.walks.bin`)).arrayBuffer()), looks, most);
     }).catch((e) => console.warn(`the crowd has nowhere to walk: ${e}`));
   }
-  const seen = new Seen(), order = new Int32Array(MOST_PEOPLE), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] };
+  const seen = new Seen(), order = new Int32Array(MOST_PEOPLE), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
   return {
     slots: 0,                                                                            // figures have numbers of their own
     step(time, dt, eye, put) {
