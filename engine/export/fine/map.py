@@ -80,6 +80,110 @@ def _raster(T, A, img, cov, N, x0, z0, px, mode):
                 cov[j, i] = True
 
 
+@numba.njit(cache=True)
+def _flood(z, own, wall, big):
+    """How high water stands on `own` (N x N): what skimage's reconstruction by erosion makes of the seed `compute` gives it (z where own
+    pixels lie at the picture's edge or next to a pixel that is neither own nor wall, `big` elsewhere) under the mask (z on own, `big` on
+    walls, -big elsewhere), the same to the bit on own pixels, by priority flood (Barnes, Lehman and Mulla 2014: a heap, and a plain queue for
+    the pixels that lie no higher than the level that reached them), in a tenth of the time. Pixels that are not own keep `big`."""
+    n0, n1 = z.shape
+    fill = np.full((n0, n1), big)
+    done = np.zeros((n0, n1), np.bool_)
+    cap = 0
+    for j in range(n0):
+        for i in range(n1):
+            if own[j, i]:
+                cap += 1
+    hk = np.empty(cap, np.float64)
+    hi = np.empty(cap, np.int64)
+    q = np.empty(cap, np.int64)
+    hn = 0
+    qh = 0
+    qt = 0
+    for j in range(n0):
+        for i in range(n1):
+            if not own[j, i]:
+                continue
+            s = j == 0 or i == 0 or j == n0 - 1 or i == n1 - 1
+            if not s:
+                for dj in range(-1, 2):
+                    for di in range(-1, 2):
+                        if not own[j + dj, i + di] and not wall[j + dj, i + di]:
+                            s = True
+            if not s:
+                continue
+            fill[j, i] = z[j, i]
+            done[j, i] = True
+            # push
+            k = hn
+            hn += 1
+            v = z[j, i]
+            while k > 0:
+                p = (k - 1) >> 1
+                if hk[p] <= v:
+                    break
+                hk[k] = hk[p]
+                hi[k] = hi[p]
+                k = p
+            hk[k] = v
+            hi[k] = j * n1 + i
+    while qh < qt or hn > 0:
+        if qh < qt:
+            c = q[qh]
+            qh += 1
+            cj, ci = c // n1, c % n1
+            lev = fill[cj, ci]
+        else:
+            c = hi[0]
+            lev = hk[0]
+            hn -= 1
+            # pop: the last one sinks from the top
+            lv, li = hk[hn], hi[hn]
+            k = 0
+            while True:
+                a = 2 * k + 1
+                if a >= hn:
+                    break
+                if a + 1 < hn and hk[a + 1] < hk[a]:
+                    a += 1
+                if hk[a] >= lv:
+                    break
+                hk[k] = hk[a]
+                hi[k] = hi[a]
+                k = a
+            hk[k] = lv
+            hi[k] = li
+            cj, ci = c // n1, c % n1
+        for dj in range(-1, 2):
+            jj = cj + dj
+            if jj < 0 or jj >= n0:
+                continue
+            for di in range(-1, 2):
+                ii = ci + di
+                if ii < 0 or ii >= n1 or done[jj, ii] or not own[jj, ii]:
+                    continue
+                done[jj, ii] = True
+                v = z[jj, ii]
+                if v <= lev:
+                    fill[jj, ii] = lev
+                    q[qt] = jj * n1 + ii
+                    qt += 1
+                else:
+                    fill[jj, ii] = v
+                    k = hn
+                    hn += 1
+                    while k > 0:
+                        p = (k - 1) >> 1
+                        if hk[p] <= v:
+                            break
+                        hk[k] = hk[p]
+                        hi[k] = hi[p]
+                        k = p
+                    hk[k] = v
+                    hi[k] = jj * n1 + ii
+    return fill
+
+
 def raster(T, A, mode=0):
     img = np.zeros((N, N, A.shape[2]), np.float32)
     cov = np.zeros((N, N), np.bool_)
@@ -96,6 +200,73 @@ def _hash01(gi, gj, seed):
     return ((h >> np.uint64(40)).astype(np.float32) + 0.5) / np.float32(2 ** 24)
 
 
+@numba.njit(cache=True)
+def _hash_grid(g0i, g0j, n, mix):
+    """_hash01 over the n x n world's pixels from (g0i, g0j) on, `mix` the seed's part: the same numbers, without the arrays between."""
+    out = np.empty((n, n), np.float32)
+    A, B = np.uint64(0x9E3779B97F4A7C15), np.uint64(0xC2B2AE3D27D4EB4F)
+    M1, M2 = np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB)
+    for j in range(n):
+        hj = np.uint64(g0j + j) * B
+        for i in range(n):
+            h = (np.uint64(g0i + i) * A) ^ hj ^ mix
+            h ^= h >> np.uint64(30)
+            h *= M1
+            h ^= h >> np.uint64(27)
+            h *= M2
+            h ^= h >> np.uint64(31)
+            out[j, i] = (np.float32(h >> np.uint64(40)) + np.float32(0.5)) / np.float32(16777216.0)
+    return out
+
+
+def _gauss(a, s, mode=None):
+    """ndimage.gaussian_filter(a, s, mode=mode) of a float32 picture, by FFT where the kernel is long (s over 6 pixels), the same to a unit
+    in float32's last place in a fraction of the time. mode None: the edge doesn't matter (only the middle is kept, which the kernel's reach
+    of 4 s never takes past the edge)."""
+    if s <= 6.0:
+        return ndimage.gaussian_filter(a, s, mode=mode or "nearest")
+    import scipy.fft as sf
+    r = int(4.0 * s + 0.5)
+    x = np.arange(-r, r + 1)
+    k = np.exp(-0.5 / (s * s) * x ** 2)
+    k /= k.sum()
+    p = a.astype(np.float64)
+    if mode is not None:
+        p = np.pad(p, r, mode={"nearest": "edge", "reflect": "symmetric"}[mode])
+    M0, M1 = sf.next_fast_len(p.shape[0], real=True), sf.next_fast_len(p.shape[1], real=True)
+    k0, k1 = np.zeros(M0), np.zeros(M1)
+    k0[:r + 1], k0[M0 - r:] = k[r:], k[:r]
+    k1[:r + 1], k1[M1 - r:] = k[r:], k[:r]
+    F = sf.rfft2(p, s=(M0, M1))
+    F *= sf.fft(k0)[:, None]
+    F *= sf.rfft(k1)[None, :]
+    b = sf.irfft2(F, s=(M0, M1))
+    o = r if mode is not None else 0
+    return b[o:o + a.shape[0], o:o + a.shape[1]].astype(a.dtype)
+
+
+@numba.njit(cache=True)
+def _near(src, R):
+    """Distance in pixels from each pixel to the nearest of `src` (exactly as distance_transform_edt(~src) gives it) where that is no more
+    than R, inf elsewhere."""
+    n0, n1 = src.shape
+    d2 = np.full((n0, n1), np.inf)
+    for j in range(n0):
+        for i in range(n1):
+            if not src[j, i]:
+                continue
+            for dj in range(max(-R, -j), min(R, n0 - 1 - j) + 1):
+                for di in range(max(-R, -i), min(R, n1 - 1 - i) + 1):
+                    q = float(dj * dj + di * di)
+                    if q < d2[j + dj, i + di]:
+                        d2[j + dj, i + di] = q
+    out = np.empty((n0, n1))
+    for j in range(n0):
+        for i in range(n1):
+            out[j, i] = np.sqrt(d2[j, i]) if d2[j, i] <= R * R else np.inf
+    return out
+
+
 def noise(metres, seed):
     """Smooth noise 0..1 with features of about `metres` (a gaussian of that sigma over white noise per pixel of the world's grid): the same
     value at the same place in every picture, whatever part of the world it covers."""
@@ -104,8 +275,8 @@ def noise(metres, seed):
     o = np.rint(np.array([X0 - GRID0[0], Z0 - GRID0[1]]) / PX).astype(np.int64)
     gi = np.arange(-pad, N + pad, dtype=np.int64) + o[0]
     gj = np.arange(-pad, N + pad, dtype=np.int64) + o[1]
-    w = _hash01(gi[None, :] + (1 << 20), gj[:, None] + (1 << 20), seed)
-    a = ndimage.gaussian_filter(w, s, mode="nearest")[pad:pad + N, pad:pad + N]
+    w = _hash_grid(int(gi[0]) + (1 << 20), int(gj[0]) + (1 << 20), len(gi), np.uint64(seed * 0x165667B19E3779F9 % 2**64))
+    a = _gauss(w, s)[pad:pad + N, pad:pad + N]
     d = np.zeros(2 * pad + 1); d[pad] = 1
     k = ndimage.gaussian_filter1d(d, s, mode="constant")
     std = np.sqrt(1 / 12) * float((k ** 2).sum())                  # the 2-d kernel is k x k: its norm is |k|^2
@@ -247,7 +418,7 @@ def compute(fine, quiet=False, extra=()):
     d = ndimage.distance_transform_edt(road) * PX
     n3 = noise(0.78125, 4)
     grime = np.where(road, np.exp(-(d / 0.35) ** 1.5), 0) * (0.5 + 0.5 * n3)
-    corner = ndimage.gaussian_filter((~road & hcov).astype(np.float32), 0.9375 / PX)         # more than half of the 1 m round is kerb: a corner
+    corner = _gauss((~road & hcov).astype(np.float32), 0.9375 / PX, "reflect")         # more than half of the 1 m round is kerb: a corner
     grime = np.clip(grime * (0.8 + 1.5 * np.clip(corner - 0.35, 0, 1)), 0, 1)
     # hollows: how deep water could stand. The heights of the rebuilt ground (the slabs with their settling and tipping) and some low noise
     # that no model has (the road's sags of a few mm over metres, the walk's trowelled undulation), filled the way water fills them: from the
@@ -255,7 +426,6 @@ def compute(fine, quiet=False, extra=()):
     # walk runs off over the kerb, into beds and lots, and is held by the buildings. No pool wider than about 4 m: a closing of that size
     # bounds it (where a whole crossing lies low, drains would take the water). Edges carried a few pixels outwards, so that the picture's
     # filtering makes no steps at a kerb.
-    from skimage.morphology import reconstruction
     kind = np.where(hcov, np.rint(H[..., 1]), -1)
     y = H[..., 0].astype(np.float64)
     sag = (noise(2.5 / 3, 5) - 0.5) * 0.012 + (noise(6 / 3, 6) - 0.5) * 0.012
@@ -285,11 +455,15 @@ def compute(fine, quiet=False, extra=()):
             continue
         z = y + (sag if k == 1 else und)
         wall = np.isin(kind, walls)
-        out_ = ~own & ~wall
-        mask = np.where(own, z, np.where(wall, BIG, -BIG))
-        edge = np.zeros_like(own); edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
-        seed = np.where(out_ | (own & edge), mask, BIG)
-        fill = reconstruction(seed, mask, method="erosion")
+        if os.environ.get("SF_MAP_SKIMAGE"):                                 # the old way, to compare: the same to the bit, three times as long
+            from skimage.morphology import reconstruction
+            out_ = ~own & ~wall
+            mask = np.where(own, z, np.where(wall, BIG, -BIG))
+            edge = np.zeros_like(own); edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
+            seed = np.where(out_ | (own & edge), mask, BIG)
+            fill = reconstruction(seed, mask, method="erosion")
+        else:
+            fill = _flood(z, own, wall, BIG)
         q = int(round(4.0 / PX))
         zz = np.where(own, z, BIG)
         closed = ndimage.grey_erosion(ndimage.grey_dilation(zz, size=(q, q)), size=(q, q))
@@ -302,7 +476,7 @@ def compute(fine, quiet=False, extra=()):
     hollow[small[lab]] = 0
     # the gutter carries what runs off the road and the walk: a film along the kerb's foot, deepest at it, gone some 30 cm out
     road = kind == 1
-    dk = ndimage.distance_transform_edt(kind != 2) * PX
+    dk = _near(kind == 2, int(np.ceil(0.3 / PX))) * PX                  # (only what lies within 30 cm counts)
     flow = 14 * np.clip(1 - dk / 0.3, 0, 1) ** 1.5 * (0.6 + 0.4 * noise(0.6 / 3, 9))
     hollow = np.where(road, np.maximum(hollow, flow), hollow)
     ground = (kind == 1) | (kind == 3)
