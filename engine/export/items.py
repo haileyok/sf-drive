@@ -320,6 +320,102 @@ def hashed_place(*k):
 
 
 DOOR_FREE = 1.0          # metres before a door that stay clear (more where steps come out onto the walk)
+_RAILS = {}
+
+
+def rail_band():
+    """where streetcars and cable cars pass and people wait for them: OSM's tram and cable car tracks out of tunnels, 1.7 m each side of a
+    track (a car is 2.7 m wide and sways), and the platforms within 6 m of them, 30 cm round; (union, STRtree of its pieces)"""
+    if "band" not in _RAILS:
+        import pickle
+        import shapely
+        O = pickle.load(open(SF / "work/streets/osm.pkl", "rb"))       # pipeline/streets_data.py: osm(), world metres
+        tracks = [shapely.LineString(np.asarray(r["p"], float)) for r in O["rail"]
+                  if r["t"].get("railway") in ("tram", "cable_car") and r["t"].get("tunnel") in (None, "no") and len(r["p"]) >= 2]
+        plats = [shapely.Polygon(np.asarray(r["p"], float)) for r in O["other"] if r["t"].get("railway") == "platform" and len(r["p"]) >= 4]
+        tree = shapely.STRtree(tracks)
+        plats = [p for p in plats if p.is_valid and len(tree.query(p, predicate="dwithin", distance=6.0))]
+        pieces = [t.buffer(1.7, cap_style="flat") for t in tracks] + [p.buffer(.3) for p in plats]
+        _RAILS["band"] = (pieces, shapely.STRtree(pieces), tracks)
+    return _RAILS["band"]
+
+
+def rails(rows, tile, box, G0, cat):
+    """what stands on streetcar tracks or their platforms (the market's tents by the Ferry Building on the F line) moves off them, the
+    shortest way and up to 6 m, where it then stands clear of the tracks, of all else and on ground that is not road; else it goes.
+    Flat things (12 cm or less: litter, lids), what is fixed to walls and what stands more than a metre above the ground (balconies,
+    roofs) stay. -> rows, Counter"""
+    import shapely
+    pieces, tree, tracks = rail_band()
+    x0, z0 = ORIGIN[0] + TILE * (tile[0] - .5), ORIGIN[2] + TILE * (tile[1] - .5)
+    near = [pieces[k] for k in tree.query(shapely.box(x0 - 10, z0 - 10, x0 + TILE + 10, z0 + TILE + 10))]
+    n = Counter()
+    if not near:
+        return rows, n
+    band = shapely.union_all(near)
+
+    def foot(q, dx=0.0, dz=0.0):
+        kind, X, Y, Z, r = q
+        lo, hi = box(kind, r[1])
+        h, k = r[5], (r[6] if len(r) > 6 and r[6] else 1.0)
+        c, s = math.cos(h), math.sin(h)
+        return shapely.Polygon([(X + dx + (c * x + s * z) * k, Z + dz + (-s * x + c * z) * k) for x, z in ((lo[0], lo[2]), (hi[0], lo[2]), (hi[0], hi[2]), (lo[0], hi[2]))]), hi[1] - lo[1]
+
+    def low(q):
+        c, rr = int((q[1] - x0) * 4), int((q[3] - z0) * 4)
+        return G0 is not None and 0 <= c < 1024 and 0 <= rr < 1024 and not np.isnan(G0[rr, c]) and q[2] - G0[rr, c] < 1.0
+
+    F = [foot(q) for q in rows]
+    hit = [i for i, (f, ht) in enumerate(F) if ht > .12 and "mount" not in cat.get(rows[i][0], {}) and f.intersects(band) and low(rows[i])]
+    if not hit:
+        return rows, n
+    gone = set(hit)
+    others = shapely.STRtree([F[i][0] for i in range(len(rows))])
+    shifted, shifted_i = [], set()                          # footprints where moved ones stand now, and which they are
+    K = None
+    f = ground_part(tile, "ground.bin")
+    if f is not None:
+        K = np.fromfile(f, dtype=np.uint8, count=1024 * 1024, offset=1024 * 1024 * 4).reshape(1024, 1024)
+    out = list(rows)
+    for i in hit:
+        q = rows[i]
+        fp = F[i][0]
+        if len(q[4]) > 10 and q[4][10] == "more":          # more.py's rows have their heights set: they go
+            n[f"gone from streetcar tracks: {q[0]}"] += 1
+            continue
+        m = fp.centroid
+        t = min(tracks, key=lambda L: L.distance(m))
+        p = t.interpolate(t.project(m))
+        v = np.array([m.x - p.x, m.y - p.y])
+        v = v / max(np.linalg.norm(v), 1e-6)                # away from the nearest track; tries the other way too
+        moved = False
+        for w in (v, -v):
+            for d in np.arange(.5, 6.01, .5):
+                g, _ = foot(q, *(w * d))
+                if g.intersects(band):
+                    continue
+                if any(j != i and j not in gone and j not in shifted_i and g.intersects(F[j][0]) for j in others.query(g)) or any(g.intersects(e) for e in shifted):
+                    continue
+                c, rr = int((m.x + w[0] * d - x0) * 4), int((m.y + w[1] * d - z0) * 4)
+                if not (0 <= c < 1024 and 0 <= rr < 1024) or G0 is None or np.isnan(G0[rr, c]) or (K is not None and K[rr, c] in (1, 4)):
+                    continue
+                kind, X, Y, Z, r = q
+                r = list(r)
+                r[2], r[4] = r[2] + w[0] * d, r[4] + w[1] * d
+                out[i] = (kind, X + w[0] * d, Y, Z + w[1] * d, r)
+                shifted.append(g)
+                shifted_i.add(i)
+                gone.discard(i)
+                n[f"moved off streetcar tracks: {kind}"] += 1
+                moved = True
+                break
+            if moved:
+                break
+        if not moved:
+            n[f"gone from streetcar tracks: {q[0]}"] += 1
+    return [q for i, q in enumerate(out) if i not in gone], n
+
+
 DOOR_OK = {"doormat", "door_sign", "door_wreath", "doorbell", "mail_slot", "house_number", "door_delivery"}   # what belongs at a door
 
 
@@ -1023,6 +1119,8 @@ class Export:
                 self.more["seconds"] = round(time.time() - t_more, 1)
                 (self.st.out / "more.json").write_text(json.dumps(self.more, indent=1))
                 print(f"more ({self.more['version']}): {sum(mo.added.values())} rows in {self.more['seconds']} s; {', '.join(p['what'] for p in self.more['places']) or 'no site'}", flush=True)
+            rows, moved = rails(rows, (ti, tj), self.box, G0, self.cat)     # off the streetcars' tracks and platforms
+            self.n.update(moved)
             rg = np.array([0 if tile_of(r[1], r[3]) == (ti, tj) else 3 for r in rows], int)
         st = self.st
         seen = Counter()

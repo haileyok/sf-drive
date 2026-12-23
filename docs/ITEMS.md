@@ -303,6 +303,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   climbers by doors, over garages and on blank walls, pots on the treads of stoops, litter and September leaves by district, street and the shops nearby (gum spots and
   puddles as `wear`), and 19 whole sites over the map: tower cranes on empty lots that land use and zoning allow, scaffolds with a covered walk, road works with plates.
   Everything is chosen by place hash from the city's data, so a tile comes out the same whichever others were made; what it did goes into `more.json` beside the stage.
+- Streetcar tracks: `rails()` in engine/export/items.py moves what stands on OSM's surface tram and cable car tracks (1.7 m each side) or on their platforms
+  the shortest way off them, up to 6 m, onto free ground that is not road, or drops it (the farmers' market by the Ferry Building stood on the F line's
+  platform). Flat things, what is fixed to walls and what stands high above the ground stay.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
