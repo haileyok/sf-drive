@@ -4,16 +4,25 @@
  * stands beside the lines comes in the same file (things.ts). Built once; nothing here allocates after that.
  * Over the whole city (Net.city()): the tiles' files (walk@i_j/crowd.bin, export/crowd_tile.mjs) come and go with the eye (add(), hide()); edges, nodes and lights keep the city's
  * numbers, so whoever walks keeps their edge. A tile's lines stay known once read (the whole city is some 20 MB); hidden, they are out of near() and the nodes' lists, so that
- * nobody comes or turns onto them. `version` changes with every change.
+ * nobody comes or turns onto them. `version` changes with every change. The tiles bring places to rest too (benches, café chairs, lawns: `rests`) and how much each edge
+ * is the joggers' (`jogs`).
  */
 export const SIDEWALK = 0, CROSSING = 1, UNPAINTED = 2;
+/** what a place to rest is (crowd_tile.mjs): a seat with a back, one without (a stool, a backless bench, a picnic table's), a spot on a lawn */
+export const SEAT = 0, STOOL = 1, LAWN = 2;
+/**
+ * A place to rest: a seat's front edge in the middle of the place at the seat's top, or a spot on a lawn on the ground; the way one sits there (as a yaw: towards
+ * sin, cos); its kind; a lawn's people or the places of the seat's look; how the ground rises to x and to z (lawns); whether its tile is shown; how many rest there
+ * (the crowd's); a number 0 .. 1 of its own, the same every time (whether somebody is there at an hour).
+ */
+export interface Rest { x: number; y: number; z: number; heading: number; kind: number; size: number; gx: number; gz: number; on: boolean; by: number; like: number; tile?: string }
 export interface Spot { x: number; y: number; z: number; dx: number; dz: number; lo: number; hi: number; tilt: number }
 export interface Stop { x: number; y: number; z: number; heading: number; roof: boolean; tile?: string }
 type Plan = [number, number, [number, number][]] | [];
 interface Head { edges: number; points: number; stops: number; nodes: number; things: number; lights: Plan[]; groups: (string | null)[]; start: number; clear: number }
 /** the city's counts (crowd/index.json, and in every tile's file) */
 export interface City { edges: number; nodes: number; lights: number; start: number; clear: number }
-interface TileHead { tile: [number, number]; edges: number; points: number; stops: number; things: number; all: { edges: number; nodes: number; lights: number }; lights: [number, Plan][]; start: number; clear: number }
+interface TileHead { tile: [number, number]; edges: number; points: number; stops: number; things: number; rests?: number; green?: boolean; all: { edges: number; nodes: number; lights: number }; lights: [number, Plan][]; start: number; clear: number }
 
 const CELL = 32, EMPTY: readonly number[] = [];
 
@@ -23,6 +32,8 @@ export class Net {
   readonly kind: Uint8Array; readonly shops: Uint8Array; readonly desks: Uint8Array; readonly light: Int16Array;
   /** how busy the line is, 50 as its shops and offices say (0: not told, as 50) */
   readonly busy: Uint8Array;
+  /** how much the line is the joggers' (beside a park, along the water): 0 .. 255 (the tile's `green`) */
+  readonly jogs: Uint8Array;
   readonly len: Float32Array;
   /** whether the edge is there (its tile shown) */
   readonly present: Uint8Array;
@@ -30,6 +41,8 @@ export class Net {
   /** distance from the edge's begin */
   at: Float32Array;
   readonly stops: Stop[] = [];
+  /** the places to rest of the tiles shown */
+  readonly rests: Rest[] = [];
   readonly nodes: number;
   /** edges at a node: `around[from[n] .. from[n + 1]]` */
   readonly from: Uint32Array; readonly around: Uint32Array;
@@ -43,7 +56,7 @@ export class Net {
   private readonly plans: Plan[];
   private readonly grid = new Map<number, number[]>();
   /** Net.city(): the tiles read, their edges, the grid's squares they touch, whether shown; points and things used of the pools */
-  private readonly tiles = new Map<string, { edges: Uint32Array; keys: number[]; stops: Stop[]; shown: boolean }>();   // keys: square, edge, square, edge ...
+  private readonly tiles = new Map<string, { edges: Uint32Array; keys: number[]; stops: Stop[]; rests: Rest[]; shown: boolean }>();   // keys: square, edge, square, edge ...
   private used = 0; private thingsUsed = 0;
 
   /** The whole city, empty: tiles come with add(). */
@@ -54,7 +67,7 @@ export class Net {
       const E = (this.count = city!.edges);
       this.nodes = city!.nodes; this.plans = new Array<Plan>(city!.lights).fill([]); this.start = city!.start; this.clear = city!.clear;
       this.a = new Uint32Array(E); this.b = new Uint32Array(E); this.first = new Uint32Array(E); this.n = new Uint16Array(E); this.kind = new Uint8Array(E); this.shops = new Uint8Array(E);
-      this.desks = new Uint8Array(E); this.busy = new Uint8Array(E); this.light = new Int16Array(E).fill(-1); this.len = new Float32Array(E); this.present = new Uint8Array(E);
+      this.desks = new Uint8Array(E); this.busy = new Uint8Array(E); this.jogs = new Uint8Array(E); this.light = new Int16Array(E).fill(-1); this.len = new Float32Array(E); this.present = new Uint8Array(E);
       const P = 1 << 16; this.x = new Float32Array(P); this.z = new Float32Array(P); this.y = new Float32Array(P); this.lo = new Float32Array(P); this.hi = new Float32Array(P); this.tilt = new Float32Array(P); this.at = new Float32Array(P);
       this.from = new Uint32Array(this.nodes + 1); this.around = new Uint32Array(E * 2);
       this.thingE = new Uint32Array(1 << 14); this.thing = new Float32Array(4 << 14); this.thingFrom = new Uint32Array(E); this.thingTo = new Uint32Array(E); this.thingLong = new Float32Array(E);
@@ -64,7 +77,7 @@ export class Net {
     const E = (this.count = head.edges), P = head.points;
     this.nodes = head.nodes; this.plans = head.lights; this.start = head.start; this.clear = head.clear;
     this.a = new Uint32Array(E); this.b = new Uint32Array(E); this.first = new Uint32Array(E); this.n = new Uint16Array(E);
-    this.kind = new Uint8Array(E); this.shops = new Uint8Array(E); this.desks = new Uint8Array(E); this.busy = new Uint8Array(E); this.light = new Int16Array(E); this.len = new Float32Array(E); this.present = new Uint8Array(E).fill(1);
+    this.kind = new Uint8Array(E); this.shops = new Uint8Array(E); this.desks = new Uint8Array(E); this.busy = new Uint8Array(E); this.jogs = new Uint8Array(E); this.light = new Int16Array(E); this.len = new Float32Array(E); this.present = new Uint8Array(E).fill(1);
     this.x = new Float32Array(P); this.z = new Float32Array(P); this.y = new Float32Array(P); this.lo = new Float32Array(P); this.hi = new Float32Array(P); this.tilt = new Float32Array(P); this.at = new Float32Array(P);
     const e0 = 4 + l, s0 = e0 + E * 32, p0 = s0 + head.stops * 20, t0 = p0 + P * 10 + (-(P * 10) & 3), degree = new Uint32Array(head.nodes + 1);
     for (let i = 0; i < head.stops; i++) { const o = s0 + i * 20; this.stops.push({ x: v.getFloat32(o, true), y: v.getFloat32(o + 4, true), z: v.getFloat32(o + 8, true), heading: v.getFloat32(o + 12, true), roof: v.getFloat32(o + 16, true) > 0 }); }
@@ -137,7 +150,15 @@ export class Net {
       this.thingTo[e] = at + 1; this.thingLong[e] = Math.max(this.thingLong[e], s1 - s0);
     }
     this.thingsUsed += head.things;
-    this.tiles.set(name, { edges: ids, keys, stops, shown: false });
+    // places to rest, and how much each edge is the joggers', where the file has them
+    const r0 = t0 + head.things * 16, R = head.rests ?? 0, rests: Rest[] = [];
+    for (let i = 0; i < R; i++) {
+      const o = r0 + i * 20, x = v.getFloat32(o, true), z = v.getFloat32(o + 8, true), h = Math.imul(Math.floor(x * 100), 73856093) ^ Math.imul(Math.floor(z * 100), 19349663);
+      rests.push({ x, y: v.getFloat32(o + 4, true), z, heading: v.getInt16(o + 12, true) / 10000, kind: v.getUint8(o + 14), size: v.getUint8(o + 15), gx: v.getInt8(o + 16) / 100, gz: v.getInt8(o + 17) / 100,
+        on: false, by: 0, like: (Math.imul(h ^ (h >>> 13), 0x5bd1e995) >>> 0) / 4294967296, tile: name });
+    }
+    if (head.green) for (let k = 0, g0 = r0 + R * 20; k < E; k++) this.jogs[ids[k]] = v.getUint8(g0 + k);
+    this.tiles.set(name, { edges: ids, keys, stops, rests, shown: false });
     this.show(name, true);
   }
 
@@ -154,6 +175,8 @@ export class Net {
       else if (list) { const at = list.indexOf(e); if (at >= 0) list.splice(at, 1); if (!list.length) this.grid.delete(c); }
     }
     if (on) this.stops.push(...t.stops); else { const keep = this.stops.filter((s) => s.tile !== name); this.stops.length = 0; this.stops.push(...keep); }
+    for (const r of t.rests) r.on = on;
+    if (on) this.rests.push(...t.rests); else { const keep = this.rests.filter((r) => r.tile !== name); this.rests.length = 0; this.rests.push(...keep); }
     // the nodes' lists of what is shown
     const F = this.from, A = this.around; F.fill(0);
     for (let e = 0; e < this.count; e++) if (this.present[e]) { F[this.a[e] + 1]++; F[this.b[e] + 1]++; }

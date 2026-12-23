@@ -38,6 +38,7 @@
  *
  *   SF_TILE=0,0 node engine/export/walk_tile.mjs
  *   SF_TILES="0,0 1,-1" SF_FINISH=plain SF_WALK_OUT=<folder> node engine/export/walk_tile.mjs
+ *   SF_TILES="0,0 1,-1" SF_CROWD_ONLY=1 node engine/export/walk_tile.mjs     (only walk@i_j/crowd.bin anew)
  * SF_PARTS (fine parts), SF_PARTS_PLAIN (plain ones), SF_WALK_OUT (where walk@i_j goes: else the fine or plain parts as SF_FINISH says), SF_ROUND,
  * SF_HOUSES_WORK (the shops' doors). Scene coordinates (world minus ORIGIN) unless said otherwise.
  */
@@ -971,6 +972,17 @@ function tile(i, j) {
   return { file: join(dir, 'walk.bin'), bytes: file.length, gz };
 }
 
+/** SF_CROWD_ONLY=1: only the crowd's file of a tile anew (crowd_tile.mjs, on the ground as drawn), beside its walk.bin as that is (part.json told of it if it wasn't) */
+function crowdOnly(i, j) {
+  const t0 = Date.now(), name = `walk@${i}_${j}`, dir = join(OUT, name), crowd = crowdTile(i, j, groundPoint);
+  if (!crowd) { console.log(`${name}: no lines have their middle in it, no crowd file`); return; }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'crowd.bin.new'), crowd.file); renameSync(join(dir, 'crowd.bin.new'), join(dir, 'crowd.bin'));
+  const pj = join(dir, 'part.json');
+  if (existsSync(pj)) { const j_ = JSON.parse(readFileSync(pj, 'utf8')); if (!j_.crowd) { j_.crowd = 'crowd.bin'; writeFileSync(pj, JSON.stringify(j_)); } }
+  console.log(`${name}: ${crowd.text} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+}
+
 // ---------------------------------------------------------------- the tiles asked for
 
 const asked = (process.env.SF_TILES ?? process.env.SF_TILE ?? '').trim().split(/\s+/).filter(Boolean).map((s) => {
@@ -983,6 +995,6 @@ mkdirSync(OUT, { recursive: true });
 const all = Date.now();
 for (const [i, j] of asked) {
   if (i < -17 || i > 5 || j < -21 || j > 1) console.log(`walk@${i}_${j}: beyond the map's tiles (i -17..5, j -21..1), made anyway`);
-  tile(i, j);
+  if (process.env.SF_CROWD_ONLY) crowdOnly(i, j); else tile(i, j);
 }
 if (asked.length > 1) console.log(`${asked.length} tiles in ${((Date.now() - all) / 1000).toFixed(0)} s, ${(process.resourceUsage().maxRSS / 1024).toFixed(0)} MB at most`);

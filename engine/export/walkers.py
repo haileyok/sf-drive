@@ -618,7 +618,20 @@ def check(name, c, J, m):
 CROWD = dict(m01=0, w01=3, w02=0, m07=2, w04=0, m05=2, w03=0, m08=0, m10=2, w11=3, m09=0, w20=0, w12=0, m15=0, w19=2, m24=1)
 
 
+#: who of the crowd jogs too: those dressed nearest to it (leggings, a fleece, canvas shoes)
+JOG = {"w02", "w19", "w03", "m07", "m24"}
+
+
+def holds(q, far=.22):
+    """whether a person carries something in a hand (corners that the hands bend, farther than `far` from both hands' joints at rest): they don't sit or lie"""
+    m = q["meshes"][0]; W = m["W"]; J = q["J"]
+    hand = W[:, [BI[b + s] for b in ("hand", "thumb", "fingers", "tips") for s in "LR"]].sum(1) > .9
+    d = np.minimum(np.linalg.norm(m["v"] - J[BI["handL"]], axis=1), np.linalg.norm(m["v"] - J[BI["handR"]], axis=1))
+    return int((hand & (d > far)).sum()) > 50
+
+
 def main():
+    import walkers_life                                                   # it takes the skeleton from here
     names = [a.rstrip("!") for a in sys.argv[1:]] or ["m01"]
     names = [n for a in names for n in (CROWD if a == "crowd" else [a])]
     src = Source(); out = STAGE
@@ -667,7 +680,20 @@ def main():
                     print(f"  frame 0 against the crowd's own matrices (corners off the neck's edge): off by {np.median(e) * 1e3:.1f} mm in the middle, "
                           f"{np.percentile(e, 99) * 1e3:.1f} mm for 99 in 100, {e.max() * 1e3:.1f} mm at most", flush=True)
                 clips[key] = c
-        q["clips"] = dict(walk=own["walk"][0], stands=own["stands"], talk=own["talk"])
+        # at rest on seats and lawns (walkers_life.py): one set per body type, made on the first of that type who has nothing in hand; jogging for those
+        # dressed nearest to it
+        if not holds(q):
+            own["rests"] = []
+            for cn, c in walkers_life.life_clips(q["J"], clips[own["stands"][0]]).items():
+                key = f"{cn}@{q['body']}"; own["rests"].append(key)
+                if key not in clips:
+                    c["hip"] = q["hip"]; c["made_for"] = name; check(key, c, q["J"], q["meshes"][0]); clips[key] = c
+        if name in JOG:
+            key = f"jog@{q['body']}"; own["jog"] = key
+            if key not in clips:
+                c = src.clip(q["body"], "jog", q["J0"]); c["hips"][:, 1] += q["lift"]; c["hip"] = q["hip"]; c["made_for"] = name
+                check(key, c, q["J"], q["meshes"][0]); clips[key] = c
+        q["clips"] = dict(walk=own["walk"][0], stands=own["stands"], talk=own["talk"], rests=own.get("rests", []), jog=own.get("jog"))
     walks = [walk_line(797.0, 2193.0)]
     print("walk:", walks[0]["on_walk"], "of it on the pavement", flush=True)
     write(people, clips, walks, out)

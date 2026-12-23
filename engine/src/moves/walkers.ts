@@ -4,7 +4,7 @@
  * sets (the tint, figures.ts). What they do is crowd/sim.ts on the lines of moves_walkers.walks.bin (export/walkers_net.mjs): along the kerbs, keeping right, out of each
  * other's way and hers, waiting at the lights of part traffic (the same clock) and at the kerb, at bus stops, at shop windows, talking.
  *
- * moves_walkers.json: { bones, head, tail, people: [{ name, hip, offsets, clips: { walk, stands, talk }, tall, pace, share, kind, sets, height }], clips: [{ name, first, frames,
+ * moves_walkers.json: { bones, head, tail, people: [{ name, hip, offsets, clips: { walk, stands, talk, rests, jog }, tall, pace, share, kind, sets, height }], clips: [{ name, first, frames,
  * loop, metres, seconds }] }. A clip's `metres` is per cycle and divided by the hips' height, so a figure covers metres * hip * scale per cycle.
  *
  * Every frame: who is due steps (ten times a second each), and everybody is drawn between their last two steps, the nearest first (they get the finest bodies while there is
@@ -14,7 +14,7 @@
  */
 import { road } from "../road.ts";
 import { fetchPacked } from "../packed.ts";
-import { Net, SIDEWALK, type City } from "../crowd/net.ts";
+import { Net, SIDEWALK, LAWN, type City } from "../crowd/net.ts";
 import { Crowd, type Look, type Clip, type World, GAZE, CAR } from "../crowd/sim.ts";
 
 /** figures.ts Pose: `ground` is the ground under the figure for its feet (how it rises to x and to z, its height under the figure's place less that place's, how much the legs follow) */
@@ -27,7 +27,7 @@ export interface Put {
 }
 export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void }
 
-interface PersonJ { name: string; hip: number; offsets: number[]; clips?: { walk: string; stands: string[]; talk: string[] }; tall?: [number, number]; pace?: number; share?: number; kind?: string[]; sets?: number[]; height?: number }
+interface PersonJ { name: string; hip: number; offsets: number[]; clips?: { walk: string; stands: string[]; talk: string[]; rests?: string[]; jog?: string | null }; tall?: [number, number]; pace?: number; share?: number; kind?: string[]; sets?: number[]; height?: number }
 interface ClipJ { name: string; first: number; frames: number; loop: boolean; metres: number; seconds: number }
 export interface Data { bones: { name: string; parent: number }[]; head: number; people: PersonJ[]; clips: ClipJ[] }
 
@@ -36,6 +36,8 @@ const MOST_PEOPLE = 140;
 /** Metres from the eye within which their feet follow sloping ground (all of it to the first, none beyond the second), and the slope (metres a metre) from which it
  * fades out to none at the second: steps and stairs, which a plane under the feet cannot follow, stay as the clips have them. */
 const FEET = [12, 16], STEEP = [0.38, 0.5];
+/** the seat's height the clips at rest were made for (export/walkers_life.py SEAT), at the figure's own scale */
+const SEAT_Y = 0.45;
 
 /** The people of moves_walkers.json who can be in the crowd, as crowd/sim.ts knows them. */
 export function looksOf(data: Data): Look[] {
@@ -48,9 +50,11 @@ export function looksOf(data: Data): Look[] {
     if (p.name === "her" || !p.clips || !p.height) continue;
     const walk = clip(p.clips.walk), stands = p.clips.stands.map(clip).filter((c): c is Clip => !!c), talk = p.clips.talk.map(clip).filter((c): c is Clip => !!c);
     if (!walk || !stands.length) continue;
-    const w = data.clips[walk.id], stride = w.metres * p.hip;
+    const w = data.clips[walk.id], stride = w.metres * p.hip, rests = (p.clips.rests ?? []).map(clip).filter((c): c is Clip => !!c), jog = p.clips.jog ? clip(p.clips.jog) : null;
+    const j = jog ? data.clips[jog.id] : null, jogStride = j ? j.metres * p.hip : 0;
     looks.push({ name: p.name, share: p.share ?? 1, tall: p.tall ?? [1.6, 1.85], kind: p.kind ?? ["street"], pace: p.pace ?? 1.3, height: p.height, stride, natural: stride / w.seconds,
-      walk, stands: talk.length === 2 ? [...stands, ...talk] : stands, talk: talk.length === 2 ? stands.length : 0, sets: Math.floor((p.sets?.length ?? 0) / 12) });
+      walk, stands: talk.length === 2 ? [...stands, ...talk] : stands, talk: talk.length === 2 ? stands.length : 0, sets: Math.floor((p.sets?.length ?? 0) / 12),
+      rests: rests.length === 4 ? rests : [], jog, jogStride, jogNatural: j ? jogStride / j.seconds : 0 });
   }
   return looks;
 }
@@ -91,11 +95,11 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   lastN = N;
   for (let i = 1; i < N; i++) { const s = order[i], d = P[s].d2; let j = i - 1; while (j >= 0 && P[order[j]].d2 > d) { order[j + 1] = order[j]; j--; } order[j + 1] = s; }
   const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look, ground = (pose.ground ??= [0, 0, 0, 0]);
-  // what is the same for everybody (put.figure only reads them): model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy); no third clip
-  m[1] = 0; m[4] = 0; m[6] = 0; m[9] = 0; at[2] = 0; share[2] = 0; look[1] = 0;
+  // what is the same for everybody (put.figure only reads them): no third clip; model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy), but on a slope
+  at[2] = 0; share[2] = 0; look[1] = 0;
   let folk = 0;
   for (let i = 0; i < N; i++) {
-    const p = P[order[i]], l = looks[p.look], wk = l.walk, st = l.stands[p.clip];
+    const p = P[order[i]], l = looks[p.look], r = p.rest, wk = p.jog && l.jog ? l.jog : l.walk, st = r ? l.rests[p.rclip] : l.stands[p.clip];
     if (p.veiled) continue;                                                              // coming, near by in view: not yet (Crowd.begin)
     let k = (T - p.t1) / p.span; k = k < 0 ? 0 : k > 1 ? 1 : k;
     let turn = p.yaw - p.yaw0;
@@ -103,7 +107,16 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
     const x = p.x0 + (p.x - p.x0) * k, y = p.y0 + (p.y - p.y0) * k, z = p.z0 + (p.z - p.z0) * k, yaw = p.yaw0 + turn * k, mix = p.mix0 + (p.mix - p.mix0) * k;
     const walk = p.walk0 + (p.walk - p.walk0) * k, stand = p.stand0 + (p.stand - p.stand0) * k, gaze = p.gaze0 + (p.gaze - p.gaze0) * k, v = p.v;
     const sy = Math.sin(yaw), cy = Math.cos(yaw), s = p.tall / l.height, a = cy * s, b = sy * s;
-    m[0] = a; m[2] = b; m[3] = x; m[5] = s; m[7] = y; m[8] = -b; m[10] = a; m[11] = z;
+    m[0] = a; m[1] = 0; m[2] = b; m[3] = x; m[4] = 0; m[5] = s; m[6] = 0; m[7] = y; m[8] = -b; m[9] = 0; m[10] = a; m[11] = z;
+    if (r && r.kind !== LAWN) m[7] = y - SEAT_Y * s;                                      // on a seat: the clip's seat on its top
+    else if (r && (p.gx || p.gz)) {
+      // on a sloping lawn: along the ground, forward and to the right rising as it does
+      const fy = p.gx * sy + p.gz * cy, fl = Math.hypot(1, fy), fx = sy / fl, fY = fy / fl, fz = cy / fl;
+      let rx = cy, ry = p.gx * cy - p.gz * sy, rz = -sy; const d = rx * fx + ry * fY + rz * fz; rx -= d * fx; ry -= d * fY; rz -= d * fz;
+      const rl = Math.hypot(rx, ry, rz); rx /= rl; ry /= rl; rz /= rl;
+      const ux = fY * rz - fz * ry, uy = fz * rx - fx * rz, uz = fx * ry - fY * rx;
+      m[0] = rx * s; m[1] = ux * s; m[2] = fx * s; m[4] = ry * s; m[5] = uy * s; m[6] = fY * s; m[8] = rz * s; m[9] = uz * s; m[10] = fz * s;
+    }
     clip[0] = wk.id; at[0] = walk % wk.frames; share[0] = mix;
     clip[1] = clip[2] = st.id; at[1] = stand % st.frames; share[1] = 1 - mix;
     // a little forward as they walk and more up a slope, into a bend; the head where they look
@@ -112,7 +125,7 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
     look[0] = gaze < -GAZE ? -GAZE : gaze > GAZE ? GAZE : gaze;
     // their feet on the slope, near by
     const d = Math.sqrt(p.d2), g = Math.hypot(p.gx, p.gz), near = d <= FEET[0] ? 1 : d >= FEET[1] ? 0 : (FEET[1] - d) / (FEET[1] - FEET[0]);
-    ground[0] = p.gx; ground[1] = p.gz; ground[2] = 0; ground[3] = near * (g <= STEEP[0] ? 1 : g >= STEEP[1] ? 0 : (STEEP[1] - g) / (STEEP[1] - STEEP[0]));
+    ground[0] = p.gx; ground[1] = p.gz; ground[2] = 0; ground[3] = r ? 0 : near * (g <= STEEP[0] ? 1 : g >= STEEP[1] ? 0 : (STEEP[1] - g) / (STEEP[1] - STEEP[0]));
     put.figure(p.slot, l.name, m, p.set, pose);
     // the nearest of them, as drawn, for her and the camera behind her (her.ts)
     if (folk < most) { const o = folk++ * 4; FD[o] = x; FD[o + 1] = z; FD[o + 2] = sy * v; FD[o + 3] = cy * v; }
