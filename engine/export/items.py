@@ -139,17 +139,45 @@ def in_area(x, z):
     return AREA[0] <= x < AREA[1] and AREA[2] <= z < AREA[3]
 
 
-TREES = {"fine": SF / "work/items/trees/stage", "plain": SF / "work/items/trees/plain"}   # trees@i_j/rows.json: where the trees stand, their trunks
+_T = Path(os.environ.get("SF_TREES_STAGE") or SF / "work/items/trees")                     # (a test's elsewhere: trees_city.py)
+TREES = {"fine": _T / "stage", "plain": _T / "plain"}   # trees@i_j/rows.json: where the trees stand, their trunks
 PARTS = {"fine": Path(os.environ.get("SF_PARTS") or SF / "engine/parts"), "plain": Path(os.environ.get("SF_PARTS") or SF / "engine/parts_plain")}
 
 
 def ground_part(tile, what):
     """a file of GROUND's part of tile (i, j): of the fine part if there is one, else of the plain one; None if neither has it"""
-    for fin in ("fine", "plain"):
-        f = PARTS[fin] / f"ground@{tile[0]}_{tile[1]}" / what
+    for base in dict.fromkeys([PARTS["fine"], SF / "engine/parts", PARTS["plain"], SF / "engine/parts_plain"]):   # (SF_PARTS first: a test's)
+        f = base / f"ground@{tile[0]}_{tile[1]}" / what
         if f.exists():
             return f
     return None
+
+
+def ground_cells(tile):
+    """GROUND's heights of a tile: 1024 x 1024 cells of 25 cm from its south-west corner, rows along z, NaN where there is no ground (in a
+    house). From ground.bin (the fine part: float32 heights, then u8 kinds) or ground.pak (the plain one, engine/src/groundpak.ts: gzip of a
+    32 byte header SFG1, u32 n, f32 cell, x0, z0, base, step; n * n u8 kinds; the heights' steps as the residuals of the predictor left +
+    below - below-left, zigzagged, low bytes then high bytes. The residuals summed along both ways give the steps back.) None without either"""
+    f = ground_part(tile, "ground.bin")
+    if f is not None:
+        return np.fromfile(f, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
+    f = ground_part(tile, "ground.pak")
+    if f is None:
+        return None
+    import gzip
+    raw = gzip.decompress(f.read_bytes())
+    if raw[:4] != b"SFG1":
+        return None
+    n = int(np.frombuffer(raw, np.uint32, 1, 4)[0])
+    base, step = (float(v) for v in np.frombuffer(raw, np.float32, 2, 20))
+    N = n * n
+    k = np.frombuffer(raw, np.uint8, N, 32).reshape(n, n)
+    z = np.frombuffer(raw, np.uint8, N, 32 + N).astype(np.int64) | (np.frombuffer(raw, np.uint8, N, 32 + 2 * N).astype(np.int64) << 8)
+    r = np.where(z & 1, -((z + 1) >> 1), z >> 1).reshape(n, n)
+    q = np.cumsum(np.cumsum(r, 0), 1) & 0xFFFF
+    h = (base + step * q).astype(np.float32)
+    h[k == 255] = np.nan
+    return h
 
 
 def fronts(rows, tile, cat):
@@ -836,11 +864,9 @@ class Export:
         G0 = None
         if tile not in (None, "far"):
             # the ground of the tile (GROUND's ground.bin: 1024 x 1024 cells of 25 cm from the tile's corner, rows along z; none under houses)
-            gb = ground_part((ti, tj), "ground.bin")
-            G = G0 = None
-            if gb is not None:
+            G = G0 = ground_cells((ti, tj))
+            if G0 is not None:
                 from scipy.ndimage import distance_transform_edt
-                G0 = np.fromfile(gb, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
                 ii = distance_transform_edt(np.isnan(G0), return_distances=False, return_indices=True)
                 G = G0[ii[0], ii[1]]
 
@@ -962,7 +988,7 @@ def main():
 def many(tiles):
     """the tiles one after the other in one process: what was loaded and made stays for the next; a tile that fails is said and skipped"""
     fin = "plain" if os.environ.get("SF_FINISH") == "plain" else "fine"
-    work = SF / "work/items/engine" / ("plain" if fin == "plain" else "")
+    work = Path(os.environ.get("SF_ITEMS_STAGE") or SF / "work/items/engine") / ("plain" if fin == "plain" else "")   # (a test's elsewhere)
     args = argparse.Namespace(placed=str(SF / "round7/data/items"), dressed=None, dressed_r=225.0, dressed_at=[ORIGIN[0], ORIGIN[2]], built=str(SF / "work/items/built"),
                               lib=str(SF / "work/items/stage18"), surf=str(SF / "work/items/engine/surf2k"), out=str(work / f"stage@{tiles[0].replace(',', '_')}"), tile=tiles[0])
     if fin == "fine" and os.environ.get("SF_DRESSED", "1") != "0":   # the hand-dressed run round Columbus (pipeline/items_dress.py), as the nine tiles had it
@@ -972,6 +998,9 @@ def many(tiles):
     for t in tiles:
         t0 = time.time()
         n = t.replace(",", "_")
+        if fin == "fine" and max(abs(int(v)) for v in t.split(",")) <= 1 and not os.environ.get("SF_NINE"):
+            print(f"items@{n} (fine): one of the nine tiles, made with --tile as before: left as it is; SF_NINE=1 makes it anew", flush=True)
+            continue
         out = work / f"stage@{n}"
         args.out, args.tile = str(out), t
         try:

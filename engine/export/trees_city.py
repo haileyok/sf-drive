@@ -2,6 +2,7 @@
 for the whole city (trees_library.json), ready for engine/export/trees.mjs.
 
   SF_FINISH=plain SF_TILES="0,0 -11,-14" python -I engine/export/trees_city.py          -> parts_plain/trees@i_j (SF_PARTS stays in force)
+  SF_FINISH=fine SF_TILES="-10,-15" python -I engine/export/trees_city.py                 -> parts/trees@i_j (the nine tiles only with SF_NINE=1)
   SF_FINISH=plain python -I engine/export/trees_city.py --library                         grows every look of the library once (and its pictures)
 
 Trees: round7's rows of every tree and palm kind whose origin lies in the tile (the city's street trees), and the trees of the green places
@@ -10,10 +11,13 @@ Peaks, Alamo Square, Dolores Park with its palms and the rest by what they are (
 Looks: the library's (species x heights, young trees, palms), each grown once from its seed in both finishes from the same skeleton, so that a
 tree keeps its shape when its tile gets the fine finish. A tree takes a look of its species by its place (a hash of its world position) among
 those within 0.8 to 1.25 of the height it should have, scaled to it; nothing depends on which other tiles are made.
-Feet: on round7's ground as the plain ground draws it (engine/export/fine/tiles.py); a street tree on paving that has no soil bed there gets an
-iron grate laid on the walk (items.py lays it from rows.json, a bordered bed where no grate's opening fits its trunk). Its +x, pruned high,
-points to the road.
-Writes stage.json, stage.bin and rows.json into work/items/trees/<finish>/stage@i_j and runs trees.mjs on them.
+Feet: on round7's ground as the plain ground draws it (engine/export/fine/tiles.py). Where GROUND's fine ground of the tile is made, a street
+tree stands at the middle of its well (places.json), on its soil, under an iron grate or not. Fine, before GROUND's ground is made: a street
+tree on the walk that no bed holds goes where the middle of the well GROUND will make for it lies (fine/build.py tree_wells: moved back from
+the road by up to 1 m), so that nothing moves again. Otherwise a tree on paving that has no soil bed gets, by a street, an iron grate laid on
+the walk, off the street a bordered bed (items.py lays both from rows.json). Its +x, pruned high, points to the road.
+Writes stage.json, stage.bin and rows.json into work/items/trees/<plain|stage>/trees@i_j (GROUND's fine ground and items.py read rows.json
+there; SF_TREES_STAGE puts a test's elsewhere) and runs trees.mjs on them.
 """
 from __future__ import annotations
 
@@ -49,7 +53,8 @@ PLAIN_TILE = 600_000                                           # of a tile's pla
 SPEC_OF = {**T.SPEC_OF, "palm_fan": "palm_fan"}
 MAXH = T.MAXH
 FINISH = os.environ.get("SF_FINISH", "fine")
-OUT = {"plain": WORK / "plain", "fine": WORK / "stage"}           # stages and rows: <OUT>/trees@i_j
+_T = Path(os.environ["SF_TREES_STAGE"]) if os.environ.get("SF_TREES_STAGE") else None      # a test's stages elsewhere
+OUT = {"plain": _T / "plain" if _T else WORK / "plain", "fine": _T / "stage" if _T else WORK / "stage"}   # stages and rows: <OUT>/trees@i_j
 # the plain cluster card of each species (trees_tex.cluster_sheet): length, width, branchlets a side, their angle, leaves' spacing (share of a leaf)
 PLAIN_CARD = {
     "ficus": (.42, .34, 4, 52, .36), "metrosideros": (.42, .34, 4, 52, .36), "pittosporum": (.48, .38, 4, 50, .30), "brisbane": (.48, .38, 4, 50, .32),
@@ -389,7 +394,7 @@ def grown_plain(look):
     """one look of the library in the plain finish (cached): the fine look's skeleton (same seed, height, pruning), coarse limbs and
     cluster cards, at most PLAIN_TREE triangles"""
     key, v, s, h, young = look
-    f = OUT["plain"] / "cache" / f"{PVERSION}_{key}_{v}.npz"
+    f = WORK / "plain" / "cache" / f"{PVERSION}_{key}_{v}.npz"
     if f.exists():
         return _load(f)
     with locked(f"look_{key}_{v}"):
@@ -422,11 +427,39 @@ def grown_plain(look):
         return pieces
 
 
-def grown_look(look, finish):
-    if finish == "plain":
-        return grown_plain(look)
+def grown_fine(look):
+    """one look of the library in the fine finish: trees.py grown() (the same cache file, so the nine tiles' 69 looks are these), made under
+    a lock and written whole, so that ten processes can grow the same look at once"""
     key, v, s, h, young = look
-    return T.grown(key, v, s, h, young)
+    f = WORK / "cache" / f"{T.VERSION}{T.FAST[s][0] if s in T.FAST else ''}_{key}_{v}.npz"
+    if f.exists():
+        return _load(f)
+    with locked(f"fine_{key}_{v}"):
+        if f.exists():
+            return _load(f)
+        sp = TG.SPECIES[s]
+        if not (TEX / f"leaf_{s}_c.png").exists():
+            TT.leaf_sheet(s, TEX)
+        if s in T.FAST and s not in TG.CELLS:
+            with locked(f"cells_{s}"):
+                TG.CELLS[s] = (TT.leaf_strips if sp.spray else TT.leaf_outlines)(s, TEX, T.FAST[s][1])
+        k, seed, as_tpl = 1.0, 1000 + 37 * v + len(key), T.as_template(s)
+        for _ in range(3):                                     # at most trees.py BUDGET triangles a tree (cards as the template's)
+            _, pieces = TG.grow(s, h, seed=seed, young=young, leaf_k=k, park=s in T.WILD)
+            n = sum(len(d["idx"]) for d in pieces.values())
+            lr = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
+            if n - lr + lr * as_tpl <= T.BUDGET or not lr:
+                break
+            k *= max(.3, (T.BUDGET * .97 - (n - lr)) / (lr * as_tpl))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f".{f.stem}.{os.getpid()}.npz")
+        np.savez(tmp, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
+        os.replace(tmp, f)
+        return pieces
+
+
+def grown_look(look, finish):
+    return grown_plain(look) if finish == "plain" else grown_fine(look)
 
 
 def looks_of(species):
@@ -526,20 +559,143 @@ class Ground:
 OPENINGS = sorted((o, look, side) for side, L in T.GRATES.items() for look, o in L)     # tree_grate: (opening's radius, look, side)
 
 
+BORDER_MOST = .19                                              # m: the thickest trunk a tree_border's plants leave room for (at its scale 1.6)
+
+
 def pit(r, trunk):
-    """what keeps a street tree on paving without a bed out of bare concrete: a grate on the walk (the smallest opening that leaves the trunk
-    3 cm, of the sizes downtown has most) or, where none fits, a bordered bed; items.py lays it. None on soil, in a bed, in a park"""
+    """what keeps a tree on paving without a bed out of bare concrete: by a street a grate on the walk (the smallest opening that leaves the
+    trunk 3 cm) or, where none fits, a bordered bed; off the street (a lot, a yard) a bordered bed, or a grate round a trunk too thick for its
+    plants. items.py lays it. None on soil, in a bed, in a park"""
     if r.get("park") or r["on"] in SOFT or r["on"] == "far" or (r.get("in_park") and r["on"] != "sidewalk"):
         return None
     k = r.get("kerb") or [math.cos(r["heading"]), -math.sin(r["heading"])]
     heading = round(math.atan2(-k[1], k[0]), 4)
     fit = [(o, look) for o, look, side in OPENINGS if trunk + .03 <= o <= trunk + .2]
-    if fit:
+    if fit and (r.get("kerb") or trunk > BORDER_MOST):        # off the street (no road within 6 m: a lot, a yard) a bed with plants where it fits
         o, look = fit[0]
         if look == 0:                                          # the two patterns of the first 1.2 m grate: the same along a street
             look = int(hashed("look", int(r["x"] // 150), int(r["z"] // 150)) * 2)
         return dict(grate=dict(look=look, heading=heading, y=r["y"], sink=0.0, on="walk"))
     return dict(border=dict(heading=heading, y=r["y"], scale=round(float(np.clip(trunk / .14, 1.0, 1.6)), 3)))
+
+
+# ------------------------------------------------------------------ wells (fine)
+SOIL = .045                                                    # GROUND's wells: their soil so far under the walk (fine/build.py)
+WELL, ROOM, MOST = 1.2, .25, 2.5                               # fine/build.py: a new well's least side, soil round the trunk, largest side
+DOWNTOWN = (250.0, -300.0)                                     # world x, z: east and north of it most wells have grates (the nine tiles: trees.py's rule)
+
+
+def ground_wells(i, j):
+    """GROUND's wells round tile i, j (places.json of its fine ground parts, the tile and its eight neighbours), or None when the tile itself
+    has no fine ground yet"""
+    bases = list(dict.fromkeys(([Path(os.environ["SF_PARTS"])] if os.environ.get("SF_PARTS") else []) + [SF / "engine/parts"]))
+    W, seen, own = [], set(), False
+    for a in (i - 1, i, i + 1):
+        for b in (j - 1, j, j + 1):
+            for base in bases:
+                f = base / f"ground@{a}_{b}" / "places.json"
+                if f.exists():
+                    own |= (a, b) == (i, j)
+                    for w in json.loads(f.read_text()).get("wells", []):
+                        if (k := (round(w["x"], 2), round(w["z"], 2))) not in seen:
+                            seen.add(k)
+                            W.append(w)
+                    break
+    return W if own else None
+
+
+def into_wells(R, W):
+    """each street tree into GROUND's well: the one made for it ("tree": where it stood, the well moved back from the kerb by up to 1 m)
+    when they are each other's nearest, else one whose middle is within 0.6 m (trees.py main); the tree stands at the well's middle"""
+    from scipy.spatial import cKDTree
+    S = [r for r in R if not (r.get("park") or r.get("in_park"))]
+    if not W or not S:
+        return 0
+    ks = cKDTree(np.array([[r["x"], r["z"]] for r in S]))
+    took = set()
+    made = [w for w in W if w.get("tree")]
+    if made:
+        kt = cKDTree(np.array([w["tree"] for w in made], float))
+        for n, r in enumerate(S):
+            d, k = kt.query([r["x"], r["z"]])
+            if d < .6 and ks.query(made[k]["tree"])[1] == n:
+                r["x"], r["z"], r["_well"] = float(made[k]["x"]), float(made[k]["z"]), made[k]
+                took.add(n)
+    kd = cKDTree(np.array([[w["x"], w["z"]] for w in W], float))
+    for n, r in enumerate(S):
+        if n not in took:
+            d, k = kd.query([r["x"], r["z"]])
+            if d < .6:
+                r["x"], r["z"], r["_well"] = float(W[k]["x"]), float(W[k]["z"]), W[k]
+    return sum(1 for r in S if r.get("_well"))
+
+
+def bed_holds(G, r, trunk):
+    """the tree stands in one of round7's beds with its trunk + 10 cm inside it (GROUND keeps such a bed as it is)"""
+    if G.HB is None or r["on"] != "bed":
+        return False
+    a = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    rr = trunk + .1
+    return bool(np.isfinite(G.HB(r["x"] + rr * np.cos(a), r["z"] + rr * np.sin(a))[0]).all())
+
+
+def coming_well(G, r, trunk):
+    """the well GROUND's fine ground will make for a street tree on the walk that no bed holds (fine/build.py tree_wells), for a tile whose
+    ground is not made yet: a square of side 2 h along the kerb, moved back from the road by up to 1 m where the tree stands nearer to it than
+    h + 35 cm. The tree goes to its middle, so that GROUND's well is made round it there and nothing moves again. None without a road near"""
+    if G.roads is None:
+        return None
+    p = np.array([r["x"], r["z"]])
+    d, k = G.roads.query(p)
+    if not (.05 < d < 6):
+        return None
+    h = min(max(WELL / 2, trunk + ROOM), MOST / 2)
+    n = (p - G.roads.data[k]) / d                              # away from the road
+    e = np.array([-n[1], n[0]])                                # along the kerb
+    c = p + min(max(0.0, .35 + h - d), 1.0) * n
+    yw = G.HG(np.array([c[0]]), np.array([c[1]]))[0][0] if G.HG else np.nan
+    if not np.isfinite(yw):
+        return None
+    ring = [(c + h * (sa * e + sb * n)).round(3).tolist() for sa, sb in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    return dict(ring=ring, x=round(float(c[0]), 3), z=round(float(c[1]), 3), y_walk=round(float(yw), 3), y_soil=round(float(yw) - SOIL, 3))
+
+
+def well_grate(r, w, B, s):
+    """the iron grate on the well w round street tree r, or None (trees.py grate(): a square well takes the grate of its size whose opening
+    leaves the trunk 3 cm; the tree goes down into its bed, at most trees.SINK, so that no root shows over the grate). Most wells downtown
+    have one, fewer elsewhere; in the nine tiles trees.py's own rule says where downtown is. -> dict(look, heading, y, sink)"""
+    import shapely
+    X, Z = r["x"], r["z"]
+    if T.AREA[0] <= X < T.AREA[2] and T.AREA[1] <= Z < T.AREA[3]:
+        return T.grate(r, w, B, s)
+    busy = X > DOWNTOWN[0] and Z > DOWNTOWN[1]
+    if T.hashed("grate", round(X, 1), round(Z, 1)) > (.85 if busy else .35):
+        return None
+    g = shapely.Polygon(w["ring"])
+    m = g.minimum_rotated_rectangle
+    c = np.asarray(m.exterior.coords)[:4]
+    e = np.hypot(*(np.roll(c, -1, 0) - c).T)
+    if e.max() - e.min() > .08 or g.area / m.area < .97:
+        return None
+    side = float(e.mean())
+    size = max((q for q in T.GRATES if q - .02 <= side <= q + .12), default=None)
+    fit = sorted((o, n) for n, o in T.GRATES.get(size, ()) if o >= r["trunk"] + .03)
+    if not fit:
+        return None
+    P = B * s
+    rad = np.hypot(P[:, 0], P[:, 2])
+    yw = float(w["y_walk"])
+    for o, look in fit:                                        # the smallest opening whose roots go under it
+        out = (rad > o - .005) & (rad < side * .75) & (P[:, 1] < .6)
+        sink = max(0.0, r["y"] + (float(P[out, 1].max()) if out.any() else -1) - (yw - T.GRATE_FOOT - .002))
+        if sink <= T.SINK:
+            break
+    else:
+        return None
+    if look == 0:                                              # the two patterns of the first 1.2 m grate: the same along a street
+        look = int(T.hashed("look", int(X // 150), int(Z // 150)) * 2)
+    u = c[1] - c[0]
+    return dict(look=look, heading=round(math.atan2(-u[1], u[0]), 4), y=round(yw, 3), sink=round(sink, 3))
 
 
 # ------------------------------------------------------------------ one tile
@@ -572,14 +728,18 @@ def make_tile(i, j, finish, bark):
         return None, dict(trees=0)
     G = Ground(tile_box(i, j, 2))
     G.stand(R)
+    W = ground_wells(i, j)                                     # GROUND's wells where its fine ground of the tile is made (either finish stands on it then)
+    in_wells = into_wells(R, W) if W else 0
     for r in R:
         r["look"] = pick_look(r)
     # the tile's looks, counted once, within its budget: the least used go to their species' nearest look kept
     tris = {}
 
-    def cost(p):
+    def cost(p):                                           # fine: as the template's cards would have it (trees.py, the nine tiles' count)
         if p not in tris:
-            tris[p] = sum(len(d["idx"]) for d in grown_look(p, finish).values())
+            P = grown_look(p, finish)
+            lr = sum(len(d["idx"]) for m, d in P.items() if m.endswith("leaves")) if finish == "fine" else 0
+            tris[p] = sum(len(d["idx"]) for d in P.values()) + lr * (T.as_template(p[2]) - 1)
         return tris[p]
     budget = PLAIN_TILE if finish == "plain" else T.TILE_TRIS
     use = {}
@@ -587,7 +747,8 @@ def make_tile(i, j, finish, bark):
         use.setdefault(r["look"], []).append(r)
     gone = 0
     while sum(cost(p) for p in use) > budget and len(use) > 1:
-        p = min(use, key=lambda q: (len(use[q]), -cost(q)))
+        many = {q[2] for q in use if sum(1 for o in use if o[2] == q[2] and o[4] == q[4]) > 1}
+        p = min(use, key=lambda q: (q[2] not in many, len(use[q]), -cost(q)))     # a species keeps its last look while others have two
         kept = [q for q in use if q != p and (q[2] == p[2] and q[4] == p[4])]
         if not kept:
             kept = [q for q in use if q != p and q[4] == p[4] and (q[2] in T.WILD) == (p[2] in T.WILD)] or [q for q in use if q != p]
@@ -603,7 +764,7 @@ def make_tile(i, j, finish, bark):
     st = Stage(out)
     st.tex = TEX
     st.bark = bark
-    mesh_of, trunk = {}, {}
+    mesh_of, trunk, bark_of = {}, {}, {}
     info = dict(kinds={}, finish=finish)
     for p in sorted(use, key=lambda p: (p[0], p[1])):
         key, v, s, h, young = p
@@ -616,20 +777,38 @@ def make_tile(i, j, finish, bark):
         B = np.vstack([d["pos"] for mt, d in pieces.items() if mt.endswith(" bark")])
         rr = np.hypot(B[:, 0], B[:, 2])[(np.abs(B[:, 1] - 1.0) < .2)]
         trunk[p] = float(np.percentile(rr[rr < 1.5], 90)) if (rr < 1.5).sum() > 8 else .1
+        bark_of[p] = B
         info["kinds"][f"{key}.{v}"] = dict(species=s, height=round(h, 2), tris=st.meshes[m]["tris"], trees=len(use[p]))
-    placed, pits = [], {"grate": 0, "border": 0}
+    placed, pits = [], {"grate": 0, "border": 0, "well": 0, "coming well": 0}
     for r in sorted(R, key=lambda r: (r["x"], r["z"])):
         p = r["look"]
         want = min(r["want"], MAXH.get(r["species"], 1e9))
         sc = float(np.clip(want / p[3], .8, 1.25))
         tr = round(trunk[p] * sc, 3)
-        extra = pit(r, tr) or {}
+        w = None
+        if not (r.get("park") or r.get("in_park")):
+            if W is not None:
+                w = r.get("_well")
+            elif finish == "fine" and (r["on"] == "sidewalk" or (r["on"] == "bed" and not bed_holds(G, r, tr))):   # the wells to come
+                w = coming_well(G, r, tr)
+                if w is not None:
+                    r["x"], r["z"] = w["x"], w["z"]
+                    pits["coming well"] += 1
+        if w is not None:                                     # in a well of GROUND's: on its soil, under a grate or not
+            r["y"], r["on"] = float(w["y_soil"]), "well"
+            pits["well"] += 1
+            gr = well_grate(dict(r, trunk=tr), w, bark_of[p], sc)
+            if gr:
+                r["y"] = round(r["y"] - gr["sink"], 3)
+            extra = dict(grate=gr) if gr else {}
+        else:
+            extra = pit(r, tr) or {}
         for k in extra:
             pits[k] += 1
         placed.append(dict(kind=r["kind"], species=r["species"], look=p[1], mesh=mesh_of[p], x=round(r["x"], 3), y=r["y"], z=round(r["z"], 3), heading=r["heading"],
                            scale=round(sc, 3), park=bool(r.get("park") or r.get("in_park")), ground="tile", kerb=r["kerb"], on=r["on"], trunk=tr, **extra))
     st.f.close()
-    info.update(trees=len(placed), pits=pits, looks=len(use), remapped=gone, on=dict(sorted(__import__("collections").Counter(r["on"] for r in placed).items())))
+    info.update(trees=len(placed), pits=pits, looks=len(use), remapped=gone, ground_wells=None if W is None else len(W), in_wells=in_wells, on=dict(sorted(__import__("collections").Counter(r["on"] for r in placed).items())))
     info["unique triangles"] = int(sum(m["tris"] for m in st.meshes))
     info["drawn triangles"] = int(sum(st.meshes[p["mesh"]]["tris"] for p in placed))
     info["seconds"] = round(time.time() - t0, 1)
@@ -676,6 +855,10 @@ def main():
     bad = []
     for (i, j) in tiles:
         t0 = time.time()
+        if finish == "fine" and max(abs(i), abs(j)) <= 1 and not os.environ.get("SF_NINE"):
+            print(f"trees@{i}_{j} (fine): one of the nine tiles, whose trees trees.py made (GROUND's wells are made round them): left as they are; "
+                  "SF_NINE=1 makes them anew from the library", flush=True)
+            continue
         try:
             out, info = make_tile(i, j, finish, bark)
             if out is None:
