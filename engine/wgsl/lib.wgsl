@@ -269,7 +269,11 @@ fn surface_pbr(h: Hit, m: Material) -> Surface {
   if (m.detail != NONE) { s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump); }
   s.rough = clamp(d.z * m.rough, 0.02, 1.0); s.metal = d.w * m.metal;
   s.emit = m.emit * select(vec3f(1.0), tex_color(m.emissive, h.uv, h.ddx, h.ddy).rgb, m.emissive != NONE);
-  if ((m.flags & THIN) != 0u) { s.through = s.base * m.p[0]; }
+  if ((m.flags & THIN) != 0u) {
+    s.through = s.base * m.p[0];
+    // blades of grass and the like have no pictures; some of each mirror the sky, but as a lawn they don't glitter white against the sun
+    if (m.color == NONE && m.detail == NONE) { s.f0 = 0.012; s.rough = max(s.rough, 0.8); }
+  }
   if ((m.flags & GLASS) != 0u) { s.through = m.base; }
   s.coat = m.p[1];
   return s;

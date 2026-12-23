@@ -146,7 +146,9 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
 
   // boards on some worn houses: the paint lifted and gone to the grey wood under it, most on the sunny sides; the lifted edge a dark line
   if (boards && wall > 0.5 && wear > 0.3 && dice.x < 0.3 + 0.5 * wear) {
-    let pn = noise3(P * 2.7 + vec3f(seed)) * 0.55 + noise3(P * 9.0) * 0.3 + (noise3(P * 33.0) - 0.5) * 0.3 * fine + 0.08;
+    // ragged at every size, and longer along the grain than across it
+    let L = P * vec3f(1.0, 2.1, 1.0); let q = L + (vec3f(noise3(L * 6.0 + vec3f(5.0)), noise3(L * 6.0 + vec3f(17.0)), noise3(L * 6.0 + vec3f(41.0))) - 0.5) * 0.24 + (vec3f(noise3(L * 23.0), noise3(L * 23.0 + vec3f(9.0)), noise3(L * 23.0 + vec3f(3.0))) - 0.5) * 0.07 * mid;
+    let pn = noise3(q * 1.9 + vec3f(seed)) * 0.55 + noise3(q * 6.7) * 0.27 + noise3(q * 21.0) * 0.14 + (noise3(q * 71.0) - 0.5) * 0.12 * fine + 0.03;
     let tq = 0.8 - 0.35 * (wear - 0.3) * (0.35 + 0.65 * sw);
     let peel = smoothstep(tq, tq + 0.012, pn) * wall;
     let rim = (smoothstep(tq - 0.025, tq, pn) - peel) * mid;
