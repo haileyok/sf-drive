@@ -17,7 +17,7 @@ export interface Masks { at: number; first: number; of: Map<number, number[]> }
 const USES = ["color", "cutout", "detail", "linear"];
 
 /** A piece of the way of a picture onto the card: `strip` hands over some lines, `half` and `pack` are the card's work on so many pixels or blocks, `end` puts it in its place. */
-export interface Piece { kind: "strip" | "half" | "pack" | "end"; units: number; at: number; go(pass?: GPUComputePassEncoder, e?: GPUCommandEncoder): void }
+export interface Piece { kind: "strip" | "half" | "pack" | "end"; units: number; at: number; /** pieces side by side of one step go as one: which step, and how many lines */ of?: GPUBindGroup | object; lines?: number; go(pass?: GPUComputePassEncoder, e?: GPUCommandEncoder, lines?: number): void }
 /** Makes the smaller steps of a picture and packs it into blocks, on the card. */
 export class Bench {
   private lay: GPUBindGroupLayout; private pipes!: GPUComputePipeline[]; private spare: GPUTexture; private spareBuf: GPUBuffer; private places = new Map<number, { work: GPUTexture; packed: GPUBuffer; how: GPUBuffer }>();
@@ -39,24 +39,25 @@ export class Bench {
     // the picture goes over in strips
     const raw = image instanceof ArrayBuffer ? image : null, strip = Math.max(16, Math.min(size, Math.floor((raw ? 1048576 : 524288) / size)));
     for (let y = 0; y < size; y += strip) { const k = Math.min(strip, size - y); out.push({ kind: "strip", units: k * size, at: size, go: () => { if (y === 0) d.queue.writeBuffer(how, 0, h, 0, n * 64); if (raw) d.queue.writeTexture({ texture: work, origin: [0, y] }, raw, { offset: y * size * 4, bytesPerRow: size * 4 }, [size, k]); else { d.queue.copyExternalImageToTexture({ source: image as ImageBitmap, origin: [0, y] }, { texture: work, origin: [0, y], premultipliedAlpha: false }, [size, k]); if (y + k === size) (image as ImageBitmap).close(); } } }); }
-    for (let m = 1; m < steps; m++) { const s = Math.max(1, size >> m), band = Math.max(8, Math.ceil(65536 / s / 8) * 8); let g: GPUBindGroup | undefined; for (let y = 0; y < s; y += band) { const k = Math.min(band, s - y), o = entry(s, m, 0, y); out.push({ kind: "half", units: k * s, at: size, go: (p) => { p!.setPipeline(half); p!.setBindGroup(0, (g ??= bind(view(m - 1), view(m), this.spareBuf)), [o]); p!.dispatchWorkgroups(Math.ceil(s / 8), Math.ceil(k / 8)); } }); } }
+    for (let m = 1; m < steps; m++) { const s = Math.max(1, size >> m), band = Math.max(8, Math.ceil(65536 / s / 8) * 8); let g: GPUBindGroup | undefined; const of = {}; for (let y = 0; y < s; y += band) { const k = Math.min(band, s - y), o = entry(s, m, 0, y); out.push({ kind: "half", units: k * s, at: size, of, lines: k, go: (p, _, lines = k) => { p!.setPipeline(half); p!.setBindGroup(0, (g ??= bind(view(m - 1), view(m), this.spareBuf)), [o]); p!.dispatchWorkgroups(Math.ceil(s / 8), Math.ceil(lines / 8)); } }); } }
     for (let m = 0; m < steps; m++) {
-      const s = Math.max(1, size >> m), b = Math.max(1, s / 4), band = Math.max(4, Math.ceil(2048 / b / 4) * 4), at = first; firsts.push(at); let g: GPUBindGroup | undefined;
-      for (let y = 0; y < b; y += band) { const k = Math.min(band, b - y), o = entry(s, m, at, y); out.push({ kind: "pack", units: k * b, at: size, go: (p) => { p!.setPipeline(pack); p!.setBindGroup(0, (g ??= bind(view(m), this.spare.createView(), packed)), [o]); p!.dispatchWorkgroups(Math.ceil(b / 4), Math.ceil(k / 4)); } }); } first = Math.ceil((first + (row(b) / 16) * b) / 16) * 16;
+      const s = Math.max(1, size >> m), b = Math.max(1, s / 4), band = Math.max(4, Math.ceil(2048 / b / 4) * 4), at = first; firsts.push(at); let g: GPUBindGroup | undefined; const of = {};
+      for (let y = 0; y < b; y += band) { const k = Math.min(band, b - y), o = entry(s, m, at, y); out.push({ kind: "pack", units: k * b, at: size, of, lines: k, go: (p, _, lines = k) => { p!.setPipeline(pack); p!.setBindGroup(0, (g ??= bind(view(m), this.spare.createView(), packed)), [o]); p!.dispatchWorkgroups(Math.ceil(b / 4), Math.ceil(lines / 4)); } }); } first = Math.ceil((first + (row(b) / 16) * b) / 16) * 16;
     }
     out.push({ kind: "end", units: 1, at: size, go: (_, e) => { for (let m = 0; m < steps; m++) { const b = Math.max(1, (size >> m) / 4); e!.copyBufferToTexture({ buffer: packed, offset: firsts[m] * 16, bytesPerRow: row(b), rowsPerImage: b }, { texture: to, mipLevel: m, origin: [0, 0, layer] }, [b * 4, b * 4, 1]); } } }); return out;
   }
-  /** Does pieces from the front of the list, as many as fit into `ms` milliseconds of the card (at least one). */
-  run(list: Piece[], ms: number) {
+  /** Does pieces from the front of the list, as many as fit into `ms` milliseconds of the card (at least one). Gives back how much of the time is left, 0 to 1. */
+  run(list: Piece[], ms: number): number {
     let e: GPUCommandEncoder | null = null, left = 1, any = false; const free = ms === Infinity;
     while (list.length && (left > 0 || !any)) {
       const kind = list[0].kind; any = true;
       if (kind === "strip") { if (e) break; list.shift()!.go(); left -= free ? 0 : 0.6; continue; }
       e ??= this.d.createCommandEncoder(); if (kind === "end") { list.shift()!.go(undefined, e); left -= free ? 0 : 0.2; continue; }
       const room = free ? Infinity : Math.max(1, (this.gauge?.room(kind, ms * left, kind === "half" ? 65536 : 2048) ?? 4096)), some: Piece[] = []; let sum = 0; while (list.length && list[0].kind === kind && (!some.length || sum + list[0].units <= room)) { sum += list[0].units; some.push(list.shift()!); }
-      const p = e.beginComputePass(free ? {} : this.gauge?.watch(kind, sum)); for (const w of some) w.go(p); p.end(); if (!free) left -= room === Infinity ? 0 : Math.max(0.05, (sum / room) * left); if (list.length && list[0].kind === kind) break;
+      const p = e.beginComputePass(free ? {} : this.gauge?.watch(kind, sum)); for (let i = 0; i < some.length; ) { let lines = 0, k = i; while (k < some.length && some[k].of === some[i].of) lines += some[k++].lines!; some[i].go(p, undefined, lines); i = k; } p.end(); if (!free) left -= room === Infinity ? 0 : Math.max(0.05, (sum / room) * left); if (list.length && list[0].kind === kind) break;
     }
     if (e) { if (this.gauge && !free) this.gauge.send(e); else this.d.queue.submit([e.finish()]); }
+    return Math.max(0, left);
   }
   /** Writes the mask of the picture of 128 pixels that was put last into `to`, from byte `at` on. */
   mask(to: GPUBuffer, at: number) { const d = this.d, { work, how } = this.at(128), e = d.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(this.pipes[2]); p.setBindGroup(0, d.createBindGroup({ layout: this.lay, entries: [{ binding: 0, resource: { buffer: how, size: 32 } }, { binding: 1, resource: work.createView({ baseMipLevel: 0, mipLevelCount: 1 }) }, { binding: 2, resource: this.spare.createView() }, { binding: 3, resource: { buffer: to, offset: at, size: MASK } }] }), [0]); p.dispatchWorkgroups(4); p.end(); d.queue.submit([e.finish()]); }
@@ -106,10 +107,10 @@ export class Pictures {
   update(needs: GPUBuffer, at: number) {
     // what has come goes onto the card piece by piece, a little in every frame: small ones first, for they show at once
     const few = this.hurry ? 60 : Math.max(1, Math.min(6, Math.floor((this.gauge?.room("pack", 1, 1400) ?? 1400) / 1400))); for (let k = few; k > 0 && this.smalls.length; k--) { const q = this.smalls.shift()!; this.small(q.p, q.image); }
-    do {
+    let left = 1; do {
       if (!this.work.length) { const r = this.ready.shift(); if (r) { const s = this.st[r.p], c = SIZES.indexOf(r.size), l = this.room(c); if (l < 0) { drop(r.image); s.busy = false; s.want = 0; } else { this.quiet = 0; this.work = this.bench.put(r.image, r.size, this.pics[r.p].use, this.textures[c], l); this.done = () => { const old = s.slot; s.slot = c * 2048 + l; s.now = c; s.busy = false; this.owner[s.slot] = r.p; this.point(r.p, (c << 16) | l); if (old >= 0) { this.owner[old] = -1; this.free[old >> 11].push(old & 2047); } }; } } }
-      if (this.work.length) { this.bench.run(this.work, this.hurry ? Infinity : PACKING); if (!this.work.length) { this.done?.(); this.done = null; } }
-    } while (this.hurry && (this.work.length || this.ready.length));
+      if (this.work.length) { left = Math.min(left - 0.1, left * this.bench.run(this.work, this.hurry ? Infinity : PACKING * left)); if (!this.work.length) { this.done?.(); this.done = null; } }
+    } while ((this.hurry || left > 0.2) && (this.work.length || this.ready.length));
     if (++this.frames % 6 || this.reading) return; this.reading = true; const e = this.d.createCommandEncoder(); e.copyBufferToBuffer(needs, at, this.read, 0, SLOTS * 4); e.clearBuffer(needs, at, SLOTS * 4); this.d.queue.submit([e.finish()]);
     void this.read.mapAsync(GPUMapMode.READ).then(() => { this.look(new Uint32Array(this.read.getMappedRange())); this.read.unmap(); this.reading = false; });
   }

@@ -23,6 +23,10 @@ type Tell = (name: string, level: number, node: number, tri: number, box: number
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
 /** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
 export const GENTLE = 1.5;
+/** What beginning a step costs the card, in numbers written: a tree of a few hundred nodes has as many tiers as one of thousands. */
+const STEP = 8000;
+/** Bytes handed to the card in one picture of a sixtieth of a second while one plays: more of them make it late. */
+const HANDED = 4e6;
 /** So many nodes the tree over cells and things may have, and places in the list of what its leaves name. */
 const PIECES = 16384, TABLE = PIECES * 8;
 const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, the car before it */ LEAVE = 22, /** and what makes the near things as good as the opening shows them: levels 0 to 3 of what one sees within some 15 to 20 m */ FINE = 180;
@@ -57,7 +61,7 @@ export class Stream {
     s.scene = { lamps: new Float32Array(0), json: { ...json, instances: s.most, tris: 0, moving: cells.moving.map((m) => ({ name: m.name, node: 0, tri: 0, box: [] })) }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", (R2 + TOP_FREE + PIECES) * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air, masks: off.masks }, textures: [], bytes: 0, top: R2, moves: TABLE, stream: s };
     s.boxes = buf("boxes of a unit", cells.units.reduce((a, u) => Math.max(a, u[5]), 1) * 32); const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage", "storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type, hasDynamicOffset: !binding } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges", "grow"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
-    s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) s.got.push(m); else if ("bytes" in m) s.bytes += m.bytes; else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
+    s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) { s.got.push(m); s.waiting += s.j.units[m.unit][2]; } else if ("bytes" in m) { s.bytes += m.bytes; s.clock(m.bytes); } else if ("line" in m) { s.clock(0); s.lines_ += m.line; } else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.asked--; s.way.delete(u); s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
     s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Laid>) => s.show(e.data); { const boxes = new Float32Array(n * 6); cells.units.forEach((u, i) => { for (let k = 0; k < 6; k++) boxes[i * 6 + k] = u[6 + k]; }); s.trees.postMessage({ things: s.things, boxes } satisfies Job, [boxes.buffer]); }
     for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, /^(coupe\/|walkers\/her )/.test(m.name) ? 2 : m.name.startsWith("walkers/") ? 1 : 0]); });
     return s;
@@ -104,16 +108,19 @@ export class Stream {
     const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? (sees || d < 40 ? 10 : 170) + d / 10 : Math.min(BEFORE - 100, (L >= ROUGH ? 130 + d / 4 : 120 + d * 3 + (this.j.first - L) * 10) + (sees ? 0 : 300))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + (L < ROUGH && this.playing ? 8 : 40)); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
-  get gentle(): number { return Math.max(2e5, Math.min(12e6, this.gauge.room("unpack", Math.max(GENTLE, this.spare), 5e5))); }
+  get gentle(): number { return Math.max(4e5, Math.min(24e6, this.gauge.room("unpack", Math.max(GENTLE, this.spare), 5e5))); }
   /** milliseconds of the card that a frame leaves over (main.ts) */ spare = 0;
-  /** bytes a second that the line brings, measured while something is on its way; 0: not known yet */ rate = 0; private clockAt = 0; private had = 0;
+  /** bytes a second that the line brings, measured only while something is on its way over it; 0: not known yet */ rate = 0; private clockAt = 0;
+  /** what is on its way over the line just now, since when, and what came in how many milliseconds of that */ private lines_ = 0; private lineAt = 0; private lineMs = 0; private lineBytes = 0; /** bytes that are here and wait for the card */ private waiting = 0;
+  private clock(bytes: number) { const t = performance.now(); if (this.lines_ > 0) this.lineMs += t - this.lineAt; this.lineAt = t; this.lineBytes += bytes; }
   /** lines traced (main.ts): the levels were made for 1440, and what is gathered over time shows some 1.6 times as many as are traced */ lines = 900; private ease = 1.25; private slowly = 1.4;
   /** Once a second: how fast is the line, and how much detail fits it and the picture. On a slow one everything gets fairly good first, then finer. */
   private weigh() {
-    const t = this.now - this.clockAt; if (t < 1000) return; const got = this.bytes - this.had; if (this.clockAt && t < 4000 && (this.flying > 3e5 || got > 3e5)) { const r = (got * 1000) / t; this.rate = this.rate ? this.rate * 0.75 + r * 0.25 : r; } this.clockAt = this.now; this.had = this.bytes;
+    if (this.now - this.clockAt < 1000) return; this.clockAt = this.now; this.clock(0); if (this.lineMs > 600 || (this.lineBytes > 1e6 && this.lineMs > 20)) { const r = (this.lineBytes * 1000) / this.lineMs; this.rate = this.rate ? this.rate * 0.7 + r * 0.3 : r; this.lineMs = this.lineBytes = 0; }
     if (this.playing && this.rate && this.slowly > 1 && (this.rate > 6e6 || this.left().all < 3e6)) { this.slowly = Math.max(1, this.slowly - 0.1); this.changed = true; }
     const e = Math.max(1, Math.min(2, 1440 / (this.lines * 1.6))) * this.slowly; if (Math.abs(e - this.ease) > 0.08) { this.ease = e; this.changed = true; }
   }
+  /** Bytes that are here and wait for the card, for the reports. */ get backlog() { return this.waiting; }
   /** Is the line so slow that one has to choose? */ get slow() { return this.rate > 0 && this.rate < 4e6; }
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
@@ -144,37 +151,39 @@ export class Stream {
 
   private send() {
     const most = this.rate ? Math.max(2.5e6, Math.min(40e6, this.rate * 3)) : 8e6;      // no more on its way than comes in three seconds, or what is wanted now waits behind what was wanted then
-    if (!this.want.size || this.flying > most || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
-    for (const [u, p] of list) { if (this.flying > most) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
+    const way = () => this.flying - this.waiting; if (!this.want.size || way() > most || this.waiting > 40e6 || this.asked > 1500) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
+    for (const [u, p] of list) { if (way() > most) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
     for (const [p, us] of packs) this.fetchPack(p, us);
   }
   private fetchPack(p: number, us: number[]) {
     this.loaders[p % this.loaders.length].postMessage({ url: new URL(p === this.j.packs.length ? `${this.base}/opening.bin` : `${this.base}/packs/${this.j.names?.[p] ?? p}.bin`, location.href).href, keep: p < this.j.packs.length && this.j.packs[p] < 1.05e6, size: this.j.packs[p] ?? 0, parts: us.map((unit) => { const q = this.j.units[unit]; return { unit, at: q[1], bytes: q[2], n: [q[3], q[4], q[5]] as [number, number, number] }; }) } satisfies Ask);
   }
-  /** the unit that is just going onto the card: its bytes, how many of them are there, and the pieces of the work that gives it its full size (step, first, how many, what it costs) */
+  /** the unit that is just going onto the card: its bytes, how many of them are there, and the pieces of the work that gives it its full size (step, first, how many, what it costs, how many are left of the step) */
   /** two for each node of a unit whose tree is being worked out */ private boxes!: GPUBuffer;
-  private now_: { unit: number; data: ArrayBuffer; raw: GPUBuffer; how: GPUBuffer; group: GPUBindGroup; place: number[]; sent: number; todo: [number, number, number, number][]; k: number } | null = null;
+  private now_: { unit: number; data: ArrayBuffer; raw: GPUBuffer; how: GPUBuffer; group: GPUBindGroup; place: number[]; sent: number; todo: [number, number, number, number, number][]; k: number } | null = null;
+  private tookAt = 0;
   /** Puts what has come onto the card, `most` bytes at once, so that no picture comes late for it: large units go in pieces, over several pictures. */
   private take(most: number) {
-    if (!this.got.length && !this.now_) return; const d = this.device, S = this.scene, done: GPUBuffer[] = []; let enc: GPUCommandEncoder | null = null;
-    while (most > 0) {
+    if (!this.got.length && !this.now_) return; const d = this.device, S = this.scene, done: GPUBuffer[] = []; let enc: GPUCommandEncoder | null = null, bytes = most > 30e6 ? Infinity : HANDED * Math.max(1, Math.min(2.5, (this.now - this.tookAt) / 17)), begun = 0; this.tookAt = this.now;
+    while (most > 0 && bytes > 0) {
       let g = this.now_;
       if (!g) {
-        const c = this.got.shift(); if (!c) break; const u = c.unit, q = this.j.units[u], n = [q[3], q[4], q[5]], place = this.fit(n); if (!place) {
+        if (bytes < Infinity && ++begun > 16) break; const c = this.got.shift(); if (!c) break; const u = c.unit, q = this.j.units[u], n = [q[3], q[4], q[5]], place = this.fit(n); if (!place) {
           // no room: what one has left behind goes first, even before what replaces it has come; if that has been so for four seconds, everything is drawn as if it were a little further off
           this.got.unshift(c); if (this.now - this.tight > 3000) this.since = this.now; else if (this.now - this.since > 4000) { this.bias = Math.min(4, this.bias * 1.15); this.since = this.now; console.warn(`no room on the card for all of the city: distances count ${this.bias.toFixed(2)} times`); }
           this.tight = this.now; this.changed = true; break;
         }
-        // corners and triangles by blocks of 256, nodes by blocks of 64, what the rays test, then the boxes of the tree from its lowest tier up; what each writes is its cost
-        const todo: [number, number, number, number][] = [], head = new Uint32Array(c.data, 0, 48), piece = (step: number, from: number, all: number, some: number, bytes: number) => { for (let k = 0; k < all; k += some) { const m = Math.min(some, all - k); todo.push([step, from + k, m, (m * bytes) / 4]); } };
+        // corners and triangles by blocks of 256, nodes by blocks of 64, what the rays test, then the boxes of the tree from its lowest tier up; what each writes is its cost. Each piece says how much of its
+        // step is left from there on, so that pieces side by side can go as one: one after the other they keep only a sliver of the card busy
+        const todo: [number, number, number, number, number][] = [], head = new Uint32Array(c.data, 0, 48), piece = (step: number, from: number, all: number, some: number, bytes: number) => { for (let k = 0; k < all; k += some) { const m = Math.min(some, all - k); todo.push([step, from + k, m, (m * bytes) / 4 + (k ? 0 : STEP), all - k]); } };
         piece(0, 0, n[0], 8192, 32); piece(1, 0, n[1], 8192, 16); piece(2, 0, n[2], 2048, 32); piece(3, 0, n[1], 32768, 48); for (let t = head[1] - 1; t >= 0; t--) piece(4, head[2 + t], (t + 1 < head[1] ? head[3 + t] : n[2]) - head[2 + t], 8192, 128);
-        const how = d.createBuffer({ size: Math.max(1, todo.length) * 256, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }), h = new Uint32Array(how.getMappedRange()); todo.forEach((t, k) => h.set([...n, S.at.mats, ...place, t[1], t[2]], k * 64)); how.unmap(); const raw = d.createBuffer({ size: c.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        const how = d.createBuffer({ size: Math.max(1, todo.length) * 256, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }), h = new Uint32Array(how.getMappedRange()); todo.forEach((t, k) => h.set([...n, S.at.mats, ...place, t[1], t[4]], k * 64)); how.unmap(); const raw = d.createBuffer({ size: c.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
         this.now_ = g = { unit: u, data: c.data, raw, how, place, sent: 0, todo, k: 0, group: d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words, this.boxes].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 48 } })) }) };
       }
-      const left = g.data.byteLength - g.sent; if (left) { const n = Math.min(left, Math.max(65536, Math.ceil(most / 4) * 4)); d.queue.writeBuffer(g.raw, g.sent, g.data, g.sent, n); g.sent += n; most -= n; if (n < left) break; }
-      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const [step, , n, cost] = g.todo[g.k]; pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [g.k * 256]); pass.dispatchWorkgroups(Math.ceil(n / [8192, 8192, 2048, 256, 64][step])); most -= cost; g.k++; } pass.end(); }
+      const left = g.data.byteLength - g.sent; if (left) { const n = Math.min(left, Math.max(65536, Math.ceil(Math.min(bytes, most * 8) / 4) * 4)); d.queue.writeBuffer(g.raw, g.sent, g.data, g.sent, n); g.sent += n; most -= n / 8; bytes -= n; if (n < left) break; }
+      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const first = g.k, [step] = g.todo[first]; let n = 0, more = true; while (more && most > 0) { const q = g.todo[g.k]; n += q[2]; most -= q[3]; more = q[2] < q[4]; g.k++; } pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [first * 256]); pass.dispatchWorkgroups(Math.ceil(n / [8192, 8192, 2048, 256, 64][step])); } pass.end(); }
       if (g.k < g.todo.length) break;
-      const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.told(m.name, l, u); }
+      const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.waiting -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.told(m.name, l, u); }
     }
     if (enc) this.gauge.send(enc); for (const b of done) b.destroy();
   }

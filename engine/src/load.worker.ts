@@ -1,10 +1,10 @@
 /** Fetches packs of units and opens them (gzip), away from the page's own thread. */
 export interface Ask { url: string; parts: { unit: number; at: number; bytes: number; /** corners, triangles, nodes */ n: [number, number, number] }[]; keep: boolean; /** bytes of the whole pack */ size: number }
-export type Got = { unit: number; data: ArrayBuffer } | { bytes: number } | { failed: string; units: number[] };
+export type Got = { unit: number; data: ArrayBuffer } | { bytes: number } | { /** one more on its way over the line, or one less */ line: number } | { failed: string; units: number[] };
 const kept = new Map<string, Promise<{ b: ArrayBuffer; at: number }>>(), say = (g: Got, t: Transferable[] = []) => (postMessage as (m: unknown, t: Transferable[]) => void)(g, t);
 /** `from`, `to`: only these bytes of it (what comes back says from where on it is). */
 async function get(url: string, from = 0, to = 0): Promise<{ b: ArrayBuffer; at: number }> {
-  for (let k = 0; ; k++) try { const r = await fetch(url, to ? { headers: { range: `bytes=${from}-${to - 1}` } } : undefined); if (!r.ok) throw new Error(`${url}: ${r.status}`); const read = r.body!.getReader(), got: Uint8Array[] = []; let n = 0; for (;;) { const { done, value } = await read.read(); if (done) break; got.push(value); n += value.length; say({ bytes: value.length }); } const b = new Uint8Array(n); let o = 0; for (const g of got) { b.set(g, o); o += g.length; } return { b: b.buffer, at: r.status === 206 ? from : 0 }; } catch (e) { if (k > 3) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** k)); }
+  for (let k = 0; ; k++) try { say({ line: 1 }); try { const r = await fetch(url, to ? { headers: { range: `bytes=${from}-${to - 1}` } } : undefined); if (!r.ok) throw new Error(`${url}: ${r.status}`); const read = r.body!.getReader(), got: Uint8Array[] = []; let n = 0; for (;;) { const { done, value } = await read.read(); if (done) break; got.push(value); n += value.length; say({ bytes: value.length }); } const b = new Uint8Array(n); let o = 0; for (const g of got) { b.set(g, o); o += g.length; } return { b: b.buffer, at: r.status === 206 ? from : 0 }; } finally { say({ line: -1 }); } } catch (e) { if (k > 3) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** k)); }
 }
 onmessage = async (e: MessageEvent<Ask>) => {
   const { url, parts, keep, size } = e.data; const wanted = parts.reduce((a, q) => a + q.bytes, 0);
