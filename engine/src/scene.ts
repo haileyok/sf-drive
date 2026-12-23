@@ -12,7 +12,7 @@ export interface SceneJson { scene: string; tris: number; verts: number; instanc
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
   /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number; air: number; /** 0: none */ masks: number };
-  textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
+  textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; /** its lamps, if they come after the first picture */ lampsLater?: Promise<Float32Array<ArrayBuffer>>; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
 }
 /** Room behind the instances and their tree for what moves. */
 export const SPARE = 1024;
@@ -41,7 +41,7 @@ async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pi
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
   await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; }, o?.pics, stream.means);
-  await shapes; clearInterval(tick); s.textures = pictures.textures; s.pictures = pictures; s.lamps = q.has("nolamps") ? new Float32Array(0) : await lamps; s.bytes = stream.bytes + pictures.bytes; return s;
+  await shapes; clearInterval(tick); s.textures = pictures.textures; s.pictures = pictures; const hour = Number(q.get("t") ?? 17); if (q.has("nolamps")) s.lamps = new Float32Array(0); else if (q.has("still") || hour < 7 || hour > 18.5) s.lamps = await lamps; else s.lampsLater = lamps;      /* by day they may come after the first picture */ s.bytes = stream.bytes + pictures.bytes; return s;
 }
 
 const numbersOf = (l: LightJson[]) => { const f = new Float32Array(l.length * LAMP); l.forEach((q, i) => lampNumbers(q, f, i * LAMP)); return f; };

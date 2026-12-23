@@ -187,7 +187,7 @@ export class Renderer {
   }
 
   /** While one plays, a worker looks for the lamps round here, and they burn a few pictures later. */
-  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); }
+  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); void this.scene.lampsLater?.then((l) => { this.scene.lamps = l; w.postMessage({ lamps: l } satisfies Job); this.lampAt = [NaN, 0, NaN]; }); }
   private aside: Worker | null = null; private found: Burning | null = null; private seeking = false; private late = false;
   /** another number whenever the list of lamps is another */
   get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;
