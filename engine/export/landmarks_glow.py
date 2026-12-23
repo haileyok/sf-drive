@@ -18,7 +18,7 @@ import numpy as np
 # the luminance comes down for the material where its typical piece is drawn large])
 RULES = [
     (r"aviation", 3000, (1.0, 0.04, 0.02), True, 0.4, 400),
-    (r"crown_glow", 60, 5200, False, 0),
+    (r"crown_glow", 80, 5200, False, 0),                      # Salesforce: soft patches of light, the brightest 80 cd/m2, the mean about 10
     (r"emporium_light|sfmoma_light", 120, 3200, False, 0),
     (r"palace_sign", 500, 3000, False, 0),
     (r"dial_glow", 400, 3600, True, 1),
