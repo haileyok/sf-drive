@@ -88,6 +88,8 @@ def place(road_plan, avoid, wear, rng, box):
     area = shapely.intersection(road_plan, shapely.box(*box))
     ok = shapely.difference(area.buffer(-0.9), avoid)
     shapely.prepare(ok)
+    if area.is_empty:                # no road in this box
+        return []
     x0, z0, x1, z1 = area.bounds
     P, U, K = [], [], []
     for gx in range(int(np.floor(x0 / CELL)), int(np.ceil(x1 / CELL))):

@@ -189,7 +189,7 @@ def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
         c = np.asarray(p.centroid.coords[0])
         rng = rng_at(11, c)
         d, k = tk.query(c) if tk is not None else (np.inf, 0)
-        if p.area < 0.25 or rng.random() > (near if d < lift[k] else far):
+        if p.area < 0.25 or rng.random() > (near if len(lift) and d < lift[k] else far):
             out.append(p)
             continue
         if d < lift[k]:
