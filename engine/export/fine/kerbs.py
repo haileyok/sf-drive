@@ -308,8 +308,8 @@ def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
 
     L = [Line(shapely.simplify(g, 0.003).coords, K, heights) for g in lines]
     L = [ln for ln in L if len(ln.S) > 1]
-    allP = np.concatenate([ln.P for ln in L])
-    paint = kerb_paint_fn()(allP)
+    allP = np.concatenate([ln.P for ln in L]) if L else np.zeros((0, 2))       # (a tile with roads and no walk beside them has none)
+    paint = kerb_paint_fn()(allP) if L else np.zeros(0, int)
     out = {0: [], 1: []}
     caps, plan, stat, told = [], [], dict(lines=len(L), steel=0, chips=0, joints=0, painted=0.0, words=0, numbers=0), []
     k0 = 0

@@ -29,6 +29,6 @@ export const road = {
   count: 0,
   /** the traffic's cyclists (src/moves/traffic.ts writes them, `n` of them, every frame), on each of which moves/walkers.ts sets a rider of the crowd's: an
    * id that stays with it, the bicycle's origin (the ground midway between its axles), heading as a unit vector (x, z), how far it leans to its right
-   * (radians), metres ridden (the cranks turn once in 5.2 m times its size) and its size (moves_walkers.json `bike`: those numbers times it) */
-  riders: { n: 0, list: Array.from({ length: MOST_RIDERS }, () => ({ id: 0, x: 0, y: 0, z: 0, hx: 0, hz: 1, lean: 0, ridden: 0, size: 1 })) },
+   * and how far its front is down (radians), metres ridden (the cranks turn once in 5.2 m times its size) and its size (moves_walkers.json `bike`: those numbers times it) */
+  riders: { n: 0, list: Array.from({ length: MOST_RIDERS }, () => ({ id: 0, x: 0, y: 0, z: 0, hx: 0, hz: 1, lean: 0, pitch: 0, ridden: 0, size: 1 })) },
 };

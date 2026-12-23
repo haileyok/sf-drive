@@ -40,8 +40,8 @@ export interface Data { bones: { name: string; parent: number }[]; head: number;
 
 /** At most so many people (figures.ts MOST less her and the riders). */
 const MOST_PEOPLE = 140;
-/** Riders on the traffic's bicycles in figures from MOST_PEOPLE on (figures.ts MOST 160 less her, in the last); the share of them in helmets */
-const RIDER_SLOTS = 19, HELMETS = 0.85;
+/** Riders on the traffic's bicycles in figures from MOST_PEOPLE on (figures.ts MOST 176 less her, in the last); the share of them in helmets */
+const RIDER_SLOTS = 30, HELMETS = 0.85;
 /** Metres from the eye within which their feet follow sloping ground (all of it to the first, none beyond the second), and the slope (metres a metre) from which it
  * fades out to none at the second: steps and stairs, which a plane under the feet cannot follow, stay as the clips have them. */
 const FEET = [12, 16], STEEP = [0.38, 0.5];
@@ -129,8 +129,9 @@ export class Riders {
       let slot = -1; for (let f = 0; f < RIDER_SLOTS; f++) if (ids[f] === r.id) { slot = f; break; }
       if (slot < 0) { for (let f = 0; f < RIDER_SLOTS; f++) if (Number.isNaN(ids[f])) { slot = f; ids[f] = r.id; break; } if (slot < 0) continue; }
       const l = L[w & 0xff], s = r.size / l.bike, hl = Math.hypot(r.hx, r.hz) || 1, fx = r.hx / hl, fz = r.hz / hl, c = Math.cos(r.lean), sn = Math.sin(r.lean);
-      // model x (their right) -> (fz, 0, -fx) leaning down by `lean`, y up leaning toward it, z (ahead) -> (fx, 0, fz); at the bicycle's origin
-      m[0] = fz * c * s; m[4] = -sn * s; m[8] = -fx * c * s; m[1] = fz * sn * s; m[5] = c * s; m[9] = -fx * sn * s; m[2] = fx * s; m[6] = 0; m[10] = fz * s;
+      // model x (their right) -> (fz, 0, -fx) leaning down by `lean`, y up leaning toward it, z (ahead) -> (fx, 0, fz), all of it with its front down by `pitch`; at the bicycle's origin
+      const cp = Math.cos(r.pitch), sp = Math.sin(r.pitch);
+      m[0] = (c * fz - sn * sp * fx) * s; m[4] = -sn * cp * s; m[8] = -(c * fx + sn * sp * fz) * s; m[1] = (sn * fz + c * sp * fx) * s; m[5] = c * cp * s; m[9] = (c * sp * fz - sn * fx) * s; m[2] = cp * fx * s; m[6] = -sp * s; m[10] = cp * fz * s;
       m[3] = r.x; m[7] = r.y; m[11] = r.z;
       const turn = r.ridden / (this.metres * r.size);
       clip[0] = clip[1] = clip[2] = l.clip; at[0] = (turn - Math.floor(turn)) * l.frames; at[1] = at[2] = 0;

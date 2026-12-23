@@ -131,6 +131,8 @@ def rough(p, rng):
             o2 = float(np.clip(rng.normal(0.0, STEP[0]), -STEP[1], STEP[1]))
             pts += [b + bz / lz * s + nz * (o + rng.normal(0, 0.003)), b + bz / lz * (s + rng.uniform(0.004, 0.02)) + nz * o2]
             o = o2
+    if len(pts) < 3:                # all its sides are shorter than a cut
+        return p
     g = shapely.make_valid(shapely.Polygon(pts))
     parts = [h for h in shapely.get_parts(g) if h.geom_type == "Polygon" and h.area > 1e-4]
     if not parts:
