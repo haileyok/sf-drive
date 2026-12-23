@@ -12,7 +12,7 @@ export interface SceneJson { scene: string; tris: number; verts: number; instanc
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
   /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number; air: number; /** 0: none */ masks: number };
-  textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; /** its lamps, if they come after the first picture */ lampsLater?: Promise<Float32Array<ArrayBuffer>>; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
+  textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; /** lamps of tiles that came before the renderer had the scene */ lampTiles?: [Float32Array<ArrayBuffer>, [number, number]][]; /** its lamps, if they come after the first picture */ lampsLater?: Promise<Float32Array<ArrayBuffer>>; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
 }
 /** Room behind the instances and their tree for what moves. */
 export const SPARE = 1024;
@@ -38,6 +38,7 @@ async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: numbe
 async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pics: Pic[] }, progress: (share: number, what: string) => void): Promise<Scene> {
   const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? START.yaw), eye: [number, number, number] = [Number(q.get("x") ?? START.x) - 830, 0, Number(q.get("z") ?? START.z) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
   const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words, stream.masks, stream.gauge);
+  s.lampTiles = []; stream.lamps = (l, at) => { s.lampTiles!.push([l, at]); };      // the renderer takes them over when it has the scene
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
   await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; }, o?.pics, stream.means);
