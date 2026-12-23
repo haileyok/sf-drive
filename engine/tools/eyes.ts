@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 /** The ground of a tile: 1024 x 1024 cells of 25 cm, heights (no number: a building) and kinds. */
-export function tileGround(parts: string, i: number, j: number): { h: Float32Array; k: Uint8Array } | null { const f = join(parts, `ground@${i}_${j}`, 'ground.bin'); if (!existsSync(f)) return null; const b = readFileSync(f), n = 1024 * 1024; return { h: new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + n * 4)), k: new Uint8Array(b.buffer.slice(b.byteOffset + n * 4, b.byteOffset + n * 5)) }; }
+export function tileGround(parts: string, i: number, j: number): { h: Float32Array; k: Uint8Array } | null { let f = join(parts, `ground@${i}_${j}`, 'ground.bin'); if (!existsSync(f)) f = join(parts, '../parts_plain', `ground@${i}_${j}`, 'ground.bin'); if (!existsSync(f)) return null; const b = readFileSync(f), n = 1024 * 1024; return { h: new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + n * 4)), k: new Uint8Array(b.buffer.slice(b.byteOffset + n * 4, b.byteOffset + n * 5)) }; }
 export function eyes(parts: string, tiles: [number, number][], count: number, margin = 24): Float32Array {
   const places: number[] = [], all = new Set<string>(); for (const [i, j] of tiles) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) all.add(`${i + a},${j + b}`);
   for (const t of all) {
