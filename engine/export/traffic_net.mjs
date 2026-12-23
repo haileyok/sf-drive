@@ -31,7 +31,7 @@ export function loadNetwork() {
   const laid = existsSync(join(R7, 'data/turns.json')) ? JSON.parse(readFileSync(join(R7, 'data/turns.json'), 'utf8')) : {};
   const halts = existsSync(join(R7, 'data/halts.json')) ? JSON.parse(readFileSync(join(R7, 'data/halts.json'), 'utf8')) : {};
   const plans = sig.intersections ?? sig.plans ?? [];
-  const net = new Network(graph, plans.flatMap((p) => p.approaches ?? []), laid);
+  const net = new Network(graph, plans.flatMap((p) => p.approaches ?? []), laid, false, { freeways: true });
   /** group -> its plan and the phases in which it has green */
   const groupPlan = new Map();
   for (const p of plans) p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const id = String(a); (groupPlan.get(id) ?? groupPlan.set(id, { plan: p, phases: [] }).get(id)).phases.push(i); } });
@@ -63,6 +63,12 @@ export function transitLines(N, raw = join(homedir(), 'scratch-ref/sf-drive/raw/
   }
   return routes;
 }
+
+/** Classes of road that no transit line here drives on (the freeways and their ramps). */
+const OFF_LINES = new Set(['motorway', 'motorway_link', 'trunk_link']);
+/** The levels a path runs on: a lane its road's, a turn those of the lanes it joins. Paths of different levels never meet (a freeway's deck over a street). */
+export const levels = (p) => (p.lane ? [p.lane.edge.level] : [p.turn.from.lane.edge.level, p.turn.to.lane.edge.level]);
+const sameLevel = (a, b) => { const A = levels(a), B = levels(b); return A.some((l) => B.includes(l)); };
 
 /** Half its length, half its width (without the mirrors, which pass over each other), half the distance of its axles: a car, and the long ones of the transit lines. */
 const SIZE = { car: [2.45, 0.95, 1.4], van: [3, 1.05, 1.85], bus: [6.2, 1.28, 3.5], streetcar: [7.3, 1.36, 4.6], cable: [4.7, 1.27, 2.6] };
@@ -180,7 +186,7 @@ export function junctionFix(N, lines = [], DEBUG = null) {
     for (let s = 0; s <= len + 0.01; s += 0.5) { at(L, Math.min(s, len), q); pts.push(s, q.x, q.z); }
     for (const t of L.lane.turns) { const lead = t.turn.lead; if (lead) for (let k = 1; k < lead.length; k++) { at(L, Math.max(0, len - k), q); pts.push(len - k, q.x + q.dz * lead[k], q.z - q.dx * lead[k]); } }
     const lb = bbox(pts.filter((_, i) => i % 3), R);
-    const cand = around(lb).filter((t) => others(L, t));
+    const cand = around(lb).filter((t) => others(L, t) && sameLevel(L, t));
     // the places where turns cross, as stretches: those in the end of the lane pull its stop line back, those at its start make its box
     const hits = new Set();
     for (let i = 0; i < pts.length; i += 3) {
@@ -277,7 +283,7 @@ export function junctionFix(N, lines = [], DEBUG = null) {
     if (r) return r;
     const A = region(t), own = new Set(net.conflicts(t)), out = [];
     for (const o of around([A.box[0] - R2, A.box[1] - R2, A.box[2] + R2, A.box[3] + R2])) {
-      if (o === t) continue;
+      if (o === t || (!own.has(o) && !sameLevel(t, o))) continue;
       const a = t.turn, b = o.turn;
       let hit = own.has(o) || a.to === b.to;
       if (!hit && a.from === b.from) hit = again(t.pts, o.pts) || again(o.pts, t.pts) || crosses(t.pts, o.pts) || crosses(o.pts, t.pts);
@@ -327,6 +333,7 @@ export function routeTurns(N, line, rail) {
   /** lane -> [how far it keeps from the kept side (the left for rails, the right for buses), metres along the route where it begins, where it ends] for the lanes on the route */
   const on = new Map();
   for (const p of net.lanes) {
+    if (p.lane.edge.level !== 0 || OFF_LINES.has(p.lane.edge.cls)) continue;          // the lines keep to the streets
     let d = 0, n = 0, miss = 0, s0 = -1, s1 = -1;
     for (let i = 0; i + 3 < p.pts.length; i += 2) {
       const x = (p.pts[i] + p.pts[i + 2]) / 2, z = (p.pts[i + 1] + p.pts[i + 3]) / 2, dx = p.pts[i + 2] - p.pts[i], dz = p.pts[i + 3] - p.pts[i + 1], l = Math.hypot(dx, dz) || 1;

@@ -22,7 +22,9 @@ export interface Path {
   /** lanes: places that are taken more slowly than the rest, each with metres from the start and m/s; none in most */
   bends: Float32Array | null;
 }
-export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number; /** metres to the left that a car can use (sim.ts) */ room?: number }
+export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; /** yield: a ramp's lane where it merges into a freeway's (with `freeways`) */ ctl: "none" | "stop" | "signal" | "yield"; group: string | null; left: string | null; stop: number; busy: number; /** metres to the left that a car can use (sim.ts) */ room?: number;
+  /** with `freeways`: 1 it runs into a tunnel at its end, nothing on after it (a car is gone there); 2 it comes out of one at its start, nothing into it; 3 both */
+  portal?: number }
 export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number>;
   /** The lanes on both sides of a junction are seldom in line. A car moves over before, on and after it: metres to the right of the lane's line, one number for each metre before the end
    *  of `from` and after the start of `to`. */
@@ -31,7 +33,11 @@ export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null
   skip: number }
 
 const MPH = 0.447, OFF_ROAD = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
+/** With `freeways`: these too, on the ground and on decks (level 1); only busways and service roads are left out, and tunnels. */
+const OFF_ROAD_FREEWAYS = new Set(["busway", "service"]), FREEWAY = new Set(["motorway", "motorway_link", "trunk_link"]);
 const BUSY: Record<string, number> = { trunk: 3, primary: 2.6, secondary: 2, tertiary: 1.3, residential: 0.55, living_street: 0.15 };
+/** With `freeways` (a share of the cars that the eye beside a freeway sees there, not two thirds of them), and the links of the streets. */
+const BUSY_FREEWAYS: Record<string, number> = { ...BUSY, motorway: 2.5, motorway_link: 1, trunk_link: 0.8, primary_link: 1.2, secondary_link: 1, tertiary_link: 0.7 };
 
 /** How hard a car goes round a bend and over to another lane, m/s2. */
 const BEND = 3, OVER = 2.2;
@@ -157,28 +163,34 @@ export class Network {
   /** What is still to be done of it, in pieces of some microseconds: for whoever asked for it `slowly`. */
   readonly work: Generator<void>;
 
-  /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go. `slowly`: it's empty until `work` has been gone through */
-  constructor(g: Graph, approaches: Approach[], laid: Record<string, number[] | null> = {}, slowly = false) {
-    this.laid = laid;
+  /** whether freeways, their ramps and what runs on decks are in it */
+  private readonly freeways: boolean;
+
+  /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go. `slowly`: it's empty until `work` has been gone through.
+   *  `freeways`: the freeways and their ramps too, and whatever runs on a deck (level 1); where lanes of these part and meet, each goes on into the lane beside it or the
+   *  nearest (join()), and a ramp's lane that merges yields. */
+  constructor(g: Graph, approaches: Approach[], laid: Record<string, number[] | null> = {}, slowly = false, opts: { freeways?: boolean } = {}) {
+    this.laid = laid; this.freeways = !!opts.freeways;
     this.work = this.build(g, approaches);
     if (!slowly) while (!this.work.next().done);
   }
 
   private *build(g: Graph, approaches: Approach[]): Generator<void> {
     const node = new Map(g.nodes.map((n) => [n.id, n])), stops = new Map(approaches.map((a) => [`${a.edge}:${a.end}`, a]));
-    const ins = new Map<number, Path[]>(), outs = new Map<number, Path[]>();
+    const ins = new Map<number, Path[]>(), outs = new Map<number, Path[]>(), begins = new Map<Path, number>();
     const add = (m: Map<number, Path[]>, k: number, p: Path) => { const l = m.get(k); if (l) l.push(p); else m.set(k, [p]); };
     // junctions with less than two cars' room between them are one: whoever waited there would stand in the last one
     const up = new Map<number, number>(), root = (j: number): number => { let r = j; for (let k = up.get(r); k !== undefined && k !== r; k = up.get(r)) r = k; return r; };
     const total = (e: GraphEdge) => { let l = 0; for (let i = 1; i < e.points.length; i++) l += Math.hypot(e.points[i][0] - e.points[i - 1][0], e.points[i][1] - e.points[i - 1][1]); return l; };
+    const drives = this.freeways ? (e: GraphEdge) => (e.level === 0 || e.level === 1) && !OFF_ROAD_FREEWAYS.has(e.cls) : (e: GraphEdge) => e.level === 0 && !OFF_ROAD.has(e.cls);
     for (const e of g.edges) {
       const a = node.get(e.a), b = node.get(e.b);
-      if (a && b && e.level === 0 && !OFF_ROAD.has(e.cls) && total(e) - e.trim[0] - e.trim[1] < 10) { const x = root(a.junction), y = root(b.junction); if (x !== y) up.set(y, x); }
+      if (a && b && drives(e) && total(e) - e.trim[0] - e.trim[1] < 10) { const x = root(a.junction), y = root(b.junction); if (x !== y) up.set(y, x); }
     }
     for (const e of g.edges) {
       yield;
       const a = node.get(e.a), b = node.get(e.b);
-      if (!a || !b || e.level !== 0 || OFF_ROAD.has(e.cls)) continue;
+      if (!a || !b || !drives(e)) continue;
       const ja = root(a.junction), jb = root(b.junction), whole = total(e);
       if (ja === jb && whole < 60) continue;
       let [t0, t1] = e.trim;
@@ -197,14 +209,27 @@ export class Network {
         const line = ap ? (end ? ap.stop - t0 : whole - t1 - ap.stop) : len - 1.2;
         const p = this.path(pts, e.speed * MPH, end ? jb : ja);
         if (slow.length) p.bends = Float32Array.from(slow);
-        p.lane = { edge: e, dir: l.dir, name, turns: [], ctl: c?.type ?? "none", group: c?.group ?? ap?.group ?? null, left: ap?.left ?? null, stop: Math.min(len, Math.max(1, line)), busy: BUSY[e.cls] ?? 0.4 };
+        p.lane = { edge: e, dir: l.dir, name, turns: [], ctl: c?.type ?? "none", group: c?.group ?? ap?.group ?? null, left: ap?.left ?? null, stop: Math.min(len, Math.max(1, line)), busy: (this.freeways ? BUSY_FREEWAYS : BUSY)[e.cls] ?? 0.4 };
         if (p.lane.ctl === "signal" && !p.lane.group) p.lane.ctl = "none";
         this.lanes.push(p);
         add(ins, p.junction, p);
         add(outs, end ? ja : jb, p);
+        begins.set(p, end ? ja : jb);
       }
     }
+    if (this.freeways) this.apart();
     for (const [j, list] of ins) { yield; this.join(j, list, outs.get(j) ?? []); }
+    if (this.freeways) {
+      // where a lane runs into a tunnel or comes out of one (tunnels are left out): there a car may go and come in sight
+      const tunnel = new Set<number>();
+      for (const e of g.edges) { const a = node.get(e.a), b = node.get(e.b); if (a && b && e.level === -1 && !OFF_ROAD_FREEWAYS.has(e.cls)) { tunnel.add(root(a.junction)); tunnel.add(root(b.junction)); } }
+      const fed = new Set<Path>();
+      for (const p of this.paths) if (p.turn) fed.add(p.turn.to);
+      for (const p of this.lanes) {
+        const k = (!p.lane!.turns.length && tunnel.has(p.junction) ? 1 : 0) | (!fed.has(p) && tunnel.has(begins.get(p)!) ? 2 : 0);
+        if (k) p.lane!.portal = k;
+      }
+    }
   }
 
   private path(pts: Float64Array, speed: number, junction: number): Path {
@@ -225,9 +250,11 @@ export class Network {
     };
     const u = { x: 0, z: 0, dx: 0, dz: 0 }, v = { ...u };
     const ways: [Path, Path, Way][] = [], into = new Map<Path, number>(), turn = (from: Path, to: Path, way: Way) => { ways.push([from, to, way]); into.set(to, (into.get(to) ?? 0) + 1); };
+    const free = (l: Path[]) => this.freeways && FREEWAY.has(l[0].lane!.edge.cls), fw: [Path[], Path[]][] = [];
+    const outGroups = group(outs);                                            // once: freeJoin knows the groups by who they are
     for (const from of group(ins)) {
       const made: [Way, Path[]][] = [];
-      for (const to of group(outs)) {
+      for (const to of outGroups) {
         at(from[0], from[0].len, u); at(to[0], 0, v);
         const by = Math.atan2(u.dz * v.dx - u.dx * v.dz, u.dx * v.dx + u.dz * v.dz), deg = (by * 180) / Math.PI;   // clockwise = to the right
         const way: Way = Math.abs(deg) < 38 ? "straight" : Math.abs(deg) > 152 ? "back" : deg > 0 ? "right" : "left";
@@ -242,15 +269,244 @@ export class Network {
       const straight = made.some(([w]) => w === "straight");
       for (const [way, to] of made) {
         const n = from.length, m = to.length;
+        if (free(from) && free(to)) { fw.push([from, to]); continue; }
         if (way === "right") turn(from[n - 1], to[m - 1], way);
         else if (way === "left") turn(from[0], to[0], way);
         else for (let i = 0; i < n; i++) turn(from[i], to[n === 1 ? Math.min(m - 1, 0) : Math.min(m - 1, Math.round((i * (m - 1)) / (n - 1)))], way);
         if (!straight && n > 1 && way === "right" && !made.some(([w]) => w === "left")) turn(from[0], to[0], way);
         if (!straight && n > 1 && way === "left" && !made.some(([w]) => w === "right")) turn(from[n - 1], to[m - 1], way);
       }
+      if (this.freeways && !straight && from.length > 2) {
+        // where the way only goes left and right (a ramp that ends at a street), the lanes between go too: the left half left, the right half right
+        const L = made.find(([w, to]) => w === "left" && !(free(from) && free(to))), R = made.find(([w, to]) => w === "right" && !(free(from) && free(to)));
+        for (let i = 1; i < from.length - 1; i++) {
+          if (ways.some(([f]) => f === from[i])) continue;
+          const pick = i < (from.length - 1) / 2 ? L ?? R : R ?? L;
+          if (pick) turn(from[i], pick[0] === "left" ? pick[1][0] : pick[1][pick[1].length - 1], pick[0]);
+        }
+      }
+    }
+    if (fw.length) this.freeJoin(fw, turn);
+    if (this.freeways) {
+      // a freeway's lane that begins here and that nothing runs into: from the nearest lane of a freeway that ends here
+      for (const to of outs) {
+        if (into.has(to) || !FREEWAY.has(to.lane!.edge.cls)) continue;
+        at(to, 0, v);
+        let best: Path | null = null, most = 12;
+        for (const from of ins) {
+          if (!FREEWAY.has(from.lane!.edge.cls) || from.lane!.edge === to.lane!.edge) continue;
+          at(from, from.len, u);
+          const d = Math.hypot(v.x - u.x, v.z - u.z);
+          if (d < most && u.dx * v.dx + u.dz * v.dz > 0.8) { most = d; best = from; }
+        }
+        if (best) turn(best, to, "straight");
+      }
+      // where a ramp's lane and a freeway's run into the same lane, the ramp's yields
+      const feeds = new Map<Path, Path[]>();
+      for (const [from, to] of ways) { const f = feeds.get(to); if (f) f.push(from); else feeds.set(to, [from]); }
+      for (const f of feeds.values()) if (f.some((p) => p.lane!.edge.cls === "motorway")) for (const p of f) if (p.lane!.edge.cls !== "motorway" && p.lane!.ctl === "none") p.lane!.ctl = "yield";
     }
     for (const [from, to, way] of ways) this.turn(j, from, to, way, into.get(to)! > 1);
   }
+
+  /** The lanes of the freeways that meet at one junction (`pairs` of a way's lanes in and out, each from the left to the right as the driver sees them). Where one
+   *  splits, its lanes are shared out from the left and from the right: the ways that leave to the left take its left lanes, those to the right its right lanes,
+   *  the main way the lanes between, and one more on each side where there are fewer lanes than the ways take, a lane that may go either way. Where several run
+   *  together it is the other way round, and the lane they share is where the smaller one gives way. Where one only goes on, each lane into the one that lies
+   *  in line with it. Every lane goes on somewhere and every lane that begins here is fed. */
+  private freeJoin(all: [Path[], Path[]][], turn: (from: Path, to: Path, way: Way) => void): void {
+    const u = { x: 0, z: 0, dx: 0, dz: 0 }, v = { ...u };
+    // not back the other way (the other carriageway that begins at the same junction): that would make it share its lanes out among two
+    const pairs = all.filter(([a, b]) => { at(a[0], a[0].len, u); at(b[0], 0, v); return u.dx * v.dx + u.dz * v.dz > -0.1; });
+    if (!pairs.length) return;
+    const ins = [...new Set(pairs.map(([a]) => a))], outs = [...new Set(pairs.map(([, b]) => b))];
+    let mx = 0, mz = 0, hx = 0, hz = 0, c = 0;
+    for (const g of ins) for (const p of g) { at(p, p.len, u); mx += u.x; mz += u.z; hx += u.dx; hz += u.dz; c++; }
+    mx /= c; mz /= c;
+    for (const g of outs) for (const p of g) { at(p, 0, u); hx += u.dx * (c / outs.flat().length); hz += u.dz * (c / outs.flat().length); }
+    const hl = Math.hypot(hx, hz) || 1, rx = hz / hl, rz = -hx / hl, lat = (s: Spot) => (s.x - mx) * rx + (s.z - mz) * rz;
+    // which lies further right: by where its lanes are some 60 m on, or back
+    const key = (g: Path[], back: boolean) => g.reduce((a, p) => { at(p, back ? Math.max(0, p.len - 60) : Math.min(60, p.len), u); return a + lat(u); }, 0) / g.length;
+    const main = (gs: Path[][]) => gs.reduce((b, g, i) => { const w = (x: Path[]) => (x[0].lane!.edge.cls === "motorway" ? 100 : 0) + x.length; return w(g) > w(gs[b]) ? i : b; }, 0);
+    // two-way proportional: every lane of `a` into one of `b`, and every lane of `b` from one of `a`
+    const both = (a: Path[], b: Path[], go: (x: Path, y: Path) => void) => {
+      const na = a.length, nb = b.length;
+      for (let i = 0; i < na; i++) go(a[i], b[na === 1 ? 0 : Math.round((i * (nb - 1)) / (na - 1))]);
+      for (let j = 0; j < nb; j++) go(a[nb === 1 ? 0 : Math.round((j * (na - 1)) / (nb - 1))], b[j]);
+    };
+    // the lanes of one side shared out among several groups on the other: `one` the side that is single, `many` the groups in their order from the left
+    const share = (one: Path[], many: Path[][], go: (x: Path, groupLane: Path) => void) => {
+      const n = one.length, M = many.reduce((a, g) => a + g.length, 0), g0 = main(many);
+      const L = many.slice(0, g0).reduce((a, g) => a + g.length, 0), R = many.slice(g0 + 1).reduce((a, g) => a + g.length, 0), more = M > n ? 1 : 0;
+      let k = 0;
+      for (let gi = 0; gi < g0; gi++) for (const p of many[gi]) go(one[Math.min(k++, n - 1)], p);
+      k = 0;
+      for (let gi = many.length - 1; gi > g0; gi--) for (let i = many[gi].length - 1; i >= 0; i--) go(one[Math.max(0, n - 1 - k++)], many[gi][i]);
+      let lo = Math.min(n - 1, Math.max(0, L - (L > 0 ? more : 0))), hi = Math.max(0, Math.min(n - 1, n - 1 - R + (R > 0 ? more : 0)));
+      if (hi < lo) hi = lo;
+      both(one.slice(lo, hi + 1), many[g0], go);
+    };
+    if (ins.length === 1 && outs.length === 1) {
+      // in line: the shift of lanes that puts them nearest, where each lane begins traced back along it to where the other ends
+      const a = ins[0], b = outs[0], n = a.length, m = b.length, f = a.map((p) => { at(p, p.len, u); return lat(u); });
+      const al = (s: Spot) => (s.x - mx) * (hx / hl) + (s.z - mz) * (hz / hl);
+      const t = b.map((p) => { at(p, 0, u); const d = u.dx * (hx / hl) + u.dz * (hz / hl); return lat(u) - (al(u) * (u.dx * rx + u.dz * rz)) / Math.max(0.3, d); });
+      let best = 0, cost = Infinity;
+      for (let s = Math.min(0, m - n); s <= Math.max(0, m - n); s++) {
+        let e = 0;
+        for (let i = 0; i < n; i++) if (i + s >= 0 && i + s < m) e += Math.abs(t[i + s] - f[i]);
+        if (e < cost) { cost = e; best = s; }
+      }
+      for (let i = 0; i < n; i++) turn(a[i], b[Math.max(0, Math.min(m - 1, i + best))], "straight");
+      for (let j = 0; j < m; j++) turn(a[Math.max(0, Math.min(n - 1, j - best))], b[j], "straight");
+    } else if (ins.length === 1) share(ins[0], outs.sort((x, y) => key(x, false) - key(y, false)), (x, y) => turn(x, y, "straight"));
+    else if (outs.length === 1) share(outs[0], ins.sort((x, y) => key(x, true) - key(y, true)), (x, y) => turn(y, x, "straight"));
+    else for (const [a, b] of pairs) both(a, b, (x, y) => turn(x, y, "straight"));
+  }
+
+  /** A ramp's lane never lies in a freeway's: where the ramp's way runs along the freeway (before it merges, after it parts) its line often lies within the
+   *  outer lane, and cars on both would drive through each other. Each point of a ramp's lane nearer than a lane's width to the outer lane of a freeway's
+   *  that goes the same way (same level) is moved out to that, on the side where the ramp's lane lies where it is further away. Before the lanes are joined. */
+  private apart(): void {
+    const W = 3.5, NEAR = 8, u = { x: 0, z: 0, dx: 0, dz: 0 };
+    const free = this.lanes.filter((p) => p.lane!.edge.cls === "motorway"), box = free.map((p) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < p.pts.length; i += 2) { a = Math.min(a, p.pts[i]); b = Math.min(b, p.pts[i + 1]); c = Math.max(c, p.pts[i]); d = Math.max(d, p.pts[i + 1]); } return [a - NEAR, b - NEAR, c + NEAR, d + NEAR]; });
+    const groupOf = new Map<Path, Path[]>();
+    for (const p of free) { const k = `${p.lane!.edge.id}:${p.lane!.dir}`; let g = [...groupOf.values()].find((x) => `${x[0].lane!.edge.id}:${x[0].lane!.dir}` === k); if (!g) g = [p]; else g.push(p); groupOf.set(p, g); }
+    // the offset of (x, z) to the right of lane q at its nearest place, and the heading there; null if not alongside within NEAR
+    const off = (q: Path, x: number, z: number, hx: number, hz: number, reach = NEAR, anyWay = false, beyond = 2): [number, number, number, number, number] | null => {
+      let best = Infinity, bs = 0;
+      for (let k = 0; k + 1 < q.pts.length / 2; k++) {
+        const ax = q.pts[k * 2], az = q.pts[k * 2 + 1], bx = q.pts[k * 2 + 2], bz = q.pts[k * 2 + 3], l2 = (bx - ax) ** 2 + (bz - az) ** 2 || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l2)), e = (x - ax - t * (bx - ax)) ** 2 + (z - az - t * (bz - az)) ** 2;
+        if (e < best) { best = e; bs = q.cum[k] + t * Math.sqrt(l2); }
+      }
+      if (best > reach * reach) return null;
+      at(q, bs, u);
+      if ((!anyWay && u.dx * hx + u.dz * hz < 0.87) || Math.abs((x - u.x) * u.dx + (z - u.z) * u.dz) > beyond) return null;   // same way, within 30 degrees; not beyond its ends
+      const a = (x - u.x) * u.dx + (z - u.z) * u.dz;                      // (beyond an end: the place there on its line)
+      return [(x - u.x) * -u.dz + (z - u.z) * u.dx, u.x + u.dx * a, u.z + u.dz * a, u.dx, u.dz];
+    };
+    let movedLanes = 0;
+    // what was moved spreads to the points around it, less and less, one metre aside for every SLANT along: no corners where moved and unmoved points meet
+    const SLANT = 6;
+    const taper = (p: Path, old: Float64Array) => {
+      const n = p.pts.length / 2, dx = new Float64Array(n), dz = new Float64Array(n);
+      for (let i = 0; i < n; i++) { dx[i] = p.pts[i * 2] - old[i * 2]; dz[i] = p.pts[i * 2 + 1] - old[i * 2 + 1]; }
+      const pass = (i: number, j: number) => {                               // from point j onto point i
+        const seg = Math.hypot(old[i * 2] - old[j * 2], old[i * 2 + 1] - old[j * 2 + 1]), m = Math.hypot(dx[j], dz[j]), keep = m - seg / SLANT;
+        if (keep > 0 && keep > Math.hypot(dx[i], dz[i])) { dx[i] = (dx[j] * keep) / m; dz[i] = (dz[j] * keep) / m; }
+      };
+      for (let i = 1; i < n; i++) pass(i, i - 1);
+      for (let i = n - 2; i >= 0; i--) pass(i, i + 1);
+      for (let i = 0; i < n; i++) { p.pts[i * 2] = old[i * 2] + dx[i]; p.pts[i * 2 + 1] = old[i * 2 + 1] + dz[i]; }
+    };
+    const remeasure = (p: Path) => {
+      const before = p.len, cum = measure(p.pts);
+      p.cum = cum; p.len = cum[cum.length - 1];
+      p.lane!.stop = Math.max(1, Math.min(p.len, p.lane!.stop + (p.len - before)));
+      if (p.bends) { const k = p.len / Math.max(1e-6, before); for (let b = 0; b + 2 < p.bends.length; b += 3) { p.bends[b] *= k; p.bends[b + 1] *= k; } }
+    };
+    for (const p of this.lanes) {
+      const cls = p.lane!.edge.cls;
+      if (cls !== "motorway_link" && cls !== "trunk_link") continue;
+      const n = p.pts.length / 2, lvl = p.lane!.edge.level;
+      // per point: the freeway group alongside and the offsets to each of its lanes
+      const near: ({ g: Path[]; o: number[]; at: [number, number, number, number][] } | null)[] = [];
+      for (let i = 0; i < n; i++) {
+        const x = p.pts[i * 2], z = p.pts[i * 2 + 1];
+        at(p, p.cum[i], u);
+        const hx = u.dx, hz = u.dz;
+        let found: (typeof near)[number] = null, least = Infinity;
+        for (let f = 0; f < free.length; f++) {
+          const q = free[f], b = box[f];
+          if (x < b[0] || x > b[2] || z < b[1] || z > b[3] || q.lane!.edge.level !== lvl) continue;
+          const r = off(q, x, z, hx, hz);
+          if (!r || Math.abs(r[0]) >= least) continue;
+          least = Math.abs(r[0]);
+          const g = groupOf.get(q)!, o: number[] = [], spots: [number, number, number, number][] = [];
+          for (const k of g) { const s = k === q ? r : off(k, x, z, hx, hz, 30); if (s) { o.push(s[0]); spots.push([s[1], s[2], s[3], s[4]]); } }   // (those of its lanes alongside here)
+          found = { g, o, at: spots };
+        }
+        near.push(found);
+      }
+      // which side of each group: where it lies beyond all its lanes (all of them alongside there), by how far and for how long on either side; none where it
+      // lies beyond the other side much too (it crosses the freeway, on a level of its own that the map doesn't tell)
+      const sums = new Map<Path[], [number, number]>();
+      for (const e of near) {
+        if (!e || e.o.length < e.g.length) continue;
+        const lo = Math.min(...e.o), hi = Math.max(...e.o), s2 = sums.get(e.g) ?? [0, 0];
+        if (lo > 0) s2[0] += lo; else if (hi < 0) s2[1] -= hi;
+        sums.set(e.g, s2);
+      }
+      const side = new Map<Path[], number>();
+      for (const [g, [plus, minus]] of sums) if (Math.max(plus, minus) > 0.5 && Math.min(plus, minus) < 0.35 * Math.max(plus, minus)) side.set(g, plus > minus ? 1 : -1);
+      // the ramp's own lanes between this one and the freeway: each a lane's width further out
+      const own = this.lanes.filter((q) => q !== p && q.lane!.edge === p.lane!.edge && q.lane!.dir === p.lane!.dir);
+      let moved = false;
+      const old = Float64Array.from(p.pts);
+      for (let i = 0; i < n; i++) {
+        const e = near[i], sgn = e ? side.get(e.g) : undefined;
+        if (!e || !sgn) continue;
+        // the outer lane on that side: the one with the least offset towards it
+        let j = -1, bestO = Infinity;
+        for (let m = 0; m < e.o.length; m++) { const v = e.o[m] * sgn; if (v < bestO) { bestO = v; j = m; } }
+        const [sx, sz, dx, dz] = e.at[j], x = p.pts[i * 2], z = p.pts[i * 2 + 1];
+        let inner = 0;
+        for (const q of own) { let d = Infinity, qx = 0, qz = 0; for (let k = 0; k < q.pts.length; k += 2) { const e2 = (q.pts[k] - x) ** 2 + (q.pts[k + 1] - z) ** 2; if (e2 < d) { d = e2; qx = q.pts[k]; qz = q.pts[k + 1]; } } if (((qx - x) * -dz + (qz - z) * dx) * sgn < -1) inner++; }
+        const want = W * (1 + inner);
+        if (j < 0 || bestO >= want || bestO < -want - W * 0.5) continue;     // deep inside the group it is some other way's, not alongside
+        p.pts[i * 2] = sx - dz * want * sgn; p.pts[i * 2 + 1] = sz + dx * want * sgn;
+        moved = true;
+      }
+      if (!moved) continue;
+      movedLanes++;
+      taper(p, old);
+      remeasure(p);
+    }
+    // then ramps beside ramps (two that run side by side into the same freeway, the map's lines one on the other): taken from the one nearest the freeway out,
+    // each beside those before it, away from the freeway where they lie on each other
+    const ramps = this.lanes.filter((p) => p.lane!.edge.cls === "motorway_link" || p.lane!.edge.cls === "trunk_link");
+    const fw = (x: number, z: number, hx: number, hz: number, lvl: number, reach = 18, anyWay = false): number | null => {   // offset to the nearest freeway lane alongside (to its right as off() has it)
+      let best: number | null = null;
+      for (let f = 0; f < free.length; f++) { const b = box[f]; if (x < b[0] - reach || x > b[2] + reach || z < b[1] - reach || z > b[3] + reach || free[f].lane!.edge.level !== lvl) continue; const r = off(free[f], x, z, hx, hz, reach, anyWay); if (r && (best === null || Math.abs(r[0]) < Math.abs(best))) best = r[0]; }
+      return best;
+    };
+    // how far from the freeway: furthest in its last 60 m alongside, else in its first (as join() orders the groups that meet)
+    const dist = new Map<Path, number>();
+    for (const p of ramps) {
+      const lvl = p.lane!.edge.level, there = (s: number) => { at(p, Math.max(0, Math.min(p.len, s)), u); const r = fw(u.x, u.z, u.dx, u.dz, lvl, 40, true); return r === null ? null : Math.abs(r); };   // (one that comes in at an angle too)
+      const most = (a: number, b: number) => { let m: number | null = null; for (let s2 = a; s2 <= b; s2 += 5) { const r = there(s2); if (r !== null) m = Math.max(m ?? 0, r); } return m; };
+      dist.set(p, most(p.len - 60, p.len) ?? most(0, 60) ?? Infinity);
+    }
+    ramps.sort((a, b) => dist.get(a)! - dist.get(b)!);
+    const done: Path[] = [];
+    for (const p of ramps) {
+      const lvl = p.lane!.edge.level, n = p.pts.length / 2;
+      const others = done.filter((q) => q.lane!.edge !== p.lane!.edge && q.lane!.edge.level === lvl && !p.lane!.turns.some((t) => t.turn!.to === q) && !q.lane!.turns.some((t) => t.turn!.to === p));
+      done.push(p);
+      if (!others.length) continue;
+      let moved = false;
+      const old = Float64Array.from(p.pts);
+      for (let i = 0; i < n; i++) {
+        const x = p.pts[i * 2], z = p.pts[i * 2 + 1];
+        at(p, p.cum[i], u);
+        const hx = u.dx, hz = u.dz;
+        let r: ReturnType<typeof off> = null;
+        for (const q of others) { const t = off(q, x, z, hx, hz, 15, false, 12); if (t && (!r || Math.abs(t[0]) < Math.abs(r[0]))) r = t; }   // (some way beyond the other's end: where they meet one ends a little before)
+        if (!r || Math.abs(r[0]) >= W) continue;
+        const [o, sx, sz, dx, dz] = r;
+        let sgn = Math.abs(o) > 1 ? Math.sign(o) : 0;
+        if (!sgn) { const f = fw(sx, sz, dx, dz, lvl); if (f === null) continue; sgn = f > 0 ? 1 : -1; }   // on the other one: further from the freeway than it
+        p.pts[i * 2] = sx - dz * W * sgn; p.pts[i * 2 + 1] = sz + dx * W * sgn;
+        moved = true;
+      }
+      if (moved) { movedLanes++; taper(p, old); remeasure(p); }
+    }
+    this.apartLanes = movedLanes;
+  }
+
+  /** ramp lanes moved out of a freeway's (apart()) */
+  apartLanes = 0;
 
   private offset(p: Path): number {
     // distance of the lane to the edge's own line, positive to the right of a -> b

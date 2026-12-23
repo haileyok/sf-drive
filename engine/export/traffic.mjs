@@ -15,6 +15,10 @@
  * of a lane, a lane's `box` at its start where nobody may stand, a turn's `clear` (metres after it until its car is out of the way), and each turn's
  * conflicts as [turn, metres along that turn past which its car is out of the way, ...], whatever junction they belong to; and a lane's `narrow`, the bends it
  * shares with the lane the other way where cars would touch (traffic_net.mjs narrows: one way at a time). The page (engine/src/moves/traffic.ts) loads the tiles near the eye and forgets the far ones. Run the tiles after ground and props.
+ * Freeways and their ramps are in it too (lanes `fast`): a way on a deck takes its heights from the decks of the ground parts (deck.pak, deck2.pak: decks.mjs,
+ * the smoothest line through them and the ways before and after); a lane that runs into a tunnel or off the map has `portal` 1, one that comes out of one 2
+ * (`onto`: metres until it is on the map); a turn into a lane two tiles away or more names that tile (`home`). Path numbers change with the network: run
+ * all tiles and the part together.
  * Meshes that stand nowhere by themselves (`moving`): for each body one mesh with all its materials (paint as car_paint, lamps as car_lamp, whose
  * instance word says which burn), one wheel, the rear wheels, the whole car for far away; for each signal head of the library its lenses lit, one mesh
  * per colour, in its own coordinates.
@@ -28,7 +32,8 @@ import { addGlb, readManifest, openGlb } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, driverSeat } from './props_cars.mjs';
 import { at } from '../../src/world/traffic/network.ts';
-import { loadNetwork, junctionFix, transitLines, narrows, tileKey, R7 } from './traffic_net.mjs';
+import { loadNetwork, junctionFix, transitLines, narrows, tileKey, R7, levels } from './traffic_net.mjs';
+import { candidates, smoothest, onMap, keyAt } from './decks.mjs';
 import { LIT, CARD, START, CLEAR, lensesOf } from './signal_lenses.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -43,6 +48,10 @@ const scene = ([x, z]) => [+(x - ORIGIN[0]).toFixed(2), +(z - ORIGIN[2]).toFixed
 const r2 = (v) => Math.round(v * 100) / 100;
 /** Seconds of the green in which the hand flashes (src/world/signals.ts). */
 const PED = 'signal_head_ped';
+/** Metres of the ways before and after a path on a deck whose heights count in its own (onDeck). */
+const CONTEXT = 80;
+/** The kinds of road that are freeways or their ramps. */
+const FREEWAY = { motorway: 1, motorway_link: 1, trunk_link: 1 };
 
 // ---------------------------------------------------------------- the lanes of tiles
 
@@ -50,6 +59,10 @@ if (TILES.length) {
   let t0 = performance.now();
   const N = loadNetwork(), F = junctionFix(N, transitLines(N, RAW)), NW = narrows(N);
   console.log(`network: ${N.net.paths.length} paths over ${N.byTile.size} tiles, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  /** the lanes that something runs into from the map (from a lane of a tile with ground); the turns into each lane */
+  const fed = new Set(), feeds = new Map();
+  for (const q of N.net.paths) if (q.turn) (feeds.get(q.turn.to) ?? feeds.set(q.turn.to, []).get(q.turn.to)).push(q);
+  for (const q of N.net.paths) if (q.turn && onMap(N.home.get(q.turn.from.junction))) fed.add(q.turn.to);
   const grid = JSON.parse(readFileSync(join(R7, 'data/height.json'), 'utf8')), gridBin = readFileSync(join(R7, 'data/height.bin'));
   /** The 2 m grid of the round where no ground tile has anything. */
   const coarse = (x, z) => {
@@ -69,21 +82,62 @@ if (TILES.length) {
     for (const dir of [FINE_PARTS, PLAIN_PARTS]) { const f = join(dir, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) { heads = JSON.parse(readFileSync(f, 'utf8')).heads; from = dir === FINE_PARTS ? 'fine' : 'plain'; break; } }
     heads = heads.filter((h) => N.groupPlan.has(String(h.group)));
     if (!paths.length && !heads.length) { console.log(`${key}: no lanes, no signals: no file`); continue; }
+    if (!onMap(key)) { console.log(`${key}: off the map (no ground part): no file`); continue; }
     // the ground under them: the box of all their points
     const box = tileBox(i, j);
-    for (const p of paths) for (let k = 0; k < p.pts.length; k += 2) { box[0] = Math.min(box[0], p.pts[k] - 3); box[1] = Math.min(box[1], p.pts[k + 1] - 3); box[2] = Math.max(box[2], p.pts[k] + 3); box[3] = Math.max(box[3], p.pts[k + 1] + 3); }
+    const pad = (p) => (levels(p).some((l) => l > 0) ? CONTEXT + 10 : 3);   // a path on a deck looks at the ways before and after it too (onDeck)
+    for (const p of paths) for (let k = 0, e = pad(p); k < p.pts.length; k += 2) { box[0] = Math.min(box[0], p.pts[k] - e); box[1] = Math.min(box[1], p.pts[k + 1] - e); box[2] = Math.max(box[2], p.pts[k] + e); box[3] = Math.max(box[3], p.pts[k + 1] + e); }
     const ground = groundAt(box);
     let fromGrid = 0, samples = 0;
     const yAt = (x, z, near) => { samples++; const g = ground(x, z, near); if (g !== null) return g; fromGrid++; return coarse(x, z); };
-    /** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. */
+    const pointAt = (p, s) => { at(p, Math.min(p.len, s), spot); return [spot.x, spot.z]; };
+    /** What a path runs on: 2 on a deck (a lane of level 1, or a turn to or from one), 1 a freeway or ramp on the ground (which may be up on a deck where it
+     *  comes from one or goes onto one), 0 a street. */
+    const kind = (q) => (levels(q).some((l) => l > 0) ? 2 : (q.lane ?? q.turn.from.lane).edge.cls in FREEWAY ? 1 : 0);
+    /** Candidates [height, cost] at world (x, z) on a path of that kind: the decks (decks.mjs: cost 0 on a deck, 0.3 for a freeway on the ground), the drawn
+     *  ground (2 where a deck is there for one on a deck, else 0; 1 where it is bare for one on a deck), and round7's 2 m grid, which knows no bridges (0.5;
+     *  where the drawn ground has a bridge in it, a street under it keeps to the grid). */
+    const cand = (k, x, z, near, R = 12) => {
+      if (k && !onMap(keyAt(x, z))) return [];                              // off the map nothing is known: a bridge keeps its height
+      const g = yAt(x, z, near), c = k ? candidates(x, z, g, R, k === 2 ? 2 : 0, k === 2 ? 1 : 0, k === 2 ? 0 : 0.3) : [[g, 0]];
+      if (k < 2 || c.length === 1) c.push([coarse(x, z), k === 2 ? 1.5 : 0.5]);
+      return c;
+    };
+    /** The candidates of CONTEXT metres of the ways before `p` (back, nearest first) or after it: the one of the same level where they part or meet. */
+    const around = (p, back) => {
+      const out = [];
+      for (let cur = p, n = 0; out.length < CONTEXT && n < 8; n++) {
+        const lv = levels(cur), lvl = back ? lv[0] : lv[lv.length - 1], list = back ? (cur.lane ? feeds.get(cur) ?? [] : [cur.turn.from]) : cur.lane ? cur.lane.turns : [cur.turn.to];
+        const next = list.find((q) => levels(q).every((l) => l === lvl)) ?? list[0];
+        if (!next) break;
+        const k = kind(next);
+        for (let m = 1; out.length < CONTEXT && m <= next.len; m++) { const [x, z] = pointAt(next, back ? next.len - m : m); out.push(cand(k, x, z)); }
+        cur = next;
+      }
+      return out;
+    };
+    let decked = 0, gridded = 0;
+    /** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. The middle where it keeps the path smoothest among the
+     *  candidates (decks.mjs smoothest; for one on a deck or a freeway, together with the ways before and after it), either side the candidate nearest to that
+     *  (or the middle where none is within 60 cm: the drawn deck can be narrower than the lanes). */
     const under = (p) => {
-      const out = [], n = Math.max(1, Math.ceil(p.len));
-      let last = null;
-      for (let k = 0; k <= n; k++) {
-        at(p, Math.min(p.len, k), spot);
-        const rx = spot.dz, rz = -spot.dx, mid = yAt(spot.x, spot.z, last ?? undefined);
-        last = mid;
-        out.push(r2(yAt(spot.x - rx * 0.78, spot.z - rz * 0.78, mid)), r2(mid), r2(yAt(spot.x + rx * 0.78, spot.z + rz * 0.78, mid)));
+      const k = kind(p), n = Math.max(1, Math.ceil(p.len)), mids = [], sides = [], grounds = [];
+      let last;
+      for (let m = 0; m <= n; m++) {
+        at(p, Math.min(p.len, m), spot);
+        const rx = spot.dz, rz = -spot.dx, x = spot.x, z = spot.z, c = cand(k, x, z, last);
+        const g = yAt(x, z, last);
+        last = g; grounds.push(g); mids.push(c);
+        sides.push([-0.78, 0.78].map((o) => cand(k, x + rx * o, z + rz * o, last, 3)));
+      }
+      const before = k ? around(p, true).reverse() : [], after = k ? around(p, false) : [];
+      const y = smoothest([...before, ...mids, ...after]).slice(before.length, before.length + mids.length), out = [];
+      for (let m = 0; m <= n; m++) {
+        const h = y[m] === y[m] ? y[m] : grounds[m];
+        if (k === 2 && Math.abs(h - grounds[m]) > 1.5) decked++;
+        if (k < 2 && Math.abs(h - grounds[m]) > 1.5) gridded++;
+        const [l, r] = sides[m].map((c) => c.reduce((b, [v]) => (b !== b || Math.abs(v - h) < Math.abs(b - h) ? v : b), NaN));
+        out.push(r2(!(Math.abs(l - h) <= 0.6) ? h : l), r2(h), r2(!(Math.abs(r - h) <= 0.6) ? h : r));
       }
       return out;
     };
@@ -103,11 +157,23 @@ if (TILES.length) {
         if (stop < l.stop) pulled++;
         o.lane = { name: l.name, street: l.edge.name ?? '', ctl: l.ctl, group: l.group === null ? null : String(l.group), left: l.left === null ? null : String(l.left), stop: r2(stop), busy: l.busy, turns: l.turns.map((t) => t.id), halts: N.halts[l.name] ?? null };
         if (box > 0) o.lane.box = r2(box);
+        if (l.edge.cls in FREEWAY) o.lane.fast = 1;
+        // a car is gone at its end where it runs into a tunnel or all its ways lead off the map; one may come in at its start in sight where it comes out
+        // of a tunnel or from off the map (`onto`: metres from its start where it comes onto the map)
+        const gone = (l.portal ?? 0) & 1 || (l.turns.length > 0 && l.turns.every((t) => !onMap(N.home.get(t.turn.to.junction)))) ? 1 : 0;
+        let on = 0;
+        if (!fed.has(p)) { for (; on < p.len && !onMap(keyAt(...pointAt(p, on))); on += 2); }
+        const comes = (l.portal ?? 0) & 2 || on > 0 || (!fed.has(p) && !onMap(keyAt(...pointAt(p, 0)))) ? 2 : 0;
+        if (gone | comes) o.lane.portal = gone | comes;
+        if (on > 0) o.lane.onto = Math.min(r2(on), r2(p.len));
         if (NW.has(p.id)) o.lane.narrow = NW.get(p.id).flat();
       } else {
         const t = p.turn, clear = F.clear(p);
         o.turn = { from: t.from.id, to: t.to.id, way: t.way, skip: r2(t.skip), lead: t.lead ? Array.from(t.lead, r2) : null, trail: t.trail ? Array.from(t.trail, r2) : null, conflicts: F.conflicts(p).flatMap(([c, m]) => [c.id, r2(m)]) };
         if (clear > 0) o.turn.clear = r2(clear);
+        // the lane it runs into lies two tiles or more away (a long freeway lane lies in the tile of its end): the page asks for that tile too while this one is near
+        const home = N.home.get(t.to.junction);
+        if (home !== key && onMap(home)) { const [a, b] = home.split('_').map(Number); if (Math.max(Math.abs(a - i), Math.abs(b - j)) >= 2) o.turn.home = home; }
       }
       return o;
     });
@@ -115,7 +181,7 @@ if (TILES.length) {
     const text = JSON.stringify(data), file = join(TILES_DIR, `moves.${key}.json`);
     writeFileSync(`${file}.new`, text);
     renameSync(`${file}.new`, file);
-    const lanes = paths.filter((p) => p.lane).length, row = { tile: key, s: +((performance.now() - t0) / 1000).toFixed(2), kB: Math.round(text.length / 1000), lanes, turns: paths.length - lanes, heads: heads.length, headsFrom: from, plans: plans.length, pulled, grid: samples ? +(fromGrid / samples).toFixed(3) : 0 };
+    const lanes = paths.filter((p) => p.lane).length, row = { tile: key, s: +((performance.now() - t0) / 1000).toFixed(2), kB: Math.round(text.length / 1000), lanes, turns: paths.length - lanes, heads: heads.length, headsFrom: from, plans: plans.length, pulled, decked, gridded, grid: samples ? +(fromGrid / samples).toFixed(3) : 0 };
     rows.push(row);
     console.log(JSON.stringify(row));
   }
