@@ -27,6 +27,7 @@
 import type { Ground, Grid, Layout, Shot } from "./drive";
 import type { Solid } from "./solid";
 import type { Pose, Put } from "./moves/walkers";
+import { road } from "./road";
 
 /** ahead, side: -1 .. 1 (W/S, D/A); run: Shift held; jog: a jog kept */
 export interface Steps { ahead: number; side: number; run: boolean; jog?: boolean }
@@ -47,6 +48,8 @@ const STILL = 0.15, WALKING = 0.9;
 const ARM = 2.5, AIM = 1.42, CAM_UP = 1.6, FOV = 50, PAST = 0.42;
 /** her size round the middle, to keep out of walls and poles */
 const RADIUS = 0.25;
+/** how near the middle of one of the crowd (road.folk) she comes, and the camera: the camera's arm is shorter while somebody stands where it would be */
+const FOLK = 0.5, FOLK_LENS = 0.42;
 /** her_start: the frame where its first foot leaves the ground, the one where it hands over to the walk (its right foot down, the left one just
  * off the ground), and where that is in the walk's cycle. her_stop: where it begins against the walk's cycle (its left foot down where the walk's
  * is; her_stop_r with the right one, which the walk puts down at 0.485 of its cycle), the frame where it stands, frames of the walk's cycle */
@@ -294,13 +297,20 @@ export class Her {
     const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch), far = ARM + Math.min(0.8, this.speed * 0.15);
     let room = far;
     if (this.solid) for (let r = 0.6; r <= far; r += 0.25) if (this.solid.inside(tx - sy * cp * r, tz - cy * cp * r, ty - sp * r)) { room = Math.max(0.9, r - 0.35); break; }
+    // and not in one of the crowd: they keep out of where it is (crowd/sim.ts), but one may walk backwards into them
+    const F = road.folk;
+    for (let r = 1.0; r <= room; r += 0.2) {
+      const ax = tx - sy * cp * r, az = tz - cy * cp * r; let hit = false;
+      for (let i = 0; i < F.n && !hit; i++) { const dx = F.data[i * 4] - ax, dz = F.data[i * 4 + 1] - az; hit = dx * dx + dz * dz < FOLK_LENS * FOLK_LENS; }
+      if (hit) { room = Math.max(0.9, r - 0.3); break; }
+    }
     this.camBack += (room - this.camBack) * (1 - Math.exp(-dt * (room < this.camBack ? 25 : 3)));
     const r = this.camBack, ex = tx - sy * cp * r, ez = tz - cy * cp * r;
     const ey = Math.max(ty - sp * r + (CAM_UP - AIM) * 0.4, this.height(ex, ez) + 0.35);
     if (Number.isNaN(this.camX)) { this.camX = ex; this.camY = ey; this.camZ = ez; }
     const k = 1 - Math.exp(-dt * 16);
     this.camX += (ex - this.camX) * k; this.camZ += (ez - this.camZ) * k; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 10));
-    o.x = this.camX; o.y = this.camY; o.z = this.camZ;
+    o.x = this.camX; o.y = this.camY; o.z = this.camZ; road.lens.on = true; road.lens.x = this.camX; road.lens.z = this.camZ;
     o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D;
     o.pitch = Math.atan2(ty - this.camY, Math.hypot(tx - this.camX, tz - this.camZ)) * D;
     o.fov = FOV + Math.min(8, this.speed * 1.5);
@@ -320,6 +330,13 @@ export class Her {
     S.qx = this.x; S.qz = this.z; S.qs = 0; S.qc = 1; S.qhl = RADIUS; S.qhw = RADIUS; S.qlo = this.y + 0.1; S.qhi = this.y + 1.6; S.qlight = 1;
     const n = S.ask();
     for (let i = 0; i < n; i++) { const t = S.touches[i]; this.x += t.nx * t.depth; this.z += t.nz * t.depth; }
+    // the crowd's people: half the way out of each (they step out of her way the rest)
+    const F = road.folk;
+    for (let i = 0; i < F.n; i++) {
+      const dx = this.x - F.data[i * 4], dz = this.z - F.data[i * 4 + 1], d = Math.hypot(dx, dz);
+      if (d >= FOLK || d < 1e-4 || (S && S.inside(this.x + (dx / d) * (FOLK - d) * 0.5, this.z + (dz / d) * (FOLK - d) * 0.5, this.y + 0.4))) continue;
+      const k = ((FOLK - d) * 0.5) / d; this.x += dx * k; this.z += dz * k;
+    }
   }
 
   /** the ground's height at (x, z): the first grid round it, else the function beyond (drive.ts) */

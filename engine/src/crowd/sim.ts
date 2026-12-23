@@ -64,6 +64,7 @@ export interface World {
   hour: number; /** the clock of the traffic lights */ lights: number; x: number; y: number; z: number;
   /** the way the eye looks, and the cosine of half the angle it sees */ dx: number; dz: number; wide: number;
   cars: Cars; /** somebody else on foot (her): `on` false when she isn't */ other: { on: boolean; x: number; z: number; vx: number; vz: number };
+  /** the camera behind her while she walks: nobody walks into it (it would look out of a body) */ lens: { on: boolean; x: number; z: number };
 }
 
 const near = (a: number) => { a %= 6.283185307; return a > Math.PI ? a - 6.283185307 : a < -Math.PI ? a + 6.283185307 : a; };
@@ -72,6 +73,8 @@ const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d
 /** Metres around the eye in which there are people, and out of sight of which they come and go. */
 export const FAR = 150, SOON = 70;
 const CELL = 2.5, CELLS = 4096;
+/** Metres that two people keep between their middles at the least, and that each keeps from her and from the camera behind her. */
+const APART = 0.46, FROM_HER = 0.52, FROM_LENS = 0.42;
 /** Metres from one friend to the other, side by side. */
 const BESIDE = 0.64;
 /** Metres within which nobody should look like somebody else. */
@@ -93,7 +96,7 @@ export class Crowd {
   count = 0;
   time = 0;
   /** for tests: what went on */
-  readonly told = { red: 0, crossings: 0, bumps: 0, stuck: 0, closed: 0, steps: 0 };
+  readonly told = { red: 0, crossings: 0, bumps: 0, stuck: 0, closed: 0, turned: 0, steps: 0 };
   /** how many belong within `reach` of the eye now (before the pool's limit) */
   want = 0;
   /** metres round the eye in which people come and go: FAR, less where more belong there than the pool has (they keep as close together as they should, nearer the eye) */
@@ -235,6 +238,7 @@ export class Crowd {
       while (lo < hi) { const k = (lo + hi) >> 1; if (upTo[k] < r) lo = k + 1; else hi = k; }
       const e = edges[lo], s = this.rnd() * n.len[e], o = n.spot(e, s, this.p), d = Math.hypot(o.x - w.x, o.z - w.z);
       if (d > this.reach || (!first && (d < Math.min(SOON * 0.6, this.reach * 0.5) || this.sees(w, o.x, o.z, FAR))) || (first && d < 3)) continue;
+      if ((w.other.on && Math.hypot(o.x - w.other.x, o.z - w.other.z) < 3) || (w.lens.on && Math.hypot(o.x - w.lens.x, o.z - w.lens.z) < 2)) continue;       // not in her, nor at her elbow
       if (o.lo + o.hi < 0.1 && this.rnd() < 0.7) continue;
       const p = this.come(e, s, w.hour);
       if (!p) return;
@@ -450,6 +454,27 @@ export class Crowd {
    * 1: so it is; 2: they are in a car's outline (it came up to them), and `outX, outZ` is the nearest place beside it, where they step first; 0: neither.
    */
   private outX = 0; private outZ = 0;
+  /**
+   * She stands or walks on their way ahead: past her on the side with room (their right if both have), as wide of her as FROM_HER and a hand; `outX, outZ` the place
+   * to make for. False if she isn't in the way.
+   */
+  private round_(p: Person, w: World): boolean {
+    // from where they are (p.s is where they make for, about a metre on)
+    const n = this.net, h = w.other, me = clamp(n.nearest(p.e, p.x, p.z, p.s, 3), 0, n.len[p.e]), s = clamp(n.nearest(p.e, h.x, h.z, me, 4), 0, n.len[p.e]), ahead = (s - me) * p.dir;
+    if (ahead < -0.5 || ahead > 3.5) return false;
+    const o = n.spot(p.e, s, this.q), across = (h.x - o.x) * -o.dz + (h.z - o.z) * o.dx, along = (h.x - o.x) * o.dx + (h.z - o.z) * o.dz;
+    if (Math.abs(along) > 0.6 || across < -o.lo - 0.8 || across > o.hi + 0.8) return false;
+    const off = clamp(p.off, -o.lo, o.hi), gap = FROM_HER + 0.14;
+    if (Math.abs(off - across) >= gap && Math.abs(p.lat - across) >= gap * 0.8) return false;       // they pass wide enough as it is
+    const left = across + gap, right = across - gap, lOk = left <= o.hi + 0.05, rOk = right >= -o.lo - 0.05;
+    if (!lOk && !rOk) return false;                                                                   // no room either side: meet() slows them, and they turn in time
+    // one's right is the edge's right going forward, its left going back
+    const mine = p.dir > 0 ? right : left, other = p.dir > 0 ? left : right, mineOk = p.dir > 0 ? rOk : lOk, otherOk = p.dir > 0 ? lOk : rOk;
+    const to = mineOk ? mine : other; void otherOk;
+    const at = clamp(me + p.dir * clamp(ahead + 0.7, 0.6, 1.2), 0, n.len[p.e]), r = n.spot(p.e, at, this.q);
+    this.outX = r.x - r.dz * to; this.outZ = r.z + r.dx * to;
+    return true;
+  }
   private blocked(p: Person, tx: number, tz: number, w: World): number {
     const X = tx - p.x, Z = tz - p.z, d = Math.hypot(X, Z) || 1, x = p.x + (X / d) * 0.65, z = p.z + (Z / d) * 0.65, D = w.cars.data;
     for (let i = 0; i < w.cars.n; i++) {
@@ -541,15 +566,54 @@ export class Crowd {
     if (ahead < 1.1 && Math.abs(left) < wide) this.slow = Math.min(this.slow, clamp((vx * hs + vz * hc + 0.25 + (ahead - wide) * 0.8) / Math.max(0.4, p.pace), 0.05, 1));
   }
 
+  /**
+   * Nobody walks through her, the camera behind her, or anybody else: whoever has come nearer than APART to another (FROM_HER, FROM_LENS) steps out of them by the
+   * shortest way, a share of it from each of two, all of it from her and the camera, at most 0.25 m a step, and not off the free width of the way. Her they see
+   * coming and go round (meet()); the camera only nudges them aside, as it should not seem to be there.
+   */
+  private apart(p: Person, w: World): void {
+    const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL), P = this.pool;
+    let mx = 0, mz = 0;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      for (let i = this.cellFirst[this.cell(cx + a, cz + b)]; i >= 0; i = this.cellNext[i]) {
+        const q = P[i];
+        if (q === p || Math.floor(q.x / CELL) !== cx + a || Math.floor(q.z / CELL) !== cz + b) continue;
+        const dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz;
+        if (d2 >= APART * APART) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-3) { mx += Math.cos(p.yaw) * APART * 0.5; mz -= Math.sin(p.yaw) * APART * 0.5; continue; }        // on the same spot: to one's right
+        const k = ((APART - d) * 0.6) / d; mx += dx * k; mz += dz * k;
+      }
+    }
+    for (let o = 0; o < 2; o++) {
+      const on = o ? w.lens.on : w.other.on, x = o ? w.lens.x : w.other.x, z = o ? w.lens.z : w.other.z, r = o ? FROM_LENS : FROM_HER;
+      if (!on) continue;
+      const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz);
+      if (d >= r) continue;
+      if (d < 1e-3) { mx += Math.cos(p.yaw) * r; mz -= Math.sin(p.yaw) * r; continue; }
+      const k = (r - d) / d; mx += dx * k; mz += dz * k;
+    }
+    if (!mx && !mz) return;
+    const m = Math.hypot(mx, mz); if (m > 0.25) { mx *= 0.25 / m; mz *= 0.25 / m; }
+    // along the way it may go as it likes; across only within the free width
+    const n = this.net, o = n.spot(p.e, clamp(n.nearest(p.e, p.x, p.z, p.s, 2.5), 0, n.len[p.e]), this.q), lat = (p.x - o.x) * -o.dz + (p.z - o.z) * o.dx;
+    const along = mx * o.dx + mz * o.dz, across = mx * -o.dz + mz * o.dx, to = clamp(lat + across, Math.min(lat, -o.lo - 0.1), Math.max(lat, o.hi + 0.1)) - lat;
+    p.x += o.dx * along - o.dz * to; p.z += o.dz * along + o.dx * to;
+  }
+
   private move(p: Person, w: World): void {
     const n = this.net, l = this.looks[p.look];
-    let tx = NaN, tz = NaN, want = p.pace, stop = false;
+    let tx = NaN, tz = NaN, want = p.pace, stop = false, passing = false;
+    // held up beside her on the way to their friend: on alone (they meet again further on, or not)
+    if (p.friend && w.other.on && p.held > 2 && Math.hypot(w.other.x - p.x, w.other.z - p.z) < 1.5) { p.friend = null; p.held = 0; }
     const f = p.friend;
     if (f && f.does !== STANDS && p.does !== STANDS) {
       // beside the friend where there is room, behind where there isn't
       const s = clamp(n.nearest(f.e, f.x, f.z, f.s, 4), 0, n.len[f.e]), o = n.spot(f.e, s, this.p), sx = Math.cos(f.yaw), sz = -Math.sin(f.yaw), lat = (f.x + sx * BESIDE * p.side - o.x) * -o.dz + (f.z + sz * BESIDE * p.side - o.z) * o.dx;
       if (lat < -o.lo - 0.15 || lat > o.hi + 0.15 || this.things.taken(f.e, s, f.dir, 0.4, 1.7, lat)) p.behind = this.time + 0.8;
-      const room = this.time > p.behind, k = room ? BESIDE * p.side : 0, b = room ? 0.05 : -0.85;
+      let room = this.time > p.behind;
+      if (room && w.other.on && Math.hypot(f.x + sx * BESIDE * p.side - w.other.x, f.z + sz * BESIDE * p.side - w.other.z) < FROM_HER + 0.2) { p.behind = this.time + 0.8; room = false; }   // she stands there: behind the friend
+      const k = room ? BESIDE * p.side : 0, b = room ? 0.05 : -0.85;
       tx = f.x + sx * k + Math.sin(f.yaw) * b; tz = f.z + sz * k + Math.cos(f.yaw) * b;
       if (!room) {                                                        // and not in what stands behind the friend
         const at = (tx - o.x) * -o.dz + (tz - o.z) * o.dx, y = this.things.free(f.e, s - 0.85 * f.dir, f.dir, 0.1, 0.1, at, o.lo + 0.2, o.hi + 0.2) - at;
@@ -610,6 +674,7 @@ export class Crowd {
         }
       }
       if (Number.isNaN(tx)) { tx = p.x; tz = p.z; }
+      if (p.does === WALKS && w.other.on && this.round_(p, w)) { tx = this.outX; tz = this.outZ; passing = true; }
       if (p.does === WAITS) {
         const d = Math.hypot(tx - p.x, tz - p.z);
         if (d < (p.v < 0.05 ? 0.2 : 0.09)) stop = true; else want = Math.min(want, 0.25 + d);
@@ -636,7 +701,12 @@ export class Crowd {
       }
     }
     const her = w.other;
-    if (her.on) this.meet(her.x, her.z, her.vx, her.vz, 0.6, false);
+    if (her.on) this.meet(her.x, her.z, her.vx, her.vz, passing ? 0.3 : 0.5, false);           // going round her (round_()), they slow only if still on her
+    // she stands in a way too narrow to go round her (less than a body's room on either side): back after a while, as where things shut it
+    if (her.on && p.held > 1.6 && this.time > p.behind && p.does === WALKS && !p.friend && (her.x - p.x) * this.hs + (her.z - p.z) * this.hc > 0 && Math.hypot(her.x - p.x, her.z - p.z) < 1.4) {
+      const o = n.spot(p.e, clamp(n.nearest(p.e, her.x, her.z, p.s, 3), 0, n.len[p.e]), this.q), lat = (her.x - o.x) * -o.dz + (her.z - o.z) * o.dx;
+      if (lat + o.lo + 0.1 < FROM_HER + 0.1 && o.hi + 0.1 - lat < FROM_HER + 0.1) { p.dir = -p.dir; p.aim += Math.PI; p.behind = this.time + 4; p.held = 0; this.told.turned++; }
+    }
     // a car that comes right at one: away
     p.flee = Math.max(0, p.flee - STEP);
     let fx = 0, fz = 0;
@@ -658,6 +728,8 @@ export class Crowd {
       const m = Math.hypot(X, Z) || 1; X /= m; Z /= m;
     }
     p.held = stop || p.v > 0.25 ? (p.held < 0 ? p.held + STEP : 0) : p.held < 0 ? p.held + STEP : p.held > 2.2 ? -1.6 : p.held + STEP;
+    // her they never squeeze past: only each other
+    if (p.held < 0 && her.on) { const X = her.x - p.x, Z = her.z - p.z, a = X * this.hs + Z * this.hc; if (a > 0 && a < 1.2 && Math.abs(-X * this.hc + Z * this.hs) < 0.6) p.held = 0; }
     if (p.held < 0) {
       slow = Math.max(slow, 0.6);
       const o = n.spot(p.e, clamp(p.s, 0, n.len[p.e]), this.p);
@@ -670,6 +742,7 @@ export class Crowd {
     p.yaw += clamp(turn * (stop ? 0.16 : 0.42), -rate * STEP, rate * STEP);
     if (!stop && Math.abs(turn) > 1.2) p.v = Math.min(p.v, 0.55);
     p.x += Math.sin(p.yaw) * p.v * STEP + clamp(hx, -0.05, 0.05); p.z += Math.cos(p.yaw) * p.v * STEP + clamp(hz, -0.05, 0.05);
+    this.apart(p, w);
     // the ground
     const s = clamp(n.nearest(p.e, p.x, p.z, p.s, 2.5), 0, n.len[p.e]), o = n.spot(p.e, s, this.p);
     let lat = (p.x - o.x) * -o.dz + (p.z - o.z) * o.dx;

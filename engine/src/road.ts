@@ -6,12 +6,18 @@
 export const MOST_CARS = 128;
 /** at most so many people of the crowd on a roadway at once that cars know of */
 export const MOST_FEET = 32;
+/** and so many of them nearest to her, whom she doesn't walk through */
+export const MOST_FOLK = 12;
 
 export const road = {
   /** the coupe: whether it is there, the middle of its outline, heading as a unit vector (x, z), speed along it and over the ground, half length and width */
   me: { on: false, x: 0, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 2.25, hw: 0.95, horn: false },
   /** her on foot (main.ts writes it), as the coupe: cars brake for her when she stands or steps in their way */
   her: { on: false, x: 0, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 0.3, hw: 0.3, horn: false },
+  /** the camera behind her while she walks (her.ts writes it): the crowd keeps out of it */
+  lens: { on: false, x: 0, z: 0 },
+  /** the crowd's people nearest to her (moves/walkers.ts writes them, `n` of them, every frame): x, z, speed to x, to z; she doesn't walk through them, nor the camera */
+  folk: { n: 0, data: new Float32Array(MOST_FOLK * 4) },
   /** where the eye looks, as a unit vector (x, z), for the crowd (moves/walkers.ts), who come and go where nobody looks; main.ts writes it */
   view: { dx: 0, dz: 1 },
   /** the crowd's people on a roadway (moves/walkers.ts writes them, `n` of them, every frame), each as her: cars wait for them as for her */
