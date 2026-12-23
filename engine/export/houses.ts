@@ -18,6 +18,7 @@ import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { escapes, doorways, probe as openings, type Doorway, type Opening } from "../../src/buildings/facade";
+import { marquees } from "../../src/buildings/hall";
 import { Sink, SHADE, SLIM, PLAIN_LOOK, type Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, District, TileJson } from "../../src/buildings/types";
@@ -317,9 +318,24 @@ function mat(name: string, m: Record<string, unknown>) {
 }
 /** Light of a strip of lit office windows by colour temperature: about the brightness of the cool pane's (pane far lit cool), its colour that of a lamp of so many kelvin. */
 const KELVIN_EMIT: Record<number, number[]> = { 3000: [46, 32, 19], 3700: [46, 36, 26], 4300: [46, 39, 31] };
+/** How bright the back wall of a lit room shines, cd/m2 (KELVIN_EMIT is some 34). A flat wall of L cd/m2 and A m2 sends out pi L A lumens. */
+const ROOM_GLOW = 35, ROOM_GLOW_HOME = 9;
+const roomGlow = { rooms: 0, lumens: 0 };
 /** Pictures made here, by name: each made once. */
 const madePics = new Map<string, string>();
 const madePic = (name: string, make: () => Buffer) => { let p = madePics.get(name); if (p === undefined) { const b = make(); p = (part ? part.pictureBytes(b, name) : name) as string; madePics.set(name, p); } return p; };
+/** A venetian blind's slats, 32 to the picture (3.4 cm each over 0.27 m): pale, a shadow under each, the strings. */
+function slatsPic() {
+  return madePic("venetian_slats.png", () => {
+    const W = 64, px = new Uint8Array(W * W * 4);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const f = y % 2 === 1 ? 0.55 : 1, s = x === 20 || x === 44 ? 0.8 : 1, g = Math.round(235 * f * s); px.set([g, g, g, 255], (y * W + x) * 4); }
+    return png(W, W, px);
+  });
+}
+/** Greens of house plants. */
+const PLANT_GREENS = [[0.08, 0.16, 0.05], [0.12, 0.2, 0.07], [0.06, 0.12, 0.06], [0.16, 0.22, 0.08]];
+/** What plain hung in homes' windows: plants, lamps, air conditioners. */
+const plainStats = { plants: 0, lamps: 0, coolers: 0 };
 /** A PNG of w x h pixels, RGBA. */
 function png(w: number, h: number, px: Uint8Array) {
   const chunk = (type: string, data: Buffer) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, "latin1"); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
@@ -343,6 +359,54 @@ function officeInside(u: number, v: number, lit = false): number[] {
   if (Math.abs(v - H) < 0.006) a = lit ? 0.1 : 0.015;
   return [s8(a * 0.98), s8(a), s8(a * 1.03)];
 }
+/**
+ * A lit window of a home seen from the street at night, as a share (linear, 0..1) of its material's brightness (paneHome): one of HOME_VIEWS pictures, u across, v down from the
+ * top. Rooms seen through bare glass: a ceiling lit from below and its edge (0), a lamp's pool of light in a dark room, left or right (1, 2), a pendant with its cone (3), a
+ * bookshelf against a lit wall (4), a lit doorway at the back of a dark room (5), a television's blue on the walls (6), a kitchen's cabinets over a lit splashback (7), a framed
+ * picture (8), nearly dark (9), a plant before a lit wall (15); and what hangs there, lit from behind: a drawn curtain's folds (10), a sheer (11), a roller blind (12), a venetian
+ * blind's slats (13), a cafe curtain over the lower half (14). Each darkens to its edges (the reveal, the frame).
+ */
+const HOME_VIEWS = 16;
+function homeView(c: number, u: number, v: number): number[] {
+  const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const blob = (cu: number, cv: number, su: number, sv: number) => Math.exp(-((u - cu) ** 2) / su - ((v - cv) ** 2) / sv);
+  const folds = (n: number) => 0.5 + 0.5 * Math.sin(u * Math.PI * 2 * n + 0.7 * Math.sin(u * 9.3 + c));
+  const ceiling = (e: number) => (v < e ? 0.6 + 0.35 * (1 - Math.abs(u - 0.5) * 1.3) * (1 - 0.4 * (v / e)) : 0.42 * (1 - 0.6 * ((v - e) / (1 - e)))) * (Math.abs(v - e) < 0.01 ? 0.55 : 1);
+  let L = 0.1, rgb = [1, 1, 1];
+  switch (c) {
+    case 0: L = ceiling(0.3); break;
+    case 1: case 2: { const x = c === 1 ? 0.2 : 0.8, shade = Math.abs(u - x) < 0.08 && v > 0.52 && v < 0.62 ? 1 : 0; L = Math.max(shade, 0.06 + 0.8 * blob(x, 0.6, 0.07, 0.12)); break; }
+    case 3: L = (v < 0.1 ? 0.35 : 0.2 + 0.12 * (1 - v)) + blob(0.5, 0.16, 0.003, 0.003) + 0.3 * Math.exp(-((u - 0.5) ** 2) / 0.06) * sm(0.15, 0.45, v) * (1 - sm(0.8, 1, v)); break;
+    case 4: {
+      L = 0.5 - 0.2 * v;
+      if (u > 0.5) { const row = Math.floor(v / 0.2), f = v / 0.2 - row, spine = fh(Math.floor(u * 40) * 1.7 + row * 3.1); L = f > 0.85 ? 0.03 : f < 0.15 + 0.3 * spine ? 0.04 : 0.08 + 0.2 * spine; }
+      break;
+    }
+    case 5: L = u > 0.3 && u < 0.55 && v > 0.22 && v < 0.96 ? 0.85 - 0.15 * v : 0.08 + 0.05 * (1 - v) + (v > 0.85 ? 0.25 * blob(0.43, 0.97, 0.03, 0.01) : 0); break;
+    case 6: { L = 0.05 + 0.5 * blob(0.6, 0.62, 0.12, 0.1) * (0.85 + 0.15 * fh(Math.floor(v * 9) * 1.3)); rgb = [0.55, 0.72, 1.15]; break; }
+    case 7: L = v < 0.12 ? 0.5 : v < 0.42 ? (Math.abs(((u * 4) % 1) - 0.5) > 0.47 ? 0.05 : 0.12) : v < 0.445 ? 1 : v < 0.62 ? 0.78 - 0.5 * (v - 0.445) : v < 0.66 ? 0.2 : 0.09; break;
+    case 8: { const inF = u > 0.28 && u < 0.72 && v > 0.24 && v < 0.56, inP = u > 0.31 && u < 0.69 && v > 0.27 && v < 0.53; L = inP ? 0.18 + 0.12 * fh(Math.floor(u * 12) + Math.floor(v * 9) * 7.1) : inF ? 0.06 : 0.52 - 0.28 * v; break; }
+    case 9: L = 0.04 + 0.25 * blob(0.1, 0.9, 0.03, 0.05); break;
+    case 10: L = (0.3 + 0.32 * folds(5.5)) * (0.75 + 0.35 * blob(0.5, 0.55, 0.15, 0.2)) * (v > 0.965 ? 0.6 : 1) * (v < 0.03 ? 0.5 : 1); break;
+    case 11: L = 0.5 + 0.1 * folds(9) + 0.25 * blob(0.45, 0.5, 0.1, 0.2); break;
+    case 12: L = (0.28 + 0.12 * (1 - v) + 0.2 * blob(0.5, 0.6, 0.2, 0.3)) * (v > 0.965 ? 0.15 : 1); break;
+    case 13: { const f = (v * 14) % 1; L = (f < 0.72 ? 0.22 + 0.18 * f : 0.85) * (0.8 + 0.25 * blob(0.5, 0.5, 0.2, 0.3)); break; }
+    case 14: L = v > 0.52 ? (0.3 + 0.25 * folds(8)) : Math.abs(v - 0.5) < 0.02 ? 0.08 : v < 0.12 ? 0.75 : 0.45 - 0.2 * v; break;
+    case 15: { const leaf = [[0.18, 0.75, 0.012, 0.02], [0.28, 0.66, 0.01, 0.015], [0.1, 0.62, 0.008, 0.02], [0.33, 0.8, 0.012, 0.01], [0.22, 0.55, 0.006, 0.012]].some(([cu, cv, a, b]) => (u - cu) ** 2 / a + (v - cv) ** 2 / b < 1); L = leaf || (v > 0.86 && u > 0.12 && u < 0.32) ? 0.05 : 0.55 - 0.22 * v; break; }
+  }
+  const e = Math.min(u, 1 - u, v, 1 - v), k = Math.max(0, L) * (0.15 + 0.85 * sm(0, 0.08, e));
+  return rgb.map((q) => Math.min(1, q * k));
+}
+/** homeView's pictures side by side in one strip, each 128 x 192 pixels (sRGB), for the emissive map of lit windows without a room. */
+function homePic() {
+  return madePic("home_windows_lit.png", () => {
+    const cw = 128, H = 192, W = cw * HOME_VIEWS, px = new Uint8Array(W * H * 4), s8 = (x: number) => Math.round(Math.min(1, x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055) * 255);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = Math.floor(x / cw), q = homeView(c, ((x % cw) + 0.5) / cw, (y + 0.5) / H); px.set([s8(q[0]), s8(q[1]), s8(q[2]), 255], (y * W + x) * 4); }
+    return png(W, H, px);
+  });
+}
+/** How warm a home's lit window is (2700, 3000, 3200, 4000 K; the colour of a lamp of so many kelvin at a luminance of 1) and how bright, cd/m2 where its picture is white. */
+const HOME_TONES = [[1.42, 0.92, 0.48], [1.35, 0.94, 0.56], [1.3, 0.95, 0.62], [1.18, 0.98, 0.8]], HOME_TONE_K = [2700, 3000, 3200, 4000], HOME_NITS = [8, 12, 17, 25];
 /** officeInside as a picture of 256 pixels square, for a pane of its own (uv 0..1 over the pane). */
 function insidePic(lit = false) {
   return madePic(lit ? "office_inside_lit.png" : "office_inside.png", () => {
@@ -367,7 +431,16 @@ function maskPic(q: number, lit = false) {
   });
 }
 /** A picture into the part: its 1024 copy where houses_small_tex.py made one (insides behind glass, curtains, entrance tiles, Chinatown's and the granite), else the full one. */
-const pic = (file: string) => (part ? part.picture(existsSync(join(TEX, "small", file)) ? join(TEX, "small", file) : join(TEX, file), file) : file);
+const picMemo = new Map<string, string>();
+let picPart: unknown = null;
+const pic = (file: string) => {
+  if (!part) return file;
+  // looked up once a file (materials are asked for over and over, and each look on the disk costs)
+  if (picPart !== part) { picMemo.clear(); picPart = part; }
+  let p = picMemo.get(file);
+  if (p === undefined) { p = part.picture(existsSync(join(TEX, "small", file)) ? join(TEX, "small", file) : join(TEX, file), file) as string; picMemo.set(file, p); }
+  return p;
+};
 /**
  * Full-size scans with height (houses_scans.py) in place of the game's pictures for brick, stone and stucco: metres per picture, how deep the relief that wall.wgsl draws from
  * the height is (m), and how much its hollows darken. Ashlar is sawn stone in a regular bond (courses of 44 cm, joints of 5 mm), its faces flat: only joints and pits
@@ -381,6 +454,10 @@ const SCANS: Record<string, { size: number; depth: number; cavity: number }> = {
   ashlar: { size: 2.2, depth: 0.006, cavity: 0.25 },
   stucco: { size: 3.2, depth: 0.003, cavity: 0.15 },
 };
+/** Layers whose pictures are others than the game's (houses_granite_cut_tex.py: cut granite with thin joints for the deep dark rustication). */
+const LAYER_PICS: Record<string, string> = { granite: "granite_cut" };
+/** A tiling layer's colour and detail pictures (not scans). */
+const layerPics = (name: string) => ({ color: pic(`${LAYER_PICS[name] ?? name}_c.webp`), detail: pic(`${LAYER_PICS[name] ?? name}_d.png`) });
 /** Metres per picture of a layer. */
 const sizeOf = (l: number) => SCANS[LAYERS[l].name]?.size ?? LAYERS[l].size;
 /**
@@ -391,7 +468,7 @@ const wallMats = new Set<number>();
 function layerMat(l: number): number {
   const L = LAYERS[l], S = SCANS[L.name];
   if (S) return asWall(mat(L.name, { family: "wall", color: pic(`${L.name}_sc.webp`), detail: pic(`${L.name}_sd.png`), height: pic(`${L.name}_sh.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S.size, L.gain, l, S.depth, S.cavity, 0, 0, 0, 0, 0, 0, 0] }));
-  if (L.size > 0) return asWall(mat(L.name, { family: "wall", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [L.size, L.gain, l, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
+  if (L.size > 0) return asWall(mat(L.name, { family: "wall", ...layerPics(L.name), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [L.size, L.gain, l, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
   // doors, garage doors, ornament and the sheets of names: pictures over the whole thing, tinted
   return mat(L.name, { family: "pbr", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [Math.min(0.85, L.gain * 0.42)].flatMap((g) => [g, g, g]), rough: 1, metal: 0, bump: 1 });
 }
@@ -403,6 +480,11 @@ const M = {
   // the same glass, dusty and grimy: darker through, the mirror softer
   glassDusty: () => mat("glass dusty", { family: "pbr", flags: ["glass"], base: [0.88, 0.88, 0.86], rough: 0.07, metal: 0 }),
   glassGrimy: () => mat("glass grimy", { family: "pbr", flags: ["glass"], base: [0.76, 0.76, 0.72], rough: 0.14, metal: 0 }),
+  /**
+   * The same glass in front of a room that is lit at night: it shines by a hundredth of a candela (nothing one sees), so that tools/lumps.ts keeps it glass from 400 m on
+   * where it makes every other glass opaque and dark, and the room's shining back wall or blind still shows through it from afar.
+   */
+  glassLit: (q: number) => mat(["glass lit", "glass dusty lit", "glass grimy lit"][q], { family: "pbr", flags: ["glass"], base: [[0.96, 0.97, 0.96], [0.88, 0.88, 0.86], [0.76, 0.76, 0.72]][q], rough: [0.02, 0.07, 0.14][q], metal: 0, emit: [0.01, 0.01, 0.01] }),
   spandrel: () => mat("spandrel", { family: "pbr", base: [0.5, 0.5, 0.5], rough: 0.08, metal: 0 }),
   sash: () => mat("sash paint", { family: "pbr", base: [0.82, 0.82, 0.82], rough: 0.42, metal: 0 }),
   roomWall: () => mat("room wall", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0 }),
@@ -418,7 +500,12 @@ const M = {
   /** The back of an office window's box (plain, level 1): the room as a picture, its panels lit in the floor's hours. */
   backOffice: (kelvin: number) => { const k = kelvin < 3300 ? 3000 : kelvin < 4000 ? 3700 : 4300; return mat(`office back ${k}`, { family: "pbr", flags: ["timed"], color: insidePic(), emissive: insidePic(true), base: [1, 1, 1], rough: 0.9, metal: 0, emit: KELVIN_EMIT[k].map((v) => Math.round(v * 1.6)) }); },
   pane: () => mat("pane far", { family: "pbr", base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0 }),
-  paneLit: (warm: boolean) => mat(warm ? "pane far lit warm" : "pane far lit cool", { family: "pbr", flags: ["timed"], base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0, emit: warm ? [30, 22, 14] : [40, 40, 36] }),
+  // plain's homes: a venetian blind's slats; a pot and a plant on the sill; an air conditioner
+  slatsFar: () => mat("venetian far", { family: "pbr", color: slatsPic(), base: [0.85, 0.85, 0.85], rough: 0.6, metal: 0 }),
+  slats: () => mat("venetian", { family: "pbr", flags: ["thin"], color: slatsPic(), base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0, p: [0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  pot: () => mat("flower pot", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.8, metal: 0 }),
+  leaves: () => mat("house plant", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.75, metal: 0 }),
+  cooler: () => mat("air conditioner", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.5, metal: 0.2 }),
   shadeFar: () => mat("blind far", { family: "pbr", color: pic("linen_c.webp"), detail: pic("linen_d.png"), base: [0.8, 0.8, 0.8], rough: 0.9, metal: 0, bump: 0.3 }),
   // a run of lit windows of an office floor laid on the wall as one strip (plainStrips): the pane where the mask (pictures made here, by the share of glass in a cell) is,
   // the wall between; neutral white in three steps, or a floor dim with only its corridor lights on
@@ -432,7 +519,13 @@ const M = {
   crown: () => mat("crown floodlit", { family: "pbr", flags: ["timed", "nocast"], base: [0.5, 0.48, 0.45], rough: 0.8, metal: 0, emit: [9, 8.2, 7] }),
   /** The red obstruction lamps on the corners of the tallest roofs. */
   beacon: () => mat("aviation red", { family: "pbr", flags: ["timed", "nocast"], base: [0.3, 0.02, 0.02], rough: 0.4, metal: 0, emit: [400, 6, 3] }),
-  glow: (warm: boolean) => mat(warm ? "window glow warm" : "window glow cool", { family: "pbr", flags: ["timed"], base: [0.12, 0.11, 0.1], rough: 0.9, metal: 0, emit: warm ? [34, 25, 16] : [44, 44, 40] }),
+  // the back wall of a lit room, shining a little in the hours of its lamps (ROOM_GLOW cd/m2), so that from afar, where no lamp is drawn, the window still shines; the lamps are
+  // made weaker by what it sends out
+  roomBackLit: (kelvin: number, home: boolean) => { const k = kelvin < 3300 ? 3000 : kelvin < 4000 ? 3700 : 4300; return mat(`room back lit ${k}${home ? " home" : ""}`, { family: "pbr", flags: ["timed"], base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0, emit: KELVIN_EMIT[k].map((v) => Math.round((v * (home ? ROOM_GLOW_HOME : ROOM_GLOW)) / 34 * 10) / 10) }); },
+  // homes' (and hotels', schools'...) lit windows without a room: the glass laid on the wall, the back of a window's box, a blind or curtain lit from behind; homeView's pictures
+  paneHome: (tone: number, tier: number) => mat(`pane home lit ${HOME_TONE_K[tone]} ${HOME_NITS[tier]}`, { family: "pbr", flags: ["timed"], emissive: homePic(), base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0, emit: HOME_TONES[tone].map((v) => Math.round(v * HOME_NITS[tier] * 10) / 10) }),
+  backHome: (tone: number, tier: number) => mat(`room far lit ${HOME_TONE_K[tone]} ${HOME_NITS[tier]}`, { family: "pbr", flags: ["timed"], emissive: homePic(), base: [0.12, 0.11, 0.1], rough: 0.9, metal: 0, emit: HOME_TONES[tone].map((v) => Math.round(v * HOME_NITS[tier] * 10) / 10) }),
+  shadeHome: (tone: number, tier: number) => mat(`blind far lit ${HOME_TONE_K[tone]} ${HOME_NITS[tier]}`, { family: "pbr", flags: ["timed"], emissive: homePic(), base: [0.8, 0.8, 0.8], rough: 0.9, metal: 0, emit: HOME_TONES[tone].map((v) => Math.round(v * HOME_NITS[tier] * 6) / 10) }),
   // what glows where a lamp burns: it has its light in `lights`, so it is `lit`. emit in cd/m² (the shade of a lamp, a panel in a shop's ceiling)
   shade: () => mat("lamp shade", { family: "pbr", flags: ["lit", "thin", "nocast", "timed"], base: [0.8, 0.74, 0.62], rough: 0.8, metal: 0, emit: [900, 700, 430], p: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
   // behind the panes (thin: light comes through, p[0] of it): curtains of linen or jacquard, sheers, roller shades, the slats of blinds. The pictures are grey with a mean of
@@ -834,7 +927,7 @@ function rusts(out: Mesh, ox: number, oz: number, hk: number) {
 
 /**
  * Tags at the street: on walls that face a street or an open lot, at the height of a hand, names sprayed in a hurry (invented), now and then a throw-up of fat letters
- * filled in silver or white and outlined. Fresh ones over the painted out patches of wall.wgsl, older ones under them, some scrubbed to a ghost. They are the wall's own
+ * filled in a colour and outlined. Fresh ones over the painted out patches of wall.wgsl, older ones under them, some scrubbed to a ghost. They are the wall's own
  * triangles marked as spray (bit 7 of x's first byte, byte 2 the colour, how much is left and whether fresh), so the wall's picture, dirt and soot go on in them.
  * Run down houses get many, new ones hardly any.
  */
@@ -957,8 +1050,9 @@ function streetTags(out: Mesh, f0: number, foot: Foot, hk: number, fine: boolean
         };
         if (thrown) {
           // outline: the letters in black (or red or blue) pushed four ways and down to one side, then the fill
-          const fill = [2, 2, 2, 1, 1, 7, 10, 5][Math.floor(r(14) * 8)], line = r(15) < 0.75 ? 0 : r(15) < 0.88 ? 3 : 4, d = 0.012 + 0.012 * r(16), sh = 0.02 + 0.02 * r(17);
-          for (const [du, dy] of [[-d, 0], [d, 0], [0, d], [0, -d], [sh, -sh]]) for (const s2 of txt.shapes) put(s2, du, dy, sx(line));
+          // (no silver and no shadow thrown down to one side: on a wall from near those read as letters of metal standing on it)
+          const fill = [7, 10, 5, 3, 8, 1][Math.floor(r(14) * 6)], line = r(15) < 0.75 ? 0 : r(15) < 0.88 ? 3 : 4, d = 0.01 + 0.008 * r(16);
+          for (const [du, dy] of [[-d, 0], [d, 0], [0, d], [0, -d]]) for (const s2 of txt.shapes) put(s2, du, dy, sx(line));
           lift += 0.0012;
           for (const s2 of txt.shapes) put(s2, 0, 0, sx(fill));
           tagStats.throws++;
@@ -1060,7 +1154,7 @@ function plainLevel(c: number[], n: number[], sill: number): number {
 }
 function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: boolean, seen: Shops, foot: Foot, far = false) {
   const P = at("position", g), N = at("normal", g), U = at("fuv", g), T = at("ftint", g), D = at("fdat", g), TR = at("ftrim", g), W = at("fwin", g), W2 = at("fwin2", g);
-  const slim = PLAIN && fine;
+  const slim = fine;
   for (let a = 0; a + 3 < g.vertexCount; a += 4) {
     const use = W2[a * 4 + 3];
     if (use === USE.spill) continue;
@@ -1077,6 +1171,8 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     const pt = (u: number, v: number, w: number) => [c0[0] + t[0] * (u - U0) * su + n[0] * w, c0[1] + (v - V0) * sv, c0[2] + t[2] * (u - U0) * su + n[2] * w];
     const kb = D[a * 4 + 3], k = kb & 15, sparse = (kb & 32) !== 0, bare = (kb & 64) !== 0, seed = D[a * 4 + 1], layer = own ? 2 : D[a * 4];
     const shop = use === USE.shop, curtain = k === SASH.curtain;
+    // plain dresses homes' and hotels' windows of its own (homeDress); air conditioners hang in old blocks' and hotels' windows
+    const homeLike = use === USE.home || use === USE.hotel, acLike = homeLike && (use === USE.hotel || ["apartment_old", "commercial_old", "midcentury"].includes(foot.b?.style ?? ""));
     let cw = W[a * 4] * 0.05, ch = W[a * 4 + 1] * 0.025;
     const ow = W[a * 4 + 2] * 0.025, oh = W[a * 4 + 3] * 0.025, sill = W2[a * 4] * 0.025;
     const cas = shop ? 0 : W2[a * 4 + 1] * 0.005, rev = shop ? 0 : W2[a * 4 + 2] * 0.005;
@@ -1109,8 +1205,39 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
      */
     const plainWindow = (x0: number, x1: number, y0: number, y1: number, hh: number, R: number, lvl: number) => {
       const j = Math.floor(((y0 + y1) / 2) / ch), ol = use === USE.office ? officeLight(floorOf((y0 + y1) / 2), side) : null;
+      /**
+       * How a home's or a hotel's window is dressed: the kind for each household (a floor and 5 m of the wall), how far for each window. A hotel has the same curtains in
+       * every room, drawn aside, half shut or shut. Rollers and blinds hang down from the top by `drawn`; curtains are shut by it.
+       */
+      const homeDress = () => {
+        const um = ((x0 + x1) / 2) * su, hk = fh(seed * 1.7 + j * 3.3 + Math.floor(um / 5) * 0.71 + 0.41), wk = fh(seed * 0.37 + j * 1.9 + um * 0.53 + hh * 7.1);
+        if (use === USE.hotel) {
+          const hc = DYES[Math.floor(fh(seed * 0.91 + 0.3) * DYES.length)];
+          return wk < 0.45 ? { kind: DRESS.curtainsSheer, drawn: 0.15 + 0.2 * hh, col: hc, wk } : wk < 0.75 ? { kind: DRESS.curtains, drawn: 0.35 + 0.3 * hh, col: hc, wk } : { kind: DRESS.heavy, drawn: 0.9 + 0.1 * hh, col: hc, wk };
+        }
+        const kind = hk < 0.16 ? DRESS.none : hk < 0.42 ? DRESS.roller : hk < 0.56 ? DRESS.venetian : hk < 0.8 ? DRESS.curtains : hk < 0.9 ? DRESS.sheer : DRESS.heavy;
+        const drawn = kind === DRESS.roller || kind === DRESS.venetian ? (wk < 0.12 ? 1 : wk < 0.3 ? 0.06 : 0.12 + 0.8 * hh) : kind === DRESS.curtains ? 0.15 + 0.35 * hh : kind === DRESS.heavy ? 0.55 + 0.45 * hh : 1;
+        const col = kind === DRESS.roller ? SHADES[Math.floor(fh(hk * 9.1) * SHADES.length)] : kind === DRESS.venetian ? SLATS[Math.floor(fh(hk * 5.3) * SLATS.length)] : DYES[Math.floor(fh(hk * 7.7) * DYES.length)];
+        return { kind, drawn, col, wk };
+      };
+      /** An air conditioner in the lower sash of an old block's or a hotel's window, now and then: a box standing out of the wall from w0, its grille to the street. */
+      const cooler = (w0: number) => {
+        if (!acLike || (y0 - V0) * sv < 2.5 || fh(seed * 2.3 + j * 4.1 + ((x0 + x1) / 2) * su * 0.9 + 0.17) > (use === USE.hotel ? 0.05 : 0.08) || (x1 - x0) * su < 0.75) return;
+        const uc = (x0 + x1) / 2, hw = 0.31 / su, top = y0 + 0.38 / sv, gc = col8([0.7, 0.69, 0.66]);
+        box(uc - hw, uc + hw, y0 + 0.02 / sv, top, w0, 0.34, gc, M.cooler(), 31);
+        flat(uc - hw * 0.85, uc + hw * 0.85, y0 + 0.07 / sv, top - 0.05 / sv, 0.342, col8([0.25, 0.25, 0.24]), M.cooler(), 0, 1);
+        plainStats.coolers++;
+      };
       const lit = ol ? { kelvin: ol.kelvin, when: ol.when } : roomLight({ key: seed * 7.13 + hh * 131.7 + j * 3.1, use } as Look);
-      const hours = lit ? (Math.round(lit.when[0] * 100) | (Math.round(lit.when[1] * 100) << 16)) >>> 0 : 0, back = ol ? M.backOffice(ol.kelvin) : lit ? M.glow(lit.kelvin < 3300) : M.behind(), white = [255, 255, 255, 255];
+      // lit without a room: one of homeView's pictures, warm as its lamps (now and then at 4000 K), each window as bright as it likes
+      const wq = fh(seed * 0.53 + j * 2.9 + ((x0 + x1) / 2) * su * 0.37 + hh * 3.3), tn = !lit ? 0 : fh(wq * 5.7 + 0.2) < 0.1 ? 3 : lit.kelvin < 2850 ? 0 : lit.kelvin < 3100 ? 1 : lit.kelvin < 3400 ? 2 : 3;
+      const tier = Math.floor(fh(wq * 3.1 + 0.7) * 4), view = [0, 0, 0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 15, 14][Math.floor(wq * 15)];
+      /** Part of the window (qx0..qx1, qy0..qy1) at w with the same part of picture `cell` (v down from the window's top). */
+      const cellQuad = (qx0: number, qx1: number, qy0: number, qy1: number, w: number, m: number, cell: number, c: number[]) => {
+        const fu = (q: number) => (cell + 0.02 + (0.96 * (q - x0)) / (x1 - x0)) / HOME_VIEWS, fv = (q: number) => (y1 - q) / (y1 - y0);
+        out.quad([pt(qx0, qy0, w), pt(qx0, qy1, w), pt(qx1, qy1, w), pt(qx1, qy0, w)], n, [fu(qx0), fv(qy0), fu(qx0), fv(qy1), fu(qx1), fv(qy1), fu(qx1), fv(qy0)], c, hours, m);
+      };
+      const hours = lit ? (Math.round(lit.when[0] * 100) | (Math.round(lit.when[1] * 100) << 16)) >>> 0 : 0, back = ol ? M.backOffice(ol.kelvin) : lit ? M.backHome(tn, tier) : M.behind(), white = [255, 255, 255, 255];
       let gw = -0.06;
       if (lvl === 1) {
         const rc = cas > 0 ? trimC : tint, rm = cas > 0 ? layerMat(3) : wallMat;
@@ -1124,10 +1251,11 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
           flat(x0, x0 + fw, y0 + fw, y1 - fw, d1, sashC, sm, 0, 1); flat(x1 - fw, x1, y0 + fw, y1 - fw, d1, sashC, sm, 0, 1);
           if (ym > 0) flat(x0 + fw, x1 - fw, ym - fw / 2, ym + fw / 2, d1 + 0.01, sashC, sm, 0, 1);
         }
-        flat(x0, x1, y0, y1, -R, white, M.glass(), 0, 1);
+        flat(x0, x1, y0, y1, -R, white, lit ? M.glassLit(0) : M.glass(), 0, 1);
         gw = -R;
         const c = [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], bk = c.map((q) => [q[0] - n[0] * 0.6, q[1], q[2] - n[2] * 0.6]), uv = [0, 0, 0, 1, 1, 1, 1, 0], dk = M.behind();
-        out.quad(bk, n, ol ? [0, 1, 0, 0, 1, 0, 1, 1] : uv, white, hours, back);
+        const cu0 = (view + 0.02) / HOME_VIEWS, cu1 = (view + 0.98) / HOME_VIEWS;
+        out.quad(bk, n, ol ? [0, 1, 0, 0, 1, 0, 1, 1] : lit ? [cu0, 1, cu0, 0, cu1, 0, cu1, 1] : uv, white, hours, back);
         out.quad([c[0], bk[0], bk[1], c[1]], t, uv, white, 0, dk);
         out.quad([bk[3], c[3], c[2], bk[2]], [-t[0], 0, -t[2]], uv, white, 0, dk);
         out.quad([c[0], c[3], bk[3], bk[0]], [0, 1, 0], uv, white, 0, dk);
@@ -1139,19 +1267,67 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         const blind = use !== USE.service && use !== USE.church && use !== USE.lobby && (office ? hq >= 0.35 : use === USE.hotel || fl >= 0.3), drawn = 0.05 + 0.9 * hh * hh;
         const yb = blind ? y1 - (y1 - y0) * drawn : y1;
         // an office's pane: dark and glossy; where its floor burns late, the strip of its run (plainStrips) is its pane, lit in the evening, and the blind hangs in front of that
-        if (yb > y0 + 0.02 && ol && !ol.late) { const vb = (y1 - yb) / (y1 - y0); out.quad([pt(x0, y0, pw), pt(x0, yb, pw), pt(x1, yb, pw), pt(x1, y0, pw)], n, [0, 1, 0, vb, 1, vb, 1, 1], white, 0, M.paneOffice()); }
-        else if (yb > y0 + 0.02 && !ol) flat(x0, x1, y0, yb, pw, white, lit ? M.paneLit(lit.kelvin < 3300) : M.pane(), hours, 1);
-        if (blind) flat(x0, x1, Math.max(y0, yb), y1, pw, dye(SHADES[Math.floor(fh(seed * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), M.shadeFar(), 0, 0.27);
+        if (ol) {
+          if (yb > y0 + 0.02 && !ol.late) { const vb = (y1 - yb) / (y1 - y0); out.quad([pt(x0, y0, pw), pt(x0, yb, pw), pt(x1, yb, pw), pt(x1, y0, pw)], n, [0, 1, 0, vb, 1, vb, 1, 1], white, 0, M.paneOffice()); }
+          if (blind) flat(x0, x1, Math.max(y0, yb), y1, pw, dye(SHADES[Math.floor(fh(seed * 3.1) * SHADES.length)]), M.shadeFar(), 0, 0.27);
+          return;
+        }
+        if (!homeLike) {
+          if (yb > y0 + 0.02) { if (lit) cellQuad(x0, x1, y0, yb, pw, M.paneHome(tn, tier), [0, 3, 5, 9][Math.floor(wq * 4)], white); else flat(x0, x1, y0, yb, pw, white, M.pane(), hours, 1); }
+          if (blind) flat(x0, x1, Math.max(y0, yb), y1, pw, dye(SHADES[Math.floor(fh(seed * 3.1 + fl * 7) * SHADES.length)]), M.shadeFar(), 0, 0.27);
+          return;
+        }
+        // a home's or a hotel's: the pane where nothing hangs, a roller or a venetian blind down from the top, curtains drawn to the sides, a sheer over it all
+        const d = homeDress(), side2 = d.kind === DRESS.curtains || d.kind === DRESS.curtainsSheer || d.kind === DRESS.heavy, a = side2 ? ((x1 - x0) * Math.min(0.96, d.drawn)) / 2 : 0;
+        const yr = d.kind === DRESS.roller || d.kind === DRESS.venetian ? y1 - (y1 - y0) * d.drawn : y1, veiled = d.kind === DRESS.sheer || d.kind === DRESS.curtainsSheer;
+        // lit, the glass shows a room (homeView), a sheer, blind or curtain glows as lit from behind, the heavy ones less
+        const dim = Math.max(0, tier - (d.kind === DRESS.heavy ? 3 : 1));
+        if (yr > y0 + 0.02 && x1 - x0 - 2 * a > 0.02) {
+          if (veiled) { if (lit) cellQuad(x0 + a, x1 - a, y0, yr, pw, M.shadeHome(tn, tier), 11, white); else flat(x0 + a, x1 - a, y0, yr, pw, dye([0.6, 0.6, 0.58]), M.shadeFar(), hours, 0.27); }
+          else if (lit) cellQuad(x0 + a, x1 - a, y0, yr, pw, M.paneHome(tn, tier), view, white);
+          else flat(x0 + a, x1 - a, y0, yr, pw, white, M.pane(), hours, 1);
+        }
+        if (yr < y1 - 0.02) {
+          if (lit) cellQuad(x0, x1, Math.max(y0, yr), y1, pw, M.shadeHome(tn, dim), d.kind === DRESS.venetian ? 13 : 12, dye(d.col));
+          else flat(x0, x1, Math.max(y0, yr), y1, pw, dye(d.col), d.kind === DRESS.venetian ? M.slatsFar() : M.shadeFar(), 0, 0.27);
+        }
+        if (a > 0.005) for (const [p0, p1] of [[x0, x0 + a], [x1 - a, x1]]) { if (lit) cellQuad(p0, p1, y0, y1, pw, M.shadeHome(tn, dim), 10, dye(d.col)); else flat(p0, p1, y0, y1, pw, dye(d.col), M.shadeFar(), 0, 0.27); }
+        cooler(0.01);
         return;
       }
       // what hangs behind the glass, chosen as dress() chooses it for a window without a room (one household, one floor, one way)
       if (use === USE.shop || use === USE.service || use === USE.church || use === USE.lobby || y1 - y0 < 0.3) return;
-      const office = use === USE.office, hq = fh(seed * 0.731 + 0.17), fl = fh(seed * 1.7 + j * 3.3 + 0.41);
-      const kind = office ? (hq < 0.35 ? DRESS.none : DRESS.roller) : use === USE.hotel ? DRESS.roller : fl < 0.14 ? DRESS.none : fl < 0.3 ? DRESS.sheer : DRESS.roller;
-      if (kind === DRESS.none) return;
-      const drawn = 0.05 + 0.9 * hh * hh, xw = (Math.round(drawn * 1000) | (kind << 16)) >>> 0, w = gw - 0.045;
-      if (kind === DRESS.sheer) flat(x0 + 0.01, x1 - 0.01, y0 + 0.01, y1 - 0.01, w, dye([0.86, 0.85, 0.82]), M.sheer(), xw, 0.27);
-      else flat(x0 + 0.01, x1 - 0.01, y1 - 0.03 - (y1 - y0 - 0.06) * drawn, y1 - 0.03, w, dye(SHADES[Math.floor(fh(seed * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), M.roller(), xw, 0.27);
+      const w = gw - 0.045;
+      if (use === USE.office || !homeLike) {
+        const hq = fh(seed * 0.731 + 0.17), fl = fh(seed * 1.7 + j * 3.3 + 0.41), kind = use === USE.office ? (hq < 0.35 ? DRESS.none : DRESS.roller) : fl < 0.3 ? DRESS.none : DRESS.roller;
+        if (kind === DRESS.none) return;
+        const drawn = 0.05 + 0.9 * hh * hh, xw = (Math.round(drawn * 1000) | (kind << 16)) >>> 0;
+        flat(x0 + 0.01, x1 - 0.01, y1 - 0.03 - (y1 - y0 - 0.06) * drawn, y1 - 0.03, w, dye(SHADES[Math.floor(fh(seed * 3.1 + (use === USE.office ? 0 : fl * 7)) * SHADES.length)]), M.roller(), xw, 0.27);
+        return;
+      }
+      const d = homeDress(), xw = (Math.round(Math.min(1, d.drawn) * 1000) | (d.kind << 16)) >>> 0, W = x1 - x0 - 0.02;
+      if (d.kind === DRESS.roller || d.kind === DRESS.venetian) { if (d.drawn > 0.03) flat(x0 + 0.01, x1 - 0.01, y1 - 0.03 - (y1 - y0 - 0.06) * d.drawn, y1 - 0.03, w, dye(d.col), d.kind === DRESS.venetian ? M.slats() : M.roller(), xw, 0.27); }
+      else if (d.kind === DRESS.sheer) flat(x0 + 0.01, x1 - 0.01, y0 + 0.01, y1 - 0.01, w, dye([0.86, 0.85, 0.82]), M.sheer(), xw, 0.27);
+      else if (d.kind !== DRESS.none) {
+        // two curtains drawn to the sides (shut by `drawn`), a sheer behind them in a hotel
+        const a = (W * Math.min(0.97, d.drawn)) / 2, m = d.kind === DRESS.heavy ? M.heavy() : M.drape();
+        for (const [p0, p1] of [[x0 + 0.01, x0 + 0.01 + a], [x1 - 0.01 - a, x1 - 0.01]]) flat(p0, p1, y0 + 0.01, y1 - 0.02, w, dye(d.col), m, xw, 0.27);
+        if (d.kind === DRESS.curtainsSheer) flat(x0 + 0.01 + a, x1 - 0.01 - a, y0 + 0.01, y1 - 0.02, w - 0.03, dye([0.86, 0.85, 0.82]), M.sheer(), xw, 0.27);
+      }
+      // on the sill now and then a plant in its pot; in a lit room a lamp burning in the evening
+      const um = (x0 + x1) / 2, dU = 1 / su, dV = 1 / sv, open = d.kind === DRESS.none || d.kind === DRESS.sheer || d.kind === DRESS.curtains || d.kind === DRESS.curtainsSheer;
+      if (use !== USE.hotel && open && fh(d.wk * 3.7 + 0.21) < 0.14 && (x1 - x0) * su > 0.5) {
+        const uc = x0 + (x1 - x0) * (0.25 + 0.5 * fh(d.wk * 5.1)), leaf = PLANT_GREENS[Math.floor(fh(d.wk * 6.3) * PLANT_GREENS.length)], wb = -R - 0.06;
+        box(uc - 0.08 * dU, uc + 0.08 * dU, y0, y0 + 0.15 * dV, wb - 0.16, wb, col8([0.42, 0.2, 0.12]), M.pot(), 27);
+        box(uc - (0.13 + 0.06 * fh(d.wk * 8.9)) * dU, uc + (0.13 + 0.06 * fh(d.wk * 9.7)) * dU, y0 + 0.13 * dV, y0 + (0.34 + 0.2 * fh(d.wk * 4.4)) * dV, wb - 0.2, wb + 0.01, col8(leaf), M.leaves(), 27);
+        plainStats.plants++;
+      }
+      if (lit && open && fh(d.wk * 2.9 + 0.63) < 0.3) {
+        const uc = x0 + (x1 - x0) * (fh(d.wk * 7.3) < 0.5 ? 0.22 : 0.78), yl = y0 + Math.min(0.35, (y1 - y0) * sv * 0.3) * dV;
+        out.quad([pt(uc - 0.13 * dU, yl, -R - 0.32), pt(uc - 0.11 * dU, yl + 0.22 * dV, -R - 0.32), pt(uc + 0.11 * dU, yl + 0.22 * dV, -R - 0.32), pt(uc + 0.13 * dU, yl, -R - 0.32)], n, [0, 0, 0, 1, 1, 1, 1, 0], white, hours, M.shade());
+        plainStats.lamps++;
+      }
+      cooler(-R + 0.02);
     };
     if (far) {
       // far away (ring D) one sheet: the wall, darker by the share of glass in it
@@ -1167,8 +1343,9 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const x0 = Math.max(U0, i * cw + (cw - ow) / 2), x1 = Math.min(U1, i * cw + (cw + ow) / 2), y0 = Math.max(V0, j * ch + sill), y1 = Math.min(V1, j * ch + sill + oh);
       if (x1 - x0 > 0.08 && y1 - y0 > 0.08) ops.push([x0, x1, y0, y1, fh(i * 3.7 + j * 11.3 + seed * 1.31)]);
     }
-    // plain: how near a street sees each (plainLevel); those of level 2 are laid on the wall, which runs on behind them uncut
-    for (const o of ops) o.push(PLAIN && fine && !shop && !own ? plainLevel(pt((o[0] + o[1]) / 2, o[2], 0), n, pt(o[0], o[2], 0)[1]) : 0);
+    // how near a street sees each (plainLevel), in both finishes: rooms only within 12 m of the pavement where a street sees them from near; those of level 2 are laid on the
+    // wall, which runs on behind them uncut. (A run without the city's streets, not one tile, has no streets to ask: every window in full there.)
+    for (const o of ops) o.push(fine && !shop && !own && (PLAIN || CELL) ? plainLevel(pt((o[0] + o[1]) / 2, o[2], 0), n, pt(o[0], o[2], 0)[1]) : 0);
     const cut = (o: number[]) => o[5] < 2;
     // the wall around them, in bands. Under a window (not in shop fronts) the wall is marked for the streaks that rain washes off its sill: bit 31 of x, and the height of the
     // sill's underside above the pavement in place of the height byte (wall.wgsl)
@@ -1203,7 +1380,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
      * (maskPic) has the pane where the windows are and the wall between, 3 mm in front of the casing and behind the blinds. Far off (tools/lumps.ts) only what shines keeps
      * its triangles, and small ones go: a strip of a whole run is big enough to stay, and two triangles for the run in place of two for each pane.
      */
-    if (PLAIN && fine && use === USE.office && !shop) {
+    if (fine && use === USE.office && !shop) {
       const late = ops.filter((o) => o[5] === 2).map((o) => ({ o, i: Math.floor((o[0] + o[1]) / 2 / cw), l: officeLight(floorOf((o[2] + o[3]) / 2), side) })).filter((q) => q.l.late);
       late.sort((p, q) => p.o[2] - q.o[2] || p.i - q.i);
       for (let a = 0; a < late.length; ) {
@@ -1219,13 +1396,13 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     }
     // the floodlit top of an office tower: a band over the top 3 m of the walls of its top floor (1.5 m where the wall is lower; under the parapet, which is the generator's).
     // 3 m, so that the band is still there in the far levels from 1200 m (simplified at 1.44 m)
-    if (PLAIN && towerNow.crown && pt(U0, V1, 0)[1] > towerNow.top - 2.5 && (V1 - V0) * sv > 1.6) {
+    if (towerNow.crown && pt(U0, V1, 0)[1] > towerNow.top - 2.5 && (V1 - V0) * sv > 1.6) {
       const vb = V1 - ((V1 - V0) * sv > 3.2 ? 3 : 1.5) / sv;
       out.quad([pt(U0, vb, 0.03), pt(U0, V1, 0.03), pt(U1, V1, 0.03), pt(U1, vb, 0.03)], n, [0, 0, 0, 1, 1, 1, 1, 0], [255, 255, 255, 255], (1800 | (100 << 16)) >>> 0, M.crown());
       stripCount.crowns++;
     }
     // plain: a curtain wall whose panes lie on it (level 2) gets its uprights, 6 cm wide and 4 cm out, the whole height of the wall at every border of its cells
-    if (PLAIN && fine && curtain && ops.some((o) => o[5] === 2)) {
+    if (fine && curtain && ops.some((o) => o[5] === 2)) {
       const hw = 0.03 / su, m = M.mullion(), mc = [255, 255, 255, 255];
       for (let i = Math.ceil(U0 / cw + 1e-3); i * cw < U1 - 1e-3; i++) { box(i * cw - hw, i * cw + hw, V0, V1, 0, 0.04, mc, m, 25); stripCount.mullions++; }
     }
@@ -1289,10 +1466,13 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       // the panes: old glass is wavy, so each pane is tilted by 0.1 to 0.4 degrees and bent a little (its corners' normals apart), and the reflections break from pane to
       // pane; some panes are dustier or grimier than others, more on worn houses
       const year = foot.b?.year, wavy = fine && !curtain && (!year || year < 1950), wd = fh(hh * 9.7 + seed * 0.37);
+      // whether the room behind will burn at night (the same look as the room's below)
+      const litBehind = !own && !!roomLight({ use, key: seed * 7.13 + hh * 131.7 + Math.floor(((y0 + y1) / 2) / ch) * 3.1, fl: floorOf((y0 + y1) / 2), side } as Look);
       const pane = (u0: number, u1: number, v0: number, v1: number, w: number) => {
         const q1 = fh(u0 * 7.13 + v0 * 5.31 + seed * 0.117 + hh), q2 = fh(u1 * 3.71 + v1 * 9.13 + seed * 0.71 + hh), q3 = fh(u0 * 2.9 + v1 * 4.7 + hh * 3.1);
         const ang = wavy ? ((0.1 + 0.3 * q1) * Math.PI) / 180 : 0, ax = Math.tan(ang) * Math.cos(q2 * 6.283), ay = Math.tan(ang) * Math.sin(q2 * 6.283), uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
-        const dirt = wd * 0.6 + q3 * 0.4, gm = !fine ? M.glass() : dirt > 0.97 - 0.12 * condNow.cond ? M.glassGrimy() : dirt > 0.78 - 0.2 * condNow.cond ? M.glassDusty() : M.glass();
+        const dirt = wd * 0.6 + q3 * 0.4, dq = !fine ? 0 : dirt > 0.97 - 0.12 * condNow.cond ? 2 : dirt > 0.78 - 0.2 * condNow.cond ? 1 : 0;
+        const gm = litBehind ? M.glassLit(dq) : [M.glass, M.glassDusty, M.glassGrimy][dq]();
         const nt = [n[0] - t[0] * ax, -ay, n[2] - t[2] * ax], v00 = out.verts;
         [[u0, v0], [u0, v1], [u1, v1], [u1, v0]].forEach(([u, v], ci) => {
           const e1 = wavy ? (fh(q1 * 13.1 + ci * 1.7) - 0.5) * 0.007 : 0, e2 = wavy ? (fh(q2 * 11.3 + ci * 2.9) - 0.5) * 0.007 : 0;
@@ -1423,7 +1603,8 @@ const DRESS_NAMES = ["none", "sheer", "roller", "venetian", "curtains", "curtain
 const DRESS_AT = [null, 0.13, 0.045, 0.06, 0.16, 0.13, 0.16];
 // dyes, linear reflectance before the pictures: linen and cotton, greys, sand, slate blue, sage, oxblood, ochre, charcoal, white
 const DYES = [[0.78, 0.74, 0.66], [0.62, 0.6, 0.56], [0.5, 0.52, 0.5], [0.58, 0.5, 0.4], [0.33, 0.39, 0.48], [0.42, 0.47, 0.39], [0.36, 0.14, 0.12], [0.6, 0.47, 0.2], [0.24, 0.23, 0.22], [0.83, 0.82, 0.79]];
-const SHADES = [[0.84, 0.82, 0.76], [0.78, 0.73, 0.62], [0.7, 0.7, 0.68], [0.58, 0.55, 0.5], [0.86, 0.85, 0.83], [0.32, 0.31, 0.3]];
+// rollers: few of them white; cream, sand, greys, a dark grey blackout, slate and sage
+const SHADES = [[0.8, 0.79, 0.75], [0.7, 0.66, 0.56], [0.62, 0.62, 0.6], [0.52, 0.48, 0.42], [0.42, 0.42, 0.41], [0.24, 0.24, 0.23], [0.4, 0.44, 0.48], [0.46, 0.5, 0.42], [0.74, 0.7, 0.62]];
 const SLATS = [[0.84, 0.84, 0.82], [0.62, 0.63, 0.64], [0.42, 0.29, 0.18], [0.8, 0.77, 0.7]];
 /** A dye as a vertex colour: the picture (mean 0.92) and the base (0.85) make about 0.78 of it. */
 const dye = (c: number[]) => [...c.map((v) => srgb(Math.min(1, v / 0.78))), 255];
@@ -1951,14 +2132,19 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
   if (k.use === USE.shop && (ringNow === "A" || ringNow === "B")) lastInside = shopInside(out, P, t, n, a0, a1, w0, w1, y0, y1, k);
   else {
     lastFinish = { floor: [M.roomFloor(), null, fc], wall: [M.roomWall(), null, pc] };
-    out.quad([P(a0, y0, w1), P(a1, y0, w1), P(a1, y1, w1), P(a0, y1, w1)], n, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
+    // lit, its back wall shines a little in its lamps' hours: one flat quad that the far levels keep (tools/lumps.ts keeps what shines), and seen through the glass from afar
+    // (homes' and hotels' at ROOM_GLOW_HOME: from near a camera set for the street takes some 15 cd/m2 for white)
+    const lit = roomLight(k), hours = lit ? (Math.round(Math.round(lit.when[0] * 100) / 100 * 100) | (Math.round(Math.round(lit.when[1] * 100) / 100 * 100) << 16)) >>> 0 : 0, home = k.use === USE.home || k.use === USE.hotel;
+    out.quad([P(a0, y0, w1), P(a1, y0, w1), P(a1, y1, w1), P(a0, y1, w1)], n, [0, 0, 1, 0, 1, 1, 0, 1], pc, hours, lit ? M.roomBackLit(lit.kelvin, home) : M.roomWall());
+    if (lit) { glowLm = Math.PI * (home ? ROOM_GLOW_HOME : ROOM_GLOW) * (a1 - a0) * (y1 - y0); roomGlow.rooms++; }
     out.quad([P(a0, y0, w0), P(a0, y0, w1), P(a0, y1, w1), P(a0, y1, w0)], t, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
     out.quad([P(a1, y0, w1), P(a1, y0, w0), P(a1, y1, w0), P(a1, y1, w1)], [-t[0], 0, -t[2]], [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
     out.quad([P(a0, y0, w0), P(a1, y0, w0), P(a1, y0, w1), P(a0, y0, w1)], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1], fc, 0, M.roomFloor());
     out.quad([P(a0, y1, w1), P(a1, y1, w1), P(a1, y1, w0), P(a0, y1, w0)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], cc, 0, M.roomCeiling());
   }
   // an empty shop stays dark
-  if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
+  if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 }, glowLm);
+  glowLm = 0;
   if (lastFinish) frontsNow.push((lastFront = { o: [o[0], o[1]], t, n, got: [y0, y1, a0, a1, w1], w0, fin: lastFinish, low: k.y0 + 0.3, panes: [] }));
   return [y0, y1, a0, a1, w1];
 }
@@ -2044,8 +2230,12 @@ function roomLight(k: Look): { kelvin: number; when: [number, number] } | null {
   const when: [number, number] = office ? (h[2] < 0.25 ? [7.5, 22 + 1.5 * h[3]] : [7 + h[3], 17.5 + 2 * h[2]]) : shop ? [8 + 2 * h[2], Math.min(23.9, 18 + 4 * h[3])] : [Math.max(16.5, 17.2 + 1.6 * h[2] - 0.6), Math.min(23.9, 21.5 + 2.8 * h[3] + (hotel ? 0.5 : 0))];
   return { kelvin, when };
 }
-function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: number, a1: number, w0: number, w1: number, k: Look) {
+/** Lumens the room being made sends out from its shining back wall, to be taken from its lamps. */
+let glowLm = 0, officeLampless = 0;
+/** `minus`: lumens its back wall sends out (ROOM_GLOW), taken from its lamps, each keeping at least a third of its own. */
+function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: number, a1: number, w0: number, w1: number, k: Look, minus = 0) {
   if (!part || k.y1 - k.y0 < 2) return;
+  const less = (lm: number, share: number) => { const v = Math.round(Math.max(lm / 3, lm - minus * share)); roomGlow.lumens += lm - v; return v; };
   const h = [fh(k.key), fh(k.key * 1.37 + 5.1), fh(k.key * 0.71 + 9.3), fh(k.key * 2.3 + 1.7)], am = (a0 + a1) / 2, wm = (w0 + w1) / 2;
   const office = k.use === USE.office || k.use === USE.lobby, shop = k.use === USE.shop, hotel = k.use === USE.hotel;
   const lit = roomLight(k);
@@ -2056,10 +2246,21 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
   if (office || shop) {
     // panels in the ceiling, one for every three metres or so of the room's width, and of a shop's depth one row for every four and a half
     const n = Math.max(1, Math.round((a1 - a0) / 3)), rows = shop ? Math.max(1, Math.round((w0 - w1) / 4.5)) : 1, m = M.panel(), y = k.y1 - 0.01, s = 0.3;
-    for (let q = 0; q < n; q++) for (let j = 0; j < rows; j++) {
-      const a = a0 + ((a1 - a0) * (q + 0.5)) / n, wq = rows > 1 ? w0 + ((w1 - w0) * (j + 0.5)) / rows : wm, c = P(a, y, wq), t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
-      out.quad([P(a - s, y, wq - s), P(a + s, y, wq - s), P(a + s, y, wq + s), P(a - s, y, wq + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
-      part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [0.6, 0.6], right: t.map(r2), lumens: Math.round(2600 + 1200 * h[(q + j + 1) % 4]), kelvin, when: when.map(r2), inside: true, why });
+    // one light for each row of panels, as long as the row (a tile holds some 4,000 lights at most: an office floor of panels would be thousands alone)
+    const t = [P(1, 0, 0)[0] - P(0, 0, 0)[0], 0, P(1, 0, 0)[2] - P(0, 0, 0)[2]];
+    // offices over the ground floor keep their panels and the glowing back wall but no lamp: from the pavement one sees their ceiling and back wall, not the floor the lamp
+    // lights, and they were half of a tile's lights downtown
+    const out1 = P(am, 0, w0 + 1), lampless = office && k.y0 - pavement(out1[0], out1[2]) > 4.5;
+    if (lampless) officeLampless++;
+    for (let j = 0; j < rows; j++) {
+      const wq = rows > 1 ? w0 + ((w1 - w0) * (j + 0.5)) / rows : wm, c = P(am, y, wq);
+      let lm = 0;
+      for (let q = 0; q < n; q++) {
+        const a = a0 + ((a1 - a0) * (q + 0.5)) / n;
+        out.quad([P(a - s, y, wq - s), P(a + s, y, wq - s), P(a + s, y, wq + s), P(a - s, y, wq + s)], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], [255, 255, 255, 255], hours, m);
+        lm += 2600 + 1200 * h[(q + j + 1) % 4];
+      }
+      if (!lampless) part.light({ kind: "rect", pos: [c[0], y - 0.005, c[2]].map(r2), dir: [0, -1, 0], size: [r2(((a1 - a0) * (n - 1)) / n + 2 * s), 2 * s], right: t.map(r2), lumens: less(lm, 1 / rows), kelvin, when: when.map(r2), inside: true, why });
     }
     return;
   }
@@ -2080,7 +2281,7 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
     out.vert([base[0], k.y0 + 0.022, base[2]], [0, 1, 0], 0, 0, dk, 0);
     for (let q = 0; q <= 10; q++) { const an = (q / 10) * Math.PI * 2; out.vert([base[0] + Math.cos(an) * 0.14, k.y0 + 0.012, base[2] + Math.sin(an) * 0.14], [0, 1, 0], 0, 0, dk, 0); }
     for (let q = 0; q < 10; q++) out.tri(v3, v3 + 2 + q, v3 + 1 + q, mm);
-    part.light({ kind: "point", pos: [base[0], ys + H2 * 0.45, base[2]].map(r2), radius: 0.04, lumens: Math.round(1100 + 900 * h[3]), kelvin, when: when.map(r2), inside: true, why: "floor lamp" });
+    part.light({ kind: "point", pos: [base[0], ys + H2 * 0.45, base[2]].map(r2), radius: 0.04, lumens: less(1100 + 900 * h[3], 1), kelvin, when: when.map(r2), inside: true, why: "floor lamp" });
     floorLamps++;
     return;
   }
@@ -2092,7 +2293,7 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
     for (const [y, rr] of [[c[1] - H * 0.5, R], [c[1] + H * 0.5, R * 0.7]] as const) out.vert([c[0] + cx * rr, y, c[2] + cz * rr], [cx, 0.3, cz].map((x, i, a) => x / Math.hypot(a[0], a[1], a[2])), q / seg, y > c[1] ? 1 : 0, tone, hours);
   }
   for (let q = 0; q < seg; q++) { const p = v + q * 2; out.tri(p, p + 2, p + 3, m); out.tri(p, p + 3, p + 1, m); }
-  part.light({ kind: "point", pos: c.map(r2), radius: 0.04, lumens: Math.round(1500 + 1500 * h[3]), kelvin, when: when.map(r2), inside: true, why });
+  part.light({ kind: "point", pos: c.map(r2), radius: 0.04, lumens: less(1500 + 1500 * h[3], 1), kelvin, when: when.map(r2), inside: true, why });
 }
 
 /**
@@ -2284,6 +2485,177 @@ function beacons(out: Mesh, b: Building, ox: number, oz: number) {
     out.quad([P(-1, y1, 1), P(-1, y1, -1), P(1, y1, -1), P(1, y1, 1)], [0, 1, 0], uv, white, hours, m);
     stripCount.beacons++;
   }
+}
+// ------------------------------------------------------------------------------------------------ what stands on flat roofs
+/**
+ * Flat roofs, for the views from the hills and the towers: homes have skylights, vent pipes, now and then a deck of boards with a rail, or solar panels in rows facing south;
+ * blocks, hotels, offices and works a stair head, a lift's room over six floors, air handlers, exhaust vents, a wooden water tank on some old ones, skylights in rows on works
+ * and stores; towers a screened plant room. Chinatown's roofs have sheds and plants in pots, North Beach's and the hill's more decks. Boxes of few triangles, in colours that
+ * stay in the far levels (L4, L5) when the boxes are gone. Nothing within 0.7 m of the edge (the parapet), under a higher part of the house, or near a billboard on the roof.
+ */
+const RT = {
+  struct: () => mat("roof structure", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.9, metal: 0 }),
+  unit: () => mat("air handler", { family: "pbr", base: [0.72, 0.72, 0.7], rough: 0.45, metal: 0.4 }),
+  grille: () => mat("fan grille", { family: "pbr", base: [0.05, 0.05, 0.05], rough: 0.6, metal: 0.5 }),
+  galv: () => mat("roof vent", { family: "pbr", base: [0.56, 0.57, 0.58], rough: 0.45, metal: 1 }),
+  sky: () => mat("skylight", { family: "pbr", base: [0.07, 0.08, 0.09], rough: 0.08, metal: 0 }),
+  dome: () => mat("skylight dome", { family: "pbr", base: [0.62, 0.64, 0.64], rough: 0.25, metal: 0 }),
+  deck: () => mat("roof deck", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.85, metal: 0 }),
+  rail: () => mat("deck rail", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.6, metal: 0 }),
+  solar: () => mat("solar panel", { family: "pbr", color: solarPic(), base: [1, 1, 1], rough: 0.12, metal: 0 }),
+  tank: () => mat("water tank", { family: "pbr", base: [0.4, 0.29, 0.2], rough: 0.85, metal: 0 }),
+  louvre: () => mat("plant screen", { family: "pbr", base: [0.32, 0.33, 0.34], rough: 0.5, metal: 0.6 }),
+  shed: () => mat("roof shed", { family: "pbr", base: [0.6, 0.6, 0.58], rough: 0.55, metal: 0.5 }),
+};
+/** Solar cells, 6 x 6 to the metre: dark blue, thin silver lines between, a frame. */
+function solarPic() {
+  return madePic("solar_cells.png", () => {
+    const W = 96, px = new Uint8Array(W * W * 4);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const line = x % 16 === 0 || y % 16 === 0, frame = x < 2 || y < 2; px.set(frame ? [150, 152, 155, 255] : line ? [120, 126, 136, 255] : [18 + (x * 7 + y * 3) % 5, 26, 52 + (y % 16), 255], (y * W + x) * 4); }
+    return png(W, W, px);
+  });
+}
+const roofStats = { roofs: 0, skylights: 0, vents: 0, decks: 0, solar: 0, stairs: 0, lifts: 0, units: 0, tanks: 0, sheds: 0, pots: 0, tris: 0 };
+/** Billboards on roofs (round7 billboards.json, scene coordinates): nothing of ours stands within their width of them. */
+const ROOF_BOARDS: { x: number; z: number; r: number }[] = (() => { try { return (JSON.parse(readFileSync(join(R7, "data/billboards.json"), "utf8")) as { x: number; z: number; w: number; on: string }[]).filter((q) => q.on === "roof").map((q) => ({ x: q.x, z: q.z, r: q.w / 2 + 3 })); } catch { return []; } })();
+function roofTops(out: Mesh, b: Building, ox: number, oz: number, hk: number) {
+  const t0 = out.idx.n / 3, r = (q: number) => fh(hk * 0.613 + q * 2.71), st = b.style, district = b.district, top0 = Math.max(...b.parts.map((p) => p.y1)), tall = top0 - b.base;
+  const res = ["victorian", "edwardian", "marina", "midcentury", "modern_res"].includes(st) || (st === "apartment_old" && b.stories <= 4), tower = st === "tower_glass" || tall > 50;
+  const works = st === "warehouse" || st === "storefront" || b.use === "industrial" || b.use === "retail", old = !b.year || b.year < 1940;
+  const rings = b.parts.map((p) => { const q: number[][] = []; for (let k = 0; k < p.ring.length; k += 2) q.push([p.ring[k] + ox - ORIGIN[0], p.ring[k + 1] + oz - ORIGIN[2]]); return q; });
+  const inR = (R: number[][], x: number, z: number) => { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) if (R[i][1] > z !== R[j][1] > z && x < R[i][0] + ((z - R[i][1]) / (R[j][1] - R[i][1])) * (R[j][0] - R[i][0])) c = !c; return c; };
+  const edge = (R: number[][], x: number, z: number) => { let m = Infinity; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const ax = R[j][0], az = R[j][1], dx = R[i][0] - ax, dz = R[i][1] - az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)); m = Math.min(m, Math.hypot(x - ax - t * dx, z - az - t * dz)); } return m; };
+  let k = 0;
+  b.parts.forEach((p, pi) => {
+    const flatTop = !p.roof || p.roof.type === "flat" || !(p.roof.ridge! > p.y1 + 0.25);
+    if (!flatTop || p.roof?.type === "dome" || p.y0 > b.base + 0.5 && b.parts.every((q) => q.y0 > b.base + 0.5)) return;
+    const R = rings[pi];
+    let area = 0;
+    for (let i = 0, j = R.length - 1; i < R.length; j = i++) area += R[j][0] * R[i][1] - R[i][0] * R[j][1];
+    area = Math.abs(area) / 2;
+    if (area < 25 || R.length < 3) return;
+    const higher = rings.filter((_, qi) => qi !== pi && b.parts[qi].y1 > p.y1 + 0.3 && b.parts[qi].y0 < p.y1 + 0.3);
+    // the roof's own frame: along its longest side, and square to it
+    let best = 0, t = [1, 0];
+    for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const dx = R[i][0] - R[j][0], dz = R[i][1] - R[j][1], l = Math.hypot(dx, dz); if (l > best) { best = l; t = [dx / l, dz / l]; } }
+    const nn = [-t[1], t[0]], S = R.map((q) => q[0] * t[0] + q[1] * t[1]), D = R.map((q) => q[0] * nn[0] + q[1] * nn[1]);
+    const s0 = Math.min(...S), s1 = Math.max(...S), d0 = Math.min(...D), d1 = Math.max(...D), y = p.y1 - ORIGIN[1], placed: number[][] = [];
+    const AX = [t[0], 0, t[1]], AY = [0, 1, 0], AZ = [nn[0], 0, nn[1]];
+    /** A free place for something hx along by hz across, tried n times: its middle, or null. */
+    const spot = (hx: number, hz: number, n: number): number[] | null => {
+      for (let i = 0; i < n; i++) {
+        const s = s0 + hx + 0.8 + r(k++) * Math.max(0, s1 - s0 - 2 * hx - 1.6), d = d0 + hz + 0.8 + r(k++) * Math.max(0, d1 - d0 - 2 * hz - 1.6);
+        const x = t[0] * s + nn[0] * d, z = t[1] * s + nn[1] * d, rad = Math.hypot(hx, hz);
+        const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [x + t[0] * hx * a + nn[0] * hz * c, z + t[1] * hx * a + nn[1] * hz * c]);
+        if (!corners.every((q) => inR(R, q[0], q[1]) && edge(R, q[0], q[1]) > 0.7) || !inR(R, x, z)) continue;
+        if (higher.some((H) => inR(H, x, z) || corners.some((q) => inR(H, q[0], q[1])) || edge(H, x, z) < rad + 0.3)) continue;
+        if (placed.some((q) => Math.hypot(q[0] - x, q[1] - z) < q[2] + rad + 0.4) || ROOF_BOARDS.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + rad)) continue;
+        placed.push([x, z, rad]);
+        return [x, y, z];
+      }
+      return null;
+    };
+    const box = (c: number[], hx: number, hy: number, hz: number, col: number[], m: number) => fbox(out, [c[0], c[1] + hy, c[2]], AX, AY, AZ, hx, hy, hz, col, m, 1 << 2);
+    const grey = (v: number) => col8([v, v, v * 0.97]);
+    roofStats.roofs++;
+    if (tower && p.y1 >= top0 - 0.5) {
+      // a tower's plant room behind louvred screens, set in from the edges, and an air handler or two beside it
+      const hx = Math.min(12, (s1 - s0) * (0.2 + 0.12 * r(1))), hz = Math.min(10, (d1 - d0) * (0.2 + 0.12 * r(2))), c = spot(hx, hz, 12);
+      if (c) { box(c, hx, 2 + 1.2 * r(3), hz, grey(0.75), RT.louvre()); roofStats.lifts++; }
+      for (let i = 0; i < 2; i++) { const c2 = spot(1.4, 0.9, 6); if (c2) { box(c2, 1.4, 0.65, 0.9, grey(0.85), RT.unit()); roofStats.units++; } }
+      return;
+    }
+    if (res) {
+      // the big things first, while the roof is empty: a deck, solar panels; then skylights and vents round them
+      const deckChance = district === "hill" || district === "northbeach" ? 0.28 : 0.12;
+      if (area > 45 && r(20) < deckChance) {
+        const hx = Math.min(2.4, (s1 - s0) * 0.3), hz = Math.min(2, (d1 - d0) * 0.3), c = spot(hx, hz, 12);
+        if (c && hx > 1 && hz > 1) {
+          const wood = r(21) < 0.6 ? col8([0.5, 0.36, 0.25]) : col8([0.46, 0.44, 0.4]), rc = r(22) < 0.5 ? col8([0.05, 0.05, 0.05]) : col8([0.8, 0.8, 0.78]);
+          box(c, hx, 0.08, hz, wood, RT.deck());
+          // the rail: posts at the corners and a top rail round it
+          for (const [a, e] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box([c[0] + t[0] * hx * a * 0.97 + nn[0] * hz * e * 0.97, c[1] + 0.16, c[2] + t[1] * hx * a * 0.97 + nn[1] * hz * e * 0.97], 0.04, 0.48, 0.04, rc, RT.rail());
+          for (const [a, e, lx, lz] of [[0, -1, hx, 0.03], [0, 1, hx, 0.03], [-1, 0, 0.03, hz], [1, 0, 0.03, hz]]) fbox(out, [c[0] + t[0] * hx * a * 0.97 + nn[0] * hz * e * 0.97, c[1] + 1.12, c[2] + t[1] * hx * a * 0.97 + nn[1] * hz * e * 0.97], AX, AY, AZ, lx, 0.025, lz, rc, RT.rail());
+          roofStats.decks++;
+        }
+      }
+      if (area > 30 && r(30) < (st === "victorian" ? 0.06 : 0.12)) solarRows(Math.min(3, 1 + Math.floor(r(31) * 3)), Math.min(3.5, (s1 - s0) * 0.35));
+      const ns = r(10) < 0.6 ? 1 + Math.floor(r(11) * 2.5) : 0, bubble = r(12) < 0.4;
+      for (let i = 0; i < ns; i++) {
+        const c = spot(0.45, 0.6, 6);
+        if (!c) continue;
+        box(c, 0.45, 0.14, 0.6, grey(0.8), RT.galv());
+        if (bubble) box([c[0], c[1] + 0.28, c[2]], 0.38, 0.07, 0.53, grey(0.9), RT.dome());
+        else fbox(out, [c[0], c[1] + 0.285, c[2]], AX, AY, AZ, 0.43, 0.005, 0.58, grey(0.9), RT.sky(), 0b110111);
+        roofStats.skylights++;
+      }
+      for (let i = 0, nv = 1 + Math.floor(r(13) * 3); i < nv; i++) { const c = spot(0.05, 0.05, 4); if (c) { box(c, 0.05, 0.25 + 0.2 * r(14 + i), 0.05, grey(0.7), RT.galv()); roofStats.vents++; } }
+      if (district === "chinatown") chinatown();
+      return;
+    }
+    // blocks, hotels, offices, works
+    if (area > 110 && r(40) < 0.85) {
+      const c = spot(1.3, 1.6, 10);
+      if (c) {
+        box(c, 1.3, 1.3, 1.6, grey(0.78), RT.struct()); roofStats.stairs++;
+        if (b.stories >= 6 && r(41) < 0.65) { const c2 = spot(1.6, 1.5, 8); if (c2) { box(c2, 1.6, 1.6 + 0.3 * r(42), 1.5, grey(0.76), RT.struct()); roofStats.lifts++; } }
+      }
+    }
+    const nu = works && b.use !== "retail" ? Math.min(3, Math.floor(area / 400)) : Math.min(6, Math.round(area / 160 * (0.5 + r(43))));
+    for (let i = 0; i < nu; i++) {
+      const hx = 0.7 + 0.7 * r(44 + i), hz = 0.5 + 0.35 * r(50 + i), c = spot(hx, hz, 6);
+      if (!c) continue;
+      const hy = 0.5 + 0.25 * r(56 + i);
+      box(c, hx, hy, hz, grey(0.82 + 0.1 * r(60 + i)), RT.unit());
+      fbox(out, [c[0], c[1] + 2 * hy + 0.004, c[2]], AX, AY, AZ, Math.min(hx, hz) * 0.7, 0.004, Math.min(hx, hz) * 0.7, grey(0.3), RT.grille(), 0b110111);
+      roofStats.units++;
+    }
+    for (let i = 0, nv = 2 + Math.floor(r(66) * 3); i < nv; i++) { const c = spot(0.25, 0.25, 4); if (c) { box(c, 0.25, 0.3 + 0.2 * r(67 + i), 0.25, grey(0.7), RT.galv()); roofStats.vents++; } }
+    if (old && b.stories >= 6 && r(70) < 0.1) {
+      const c = spot(1.6, 1.6, 8);
+      if (c) {
+        for (const [a, e] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box([c[0] + t[0] * a * 1.1 + nn[0] * e * 1.1, c[1], c[2] + t[1] * a * 1.1 + nn[1] * e * 1.1], 0.08, 1.2, 0.08, grey(0.3), RT.galv());
+        fcyl(out, [c[0], c[1] + 2.4, c[2]], [0, 1, 0], [AX[0], 0, AX[2]], 1.55, 3.2, 10, col8([0.4, 0.29, 0.2]), RT.tank());
+        fcyl(out, [c[0], c[1] + 5.6, c[2]], [0, 1, 0], [AX[0], 0, AX[2]], 1.6, 0.25, 10, col8([0.35, 0.33, 0.3]), RT.tank());
+        roofStats.tanks++;
+      }
+    }
+    if (works && area > 200) {
+      // skylights in a row down the middle of a works' or a store's roof
+      const n = Math.min(6, Math.floor((s1 - s0) / 6));
+      for (let i = 0; i < n; i++) { const c = spot(0.9, 1.2, 3); if (c) { box(c, 0.9, 0.18, 1.2, grey(0.8), RT.galv()); fbox(out, [c[0], c[1] + 0.365, c[2]], AX, AY, AZ, 0.87, 0.005, 1.17, grey(0.9), RT.sky(), 0b110111); roofStats.skylights++; } }
+      if (r(80) < 0.15) solarRows(Math.min(6, Math.floor((d1 - d0) / 3)), Math.min(8, (s1 - s0) * 0.35));
+    }
+    if (district === "chinatown") chinatown();
+
+    /** Rows of solar panels on frames, facing south, tilted 12 degrees. */
+    function solarRows(n: number, hx: number) {
+      // the panels' face: up, leaning 12 degrees to the south (the scene's -z)
+      const face = [0, Math.cos(0.21), -Math.sin(0.21)];
+      let made = 0;
+      for (let i = 0; i < n; i++) {
+        const c = spot(hx, 0.9, 6);
+        if (!c) continue;
+        // along the roof's side that runs most nearly east and west
+        const ew = Math.abs(t[0]) > Math.abs(t[1]) ? [Math.sign(t[0]) || 1, 0, 0] : [1, 0, 0];
+        fbox(out, [c[0], c[1] + 0.35, c[2]], ew, face, cross3(ew, face), hx, 0.025, 0.85, [255, 255, 255, 255], RT.solar(), 1 << 2);
+        made++;
+      }
+      if (made) roofStats.solar++;
+    }
+    /** Chinatown's roofs: a shed of corrugated sheet, plants in pots and tubs along the parapet. */
+    function chinatown() {
+      if (r(90) < 0.35) { const c = spot(1.1, 1.0, 6); if (c) { box(c, 1.1, 1.1, 1.0, grey(0.75), RT.shed()); roofStats.sheds++; } }
+      for (let i = 0, n = r(91) < 0.5 ? 3 + Math.floor(r(92) * 5) : 0; i < n; i++) {
+        const c = spot(0.25, 0.25, 4);
+        if (!c) continue;
+        box(c, 0.22, 0.16, 0.22, col8([0.42, 0.2, 0.12]), M.pot());
+        box([c[0], c[1] + 0.32, c[2]], 0.28, 0.2 + 0.15 * r(93 + i), 0.28, col8(PLANT_GREENS[Math.floor(r(100 + i) * PLANT_GREENS.length)]), M.leaves());
+        roofStats.pots++;
+      }
+    }
+  });
+  roofStats.tris += out.idx.n / 3 - t0;
 }
 /** The house being made as a tower: its top (y), whether its top is floodlit in the evening (an office over 50 m, two in three). */
 let towerNow = { top: 0, crown: false };
@@ -2524,10 +2896,49 @@ let signLights = [0, 0, 0, 0];
  * A tube d across that shows L cd/m² sends out L·π²·d lumens per metre (L the luminance of its emit: the engine weighs a light's colour by its luminance); each lamp its share.
  */
 const neonPerMetre = (tone: number, d: number) => NEON_EMIT[tone] * TONE_LUM[tone] * Math.PI * Math.PI * d;
-function neonLights(cs: number[][], len: number, P: (a: number, b: number) => number[], tone: number, d: number, rim: boolean) {
+/**
+ * The points wait here, by the face they shine from (neonFace), and are drawn together at the end of the tile (neonFlush): points of one face that lie close are one lamp of
+ * their summed lumens at their weighted middle, closer as the tile has room under LIGHT_BUDGET (Chinatown alone held some 4,000 points of neon).
+ */
+const neonPend: { g: number; p: number[]; lm: number; tone: number; rim: boolean }[] = [];
+let neonFaceId = 0;
+const neonFace = () => ++neonFaceId;
+function neonLights(cs: number[][], len: number, P: (a: number, b: number) => number[], tone: number, d: number, rim: boolean, g = neonFace()) {
   const n = rim ? Math.max(1, Math.round(len / 0.4)) : len < 0.15 ? 1 : len < 1.2 ? 2 : 3;
-  for (const [a, b] of along(cs, len, n)) part?.light({ kind: "point", pos: P(a, b).map(r3), radius: 0.02, lumens: Math.max(1, Math.round((neonPerMetre(tone, d) * len) / n)), color: TONES[tone], when: "night", why: rim ? "neon round a sign" : "neon letter" });
-  signLights[0] += n;
+  for (const [a, b] of along(cs, len, n)) neonPend.push({ g: rim ? -g : g, p: P(a, b), lm: (neonPerMetre(tone, d) * len) / n, tone, rim });
+}
+/** At most this many lights a tile (the engine's lights are drawn from a list per tile). */
+const LIGHT_BUDGET = 4000;
+function neonMerge(R: number) {
+  const out: { g: number; p: number[]; lm: number; tone: number; rim: boolean }[] = [];
+  const at = new Map<string, number[]>();
+  for (const q of neonPend) {
+    const key = q.g + "|" + q.tone, list = at.get(key) ?? [];
+    let hit = -1;
+    for (const i of list) { const c = out[i]; if (Math.hypot(c.p[0] - q.p[0], c.p[1] - q.p[1], c.p[2] - q.p[2]) < R) { hit = i; break; } }
+    if (hit < 0) { list.push(out.length); at.set(key, list); out.push({ ...q, p: q.p.slice() }); continue; }
+    const c = out[hit], w = c.lm + q.lm;
+    for (let k = 0; k < 3; k++) c.p[k] = (c.p[k] * c.lm + q.p[k] * q.lm) / w;
+    c.lm = w;
+  }
+  return out;
+}
+const neonStats = { points: 0, lamps: 0, reach: 0 };
+function neonFlush() {
+  if (!part) return;
+  const room = Math.max(200, LIGHT_BUDGET - part.json.lights.length);
+  let R = 0.5, got = neonMerge(R);
+  for (const r of [0.8, 1.2, 1.8, 2.6, 3.6]) { if (got.length <= room) break; R = r; got = neonMerge(r); }
+  for (const c of got) part.light({ kind: "point", pos: c.p.map(r3), radius: 0.02, lumens: Math.max(1, Math.round(c.lm)), color: TONES[c.tone], when: "night", why: c.rim ? "neon round a sign" : "neon letter" });
+  neonStats.points = neonPend.length; neonStats.lamps = got.length; neonStats.reach = R;
+  signLights[0] = got.length;
+}
+/** The box round letters (x0, y0, x1, y1) and their summed area, or null for none. */
+function wordBox(es: { box: number[]; area: number }[]): number[] | null {
+  if (!es.length) return null;
+  const u = [Infinity, Infinity, -Infinity, -Infinity, 0];
+  for (const e of es) { u[0] = Math.min(u[0], e.box[0]); u[1] = Math.min(u[1], e.box[1]); u[2] = Math.max(u[2], e.box[2]); u[3] = Math.max(u[3], e.box[3]); u[4] += e.area; }
+  return u;
 }
 /** A flat glowing face (a lit letter, a light box, the back of a halo letter) as a rect light: centre c, facing d, w along t, h up; luminance in cd/m² over area a, colour col. */
 function faceLight(c: number[], d: number[], t: number[], w: number, h: number, lum: number, a: number, col: number[], why: string, k: number) {
@@ -2627,18 +3038,20 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
       // channel letters: faces of lit acrylic, returns of painted metal, 5 cm deep, 1.5 cm off the board
       face(0.065, n, [255, 255, 255, 255], SM.face(tone));
       if (fine) sides(0.015, 0.065, [46, 44, 42, 255], SM.ret());
-      for (const e of byLetter(contours)) faceLight(Q((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 0.066), n, t, e.box[2] - e.box[0], e.box[3] - e.box[1], 900 * TONE_LUM[tone], e.area, TONES[tone], "lit letter", 1);
+      // one light for the word, as wide as its letters, of their summed area: a light for each letter made Chinatown's tiles hold thousands
+      { const u = wordBox(byLetter(contours)); if (u) faceLight(Q((u[0] + u[2]) / 2, (u[1] + u[3]) / 2, 0.066), n, t, u[2] - u[0], u[3] - u[1], 900 * TONE_LUM[tone], u[4], TONES[tone], "lit letter", 1); }
     } else if (kind === BOARD.halo) {
       // letters of steel lit from behind: their backs glow onto the board
       face(0.07, n, [255, 255, 255, 255], SM.steel());
       if (fine) sides(0.03, 0.07, [255, 255, 255, 255], SM.steel());
       face(0.03, [-n[0], 0, -n[2]], [255, 255, 255, 255], SM.halo(tone));
-      for (const e of byLetter(contours)) faceLight(Q((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 0.028), [-n[0], 0, -n[2]], t, e.box[2] - e.box[0], e.box[3] - e.box[1], 1500 * TONE_LUM[tone], e.area, TONES[tone], "halo of a letter", 2);
+      { const u = wordBox(byLetter(contours)); if (u) faceLight(Q((u[0] + u[2]) / 2, (u[1] + u[3]) / 2, 0.028), [-n[0], 0, -n[2]], t, u[2] - u[0], u[3] - u[1], 1500 * TONE_LUM[tone], u[4], TONES[tone], "halo of a letter", 2); }
     } else if (kind === BOARD.neon) {
       // neon tubes along the letters, 4 cm off the board
       const tr = fine ? 0.006 : 0.008;
       tubes(0.04, tr, SM.neon(tone));
-      for (const e of byLetter(contours)) neonLights(e.cs, e.len, (a, q) => Q(a, q, 0.04), tone, 2 * tr, false);
+      const g = neonFace();
+      for (const e of byLetter(contours)) neonLights(e.cs, e.len, (a, q) => Q(a, q, 0.04), tone, 2 * tr, false, g);
     } else {
       // painted by hand: gold leaf on dark boards now and then, else a paint that stands out from the board
       const gold = lum < 0.08 && fh(b.name * 1.7 + C[0]) < 0.45;
@@ -2908,9 +3321,11 @@ function pickField(st: string, hall: boolean, shop: boolean, q: number): string 
   for (const [f, w] of T) { if (at < w) return f; at -= w; }
   return T[0][0];
 }
-const entStats = { doors: 0, halls: 0, shops: 0, floors: 0, bands: 0, names: 0, steps: 0, thresholds: 0, mats: 0, curled: 0, gold: 0, figures: 0, shopNumbers: 0, unnumbered: 0, buttons: 0, plates: 0, callboxes: 0, slots: 0, mailboxes: 0, gates: 0, locks: 0, tris: 0 };
+const entStats = { marquees: 0, doors: 0, halls: 0, shops: 0, floors: 0, bands: 0, names: 0, steps: 0, thresholds: 0, mats: 0, curled: 0, gold: 0, figures: 0, shopNumbers: 0, unnumbered: 0, buttons: 0, plates: 0, callboxes: 0, slots: 0, mailboxes: 0, gates: 0, locks: 0, tris: 0 };
 /** Front doors of the house being made (facade.ts `doorways`). */
 let doorsNow: { o: Doorway; ox: number; oz: number }[] = [];
+/** Roofs over the doors of the house being made (hall.ts `marquees`). */
+let marqueesNow: { o: { F: Frame; u0: number; u1: number; v: number; h: number; D: number }; ox: number; oz: number }[] = [];
 /** The city's numbers by building (houses_addr.py): first, last, street. */
 const ADDR: Record<string, [number, number, string]> = (() => { const f = join(HOME, "scratch-ref/sf-drive/work/houses/addresses.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {}; })();
 
@@ -3404,6 +3819,14 @@ function entrances(out: Mesh, f0: number, fine: boolean) {
   };
   for (const d of doorsNow) doorway(out, f0, d.o, d.ox, d.oz, fine, numberOf);
   for (const s of spotsNow) if (s.spot.door > 0) shopDoor(out, f0, s.spot, s.ox, s.oz, fine, numberOf);
+  // the roof over a hotel's or an old office house's door (hall.ts marquees): its first number in gold leaf on the front of the fascia
+  if (ad) for (const { o, ox, oz } of marqueesNow) {
+    const { P, T, N } = frOf(o.F, ox, oz), str = String(ad[0]), h = Math.min(0.2, o.h * 0.56), tw = Math.min(o.u1 - o.u0 - 0.4, h * 0.62 * str.length);
+    if (tw < h * 0.4) continue;
+    const font = glyphs()[NEW_FONTS[Math.floor(fh(ad[0] * 0.37 + 0.2) * NEW_FONTS.length)]];
+    lettering(out, font, str, tw, h, P((o.u0 + o.u1) / 2, o.v + o.h / 2, o.D + 0.002), T, [0, 1, 0], N, fine ? 0.006 : 0, col8([0.85, 0.85, 0.85]), SM.gold(), 0, fine ? 0.0008 : 0.002);
+    entStats.marquees++;
+  }
   entStats.tris += out.idx.n / 3 - t0;
 }
 
@@ -3819,7 +4242,7 @@ const PIC_SHADE: Record<string, number> = { brickred: 8, brickdark: 12, brickbuf
 const paintMats = new Set<number>();
 function paintMat(l: number, i: number): number {
   const Ly = LAYERS[l], S = SCANS[Ly.name], c = PAINT_RGB[i];
-  const files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
+  const files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : layerPics(Ly.name);
   const m = asWall(mat(`${Ly.name} paint ${i}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 1, c[0], c[1], c[2], PIC_SHADE[Ly.name] ?? 2, 0, 0] }));
   paintMats.add(m);
   return m;
@@ -3972,7 +4395,9 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
   // ---- a mural, on a few large walls of brick, stucco or concrete
   const lot = !Number.isFinite(o.lo) || o.lo < o.ground + 1;
   let muralHere = false;
-  if (near && !dressNow.mural && (brick || l === STUCCO || l === CONCRETE || l === BOARDFORM) && area > 35 && r(400) < (lot ? 0.3 : 0.12)) {
+  // murals, old signs and the marks of a house torn down only on low houses' walls without windows (no tower carries one over its window wall)
+  const low = (b.stories ?? 1) <= 5 && !o.holes.length;
+  if (low && near && !dressNow.mural && (brick || l === STUCCO || l === CONCRETE || l === BOARDFORM) && area > 35 && r(400) < (lot ? 0.3 : 0.12)) {
     const [name, aspect] = MURALS[(bareStats.murals + Math.floor(fh(hk * 3.7 + 0.1) * MURALS.length)) % MURALS.length];
     const v0 = Math.max(flashTop + 0.2, lot ? o.ground + 0.5 : B + 0.3), avail = Math.min(top(0.5), top(len - 0.5)) - 0.4 - v0;
     let Wm = (len - 1) * (0.7 + 0.3 * r(401)), Hm = Wm / aspect;
@@ -3982,7 +4407,7 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
       if (free(u0, u0 + Wm, vb, vb + Hm)) {
         const file = `mural_${name}.webp`;
         if (!muralTex.has(file)) muralTex.set(file, part ? part.texture(pic(file)) : 0);
-        const Ly = LAYERS[l], S = SCANS[Ly.name], files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
+        const Ly = LAYERS[l], S = SCANS[Ly.name], files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : layerPics(Ly.name);
         const mt = asWall(mat(`mural ${name} ${b.id} ${key}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 2, u0 + o.shift, vb, Wm, Hm, muralTex.get(file)!, PIC_SHADE[Ly.name] ?? 2] }));
         paintMats.add(mt);
         shape([rect(u0, u0 + Wm, vb, vb + Hm)], W(), mt, l, tint, X(l, (0.82 + 0.15 * r(404)) * 255));
@@ -3995,9 +4420,10 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
 
   // ---- a house torn down: its outline, the paint of its rooms, its floors and its chimney's soot
   let ghostTop = -Infinity;
-  if (old && E > 3.6 && len > 5 && !dressNow.ghost && !muralHere && r(20) < (lot ? 0.5 : 0.3) + 0.25 * big && !o.pitched) {
+  if (old && !o.holes.length && E > 3.6 && len > 5 && !dressNow.ghost && !muralHere && r(20) < (lot ? 0.5 : 0.3) + 0.25 * big && !o.pitched) {
     const base = lot ? Math.max(B, o.ground) : flashTop, D = len * (0.55 + 0.45 * r(21)), fromStart = o.ends[0] ? true : o.ends[1] ? false : r(22) < 0.5;
-    const Ho = base + Math.max(2.8, Math.min(E - 0.8, (mid - base) * (0.45 + 0.4 * r(23))));
+    // the house torn down had two to four floors from the ground: its marks stop there, however tall the wall that is left
+    const Ho = Math.min(base + Math.max(2.8, Math.min(E - 0.8, (mid - base) * (0.45 + 0.4 * r(23)))), o.ground + 3.3 * (2 + Math.floor(r(19) * 3)));
     const U = (s: number) => (fromStart ? s : len - s), kind = r(24), fh_ = 3.0 + 0.5 * r(25), step = D * (0.55 + 0.15 * r(26));
     /** The old roof's height at s from the street end. */
     const roofAt = (s: number) => kind < 0.4 ? Ho : kind < 0.7 ? Ho - (s / D) * (0.6 + 0.9 * r(27)) : s < step ? Ho : Math.max(base + 2.4, Ho - fh_);
@@ -4062,7 +4488,7 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
 
   // ---- a sign painted on the wall long ago
   const signable = brick || (l === STUCCO && r(80) < 0.3) || (wood && r(80) < 0.2);
-  if (old && signable && (b.style === "commercial_old" || b.style === "apartment_old" || b.style === "warehouse" || b.style === "storefront" || b.style === "edwardian") && near && !dressNow.sign && r(81) < 0.35 + 0.3 * big) {
+  if (low && old && signable && (b.style === "commercial_old" || b.style === "apartment_old" || b.style === "warehouse" || b.style === "storefront" || b.style === "edwardian") && near && !dressNow.sign && r(81) < 0.35 + 0.3 * big) {
     const v1 = Math.min(top(0.5), top(len - 0.5)) - 0.35 - 0.3 * r(82), v0 = Math.max(B + 0.6, ghostTop, o.ground + 3);
     const Ws = Math.min(len - 1.2, 4 + 8 * r(83)), Hs = Math.min(v1 - v0, Ws * (0.3 + 0.2 * r(84)));
     if (Ws > 3.5 && Hs > 1.6) {
@@ -4370,7 +4796,7 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
   for (let q = 1; taken.has(word) && q < names.length; q++) word = names[(Math.floor(r(7) * names.length) + q * 7) % names.length];
   const chars = [...word], m0 = 0.16, top = topKind === 1 ? yt - Pw * 0.42 : topKind === 2 ? yt - 0.55 : yt - m0, bot = pointed ? yb + Pw * 0.5 : yb + m0;
   const pitch = (top - bot) / chars.length, maxW = Pw - 0.3, hL = Math.min(pitch * 0.78, maxW * 1.35), k0 = hL / capOf(F), tol = fine ? 0.003 : 0.006;
-  const cMid = S + Pw / 2;
+  const cMid = S + Pw / 2, bladeFaces = [neonFace(), neonFace()];
   for (let i = 0; i < chars.length; i++) {
     if (chars[i] === " ") continue;
     let g = capital(F, chars[i], k0, tol);
@@ -4390,7 +4816,7 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
       const cs = g.contours.map(({ c }) => c.map((x, q) => (q % 2 ? bc + x : cMid + rc * x)));
       for (const c of cs) bladeTube(c, s * (T / 2 + 0.045), 0.0075, SM.neon(toneL), W, sp);
       const len = cs.reduce((sum, c) => { for (let q = 0, j = c.length - 2; q < c.length; j = q, q += 2) sum += Math.hypot(c[q] - c[j], c[q + 1] - c[j + 1]); return sum; }, 0);
-      if (len > 0) neonLights(cs, len, (a, b) => W(s * (T / 2 + 0.045), b, a), toneL, 0.015, false);
+      if (len > 0) neonLights(cs, len, (a, b) => W(s * (T / 2 + 0.045), b, a), toneL, 0.015, false, bladeFaces[s < 0 ? 0 : 1]);
     }
   }
   // neon round the edge of both faces
@@ -5478,8 +5904,9 @@ for (const w of want) {
   bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
   platesNow = [];
   plates.on = near ? (o) => platesNow.push(o) : null;
-  doorsNow = [];
+  doorsNow = []; marqueesNow = [];
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
+  marquees.on = near ? (o) => marqueesNow.push({ o, ox, oz }) : null;
   openingsNow = [];
   openings.on = CELL ? (o) => openingsNow.push(o) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
@@ -5507,7 +5934,8 @@ for (const w of want) {
   tm("bay rooms", () => bayRooms(out, foot, probe));
   tm("close fronts", () => closeFront(out, frontsNow));
   frontsNow = [];
-  if (PLAIN) tm("aviation lamps", () => beacons(out, json.buildings![i], ox, oz));
+  tm("aviation lamps", () => beacons(out, json.buildings![i], ox, oz));
+  if ((ring === "A" || ring === "B") && !process.env.NO_ROOFS) tm("roof tops", () => roofTops(out, json.buildings![i], ox, oz, hk));
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
   if (!process.env.NO_BARE) tm("bare walls", () => { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); });
   if (near && !process.env.NO_YEARS) tm("rust tags cracks", () => { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); });
@@ -5593,16 +6021,20 @@ console.log("window walls whose normal points the other way than their corners (
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
 console.log("sign boards (plain, lamps, box, letters, halo, neon, lenses):", signCount.join(", "), "triangles", signTris, signTrisBy.join(", "));
-console.log("lights for signs (neon points, lit letters, halos, light boxes):", signLights.join(", "));
+neonFlush();
+console.log("neon: points along the tubes", neonStats.points, "lamps after joining those of one face within", neonStats.reach, "m:", neonStats.lamps, "lights in all", part?.json.lights.length);
+console.log("lights for signs (neon lamps, lit letters, halos, light boxes):", signLights.join(", "));
 console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.stringify(insideFloors), "shop panes whose room is another shop's:", roomsCovered, "later panes of such a shop that room is not behind:", roomsAlone);
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("plain lights of offices: strips", stripCount.runs, "holding", stripCount.windows, "of", stripCount.all, "windows of level 2;", "crowns floodlit (walls)", stripCount.crowns, "aviation lamps", stripCount.beacons, "curtain wall uprights", stripCount.mullions);
+console.log("on flat roofs:", JSON.stringify(roofStats));
+console.log("plain homes' windows: plants", plainStats.plants, "lamps", plainStats.lamps, "air conditioners", plainStats.coolers, "; roofs over doors with numbers", entStats.marquees);
 console.log("shop fronts closed down to their panes:", closedFronts, "panes partly beside their room, dark behind that part:", closedBeside, "room ends walled between glass and front:", closedJambs, "bay sides walled:", baySides);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
-if (PLAIN) console.log("plain windows (in full near a street, a street's upper floors, unseen or over 40 m):", plainCount.join(", "));
+console.log("plain windows (in full near a street, a street's upper floors, unseen or over 40 m):", plainCount.join(", "), "rooms whose back wall shines when lit:", roomGlow.rooms, "lumens taken from their lamps:", Math.round(roomGlow.lumens), "offices over the ground floor lit by their panels and back wall alone:", officeLampless);
 if (process.env.TRI_PROFILE) console.log("triangles by what made them:", JSON.stringify(Object.entries(triBy).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, Math.round(v)])));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));

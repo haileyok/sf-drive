@@ -1,6 +1,8 @@
 """Dressed: outfit.py <person> [size] -> the clothes as one light mesh with one pair of pictures.
    WORK/<person>_cloth.npz: v n t uv f kind (which cloth) inside (1 = a turned-in hem or lining) W; WORK/<person>_cloth_{c,n}.png: colour; normal (r g), open to the sky (b).
-   Folds come from the finest cloth, seams, thread and wear are drawn in the flat pattern, where a millimetre is a millimetre everywhere."""
+   Folds come from the finest cloth, seams, thread and wear are drawn in the flat pattern, where a millimetre is a millimetre everywhere.
+   The colour's alpha: how much the threads of the woven tile show there (the engine's cloth.wgsl): 1 on cloth, less on stitching, leather and the
+   eyelets, none on rubber and metal. SF_OUTFIT=<folder>: the three files go there instead of WORK."""
 import sys, os, time
 import numpy as np, scipy.sparse as sp
 from scipy.spatial import cKDTree, Delaunay
@@ -8,6 +10,7 @@ from scipy.ndimage import gaussian_filter, gaussian_filter1d
 from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from person import PEOPLE, WORK
+OUT = os.environ.get("SF_OUTFIT") or WORK
 from cloth import norm, curve, even, within, cr2
 from pose import Rig
 import texel as T
@@ -61,7 +64,7 @@ def near_line(p, line, reach):
     D[on] = np.where(ok, d * 1e3, 1e3); A[on] = i * L / (len(q) - 1) * 1e3; e = P - q[i]; Z[on] = np.sign(t[i, 0] * e[:, 1] - t[i, 1] * e[:, 0]); return D, A, Z
 
 
-def stitch(p, D, A, at, seed, long=3.1, gap=.75, thick=.42, high=.34, draw=.30):
+def stitch(p, D, A, at, seed, long=3.1, gap=.75, thick=.28, high=.26, draw=.30):
     """a row of thread `at` mm from the line: lies on the cloth, pulls it down beside itself"""
     ph = A / (long + gap); f = (ph - np.floor(ph)) * (long + gap) - long / 2; e = np.maximum(np.abs(f) - long / 2 + thick, 0); d = np.sqrt((D - at) ** 2 + e * e); m = np.clip((thick + .25 - d) / .5, 0, 1); p.thread = np.maximum(p.thread, m); g = np.exp(-((D - at) / 1.5) ** 2); p.h += -draw * g * (1 + .3 * noise1(A, 7, seed)) + high * np.sqrt(np.clip(1 - (d / (thick + .2)) ** 2, 0, 1)); return m
 
@@ -144,7 +147,7 @@ def main(name, S):
     shoe = np.load(f"{WORK}/{name}_shoe.npz"); su = shoe["uv"]; sp_ = Panel(("shoe", "s"), np.array([[0, 0], [.64, .33]]), 1.); ps.append(sp_); panels["shoe", "s"] = sp_
     metal = Panel(("metal", "m"), np.array([[0, 0], [.02, .02]])); ps.append(metal); sock = Panel(("sock", "s"), np.array([[0, 0], [.24, .11]])); ps.append(sock); band = Panel(("tie", "t"), np.array([[0, 0], [.07, .015]])); ps.append(band); k = pack(ps, S)
     # ---- what the finest cloth says, texel by texel
-    out = Out(); C, N, AO = np.zeros((S, S, 3), np.float32), np.zeros((S, S, 3), np.float32), np.ones((S, S), np.float32); M = np.zeros((S, S), bool); scene = []
+    out = Out(); C, N, AO = np.zeros((S, S, 3), np.float32), np.zeros((S, S, 3), np.float32), np.ones((S, S), np.float32); M = np.zeros((S, S), bool); scene = []; WV = np.ones((S, S), np.float32)
     for g, L in G.items():
         D = L[2]; D["nn"] = corner_normals(D["x"], D["f"], D["one"], D["pan"]); n = len(D["x"]); one = D["one"]; e = one[np.vstack([D["f"][:, [0, 1]], D["f"][:, [1, 2]], D["f"][:, [2, 0]]])]; A = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (n, n)).tocsr(); A = ((A + A.T) > 0).astype(float); A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
         x = D["x"].copy()
@@ -191,11 +194,12 @@ def main(name, S):
         if g in ("shoe", "metal"): continue
         cl, tn, bn = colour(p, g, girl[g]), None, None; k = p.k / 1e3; hx, hy = np.gradient(p.h, axis=1) * k, np.gradient(p.h, axis=0) * k; nx, ny = p.nx - np.clip(hx, -1.2, 1.2), p.ny - np.clip(hy, -1.2, 1.2); l = np.sqrt(nx * nx + ny * ny + 1); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); fd = getattr(p, 'fold', None); cav = np.clip(1 + (p.h - gaussian_filter(p.h, 3 * k)) * .35, .45, 1.1) * (1 if fd is None else np.clip(1 + (fd - gaussian_filter(fd, 9 * k)) * .16, .62, 1.))
         w = p.m2; C[a, b][w] = cl[w]; N[a, b][w] = np.stack([nx / l, ny / l, np.zeros_like(nx)], -1)[w]; AO[a, b][w] = (np.clip(p.ao, .62 if (g, pn[0]) == ('jacket', 'C') else .20, 1) * np.minimum(cav, 1))[w]; M[a, b] |= w
-    p = sp_; cl, nx, ny, ao = shoe_paint(p, shoe, su, sky); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); C[a, b], N[a, b, 0], N[a, b, 1], AO[a, b], M[a, b] = cl, nx, ny, ao, True
-    p = metal; a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.hypot(p.X - .01, p.Y - .01) * 1e3; C[a, b] = (np.array([.42, .25, .13]) * (.65 + .35 * smooth(9, 5, r) + .25 * (np.abs(r - 6.2) < .5))[..., None]); M[a, b] = True
+        WV[a, b][w] = (1 - .85 * np.clip(p.thread, 0, 1))[w]                     # the stitching's thread is not the cloth's weave
+    p = sp_; cl, nx, ny, ao, wv = shoe_paint(p, shoe, su, sky); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); C[a, b], N[a, b, 0], N[a, b, 1], AO[a, b], M[a, b], WV[a, b] = cl, nx, ny, ao, True, wv
+    p = metal; a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.hypot(p.X - .01, p.Y - .01) * 1e3; C[a, b] = (np.array([.42, .25, .13]) * (.65 + .35 * smooth(9, 5, r) + .25 * (np.abs(r - 6.2) < .5))[..., None]); M[a, b] = True; WV[a, b] = 0
     for p, cl, per in ((sock, (.50, .48, .43), 3.0), (band, (.012, .012, .014), 1.1)): a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.sin(p.X * 1e3 * 2 * np.pi / per); C[a, b] = np.array(cl, np.float32) * (1 + .12 * r)[..., None]; N[a, b, 0] = -.35 * np.cos(p.X * 1e3 * 2 * np.pi / per); AO[a, b] = .8; M[a, b] = True
-    T.grow(C, M.copy(), 6); T.grow(N, M.copy(), 6); C = np.clip(C, 0, 1); C = np.where(C < .0031308, C * 12.92, 1.055 * np.maximum(C, 1e-9) ** (1 / 2.4) - .055)
-    to = lambda a: np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)[::-1]; Image.fromarray(to(C)).save(f"{WORK}/{name}_cloth_c.png", compress_level=1); Image.fromarray(to(np.stack([N[..., 0] * .5 + .5, N[..., 1] * .5 + .5, AO], -1))).save(f"{WORK}/{name}_cloth_n.png", compress_level=1); print("painted %.0f s" % (time.time() - t0), flush=True)
+    T.grow(C, M.copy(), 6); T.grow(N, M.copy(), 6); WV = WV[..., None].copy(); T.grow(WV, M.copy(), 6); C = np.clip(C, 0, 1); C = np.where(C < .0031308, C * 12.92, 1.055 * np.maximum(C, 1e-9) ** (1 / 2.4) - .055)
+    to = lambda a: np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)[::-1]; os.makedirs(OUT, exist_ok=True); Image.fromarray(to(np.concatenate([C, WV], -1)), "RGBA").save(f"{OUT}/{name}_cloth_c.png", compress_level=1); Image.fromarray(to(np.stack([N[..., 0] * .5 + .5, N[..., 1] * .5 + .5, AO], -1))).save(f"{OUT}/{name}_cloth_n.png", compress_level=1); print("painted %.0f s" % (time.time() - t0), flush=True)
     # ---- the light mesh
     for gi, (g, (uv, f, x, n, W, pan, D0, t)) in enumerate(low.items()):
         au = np.zeros_like(uv)
@@ -233,7 +237,7 @@ def main(name, S):
         f = lg[bv[lg].mean(1)[:, 0] * k > 0]; v = bv + bn * .0022; cx = v[np.unique(f)].mean(0); an = np.arctan2(v[:, 0] - cx[0], -(v[:, 1] - cx[1])); u = np.stack([(an / (2 * np.pi) + .5) * .23, np.clip(v[:, 2] - .05, 0, .108)], 1); f = f[np.ptp(an[f], axis=1) < 3]; out.add(v, bn, tangents(v, bn, u, f), sock.uv(u), JERSEY, 0, sw, f, 50)
     # elastic round the tail of hair
     Hh = np.load(f"{WORK}/{name}_hair.npz"); mid = Hh["mid"]; at = mid[0] * .80 + mid[1] * .20; ax = norm(mid[1] - mid[0]); e1 = norm(np.cross(ax, [1., 0, 0])); e2 = np.cross(ax, e1); a, b = np.meshgrid(np.linspace(0, 2 * np.pi, 21), np.linspace(0, 2 * np.pi, 9)); rr, tb = .0116, .0032; ra = np.cos(a)[..., None] * e1 + np.sin(a)[..., None] * e2; n = ra * np.cos(b)[..., None] + ax * np.sin(b)[..., None]; v = at + ra * rr + n * tb * [1, 1, 1]; W = np.zeros((v.size // 3, len(sk.n))); W[:, sk.n.index("head")] = 1; i = (np.arange(8)[:, None] * 21 + np.arange(20)[None]).ravel(); f = np.concatenate([np.stack([i, i + 1, i + 22], 1), np.stack([i, i + 22, i + 21], 1)]); v, n = v.reshape(-1, 3), n.reshape(-1, 3); g_ = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); fl = (g_ * n[f].sum(1)).sum(1) < 0; f[fl] = f[fl][:, ::-1]; out.add(v, n, norm(np.cross(np.repeat(ax[None], len(v), 0), n)), band.uv(np.stack([a.ravel() / 6.2832 * .069, b.ravel() / 6.2832 * .014], 1)), JERSEY, 0, W, f, 60)
-    o = out.done(); np.savez(f"{WORK}/{name}_cloth.npz", **{k: (a.astype(np.float32) if k != "f" else a.astype(np.int32)) for k, a in o.items()}, bones=sk.n); pt = o["part"][o["f"][:, 0]]; print("cloth", len(o["v"]), "corners", len(o["f"]), "triangles", {int(k): int((pt == k).sum()) for k in np.unique(pt)}, "%.0f s" % (time.time() - t0))
+    o = out.done(); np.savez(f"{OUT}/{name}_cloth.npz", **{k: (a.astype(np.float32) if k != "f" else a.astype(np.int32)) for k, a in o.items()}, bones=sk.n); pt = o["part"][o["f"][:, 0]]; print("cloth", len(o["v"]), "corners", len(o["f"]), "triangles", {int(k): int((pt == k).sum()) for k in np.unique(pt)}, "%.0f s" % (time.time() - t0))
 
 
 if __name__ == "__main__":

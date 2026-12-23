@@ -16,9 +16,12 @@ import numpy as np
 # pattern on the material name: (cd/m2, colour as kelvin or linear rgb, lamps?, share of the surface's flux the lamp gives: the scripts' neon tubes
 # and aviation globes are drawn fatter than the real glass, so their full flux would be several times too much[, most lumens one piece may give:
 # the luminance comes down for the material where its typical piece is drawn large])
+# glows whose picture moves (family drift): speed along u and v in map widths per second, the second layer's shift; Salesforce's crown goes round
+# once in about four minutes, a patch on it at about 0.6 m/s
+DRIFT = {r"salesforce_tower_crown_glow": (0.0042, 0.0, 0.37)}
 RULES = [
     (r"aviation", 3000, (1.0, 0.04, 0.02), True, 0.4, 400),
-    (r"crown_glow", 60, 5200, False, 0),
+    (r"crown_glow", 80, 5200, False, 0),                      # Salesforce: soft patches of light, the brightest 80 cd/m2, the mean about 10
     (r"emporium_light|sfmoma_light", 120, 3200, False, 0),
     (r"palace_sign", 500, 3000, False, 0),
     (r"dial_glow", 400, 3600, True, 1),
@@ -155,6 +158,9 @@ def glow(name, W, gm, MATS, infos, fresh, uv=None):
                 em = picture(e)
         if int(k) in fresh:
             m["emit"], m["when"] = emit_of(lum, rgb), "night"
+            for pat, (su, sv, off) in DRIFT.items():          # moving pictures: wgsl/surfaces/drift.wgsl
+                if re.search(pat, m["name"]):
+                    m["family"], m["p"] = "drift", [0.0, 0.0, su, sv, off] + [0.0] * 7
             m["flags"] = sorted(set(m.get("flags", [])) | ({"lit", "nocast"} if lamps else {"lit"}))
             fresh.discard(int(k))
         if not lamps:

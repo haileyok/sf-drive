@@ -28,6 +28,7 @@ struct Env {
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
   skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere), w: 1 when `lampMap` is there
   full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
+  round: array<vec4f, 8>, // colour of far air to the north, north-east, east ...: at sunset the west glows and the east is blue
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -178,6 +179,8 @@ fn sky_map(d: vec3f) -> vec4f {
 // the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
 fn sky(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
+/** The colour that far things take on in this direction. */
+fn air_of(d: vec3f) -> vec3f { let a = (atan2(d.x, d.z) / (2.0 * PI) + 1.0) * 8.0; let i = u32(floor(a)); return mix(env.round[i & 7u].rgb, env.round[(i + 1u) & 7u].rgb, fract(a)); }
 fn sky_seen(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
 
 // ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)

@@ -41,7 +41,8 @@ export interface Ctx {
   fine?: boolean;
   /** x, z, distance: fronts and shops farther from there than that have none */
   eye?: Eye;
-  /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
+  /** how high above the pavement its windows have joinery (12 m at most: the three floors one gets near; houses.ts makes rooms behind no higher): a whole block of flats would have
+   *  more than a million corners, and nobody stands close to its fifth floor */
   low: number;
   /** and how high they are more than a picture on the wall */
   high: number;
@@ -522,6 +523,6 @@ export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false, le
   s.ground = g;
   let front = 0;
   for (const p of b.parts) p.edges?.forEach((e, i) => { const j = ((i + 1) % (p.ring.length / 2)) * 2; if (e.k === "street" && (e.lo ?? 0) < g + 9) front += Math.hypot(p.ring[j] - p.ring[i * 2], p.ring[j + 1] - p.ring[i * 2 + 1]); });
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, eye, low: Math.max(4.6, Math.min(16, 800 / front)) / less, high: Math.max(20, Math.min(45, 6000 / front)) / less, far: level === 3 };
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, eye, low: Math.max(4.6, Math.min(12, 800 / front)) / less, high: Math.max(20, Math.min(45, 6000 / front)) / less, far: level === 3 };
   for (const p of b.parts) buildPart(x, p);
 }

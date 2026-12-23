@@ -38,7 +38,7 @@ export const GAZE = 1.1;
 const AHEAD = 0, FRIEND = 1, THERE = 2, SOMEBODY = 3;
 export interface Person {
   /** its place in the pool, which is its figure's number too */
-  slot: number; live: boolean;
+  slot: number; live: boolean; /** out, but not to be seen yet (begin()) */ veiled: boolean;
   id: number; look: number; tall: number; set: number; pace: number; bold: number; keep: number;
   /** what they do; the edge they are on, which way (1 or -1), the place ahead they walk to: distance along the edge, step to the left of it */
   does: number; e: number; dir: number; s: number; off: number;
@@ -85,6 +85,12 @@ const CELL = 2.5, CELLS = 4096;
 const APART = 0.46, FROM_HER = 0.52, FROM_LENS = 0.42;
 /** Metres from one friend to the other, side by side. */
 const BESIDE = 0.64;
+/**
+ * At first, and after a jump, the crowd comes over some pictures (begin(), then a little in every step), each step taking FILL_MS milliseconds at most with the moves of
+ * those already out (but always a little): where people belong, those who wait for the bus, those further than NEAR_FILL metres or out of view, then those near by in
+ * view, unseen until the last of them is there and each has made a step; then they show at once.
+ */
+const FILL_MS = 1.0, NEAR_FILL = 45;
 /** Metres within which nobody should look like somebody else. */
 const ALIKE = 40;
 /** how many of the game's people are out here (its rates are those of a busy day in the busiest streets; the crowd spreads over more ground with fewer) */
@@ -130,6 +136,9 @@ export class Crowd {
   /** queue(): places taken round the kerb */
   private readonly taken = new Float64Array(256);
   private lastFill = -1e9; private lastGrid = -1e9;
+  /** coming at first (begin()): its stage (0 where people belong, in rounds; 1 those who wait for the bus; 2 those far off or out of view; 3 those near by
+   * in view; 4 until they have stepped), rounds or tries left, how many in all, the weights' sum and the edges', those near by in view put off: edge and distance along it */
+  private filling: { stage: number; tries: number; all: number; full: number; m: number; later: number[] } | null = null;
 
   constructor(readonly net: Net, readonly looks: Look[], readonly most = 140) {
     const n = net;
@@ -176,7 +185,7 @@ export class Crowd {
 
   private blank(slot: number): Person {
     return {
-      slot, live: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0,
+      slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0,
       x0: 0, y0: 0, z0: 0, yaw0: 0, walk: 0, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, clip: 0, aim: 0, since: 0, until: 0, face: NaN, waitAt: 0, friend: null, side: 1,
       mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
     };
@@ -233,9 +242,25 @@ export class Crowd {
 
   /** People come and go where nobody looks, so that as many are about as belong here at this hour. */
   private populate(w: World, first: boolean): void {
-    const n = this.net, P = this.pool, L = this.live, edges = this.edges, upTo = this.upTo;
+    const P = this.pool, L = this.live, { want, m } = this.gather(w, first);
+    this.wait(w, first);
+    let waiting = 0;
+    for (let i = 0; i < this.count; i++) if (P[L[i]].stop >= 0) waiting++;
+    this.want = want + waiting;
+    const full = want, all = Math.min(this.most, Math.round(want) + waiting);
+    for (let i = this.count - 1; i >= 0; i--) {
+      const p = P[L[i]], d = Math.hypot(p.x - w.x, p.z - w.z), over = this.count > all * 1.15;
+      if (d > FAR + 40 || (d > this.reach + 30 && !this.sees(w, p.x, p.z, FAR + 40)) || ((over || p.turns > 1 || this.time - p.since > 400) && d > (p.turns > 1 ? 12 : Math.min(SOON, this.reach * 0.8)) && !this.sees(w, p.x, p.z, FAR)) || p.y < -900) this.drop(i);
+    }
+    if (!m) return;
+    for (let tries = first ? all * 5 : 14; tries > 0 && this.count < all; tries--) if (this.arrive(w, first, all, full, m, null) < 0) return;
+  }
+
+  /** The reach for as many as belong round the eye (`first`: from scratch), and the edges there with the running sum of people wanted (edges, upTo; m of them). */
+  private gather(w: World, first: boolean, rounds = first ? 6 : 1): { want: number; m: number } {
+    const n = this.net, edges = this.edges, upTo = this.upTo;
     let want = 0, m = 0;
-    for (let tries = first ? 6 : 1; tries > 0; tries--) {
+    for (let tries = rounds; tries > 0; tries--) {
       const reach = this.reach, round = ++this.round;
       want = 0; m = 0;
       for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) {
@@ -253,35 +278,84 @@ export class Crowd {
       const to = clamp(reach * Math.sqrt((this.most * 0.9) / Math.max(1, want)), 45, FAR);
       this.reach += (to - reach) * (first ? 1 : 0.25);
     }
-    this.wait(w, first);
-    let waiting = 0;
-    for (let i = 0; i < this.count; i++) if (P[L[i]].stop >= 0) waiting++;
-    this.want = want + waiting;
-    const full = want, all = Math.min(this.most, Math.round(want) + waiting);
-    for (let i = this.count - 1; i >= 0; i--) {
-      const p = P[L[i]], d = Math.hypot(p.x - w.x, p.z - w.z), over = this.count > all * 1.15;
-      if (d > FAR + 40 || (d > this.reach + 30 && !this.sees(w, p.x, p.z, FAR + 40)) || ((over || p.turns > 1 || this.time - p.since > 400) && d > (p.turns > 1 ? 12 : Math.min(SOON, this.reach * 0.8)) && !this.sees(w, p.x, p.z, FAR)) || p.y < -900) this.drop(i);
+    return { want, m };
+  }
+
+  /**
+   * One try at somebody new round the eye, as populate() makes them (`first`: anywhere but at the eye's feet; else only out of sight). `later`: whoever would stand near
+   * by in view is put off into it (edge, distance along it) instead of coming. 1: somebody came, 0: nobody, 2: put off, -1: the pool is out.
+   */
+  private arrive(w: World, first: boolean, all: number, full: number, m: number, later: number[] | null): number {
+    const n = this.net, edges = this.edges, upTo = this.upTo, r = this.rnd() * full;
+    let lo = 0, hi = m - 1;
+    while (lo < hi) { const k = (lo + hi) >> 1; if (upTo[k] < r) lo = k + 1; else hi = k; }
+    const e = edges[lo], s = this.rnd() * n.len[e], o = n.spot(e, s, this.p), d = Math.hypot(o.x - w.x, o.z - w.z);
+    if (d > this.reach || (!first && (d < Math.min(SOON * 0.6, this.reach * 0.5) || this.sees(w, o.x, o.z, FAR))) || (first && d < 3)) return 0;
+    if ((w.other.on && Math.hypot(o.x - w.other.x, o.z - w.other.z) < 3) || (w.lens.on && Math.hypot(o.x - w.lens.x, o.z - w.lens.z) < 2)) return 0;       // not in her, nor at her elbow
+    if (o.lo + o.hi < 0.1 && this.rnd() < 0.7) return 0;
+    if (later && d < NEAR_FILL && this.sees(w, o.x, o.z, FAR)) { later.push(e, s); return 2; }
+    return this.put(e, s, w, all) ? 1 : -1;
+  }
+
+  /** Somebody new at a place (arrive()): walking by, or sitting by a shop, now and then two together. False: the pool is out. */
+  private put(e: number, s: number, w: World, all: number): boolean {
+    const n = this.net, p = this.come(e, s, w.hour);
+    if (!p) return false;
+    const talk = this.count < all && this.rnd() < 0.24;
+    if (this.rnd() < 0.16 && n.shops[e] > 40) {
+      this.settle(p, 30 + this.rnd() * 160);
+      if (talk && n.len[e] > 2) { const f = this.come(e, s, w.hour); if (f) this.chat(p, f); }
+    } else if (talk) {
+      const f = this.come(e, s, w.hour);
+      if (f) { f.friend = p; f.side = this.rnd() < 0.5 ? 1 : -1; f.pace = p.pace = Math.min(f.pace, p.pace) * 0.93; f.dir = p.dir; f.x += 0.6; this.keepStill(f); }
     }
-    if (!m) return;
-    for (let tries = first ? all * 5 : 14; tries > 0 && this.count < all; tries--) {
-      const r = this.rnd() * full;
-      let lo = 0, hi = m - 1;
-      while (lo < hi) { const k = (lo + hi) >> 1; if (upTo[k] < r) lo = k + 1; else hi = k; }
-      const e = edges[lo], s = this.rnd() * n.len[e], o = n.spot(e, s, this.p), d = Math.hypot(o.x - w.x, o.z - w.z);
-      if (d > this.reach || (!first && (d < Math.min(SOON * 0.6, this.reach * 0.5) || this.sees(w, o.x, o.z, FAR))) || (first && d < 3)) continue;
-      if ((w.other.on && Math.hypot(o.x - w.other.x, o.z - w.other.z) < 3) || (w.lens.on && Math.hypot(o.x - w.lens.x, o.z - w.lens.z) < 2)) continue;       // not in her, nor at her elbow
-      if (o.lo + o.hi < 0.1 && this.rnd() < 0.7) continue;
-      const p = this.come(e, s, w.hour);
-      if (!p) return;
-      const talk = this.count < all && this.rnd() < 0.24;
-      if (this.rnd() < 0.16 && n.shops[e] > 40) {
-        this.settle(p, 30 + this.rnd() * 160);
-        if (talk && n.len[e] > 2) { const f = this.come(e, s, w.hour); if (f) this.chat(p, f); }
-      } else if (talk) {
-        const f = this.come(e, s, w.hour);
-        if (f) { f.friend = p; f.side = this.rnd() < 0.5 ? 1 : -1; f.pace = p.pace = Math.min(f.pace, p.pace) * 0.93; f.dir = p.dir; f.x += 0.6; this.keepStill(f); }
+    return true;
+  }
+
+  /** Whether the crowd is still coming after begin(). */
+  get coming(): boolean { return this.filling !== null; }
+
+  /** The crowd anew round the eye, as step(.., true) makes it at once, but over the next pictures (FILL_MS): see more(). */
+  begin(): void {
+    this.lastFill = this.time; this.lastGrid = -1e9;
+    this.filling = { stage: 0, tries: 6, all: 0, full: 0, m: 0, later: [] };
+  }
+
+  /** begin()'s work for this step, until `t0` + FILL_MS (a round or one more at least). */
+  private more(w: World, t0: number): void {
+    const f = this.filling!, P = this.pool, L = this.live;
+    if (f.stage === 0) {                                                       // where people belong: rounds of it while there is time, one at least
+      let g = this.gather(w, true, 1);
+      while (--f.tries > 0 && performance.now() - t0 < FILL_MS) g = this.gather(w, true, 1);
+      if (f.tries > 0) return;
+      const { want, m } = g;
+      for (let i = this.count - 1; i >= 0; i--) { const p = P[L[i]], d = Math.hypot(p.x - w.x, p.z - w.z); if (d > FAR + 40 || (d > this.reach + 30 && !this.sees(w, p.x, p.z, FAR + 40))) this.drop(i); }
+      Object.assign(f, { stage: 1, all: Math.min(this.most, Math.round(want)), full: want, m }); f.tries = f.all * 5; this.want = want; return;
+    }
+    if (f.stage === 1) {                                                       // those who wait for the bus, a step of their own; those near by in view unseen
+      const before = this.count; this.wait(w, true);
+      for (let i = before; i < this.count; i++) { const p = P[L[i]]; if (Math.hypot(p.x - w.x, p.z - w.z) < NEAR_FILL && this.sees(w, p.x, p.z, FAR)) p.veiled = true; }
+      for (let i = 0; i < this.count; i++) if (P[L[i]].stop >= 0) f.all = Math.min(this.most, f.all + 1);
+      f.stage = 2; return;
+    }
+    let one = true;
+    while (f.stage < 4 && (one || performance.now() - t0 < FILL_MS)) {
+      if (f.stage === 2) {
+        if (!f.m || f.tries <= 0 || this.count + (f.later.length >> 1) >= f.all) { f.stage = 3; continue; }
+        f.tries--;
+        const r = this.arrive(w, true, f.all, f.full, f.m, f.later); if (r < 0) f.stage = 3; else if (r === 1) one = false;
+      } else {
+        if (!f.later.length || this.count >= f.all) { f.stage = 4; break; }
+        const s = f.later.pop()!, e = f.later.pop()!, before = this.count; one = false;
+        if (!this.put(e, s, w, f.all)) { f.later.length = 0; continue; }
+        for (let i = before; i < this.count; i++) P[L[i]].veiled = true;
       }
     }
+    if (f.stage !== 4) return;
+    // all there: once every one of them unseen has made a step, they all show
+    for (let i = 0; i < this.count; i++) { const p = P[L[i]]; if (p.veiled && p.t1 < p.since) return; }
+    for (let i = 0; i < this.count; i++) P[L[i]].veiled = false;
+    this.filling = null; this.lastFill = this.time;
   }
 
   private like(l: Look, night: boolean, desk: boolean): number {
@@ -329,7 +403,7 @@ export class Crowd {
     if (slot < 0) return null;
     const at = this.net.spot(e, s, this.p), g = this.guise(hour, at.x, at.z), look = g >> 4, l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
     const p = this.pool[slot], o = this.net.spot(e, s, this.p);
-    p.live = true; p.id = this.ids++; p.look = look; p.tall = tall; p.set = g & 15; p.pace = l.pace * (0.88 + 0.26 * this.rnd()); p.bold = this.rnd(); p.keep = 0.08 + 0.5 * this.rnd();
+    p.live = true; p.veiled = false; p.id = this.ids++; p.look = look; p.tall = tall; p.set = g & 15; p.pace = l.pace * (0.88 + 0.26 * this.rnd()); p.bold = this.rnd(); p.keep = 0.08 + 0.5 * this.rnd();
     p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
     p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length)); p.since = this.time; p.until = 0; p.face = NaN; p.waitAt = 0; p.friend = null; p.side = 1; p.mate = null; p.behind = 0;
     p.turns = 0; p.stop = -1; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
@@ -563,13 +637,16 @@ export class Crowd {
   private cell(cx: number, cz: number): number { return ((cx * 73856093) ^ (cz * 19349663)) & (CELLS - 1); }
 
   /**
-   * Time goes on by dt: who is due thinks and moves one step. People come and go twice a second (at once on the first call, everywhere round the eye: `first`).
+   * Time goes on by dt: who is due thinks and moves one step. People come and go twice a second (at once on the first call, everywhere round the eye: `first`; or over
+   * some steps after begin()).
    */
   step(dt: number, w: World, first = false): void {
     this.time += dt;
     if (this.net.version !== this.version) { this.refit(); this.lastGrid = -1e9; }
     const P = this.pool, L = this.live;
-    if (first || this.time - this.lastFill >= 0.5) { this.lastFill = this.time; this.populate(w, first); this.lastGrid = -1e9; }
+    const t0 = performance.now();
+    if (first) { this.filling = null; this.lastFill = this.time; this.populate(w, true); this.lastGrid = -1e9; }
+    else if (!this.filling && this.time - this.lastFill >= 0.5) { this.lastFill = this.time; this.populate(w, false); this.lastGrid = -1e9; }
     // who is where (as last stepped), and who goes beside whom: anew every third frame or so, and whenever people came or went (a list of the cells some hundredths of a
     // second old still finds whoever is near: meet() and apart() take where they are now)
     if (this.time - this.lastGrid >= 0.045) {
@@ -596,6 +673,7 @@ export class Crowd {
       this.dt = p.span = dt; this.steps = steps; p.t1 = this.time; p.due = Math.max(p.due + dt, this.time + dt * 0.5);
       this.keepStill(p); this.move(p, w); this.told.steps++;
     }
+    if (this.filling) { this.more(w, t0); this.lastGrid = -1e9; }                   // coming after begin(): with what is left of this step's time
   }
 
   // ---- move(): the others' pull, as meet() adds it up

@@ -25,11 +25,12 @@ export const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2
 export interface Mats { families: string[]; materials: string[]; words: Uint32Array }
 /** What the simplifier has to know about every material. */
 export class Kinds {
+  /* hair of strands gets fewer and thicker ones; a cap with painted strands (p[9] = 1, hair.wgsl) is a shape like any other */
   readonly near: Uint8Array; readonly mid: Uint8Array; readonly far: Uint8Array; readonly timed: Uint8Array; readonly gone: Uint8Array; readonly close: Uint8Array; readonly never: Uint8Array; private readsWord: boolean[]; readonly m: Mats;
   constructor(m: Mats) {
     this.m = m;
-    const Q = m.words, n = m.materials.length, kinds = new Uint8Array(n); this.readsWord = m.families.map((f) => { const p = join(import.meta.dirname, `../wgsl/surfaces/${f}.wgsl`); return existsSync(p) && /\bh\.ix\b/.test(readFileSync(p, 'utf8')); });
-    for (let i = 0; i < n; i++) { const flags = Q[i * 32 + 1], label = m.materials[i]; kinds[i] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : m.families[Q[i * 32]] === 'hair' ? 4 : 0; }
+    const Q = m.words, F = new Float32Array(Q.buffer, Q.byteOffset, Q.length), n = m.materials.length, kinds = new Uint8Array(n); this.readsWord = m.families.map((f) => { const p = join(import.meta.dirname, `../wgsl/surfaces/${f}.wgsl`); return existsSync(p) && /\bh\.ix\b/.test(readFileSync(p, 'utf8')); });
+    for (let i = 0; i < n; i++) { const flags = Q[i * 32 + 1], label = m.materials[i]; kinds[i] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : m.families[Q[i * 32]] === 'hair' && F[i * 32 + 29] !== 1 ? 4 : 0; }
     this.mid = kinds; this.timed = Uint8Array.from(kinds, (_, i) => (Q[i * 32 + 1] & 32 ? 1 : 0));                   // their corners' words say when they burn
     this.far = Uint8Array.from(kinds, (k) => (k === 1 ? 6 : k));                                                     // far off even the ground's borders may give
     this.gone = Uint8Array.from(kinds, (_, i) => (/^ground\/(joint|weed)|^grass\//.test(m.materials[i]) ? 1 : 0));              // what lies in cracks a hand wide and less: nobody sees it from 80 m on
@@ -96,15 +97,20 @@ export function placed(l: Lump, at: ArrayLike<number>, tint: number): Lump {
   const idx = new Uint32Array(l.idx); if (flip) for (let k = 0; k < idx.length; k += 3) { const w = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = w; } return { v, idx, mats: l.mats };
 }
 
+const DRY = [0.32, 0.26, 0.15];
 /** What is far off, in one material with the mean colours of its own in its corners: so walls, windows and trim can become one. What shines keeps its material, for the city's lights at night. */
 export class Painter {
   private readonly plain: number; private readonly mean: Uint32Array; private readonly Q: Uint32Array; private readonly F: Float32Array;
-  constructor(k: Kinds, means: Uint32Array) { this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
-  private colour(m: number): number[] { const w = this.mean[m]; if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
+  private readonly names: string[]; /** 1 grass, dry where the hills are high or steep (surfaces/ground.wgsl), 2 wild grass, dry everywhere */ private readonly grass: Uint8Array;
+  constructor(k: Kinds, means: Uint32Array) { this.names = k.m.materials; this.grass = Uint8Array.from(this.names, (n) => (n === 'ground/grass' ? 1 : n === 'ground/wild' ? 2 : 0)); this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
+  private named: Map<string, number> | null = null;
+  private colour(m: number): number[] { let w = this.mean[m]; if (!w) { if (!this.named) { this.named = new Map(); this.names.forEach((q, i) => { if (this.mean[i]) this.named!.set(q, this.mean[i]); }); } w = this.named.get(this.names[m]) ?? 0; }      // newer than the last look at all of them (matmeans.mjs): what others of its name have
+     if (this.Q[m * 32 + 1] & 4) return [0.13, 0.17, 0.21];      // glass: a dark room behind it, with some of the sky
+     if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
   paint(l: Lump): Lump {
     const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
     for (let k = 0; k < l.mats.length; k++) { const m = l.mats[k], keep = m === this.plain || shines(m); mats[k] = keep ? m : this.plain; for (let c = 0; c < 3; c++) { const v = l.idx[k * 3 + c], key = v * most + (keep ? most - 1 : m); let n = num.get(key); if (n === undefined) { num.set(key, (n = from.length)); from.push(v); ms.push(keep ? -1 : m); } idx[k * 3 + c] = n; } }
-    const v = new Uint32Array(from.length * 8), cache = new Map<number, number[]>(); from.forEach((q, i) => { v.set(l.v.subarray(q * 8, q * 8 + 8), i * 8); const m = ms[i]; if (m < 0) return; let c = cache.get(m); if (!c) cache.set(m, (c = this.colour(m))); const w = l.v[q * 8 + 6]; let o = 0xff000000; for (let e = 0; e < 3; e++) o |= Math.max(0, Math.min(255, Math.round((s8(lin[(w >>> (e * 8)) & 255] * c[e])) / 6) * 6)) << (e * 8); v[i * 8 + 4] = v[i * 8 + 5] = v[i * 8 + 7] = 0; v[i * 8 + 6] = o >>> 0; }); return { v, idx, mats };
+    const f = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), v = new Uint32Array(from.length * 8), cache = new Map<number, number[]>(); from.forEach((q, i) => { v.set(l.v.subarray(q * 8, q * 8 + 8), i * 8); const m = ms[i]; if (m < 0) return; let c = cache.get(m); if (!c) cache.set(m, (c = this.colour(m))); if (this.grass[m]) { const h = f[q * 8 + 1], n = oct(l.v[q * 8 + 3] | 0), up = n[1] / (Math.hypot(n[0], n[1], n[2]) || 1), y = this.grass[m] === 2 ? 1 : Math.min(1, Math.max(0, (h - 95) / 40, (0.95 - up) / 0.08)); c = c.map((k, e) => k + (DRY[e] - k) * y); } const w = l.v[q * 8 + 6]; let o = 0xff000000; for (let e = 0; e < 3; e++) o |= Math.max(0, Math.min(255, Math.round((s8(lin[(w >>> (e * 8)) & 255] * c[e])) / 6) * 6)) << (e * 8); v[i * 8 + 4] = v[i * 8 + 5] = v[i * 8 + 7] = 0; v[i * 8 + 6] = o >>> 0; }); return { v, idx, mats };
   }
 }
 

@@ -92,6 +92,7 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   let folk = 0;
   for (let i = 0; i < N; i++) {
     const p = P[order[i]], l = looks[p.look], wk = l.walk, st = l.stands[p.clip];
+    if (p.veiled) continue;                                                              // coming, near by in view: not yet (Crowd.begin)
     let k = (T - p.t1) / p.span; k = k < 0 ? 0 : k > 1 ? 1 : k;
     let turn = p.yaw - p.yaw0;
     if (turn > 3.141592654 || turn < -3.141592654) { turn %= 6.283185307; turn = turn > 3.141592654 ? turn - 6.283185307 : turn < -3.141592654 ? turn + 6.283185307 : turn; }
@@ -182,7 +183,9 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         tiles.follow(eye[0], eye[2]);
         if (waiting) { if (!tiles.here(eye[0], eye[2])) { road.feet.n = 0; road.folk.n = 0; return; } waiting = false; first = true; }
       }
-      c.step(dt, seen.fill(c.net, time, hour, eye), first); first = false;
+      // at first, and after a jump, the crowd comes over some pictures (Crowd.begin), the last of those near by in view all at once
+      const w = seen.fill(c.net, time, hour, eye); if (first) c.begin(); first = false;
+      c.step(dt, w);
       onRoad(c);
       draw(c, eye, put, order, m, pose);
     },

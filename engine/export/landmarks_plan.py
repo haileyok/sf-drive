@@ -152,6 +152,15 @@ PLANNED = {
     "san_francisco_federal_building": (["San Francisco Federal Building", "San Francisco Federal Building Annex"], "the perforated steel tower on 7th and Mission"),
     "new_mint": (["San Francisco Mint"], "the mint's fortress on its rock above Market and Duboce"),
     "caltrain_depot": (["San Francisco 4th & King Street"], "the railway terminus at 4th and King"),
+    # towers of the skyline from Twin Peaks and Corona Heights
+    "345_california": (["w588355355"], "rose granite tower with two glass points on top, 212 m"),
+    "one_rincon_hill": (["w260320982"], "the two glass towers on Rincon Hill, the tall one with an open crown"),
+    "marriott_marquis": (["r6483285"], "the stepped hotel on 4th and Mission with its half-round windows on top"),
+    "1550_mission": (["w693627612"], "white-framed tower at Mission and South Van Ness"),
+    "fox_plaza": (["w33790323"], "the white slab on Market at Polk"),
+    "one_maritime_plaza": (["w28240176"], "the dark tower held by a lattice of diagonal steel"),
+    "50_fremont": (["w288716396"], "the striped tower on Fremont at Mission"),
+    "park_tower": (["w611390934"], "glass tower beside the transit centre's park"),
 }
 
 
@@ -274,6 +283,14 @@ ALWAYS = {
     "fairmont": "on top of Nob Hill",
     "ferry_building": "the clock tower at the end of Market, lit at night",
     "federal_building": "long 95 m slab over the Western Addition",
+    "345_california": "skyline, two points",
+    "one_rincon_hill": "skyline, on its hill",
+    "marriott_marquis": "the jukebox on the skyline",
+    "1550_mission": "nearest tall tower to Twin Peaks",
+    "fox_plaza": "white slab over Civic Center",
+    "one_maritime_plaza": "skyline",
+    "50_fremont": "skyline",
+    "park_tower": "skyline",
 }
 
 

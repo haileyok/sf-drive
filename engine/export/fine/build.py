@@ -320,6 +320,8 @@ def main(out, box=RING_A):
                     continue
                 m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
+            if m.name in ("path", "yard", "lot") and m.uv is not None:
+                d["uv"] = np.asarray(m.uv, np.float32)             # what they are made of (fine/squares.py reads it)
             keep.append(d)
         if WB is not None:
             keep = co.cut(keep, WB, (t[0] * TILE, t[1] * TILE))[0]

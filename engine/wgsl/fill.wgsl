@@ -21,7 +21,7 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
 /** The sun on a surface, as wgsl/clean.wgsl does it. */
 fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f, v: vec3f, thin: f32, leaf: bool, skin: f32) -> vec3f {
   let L = env.sun.xyz; let nl = dot(n, L); let nv = max(dot(n, v), 1e-3); if (nl <= 0.0) { return base * thin * -nl / PI * select(vec3f(1.0), vec3f(0.97, 1.05, 0.6), leaf); }
-  let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+  let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = fresnel(f0, max(dot(v, h), 0.0));
   let lv = dot(L, v); let sg = rough * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let m = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; return base * (1.0 - all) * m * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl;
 }
 @compute @workgroup_size(8, 8) fn fill(@builtin(global_invocation_id) g: vec3u) {
@@ -36,7 +36,7 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   // the triangle, and where in it this pixel's ray meets it
   let f = drawn(v0, eye, d);
   let t = f.t; let h = hit_of(f, eye, d, env.up.w * env.more.x * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let hair = is_hair(s); let nn = select(s.n, s.hair, hair); let p = eye + d * t; let own = env.up.w * t;
-  let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
+  let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y * edge(f0); let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   // light: from the nine traced pixels round it, as far as they lie on the same surface; if none does, from the one that lies nearest to it
   let who = who_moves(f.inst, h.x); var D = vec4f(0.0); var M = vec4f(0.0); var near = 1e9; var nd = vec4f(0.0); var nm = vec4f(0.0); var na = vec3f(0.0); var wa = 0.0; var T = vec3f(0.0); var nT = vec3f(0.85); var stirred = who != 0u; var someHair = false; let one = 1.0 / dim.ex.x;
   for (var k = 0; k < 9; k++) {
@@ -46,9 +46,10 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
     if (far < near) { near = far; nd = l; nm = r; na = a; nT = through; } D += l * x; M += r * x; ws += x; let y = exp(-2.2 * dot(e, e)) * select(0.0, 1.0, (b.w > 1.5) == glass) * select(x + 1e-4, 1.0, glass); add += a * y; T += through * y; wa += y; stirred = stirred || (z1.z & 8u) != 0u;
   }
   if (ws > 1e-3) { D /= ws; M /= ws; } else { D = nd; M = nm; } if (wa > 1e-6) { add /= wa; T /= wa; } else { add = na * select(0.0, 1.0, near < 1e8); T = select(vec3f(1.0), nT, glass); } stirred = stirred || M.w > 0.015; let dl = D.rgb * one; let ml = M.rgb * one;
-  let matt = dl / PI * base * (1.0 - all) + ml * all * comp; var c = select(matt + far_lamps(p, h.ng) / PI * base * (1.0 - all), select(dl / PI * s.base, ml, someHair), hair);      // a hair whose neighbours were all something else has at least their light let sun = select(sunlit(base, f0, s.rough, all, comp, nn, v, thin, s.through.b * s.base.g < s.through.g * s.base.b * 0.8, clamp(s.skin, 0.0, 1.0)), hair_light(f0, s.rough, nn, v, env.sun.xyz), hair); c += sun * env.sunLight.rgb * D.w;
+  let matt = dl / PI * base * (1.0 - all) + ml * all * comp; var c = select(matt + far_lamps(p, h.ng) / PI * base * (1.0 - all), select(dl / PI * s.base, ml, someHair), hair);      // a hair whose neighbours were all something else has at least their light
+  let sun = select(sunlit(base, f0, s.rough, all, comp, nn, v, thin, s.through.b * s.base.g < s.through.g * s.base.b * 0.8, clamp(s.skin, 0.0, 1.0)), hair_light(f0, s.rough, nn, v, env.sun.xyz), hair); c += sun * env.sunLight.rgb * D.w;
   if (s.coat > 0.0) { c *= 1.0 - s.coat * fresnel(vec3f(0.04), max(dot(top_of(s), v), 1e-3)).x; }
-  let air = exp(-t * env.haze.w); c = T * (env.haze.rgb * (1.0 - air) + air * (s.emit + c)) + add; if (bad(c)) { c = vec3f(0.0); }
+  let air = exp(-t * env.haze.w); c = T * (air_of(d) * (1.0 - air) + air * (s.emit + c)) + add; if (bad(c)) { c = vec3f(0.0); }
   if ((m.flags & 64u) != 0u) { let part = 0.006 / max(0.55 * env.up.w * env.more.x * t, 0.006); if (part < 0.99) { let o = 3; let F = vec2i(N) - 1; let i = vec2i(g.xy); if (textureLoad(vis, clamp(i + vec2i(o, o), vec2i(0), F), 0).x == 0u || textureLoad(vis, clamp(i - vec2i(o, o), vec2i(0), F), 0).x == 0u || textureLoad(vis, clamp(i + vec2i(-o, o), vec2i(0), F), 0).x == 0u || textureLoad(vis, clamp(i + vec2i(o, -o), vec2i(0), F), 0).x == 0u) { c = mix(sky_seen(d), c, part); } } }      // a wire is drawn one pixel wide at least; how much of that is wire and how much sky
   let b = before(moved_back(p, who), false); textureStore(full, g.xy, vec4f(min(c, vec3f(65000.0)), select(0.0, 1.0, stirred) + select(0.0, 2.0, glass || hair || who != 0u || s.coat > 0.02 || s.rough < 0.3))); textureStore(way, g.xy, vec4f(clamp((b.xy - u) * N, vec2f(-30000.0), vec2f(30000.0)), min(t, 60000.0), min(b.z, 60000.0)));
 }

@@ -160,9 +160,31 @@ export function hallFrame(k: Look, F: Frame, u0: number, u1: number, y: number, 
   crownOver(s, F, u0 - m - 0.04, u1 + m + 0.04, hd + 0.4, 0, 0.16, 0.2, 0.17);
 }
 
+/** Roofs over doors that the exporter dresses further (engine/export/houses.ts: the house's number on the front of the fascia): from u0 to u1, underside v, h high, D out. */
+export const marquees: { on: ((o: { F: Frame; u0: number; u1: number; v: number; h: number; D: number }) => void) | null } = { on: null };
+
+/**
+ * The roof over the door of a hotel or an old office house where the look is not fine: a fascia of painted metal 0.36 m high and D out, a thin metal edge at its top and
+ * bottom, two rods up to the wall, and lamps let into its underside every 0.9 m in two rows, that burn at night.
+ */
+export function marqueePlain(k: Look, F: Frame, u0: number, u1: number, v: number, D: number, face: Mat): void {
+  const { s } = k, a = u0 - 0.4, b = u1 + 0.4, h = 0.36, paint: Mat = { ...face, layer: L.trim, wear: Math.min(face.wear, 0.12) };
+  s.use(paint); s.box(F, a, b, v, v + h, 0, D, ALL);
+  s.use(face.r + face.g + face.b > 420 ? STEEL : BRASS);
+  for (const [p, e] of [[v - 0.01, v + 0.03], [v + h - 0.03, v + h + 0.01]]) s.box(F, a - 0.01, b + 0.01, p, e, 0, D + 0.012, F_FRONT | F_LEFT | F_RIGHT | F_TOP | F_BOTTOM);
+  s.use(metal(60, 62, 64, 0.4));
+  for (const u of [a + 0.3, b - 0.3]) s.bar(F.x(u, 0.02), v + h + 1.4, F.z(u, 0.02), F.x(u, D - 0.25), v + h, F.z(u, D - 0.25), 0.02);
+  const n = Math.max(2, Math.round((b - a) / 0.9)), r = 0.05;
+  s.use({ layer: L.names0, r: 235, g: 230, b: 220, wear: 0 }); s.mark = BOARD.lens * 32 + 2 * 4 + 3;
+  for (let i = 0; i < n; i++) for (const w of [D * 0.3, D * 0.72]) { const u = a + ((b - a) * (i + 0.5)) / n; s.flat(F, u - r, u + r, w - r, w + r, v - 0.004, false); }
+  s.mark = -1;
+  marquees.on?.({ F, u0: a, u1: b, v, h, D: D + 0.012 });
+}
+
 /** The roof over a hotel's door: a flat box on rods, lamps close together beneath it. */
 export function marqueeF(k: Look, F: Frame, u0: number, u1: number, v: number, D: number, face: Mat): void {
   const { s } = k, a = u0 - 0.4, b = u1 + 0.4, h = 0.42;
+  marquees.on?.({ F, u0: a, u1: b, v, h, D: D + 0.014 });
   s.use(face); s.bevel(F, a, b, v, v + h, 0, D, 0.012, ALL);
   s.use(BRASS);
   for (const [p, e] of [[v - 0.012, v + 0.035], [v + h - 0.035, v + h + 0.012]]) s.bevel(F, a - 0.012, b + 0.012, p, e, 0, D + 0.014, 0.006, ALL);
