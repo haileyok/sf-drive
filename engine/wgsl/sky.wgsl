@@ -547,7 +547,7 @@ fn alto_at(q: vec2f) -> f32 {                                            // alto
       L = mix(L, L * 0.25 + late * c4 * exp(-0.3 / max(d.y, 0.05) * vec3f(0.10, 0.18, 0.38)), a);
     }
   }
-  let glow = S.night.rgb * (0.25 + 1.6 * exp(-max(d.y, 0.0) * 5.0));    // the town lights the lower air from below
+  let glow = S.night.rgb * (vec3f(0.16, 0.24, 0.42) + 1.55 * exp(-max(d.y, 0.0) * 5.0));    // the town lights the lower air from below; higher up its light is bluer. Ten times what one measures there, so that roofs stand out against the sky as an eye sees them
   // the stars and the moon's face are drawn per pixel where the sky is seen (lib.wgsl), so that they are points and a sharp disc
   var clear = L * E0;
   if (cl.t < 0.995) { clear = Lc * E0 + Tc * cl.light + cl.t * (clear - Lc * E0); }

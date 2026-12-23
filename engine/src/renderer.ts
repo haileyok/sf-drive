@@ -147,7 +147,7 @@ export class Renderer {
   /** The sky's numbers for sky.wgsl: sun, moon, cloud, night, more (kind, seconds of drift, mist, hour), tile, mixer. */
   private skyNumbers(v: View, seconds: number) {
     const s = this.sun, m = moonAt(v.hour), k = this.night, u = this.skyU;
-    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? -1, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
+    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.11 * k, 0.094 * k, 0.09 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? -1, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
   }
   /** tile: the first tile of this frame, tiles in a row, their size (0: the whole map at once); mixer.x: tiles in a round */
   private skyTileInfo(first: number, size: number) { const t = new Uint32Array(this.skyU.buffer, 80, 4); t.set([first, SKY_TX, size, 0]); this.skyU[24] = SKY_TILES; }
@@ -169,7 +169,7 @@ export class Renderer {
     for (const k of [1, 2]) enc.copyTextureToTexture({ texture: this.skyMaps!, origin: [0, 0, c] }, { texture: this.skyMaps!, origin: [0, 0, (c + k) % 3] }, [SKY[0], SKY[1], 1]);   // all three: the lowest row of tiles is drawn only here
     d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0; this.skyShown(c, (c + 1) % 3, 1, 0, 0);
     const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
-    this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
+    this.air = [a[0] + 0.17 * k, a[1] + 0.146 * k, a[2] + 0.14 * k];
   }
 
   /** While one plays: lets the clouds drift. Each frame a few tiles of the next map are drawn (for a moment one round of tiles ahead); the readers
