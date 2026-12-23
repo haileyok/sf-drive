@@ -299,6 +299,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - Landmarks are models with rooms and steps of their own: `landmark()` in items_place.py asks `pipeline/landmark_mask.py` for everything that is put down or comes from fixtures.json. Nothing stands inside one, over the edge of
   its steps or up through its marquee; on its paving and plinths things stand at the height of the model.
   Things that hang on a wall or come with a height of their own are asked, too: not under the paving of a model that was put there later.
+- `engine/export/more.py`, called by the engine's exporter for each tile after the city's placement (`SF_MORE=0` leaves it out): window boxes by district and taste,
+  climbers by doors, over garages and on blank walls, pots on the treads of stoops, litter and September leaves by district, street and the shops nearby (gum spots and
+  puddles as `wear`), and 19 whole sites over the map: tower cranes on empty lots that land use and zoning allow, scaffolds with a covered walk, road works with plates.
+  Everything is chosen by place hash from the city's data, so a tile comes out the same whichever others were made; what it did goes into `more.json` beside the stage.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen

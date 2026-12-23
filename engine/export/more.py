@@ -28,6 +28,7 @@ VERSION = "more1"
 SF = Path.home() / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 TILE = 256.0
+DEM_X0 = (-14 * 256.0 - 300.0, -13 * 256.0 - 300.0)     # pipeline/common.py: CORE less MARGIN
 NINE = 1                      # the nine fine tiles (|i|, |j| <= 1): no site there
 FLAT = {"gum_spots", "puddle"}
 INSIDE = ("room", "in_", "office back", "pane", "blind", "ceiling", "shop", "behind", "roller shade")   # materials of the houses only seen through glass
@@ -179,11 +180,14 @@ def near_sight(X, Z, d=SIGHTS):
 def empty_lots():
     """parcels SF's land use counts as holding nothing (no homes, no floor space of any use, not open space, not a car park or garage, no
     special jurisdiction), 1000 to 15000 square metres, zoned for big buildings (BUILD_ZONES: not homes, not public land), not one of the
-    commons of a block (...COM) nor the Port's (99...), where big buildings go up (CRANE_HOODS), clear of the landmarks -> [(id, polygon)]"""
+    commons of a block (...COM) nor the Port's (99...), where big buildings go up (CRANE_HOODS), clear of the landmarks, not a strip,
+    wholly inside one tile, and flat enough on the bare earth -> [(id, polygon)]"""
     if "lots" in _CITY:
         return _CITY["lots"]
     import re
+    import shapely
     P = pickle.load(open(SF / "work/bld_parcels.pkl", "rb"))
+    dem = np.load(SF / "work/ground_h.npy", mmap_mode="r")      # USGS bare earth on whole metres, row k at z = DEM_X0[1] + k (pipeline/heightfield.py)
     J = json.loads((SF / "raw/sfgov/land_use.geojson").read_text())
     num = lambda v: float(v or 0)
     out = []
@@ -207,6 +211,21 @@ def empty_lots():
             continue
         c = poly.representative_point()
         if near_sight(c.x, c.y, SIGHTS + 20):
+            continue
+        if poly.buffer(-6).area < 150:      # a strip or a sliver: no room for a crane's foot and the stacks round it
+            continue
+        x0, z0, x1, z1 = poly.buffer(1).bounds
+        t0 = math.floor((x0 - ORIGIN[0] + TILE / 2) / TILE), math.floor((z0 - ORIGIN[2] + TILE / 2) / TILE)
+        t1 = math.floor((x1 - ORIGIN[0] + TILE / 2) / TILE), math.floor((z1 - ORIGIN[2] + TILE / 2) / TILE)
+        if t0 != t1:                        # the whole lot in one tile, so one tile clears all of it
+            continue
+        gx, gz = np.meshgrid(np.arange(math.ceil(x0), math.floor(x1) + 1), np.arange(math.ceil(z0), math.floor(z1) + 1))
+        on = shapely.contains_xy(poly, gx, gz)
+        rk, ci = (gz[on] - DEM_X0[1]).astype(int), (gx[on] - DEM_X0[0]).astype(int)
+        if len(rk) == 0 or rk.min() < 0 or ci.min() < 0 or rk.max() >= dem.shape[0] or ci.max() >= dem.shape[1]:
+            continue                        # off the map
+        hs = dem[rk, ci]
+        if len(hs) < 400 or np.percentile(hs, 95) - np.percentile(hs, 5) > 5.0:     # site_crane's own test, on the bare earth
             continue
         out.append((ids[0], poly))
     out.sort(key=lambda e: e[0])
