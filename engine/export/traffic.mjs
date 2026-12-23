@@ -416,8 +416,10 @@ for (const key of CABLE) {
 
 /**
  * A streetcar of our own for the F line, plain: a body with rounded ends in the paint of the instance (car_paint) under a cream belt, a band of windows,
- * a grey roof, two trucks, lamps, and the trolley pole up to the wire (5.5 m). Metres; x to the right, y up, z forward, the middle at the origin.
+ * a grey roof, two trucks, lamps, and the trolley pole trailing up to the wire (5.5 m). Metres; x to the right, y up, z forward, the middle at the origin.
  */
+/** the streetcar's trolley pole: z of its base, z and height of its shoe on the wire (traffic.ts sparks there) */
+const POLE = [-3.4, -7.4, 5.47];
 function streetcar() {
   const L = 14.6, H = L / 2, mats = {
     paint: part.material({ name: 'streetcar paint', family: 'car_paint', base: [1, 1, 1], rough: 1, metal: 1, p: [0, 1, 0.55, 0.38, 0, 0, 0, 0, 0, 0, 0, 0] }),
@@ -463,26 +465,60 @@ function streetcar() {
   box(-0.17, 1.12, H - 0.02, 0.17, 1.4, H + 0.04, mats.head);                                                   // the head lamp, in the middle of the dash
   for (const x of [-0.85, 0.85]) { box(x - 0.11, 1.0, -H - 0.04, x + 0.11, 1.18, -H + 0.02, mats.tail); box(x - 0.11, 1.2, -H - 0.04, x + 0.11, 1.34, -H + 0.02, mats.brake); }
   box(-1.36, 0.58, -H + 1.0, 1.36, 0.66, H - 1.0, mats.cream);                                                  // the bumper line along the skirt
-  // the trolley pole: from its base at the back of the roof forward and up to the wire
-  box(-0.25, 3.16, -4.4, 0.25, 3.32, -3.6, mats.dark);
-  const p0 = [0, 3.3, -4.0], p1 = [0, 5.45, 1.8], seg = 6;
+  // the trolley pole: from its base behind the middle of the roof back and up to the wire, trailing as a pole does (the shoe a little behind the car's end);
+  // built from the shoe down so that its faces look outwards
+  box(-0.25, 3.16, POLE[0] - 0.4, 0.25, 3.32, POLE[0] + 0.4, mats.dark);
+  const p0 = [0, POLE[2] - 0.02, POLE[1]], p1 = [0, 3.3, POLE[0]], seg = 6;
   for (let k = 0; k < seg; k++) {
     const a = k / seg, b = (k + 1) / seg, A = p0.map((v, i) => v + (p1[i] - v) * a), B = p0.map((v, i) => v + (p1[i] - v) * b), r = 0.035;
     quad([A[0] + r, A[1], A[2]], [A[0] + r, A[1] + 2 * r, A[2]], [B[0] + r, B[1] + 2 * r, B[2]], [B[0] + r, B[1], B[2]], mats.dark);
     quad([B[0] - r, B[1], B[2]], [B[0] - r, B[1] + 2 * r, B[2]], [A[0] - r, A[1] + 2 * r, A[2]], [A[0] - r, A[1], A[2]], mats.dark);
     quad([A[0] - r, A[1] + 2 * r, A[2]], [B[0] - r, B[1] + 2 * r, B[2]], [B[0] + r, B[1] + 2 * r, B[2]], [A[0] + r, A[1] + 2 * r, A[2]], mats.dark);
+    quad([A[0] + r, A[1], A[2]], [B[0] + r, B[1], B[2]], [B[0] - r, B[1], B[2]], [A[0] - r, A[1], A[2]], mats.dark);   // underneath, seen from the street
   }
-  box(-0.06, 5.42, 1.7, 0.06, 5.52, 1.95, mats.dark);                                                           // its shoe
+  box(-0.06, POLE[2] - 0.05, POLE[1] - 0.12, 0.06, POLE[2] + 0.05, POLE[1] + 0.13, mats.dark);                 // its shoe
   return { pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), idx: Uint32Array.from(idx), mats: Uint16Array.from(mat), L };
 }
 {
   const s = streetcar(), m = part.mesh({ name: 'streetcar body', pos: s.pos, nrm: s.nrm, idx: s.idx, mats: s.mats });
   moving.push('streetcar body');
   bodies.push({ key: 'streetcar', kind: 'streetcar', body: 'streetcar body', wheel: null, rear: null, whole: null, length: s.L, width: 2.72, height: 3.16, base: 9.2, front: s.L / 2, back: s.L / 2,
-    hubs: null, radius: 0.34, share: 0, own: false, seat: null, lamp: [0, 1.26, s.L / 2], driver: null, vmax: 12, kerb: false, tris: part.json.meshes[m].tris,
+    hubs: null, radius: 0.34, share: 0, own: false, seat: null, lamp: [0, 1.26, s.L / 2], driver: null, vmax: 12, kerb: false, tris: part.json.meshes[m].tris, pole: [0, POLE[2], POLE[1]],
     // the F line's cars in the colours of the cities they came from (invented here): greens, orange, cream, maroon, blue
     paints: [[0x2f6b3f, 3], [0x4f7f3a, 2], [0xc8642a, 2], [0xd8b65a, 2], [0x7a2328, 2], [0x2c4f7c, 2], [0x8a8f3c, 1]] });
 }
+
+/**
+ * The blue-white flash where the pole's shoe leaves the wire for a moment (at crossings and switches of the overhead, and now and then on the plain wire):
+ * a small bright core and spikes thrown out and down, each two crossed blades lit from both sides. Lit, casts nothing; traffic.ts puts it at the shoe.
+ */
+function sparkMesh() {
+  const mat = part.material({ name: 'trolley spark', base: [0.6, 0.7, 0.9], rough: 0.3, metal: 0, flags: ['lit', 'nocast'], emit: [80000, 95000, 130000] });
+  const pos = [], nrm = [], idx = [];
+  const tri = (a, b, c) => {                                                 // both sides
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    for (const [p, q, r, f] of [[a, b, c, 1], [a, c, b, -1]]) { const o = pos.length / 3; for (const v of [p, q, r]) { pos.push(...v); nrm.push(nx * f, ny * f, nz * f); } idx.push(o, o + 1, o + 2); }
+  };
+  const C = 0.05, O = [[C, 0, 0], [-C, 0, 0], [0, C, 0], [0, -C, 0], [0, 0, C], [0, 0, -C]];
+  for (const x of [0, 1]) for (const y of [2, 3]) for (const z of [4, 5]) tri(O[x], O[y], O[z]);      // the core
+  let seed = 11;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let k = 0; k < 14; k++) {
+    // a direction, more often down and out than up; a length; two blades across it
+    const up = rnd() < 0.25, y = up ? 0.15 + rnd() * 0.6 : -(0.1 + rnd() * 0.9), a = rnd() * Math.PI * 2, h = Math.sqrt(Math.max(0, 1 - y * y));
+    const d = [Math.cos(a) * h, y, Math.sin(a) * h], len = 0.14 + rnd() * rnd() * 0.5, w = 0.012 + rnd() * 0.012;
+    const s1 = Math.abs(d[1]) < 0.9 ? [d[2], 0, -d[0]] : [1, 0, 0], l1 = Math.hypot(...s1); s1[0] /= l1; s1[1] /= l1; s1[2] /= l1;
+    const s2 = [d[1] * s1[2] - d[2] * s1[1], d[2] * s1[0] - d[0] * s1[2], d[0] * s1[1] - d[1] * s1[0]];
+    const tip = d.map((v) => v * len);
+    for (const s of [s1, s2]) tri(s.map((v) => v * w), tip, s.map((v) => -v * w));
+  }
+  const m = part.mesh({ name: 'trolley spark', pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), idx: Uint32Array.from(idx), mat });
+  moving.push('trolley spark');
+  return { name: 'trolley spark', tris: part.json.meshes[m].tris };
+}
+const spark = sparkMesh();
 
 // ---------------------------------------------------------------- the lit lenses of the library's signal heads
 
@@ -535,6 +571,8 @@ const names = gather(part.dir);
 const data = {
   why: 'part traffic: engine/src/moves/traffic.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
   bodies, drivers, paints: PAINT, clear: CLEAR, forms, routes,
+  /** the flash at the streetcar's shoe (bodies[].pole) */
+  spark: spark.name,
   /** the tiles that have a file moves.<i>_<j>.json (the page asks for no others) */
   tiles: tileList(names),
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */

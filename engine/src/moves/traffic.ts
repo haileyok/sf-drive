@@ -34,6 +34,8 @@
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl); hazards: both blinkers.
  * Lenses: the 128 signal heads nearest the eye within 150 m get a place each, its lit lens as its plan says (the heads of part props are dark where a plan rules them).
  * Where the heads of part props shine by themselves (moves.json without forms: export/signal_lenses.mjs) there are no such places.
+ * Sparks: at night a streetcar's shoe flashes blue-white on the wire now and then, mostly where it crosses a junction (the overhead's crossings and switches)
+ * and as it pulls away: the mesh data.spark at the body's `pole` for a tenth of a second or so, flickering, with a light of its own (SPARKS places).
  */
 import { road, MOST_CARS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
 import { fetchPacked } from "../packed.ts";
@@ -46,7 +48,7 @@ export interface Mover {
 
 // ---------------------------------------------------------------- moves.json and the tiles' files
 
-interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][] }
+interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][]; /** where the trolley pole's shoe touches the wire (streetcar) */ pole?: number[] }
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
 /** box: metres at its start where turns from elsewhere cross (nobody stands there) */
 /** narrow: where a car going the other way would touch it in a bend (export/traffic_net.mjs narrows): [from, to, the other lane, its from, its to, ...], the metres
@@ -62,6 +64,8 @@ export interface TileJ { tile?: number[]; plans: PlanJ[]; paths: PathJ[]; heads?
 interface RouteJ { name: string; kind: string; pairs: number[]; spawn: number[] }
 interface Data {
   bodies: BodyJ[]; paints: [number, number][]; clear: number; start: number; cars?: number; night?: number; drivers?: string[];
+  /** the mesh of a spark at the shoe of a trolley pole */
+  spark?: string;
   /** form -> the meshes of its lenses lit: red, yellow, green, walk, hand, hand with the count, count */
   forms?: Record<string, (string | null)[]>;
   routes?: RouteJ[];
@@ -168,7 +172,7 @@ function fromCm(c: number[]): Float32Array {
 
 // ---------------------------------------------------------------- cars
 
-interface Body { kind: string; mesh: string; wheel: string | null; rear: string | null; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; transit: boolean; kerb: boolean; vmax: number; hubs: number[][] | null; lamp: number[]; paints: [number, number][] | null }
+interface Body { kind: string; mesh: string; wheel: string | null; rear: string | null; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; transit: boolean; kerb: boolean; vmax: number; hubs: number[][] | null; lamp: number[]; paints: [number, number][] | null; pole: number[] | null }
 interface Car {
   slot: number; live: boolean; id: number; body: Body; path: Path; s: number; v: number; a: number; length: number; base: number;
   next: Path | null; go: boolean; since: number; stood: number; stuck: number; prev: Path | null; tail: Path[]; tailLeft: number[];
@@ -199,6 +203,8 @@ interface Car {
   lcWant: number; lcAt: number; lcWhy: number; lcTo: Path | null; lcTurn: Path | null; lcFrom: Path | null; lcS0: number; lcLen: number; lcOff: number; lcDs: number;
   /** double parked: seconds it still stands there with its hazards on (0: it drives); where on its lane it means to stop for it (0: nowhere), and how long */
   dpark: number; dparkS: number; dparkFor: number;
+  /** its spark (a streetcar's) flashes until then (seconds of the program), turned so about the upright; it is lit in this frame */
+  sparkEnd: number; sparkTurn: number; sparkOn: boolean;
 }
 
 /** It stands so many seconds at a stop, and moves over by so much for it (buses). */
@@ -242,6 +248,12 @@ const LC_TURNS = 0.3;
 const DPARK_AT: number[][] = [[320, -985, 750], [120, -1385, 500], [620, -1435, 450], [40, -375, 380], [-1250, -3735, 650], [-1080, -4635, 750]];
 const DPARK_MIN = 60, DPARK_MAX = 240, DPARK_VANS = 0.12, DPARK_SHARE = 0.35;
 const dparkHere = (x: number, z: number): number => { let w = 0; for (const [cx, cz, r] of DPARK_AT) w = Math.max(w, Math.min(1, Math.max(0, (1 - Math.hypot(x - cx, z - cz) / r) * 2))); return w; };
+/**
+ * Sparks: places for them; how often one flashes at night (a second) while a streetcar crosses a junction, while it pulls away, otherwise; how long (seconds,
+ * the shortest and how much longer at most); none beyond SPARK_FAR metres; its light.
+ */
+const SPARKS = 2, SPARK_TURN = 0.5, SPARK_PULL = 0.12, SPARK_RUN = 0.025, SPARK_MIN = 0.05, SPARK_MORE = 0.12, SPARK_FAR = 300;
+const SPARK = { lumens: 4000, color: [0.7, 0.82, 1], angle: [150, 179] as [number, number] };
 /** Head lamps: so many cars get lights of their own, two each. */
 const LAMPS = 12, LAMP = { lumens: 1100, color: [1, 0.85, 0.74], angle: [14, 38] as [number, number] };
 
@@ -290,7 +302,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   const bodies: Body[] = data.bodies.map((b) => ({
     kind: b.kind, mesh: b.body, wheel: b.wheel ?? null, rear: b.rear ?? null, whole: b.whole ?? null, driver: b.driver, length: b.length, width: b.width ?? 1.8, mid: b.front - b.length / 2, base: b.base, share: b.share, radius: b.radius,
     transit: b.kind === 'bus' || b.kind === 'streetcar' || b.kind === 'cable', kerb: b.kerb ?? b.kind === 'bus', vmax: b.vmax ?? 99, hubs: b.hubs, paints: b.paints ?? null,
-    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12],
+    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12], pole: data.spark && b.pole ? b.pole : null,
   }));
   const ofKind = (k: string): Body[] => bodies.filter((b) => b.kind === k);
   const ordinary = bodies.filter((b) => b.share > 0 && !b.transit), vans = ofKind('van');
@@ -475,6 +487,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false, hid: false,
     lcWant: 0, lcAt: 0, lcWhy: 0, lcTo: null, lcTurn: null, lcFrom: null, lcS0: 0, lcLen: 0, lcOff: 0, lcDs: 0, dpark: 0, dparkS: 0, dparkFor: 0,
+    sparkEnd: 0, sparkTurn: 0, sparkOn: false,
   });
   if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
     const t = newTile('inline', 0, 0, { plans: data.plans ?? [], paths: data.paths, heads: data.heads ?? [] });
@@ -1149,7 +1162,11 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }
   };
 
-  const slots = N * 4 + DRIVERS + (data.forms && Object.keys(data.forms).length ? LENSES : 0);
+  const sparkAt = N * 4 + DRIVERS + (data.forms && Object.keys(data.forms).length ? LENSES : 0), slots = sparkAt + (data.spark ? SPARKS : 0);
+  /** the sparks' own chance (not the cars': what they do doesn't hang on how many frames there are); scratch for a spark's matrix; the cars whose spark is lit */
+  let sparkSeed = 3;
+  const sparkRnd = (): number => { sparkSeed = (sparkSeed * 1664525 + 1013904223) >>> 0; return sparkSeed / 4294967296; };
+  const sparkM = new Float32Array(12), sparking: Car[] = [], flashes = Array.from({ length: SPARKS }, () => ({ pos: [0, 0, 0], dir: [0, -1, 0], lumens: SPARK.lumens, color: SPARK.color, angle: SPARK.angle }));
   /** who sits in which driver's place */
   const seats: (Car | null)[] = new Array(DRIVERS).fill(null), freed = new Int32Array(DRIVERS).fill(-1);
   let lamps = false, hour = 12, lastHour = -1, next = 0, k = 0, lastX = 0, lastZ = 0, any = false, lastT = 0;
@@ -1184,8 +1201,9 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; lamps = hour > 16.9 || hour < 7.2; want = crowd(hour); }
       if (time - lensAt > 0.5 || time < lensAt) { lensAt = time; aim(ex, ez); }
       // cars: one step behind, between their last two
-      const flash = (time * 1.6) % 1, catchUp = CATCH * Math.max(0, Math.min(0.1, t - lastT));
+      const flash = (time * 1.6) % 1, fdt = Math.max(0, Math.min(0.1, t - lastT)), catchUp = CATCH * fdt;
       lastT = t;
+      sparking.length = 0;
       let shown = 0;
       for (let i = 0; i < N; i++) {
         const c = pool[i];
@@ -1251,8 +1269,22 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
           put(slot + 2, b.wheel, c.m[2], word);
           put(slot + 3, b.rear, c.m[3], word);
         } else put(slot, b.whole, M, word);
+        // its spark: at night, more often in a junction and pulling away; flickering while it lasts
+        if (b.pole) {
+          c.sparkOn = false;
+          if (lamps && c.d2 < SPARK_FAR * SPARK_FAR) {
+            if (t >= c.sparkEnd && sparkRnd() < fdt * (!c.path.lane ? SPARK_TURN : c.a > 0.3 && c.v > 0.5 ? SPARK_PULL : SPARK_RUN)) { c.sparkEnd = t + SPARK_MIN + sparkRnd() * SPARK_MORE; c.sparkTurn = sparkRnd() * Math.PI * 2; }
+            if (t < c.sparkEnd && sparkRnd() < 0.75 && sparking.length < SPARKS) { c.sparkOn = true; sparking.push(c); }
+          }
+        }
       }
       road.count = shown;
+      // sparks: at the shoe, turned about the car's upright by the spark's own angle
+      for (let n = 0; n < sparking.length; n++) {
+        const c = sparking[n], M = c.m[0], p = c.body.pole!, S = sparkM, co = Math.cos(c.sparkTurn), si = Math.sin(c.sparkTurn);
+        for (let r = 0; r < 3; r++) { const o = r * 4; S[o] = M[o] * co - M[o + 2] * si; S[o + 1] = M[o + 1]; S[o + 2] = M[o] * si + M[o + 2] * co; S[o + 3] = M[o] * p[0] + M[o + 1] * p[1] + M[o + 2] * p[2] + M[o + 3]; }
+        put(sparkAt + n, data.spark!, S);
+      }
       // drivers: a car keeps its place while it is near; a newcomer gets a free one, or the one of the farthest if it is much nearer. A place given up this frame stays empty for it.
       for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && (!c.live || c.d2 > SEATED * 1.2)) { c.seat = -1; seats[j] = null; freed[j] = frame; } }
       for (let i = 0; i < N; i++) {
@@ -1280,6 +1312,12 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     },
     lights(add: Parameters<NonNullable<Mover["lights"]>>[0]) {
       if (!lamps) return;
+      // the sparks first: they are few and brief, and light the street round them
+      for (let n = 0; n < sparking.length; n++) {
+        const c = sparking[n], M = c.m[0], q = c.body.pole!, p = flashes[n].pos;
+        p[0] = M[0] * q[0] + M[1] * (q[1] - 0.12) + M[2] * q[2] + M[3]; p[1] = M[4] * q[0] + M[5] * (q[1] - 0.12) + M[6] * q[2] + M[7]; p[2] = M[8] * q[0] + M[9] * (q[1] - 0.12) + M[10] * q[2] + M[11];
+        add(flashes[n]);
+      }
       // the nearest cars with their lamps on, two beams each, a little down the road
       best.length = 0;
       for (const c of pool) {
