@@ -10,6 +10,10 @@ import people_mesh
 
 PLAYER = Path.home() / "scratch-ref/sf-drive/work/player"
 PUB = PLAYER / "pub"
+# the clothes' pictures as blender/player/outfit.py paints them for the engine (colour with the share of the woven tile that shows in its alpha):
+#   SF_OUTFIT=~/scratch-ref/sf-drive/work/player/engine_outfit venv/bin/python blender/player/outfit.py girl
+# a person who has none there takes the older ones in PLAYER
+OUTFIT = PLAYER / "engine_outfit"
 
 # standing at ease with the weight on the left leg (moves.ts): degrees about x (forward down), y (to the right), z (left side down), z then x then y
 EASE = {"hips": [2, -4, -4.5], "spine1": [-3, 1, 3], "spine2": [0, 1, 2.6], "chest": [1.5, 2, 1.6], "neck": [3, 0, -1], "head": [-3.5, 1, -2.2],
@@ -286,15 +290,20 @@ def pictures(her, out):
         capped(Image.open(PLAYER / f"{her.name}_skin_{tag}_c.png").convert("RGB"), FACE_SIDE).save(out / f"{her.tag}_skin_{tag}_c.webp", quality=95, method=6)
         save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"{her.tag}_skin_{tag}_d.webp", FACE_SIDE)
         files[f"skin {tag}"] = (f"{her.tag}_skin_{tag}_c.webp", f"{her.tag}_skin_{tag}_d.webp")
-    # cloth: the lossless sources; roughness and metal come with the materials (by kind of cloth)
-    c, n = rd(PLAYER / f"{her.name}_cloth_c.png"), rd(PLAYER / f"{her.name}_cloth_n.png")
-    capped(Image.open(PLAYER / f"{her.name}_cloth_c.png").convert("RGB"), CLOTH_PIC).save(out / f"{her.tag}_cloth_c.webp", quality=95, method=6)
-    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), f"{her.tag}_cloth_d.webp", CLOTH_PIC)
+    # cloth: the lossless sources; roughness and metal come with the materials (by kind of cloth). The player's at HER_CLOTH_PIC: a millimetre a texel,
+    # so that the stitching shows as thread and not as a pale line; the colour's alpha (where there is one) says how much the woven tile shows
+    src = OUTFIT if (OUTFIT / f"{her.name}_cloth_c.png").exists() else PLAYER; side = HER_CLOTH_PIC if her.name == "girl" else CLOTH_PIC
+    n = rd(src / f"{her.name}_cloth_n.png"); ci = Image.open(src / f"{her.name}_cloth_c.png")
+    capped(ci if ci.mode == "RGBA" else ci.convert("RGB"), side).save(out / f"{her.tag}_cloth_c.webp", quality=95, method=6, **({"exact": True, "alpha_quality": 100} if ci.mode == "RGBA" else {}))
+    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), f"{her.tag}_cloth_d.webp", side)
     files["cloth"] = (f"{her.tag}_cloth_c.webp", f"{her.tag}_cloth_d.webp")
     # the threads, tiling (weave.py: twill 4.2 cm, jersey 2.5 cm a tile), for the family `cloth`: normal turned round as above, b = brightness
     for i in (0, 1):
         w = rd(PUB / f"weave{i}.webp")
         save_d(np.stack([w[..., 0], 1 - w[..., 1], w[..., 2], np.ones(w.shape[:2])], 2), f"weave{i}_d.webp")
+    # her denim (weaves.py: 3/1 twill with slubs and its white weft in alpha) and the crowd's twill for the canvas of her shoes
+    import weaves
+    weaves.save(weaves.her_denim(), out / "weave_her_denim.webp"); weaves.save(weaves.crowd_kind("twill"), out / "weave_twill.webp")
     # eyes
     Image.open(PLAYER / f"{her.name}_eye.png").convert("RGB").save(out / f"{her.tag}_eye_c.webp", quality=95, method=6)
     e = np.asarray(Image.open(PLAYER / f"{her.name}_eye.png")).shape
@@ -322,7 +331,7 @@ FINER = {"skin": 1, "cloth": 1}
 LIGHT = True
 BODY_MOST = 37500
 LIGHT_HAIR = dict(every=40, widen=16.0, along=3)
-FACE_SIDE, CLOTH_PIC = 2048, 1024
+FACE_SIDE, CLOTH_PIC, HER_CLOTH_PIC = 2048, 1024, 2048
 
 
 def capped(img, side):
@@ -376,11 +385,14 @@ def mesh(her, out, strands=None):
             # the outfit's sheet (CLOTH_SIDE metres across) as the game draws them
             kind = np.round(m["k"][:, 0] * 8).astype(int)[f[:, 0]]
             names = np.where(kind > 3.5, L + " metal", np.where(kind > 2.5, L + " leather", np.where(kind > 1.5, L + " jersey", L + " twill")))
-            mats.update({L + " twill": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.86, metal=0, weave="weave0_d.webp",
-                                            p=[round(CLOTH_SIDE / .0417, 3), .55, .75, 0, .22, 0, 0, 0, 0, 0, 0, 0]),
+            # denim: weaves.py's, its weft paler and greyer, the inside darker and greyer; the shoes' canvas the crowd's twill at half its size
+            import weaves
+            mats.update({L + " twill": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.86, metal=0, weave="weave_her_denim.webp",
+                                            p=[round(CLOTH_SIDE / weaves.DENIM_WIDE, 3), .7, .8, .6, .18, 0, .75, 0, 0, 0, 0, 0]),
                          L + " jersey": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.9, metal=0, weave="weave1_d.webp",
-                                             p=[round(CLOTH_SIDE / .025, 3), .45, .35, 0, .3, 0, 0, 0, 0, 0, 0, 0]),
-                         L + " leather": dict(kind="cloth", files=files["cloth"], rough=.62, metal=0),
+                                             p=[round(CLOTH_SIDE / .025, 3), .45, .35, .3, .3, 0, 0, 0, 0, 0, 0, 0]),
+                         L + " leather": dict(kind="cloth", family="cloth", files=files["cloth"], rough=.62, metal=0, weave="weave_twill.webp",
+                                              p=[round(CLOTH_SIDE / weaves.CROWD_WIDE * 2, 3), .5, .5, .2, .08, 0, 0, 0, 0, 0, 0, 0]),
                          L + " metal": dict(kind="metal", files=files["cloth"], rough=.42, metal=1)})
         elif key == "hair":
             # the cards of her hair give way to strands (people_hair.py, a mesh of their own); the lashes stay, ribbons already; her brows are in the skin
