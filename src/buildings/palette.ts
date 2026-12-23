@@ -228,13 +228,16 @@ export function scheme(b: Building): Scheme {
     base = mat(L.granite, q(7) < 0.5 ? c : trio[2], 0.35);
     sash = q(3) < 0.4 ? 4 : q(3) < 0.7 ? 6 : 2;
   } else if (st === "church") {
+    // stucco, brick or stone: boards only on a small chapel (under 9 m), where they are kept painted
     trio = pick(STUCCO, q(4));
-    const k = q(5);
-    body = k < 0.45 ? mat(L.stucco, trio[0], wear) : k < 0.7 ? mat(L.lap, trio[1], wear) : k < 0.88 ? mat(L.brickred, [232, 224, 218], wear) : mat(L.ashlar, pick(STONE, q(9)), wear);
+    const k = q(5), small = Math.max(...b.parts.map((p) => p.y1)) - b.base < 9;
+    body = small && k < 0.2 ? mat(L.lap, trio[1], Math.min(wear, 0.25)) : k < 0.55 ? mat(L.stucco, trio[0], wear) : k < 0.72 ? mat(L.brickred, [232, 224, 218], wear) : k < 0.8 ? mat(L.brickbuff, [240, 235, 228], wear) : mat(L.ashlar, pick(STONE, q(9)), wear);
     body2 = body;
   } else {
     trio = pick(q(8) < 0.5 ? STUCCO : VICTORIAN, q(4));
-    body = body2 = mat(q(5) < 0.4 ? L.stucco : q(5) < 0.75 ? L.lap : L.corr, trio[0], wear + 0.1);
+    // a school's or the city's shed is plastered
+    const pub = b.use === "school" || b.use === "civic";
+    body = body2 = mat(pub || q(5) < 0.4 ? L.stucco : q(5) < 0.75 ? L.lap : L.corr, trio[0], wear + 0.1);
   }
   if (b.wood) body = body2 = mat(q(5) < 0.45 ? L.lap : q(5) < 0.7 ? L.drop : L.shake, trio[0], wear + 0.15);
   const col = b.color;

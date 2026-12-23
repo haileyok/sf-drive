@@ -4,7 +4,7 @@ import { inside } from "./clutter";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
 import { canopy, courses, guard, plinth, quoins } from "./masonry";
-import { type Hall, hallDoor, hallFrame, hallOf, marqueeF } from "./hall";
+import { type Hall, hallDoor, hallFrame, hallOf, marqueeF, marqueePlain } from "./hall";
 import { GOLD, pick } from "./palette";
 import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, lookAt, panel, pediment, q, rail, railAlong, shopFront, steps, strip, upright, windowIn, world } from "./parts";
 import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
@@ -1220,10 +1220,8 @@ function lobbyDoor(x: Ctx, k: Look, f: Front, u0: number, u1: number, g: number,
     return;
   }
   if (!k.hi) return;
-  if (marquee) {
-    s.use(c.accent);
-    s.box(F, u0 - 0.4, u1 + 0.4, v, v + 0.42, 0, 2.0, ALL);
-  } else if (framed) {
+  if (marquee) marqueePlain(k, F, u0, u1, v, 1.8, c.accent);
+  else if (framed) {
     s.use(c.trim);
     for (const u of [u0 - 0.28, u1]) s.box(F, u, u + 0.28, y, hd + 0.1, 0, 0.13, SIDES);
     s.box(F, u0 - 0.36, u1 + 0.36, hd + 0.1, hd + 0.36, 0, 0.24, ALL);
