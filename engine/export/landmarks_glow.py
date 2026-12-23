@@ -157,4 +157,18 @@ def floods(name, W):
                     continue
                 tx, tz = ax + 4.4 * u + s * 0.4 * v
                 out.append(spot(np.array([x, y + 0.3, z]), [tx, y + 18.0, tz], (16, 32), 9000, 2900, "floodlight on the tower of ferry_building"))
+    if name == "golden_gate":
+        # the towers lit from below: on each pier and on the roadway, before both faces of each leg, narrow beams up the legs to the saddles
+        hi = W[W[:, 1] > 215, :][:, [0, 2]]
+        m = hi.mean(0)
+        d = np.linalg.svd(hi - m, full_matrices=False)[2][0]
+        p = np.array([-d[1], d[0]])
+        side = (hi - m) @ d > 0
+        for sel in (side, ~side):
+            ax = hi[sel].mean(0)
+            for sg in (-1, 1):
+                for t in (-13.7, 13.7):
+                    for y0, up, ang in ((14.0, 200.0, (6, 14)), (79.0, 140.0, (8, 18))):
+                        a, b = ax + sg * 17.0 * d + t * p, ax + sg * 5.5 * d + t * p
+                        out.append(spot(np.array([a[0], y0, a[1]]), [b[0], y0 + up, b[1]], ang, 150000, 2700, "floodlight on a tower of golden_gate"))
     return out
