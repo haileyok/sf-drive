@@ -404,7 +404,7 @@ def lamps():
         if not sel.any():
             continue
         rgb = np.array(rgb)
-        mi = bridge_mat(name, [.8, .8, .8], .2, flags=["nocast"], when="night")
+        mi = bridge_mat(name, [.45, .45, .44], .4, flags=["nocast"], when="night")       # frosted globes: by day grey, not white specks
         MATS[mi]["emit"] = (cd / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(1).tolist()
         r = L[sel, 0]
         P = (c[sel, None] + r[:, None, None] * v[None]).reshape(-1, 3) - ORIGIN
@@ -515,7 +515,7 @@ def far_lights():
         nonlocal n
         V = c[:, None] + right[:, None] * (quad[None, :, :1] * w[:, None, None]) + upv[:, None] * (quad[None, :, 1:] * h[:, None, None])
         I = (tri[None] + 4 * np.arange(len(c))[:, None, None]).reshape(-1, 3)
-        mi = bridge_mat(name, [.8, .8, .8], .5, flags=["nocast"], when="night")
+        mi = bridge_mat(name, [.08, .08, .08] if "windows" not in name else [.10, .12, .14], 1.0, flags=["nocast"], when="night")     # by day as dark as the land round them; they only shine at night
         rgb = np.array(rgb)
         MATS[mi]["emit"] = (L / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(2).tolist()
         mesh(name, V.reshape(-1, 3) - ORIGIN, np.repeat(nrm, 4, 0), I.astype(np.uint32), None, None, None, mi)
