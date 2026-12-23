@@ -436,6 +436,9 @@ def far_lights():
     looks = {"led": [1.0, .88, .76], "warm": [1.0, .78, .55], "sodium": [1.0, .62, .28], "home": [1.0, .72, .45], "mast": [1.0, .9, .8],
              "red": [1.0, .06, .03]}
     typical = {"led": 600, "warm": 600, "sodium": 600, "home": 100, "mast": 2500, "red": 500}         # cd towards the block
+    for k in d.files:                                         # street lamps by colour temperature (k3000 .. k5000)
+        if k[:1] == "k" and k[1:].isdigit():
+            looks[k], typical[k] = [round(float(v), 3) for v in landmarks_glow.kelvin_rgb(int(k[1:]))], 600
     bands = ((0, 5000, 3500.0), (5000, 9500, 7500.0), (9500, 1e9, 12500.0))
     quad = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float) / 2
     tri = np.array([[0, 1, 2], [0, 2, 3]])
@@ -452,6 +455,8 @@ def far_lights():
         n += len(I)
 
     for k, rgb in looks.items():
+        if k not in d.files:
+            continue
         p = d[k]
         if not len(p):
             continue
@@ -500,7 +505,75 @@ def far_lights():
         I = np.concatenate(I)
         mesh("far towers", np.concatenate(P) - ORIGIN, np.concatenate(N), I.astype(np.uint32), None, None, None, mi)
         n += len(I)
+    if "crane" in d.files and len(d["crane"]):
+        n += far_cranes(d["crane"])
     return n
+
+
+def far_cranes(C):
+    """the port's container cranes as the eye sees them from the city, 10 to 15 km off: the portal on four legs, the boom out over the water
+    and its back reach over the yard, the A-frame and its stays, the machinery house; rows x, y, z, boom direction (x, z)"""
+    P, N, I = [], [], []
+
+    def quad(q, nn, u, v):
+        """a face at q with normal nn and half sides u, v, its corners turned counter-clockwise about nn (as the towers')"""
+        base = sum(len(t) for t in P)
+        Q = np.array([q - u - v, q + u - v, q + u + v, q - u + v])
+        P.append(Q)
+        N.append(np.tile(nn, (4, 1)))
+        I.append((np.array([[0, 1, 2], [0, 2, 3]]) if np.cross(Q[1] - Q[0], Q[2] - Q[0]) @ nn > 0 else np.array([[0, 2, 1], [0, 3, 2]])) + base)
+
+    def box(o, f, s, c, size):
+        """box centred at local (along the boom, up, across) c of the crane at o facing f (x, z), sizes along those"""
+        a = np.array([f[0], 0.0, f[1]])
+        b = np.array([0.0, 1.0, 0.0])
+        x = np.cross(b, a)
+        ax = (a, b, x)
+        ctr = o + c[0] * a + c[1] * b + c[2] * x
+        for k in range(3):
+            for sg in (-1, 1):
+                nn = ax[k] * sg
+                u, v = ax[(k + 1) % 3], ax[(k + 2) % 3]
+                hu, hv, hn = size[(k + 1) % 3] / 2, size[(k + 2) % 3] / 2, size[k] / 2
+                quad(ctr + nn * hn, nn, u * hu, v * hv)
+
+    def strut(o, f, p0, p1, w):
+        """a member from local p0 to p1 (along, up) at across 0 .. drawn as a box turned in the boom's plane"""
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        L = np.linalg.norm(p1 - p0)
+        ang = np.arctan2(p1[1] - p0[1], p1[0] - p0[0])
+        m = (p0 + p1) / 2
+        a = np.array([f[0], 0.0, f[1]]) * np.cos(ang) + np.array([0.0, 1.0, 0.0]) * np.sin(ang)
+        x = np.cross(np.array([0.0, 1.0, 0.0]), np.array([f[0], 0.0, f[1]]))
+        b = np.cross(x, a)
+        ctr = o + m[0] * np.array([f[0], 0.0, f[1]]) + m[1] * np.array([0.0, 1.0, 0.0]) + p0[2] * x
+        for k, (nn, u, v, hn, hu, hv) in enumerate(((a, b, x, L / 2, w / 2, w / 2), (b, x, a, w / 2, w / 2, L / 2), (x, a, b, w / 2, L / 2, w / 2))):
+            for sg in (-1, 1):
+                quad(ctr + nn * sg * hn, nn * sg, u * hu, v * hv)
+
+    for r in C:
+        o, f = r[:3].copy(), r[3:5] / max(np.linalg.norm(r[3:5]), 1e-9)
+        for al in (-15.0, 15.0):                                  # legs: 30.5 m gauge across the wharf, 18 m apart along it
+            for ac in (-9.0, 9.0):
+                box(o, f, None, (al, 22.5, ac), (1.8, 45.0, 1.8))
+            box(o, f, None, (al, 46.0, 0), (2.2, 2.4, 20.0))      # sill beams over each rail
+        for ac in (-9.0, 9.0):
+            box(o, f, None, (0, 46.0, ac), (32.0, 2.0, 1.6))      # portal beams
+            box(o, f, None, (0, 3.0, ac), (32.0, 1.2, 1.0))       # low ties
+        for ac in (-4.5, 4.5):
+            box(o, f, None, (17.5, 50.0, ac), (95.0, 3.0, 1.4))   # boom girders: back reach 30 m, out reach 65 m
+            strut(o, f, (-15.0, 47.0, ac), (2.0, 84.0, ac), 1.4)  # A-frame, back leg
+            strut(o, f, (15.0, 47.0, ac), (2.0, 84.0, ac), 1.4)   # front leg
+            strut(o, f, (2.0, 84.0, ac), (62.0, 51.5, ac), .5)    # forestays
+            strut(o, f, (2.0, 84.0, ac), (34.0, 51.5, ac), .5)
+            strut(o, f, (2.0, 84.0, ac), (-29.0, 51.5, ac), .6)   # back stay
+        box(o, f, None, (2.0, 84.5, 0), (2.0, 1.5, 11.0))         # apex beam
+        box(o, f, None, (-24.0, 55.0, 0), (11.0, 7.0, 10.0))     # machinery house on the back reach
+        box(o, f, None, (11.0, 43.0, 0), (4.0, 3.5, 5.0))         # trolley and cab under the boom
+    mi = bridge_mat("far cranes", [.62, .62, .60], .5)
+    I = np.concatenate(I)
+    mesh("far cranes", np.concatenate(P) - ORIGIN, np.concatenate(N), I.astype(np.uint32), None, None, None, mi)
+    return len(I)
 
 
 print(f"lights across the bay {far_lights()} triangles")
