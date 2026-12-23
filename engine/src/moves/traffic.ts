@@ -8,7 +8,8 @@
  * The lanes come by tile (moves_traffic.<i>_<j>.json, beside moves_traffic.json): those within 600 m of the eye are loaded, a few paths a frame, those beyond
  * 800 m forgotten once no car uses them. A turn into a lane of a tile that isn't here yet is not taken. Cars live within 350 m of the eye, 90 at most: they
  * come where nobody sees them (beyond 250 m, or out of the view: road.view) and go the same way (never in view nearer than 250 m), except at the first
- * picture and after a jump of the eye, when they stand anywhere and drive a few seconds before anybody looks. Transit vehicles keep to the turns of their
+ * pictures and after a jump of the eye, when they come anywhere over some twenty frames: those out of sight at once, those in sight after a few seconds of
+ * driving, the farthest first, and nearer than 60 m only those that then stand in a queue (fill). Transit vehicles keep to the turns of their
  * line (moves_traffic.json routes, from Muni's routes): buses, the F line's streetcars on Market and the Embarcadero, cable cars on California, Powell,
  * Hyde and Mason.
  *
@@ -156,6 +157,8 @@ interface Car {
   m: Float32Array[]; d2: number;
   /** it stood still over its last step; its matrices hold that place; they were made near (wheels that turn) */
   rest: boolean; drawn: boolean; near: boolean;
+  /** not shown yet: one of the first cars (or after a jump) whose group still drives its first seconds */
+  hid: boolean;
 }
 
 /** It stands so many seconds at a stop, and moves over by so much for it (buses). */
@@ -167,8 +170,8 @@ const ALIVE = 350, SEEN = 256, GONE = 210, NEAR = 130, JAM = 90;
 const VIEW = 0.45, CLOSE = 45;
 /** Tiles within LOAD metres of the eye are loaded, those beyond FORGET forgotten; numbers built per frame at most; tiles asked for at once. */
 const LOAD = 600, FORGET = 800, BUDGET = 6000, ASKING = 3;
-/** The eye moving further than this in a frame is a jump: the cars start anew round it. Seconds they drive then before anybody looks. */
-const JUMP = 150, WARM = 4;
+/** The eye moving further than this in a frame is a jump: the cars start anew round it (fill). */
+const JUMP = 150;
 /** Nearer than this (squared metres) wheels turn and steer, each in a place of its own; beyond it a car is one mesh, its wheels in it (body.whole). */
 const NEAR_WHEELS = 100 * 100;
 /** Places for drivers, and how near a car must be to get one (squared metres). */
@@ -357,7 +360,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   let ready = false;
   const tend = (ex: number, ez: number): void => {
     const i0 = Math.floor((ex - LOAD + 128) / 256), i1 = Math.floor((ex + LOAD + 128) / 256), j0 = Math.floor((ez - LOAD + 128) / 256), j1 = Math.floor((ez + LOAD + 128) / 256);
-    let missing = 0, best = '', bestD = 1e9;
+    let missing = 0, best = '', bestD = 1e9, forgot = false;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const key = `${i}_${j}`;
       if (tiles.has(key) || !have.has(key) || failed.has(key)) continue;
@@ -374,7 +377,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     near.length = 0;
     for (const t of tiles.values()) {
       t.d = boxD(t.i, t.j, ex, ez);
-      if (t.d > FORGET && t.key !== 'inline' && !uses(t)) { forget(t); continue; }
+      if (t.d > FORGET && t.key !== 'inline' && !forgot && !uses(t)) { forget(t); forgot = true; continue; }   // one a time: after a jump there are many
       if (t.d < ALIVE || t.key === 'inline') near.push(t);
     }
     near.sort((a, b) => a.d - b.d);
@@ -387,7 +390,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [], nar: null, narSide: 0, narLeft: -1, narSince: 0,
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
     pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
-    rest: false, drawn: false, near: false,
+    rest: false, drawn: false, near: false, hid: false,
   });
   if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
     const t = newTile('inline', 0, 0, { plans: data.plans ?? [], paths: data.paths, heads: data.heads ?? [] });
@@ -416,7 +419,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     c.tail.length = 0; c.tailLeft.length = 0;
     loose(c);
     if (c.body.transit) kinds[c.body.kind]--;
-    c.live = false; live--; c.gone = frame; c.route = null; c.line = -1; c.next = null; c.prev = null;
+    c.live = false; live--; c.gone = frame; c.route = null; c.line = -1; c.next = null; c.prev = null; c.hid = false;
   };
   const hold = (p: Path, c: Car): void => { if (p.held.indexOf(c) < 0) p.held.push(c); };
   /** It lets go of its bend, or stops waiting for it. */
@@ -482,7 +485,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   const add = (c: Car, lane: Path, s: number, body: Body, line: number, vmax: number): void => {
     c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = Math.min(lane.speed * 0.6, body.vmax * 0.6, vmax); c.a = 0; c.length = body.length; c.base = body.base;
     c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0; c.nar = null; c.narLeft = -1;
-    c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
+    c.hid = hiding; c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
     c.word = ((paint(body.paints ?? data.paints) & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
     c.who = people[Math.floor(rnd() * people.length)];
@@ -789,6 +792,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     const d = Math.hypot(o.x - ex, o.z - ez);
     if (d > ALIVE - 20) return false;
     if (!anyhow && !hidden(o.x, o.z, d)) return false;
+    if (anyhow && d > GONE && (o.x - ex) * o.dx + (o.z - ez) * o.dz > 0.3 * d && !seen(o.x, o.z, d)) return false;   // not where it would go again at once (populate)
     if (!anyhow && d > SEEN && (ex - o.x) * o.dx + (ez - o.z) * o.dz < 0.2 * d && rnd() < 0.7) return false;   // mostly cars that come this way
     for (const k of lane.on) if (Math.abs(k.s - s) < (k.length + body.length) / 2 + 4) return false;
     for (const n of l.narrow ?? []) { const e = Math.max(0, half - NARROW_HALF); if (s > n.from - e - 1 && s < n.to + e + 1) return false; }   // not in a bend that is one way at a time
@@ -825,11 +829,11 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   // ---- one step of a quarter of the cars (of those far away, half of them: places 0-3, 8-11, ... in one step, 4-7, 12-15, ... in the next)
   let ticks = 0;
   const quarter = (k: number, ex: number, ez: number): void => {
-    if (k === 0) { populate(ex, ez); ticks++; }
+    if (k === 0) { if (filled) populate(ex, ez); ticks++; }
     sort();
     for (let i = k; i < N; i += 4) {
       const c = pool[i];
-      if (!c.live || (c.slow && ((i >> 2) & 1) !== (ticks & 1))) continue;
+      if (!c.live || c.hid || (c.slow && ((i >> 2) & 1) !== (ticks & 1))) continue;
       const dt = Math.min(2 * TICK, Math.max(TICK, now - c.tc));
       think(c, dt);
       move(c, dt);
@@ -839,15 +843,65 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       c.tc = now;
     }
   };
-  /** The first cars, and those after a jump: anywhere round the eye, and some seconds of driving before anybody looks. */
-  let filled = false;
-  const fill = (ex: number, ez: number): void => {
-    const end = now;
-    now = end - WARM; T = data.start + now;
-    for (let tries = N * 8; tries > 0 && live < want; tries--) tryAdd(ex, ez, true, (tries & 7) === 0);
-    for (let k = 0; now < end; now += TICK / 4, k = (k + 1) & 3) { T = data.start + now; quarter(k, ex, ez); }
-    now = end; T = data.start + end;
-    filled = true;
+  /**
+   * The first cars, and those after a jump: anywhere round the eye, over some twenty frames, FILL_UNITS of work in each (a step of a car is one, a car put
+   * in three, a place tried for one half: under 2 ms without a compiler). Those the eye doesn't see are there at once; those it sees drive FILL_WARM seconds
+   * first (a second where all of the group is beyond FILL_FAR; those beyond 125 m in steps twice as long, as later), FILL_GROUP at a time, the farthest
+   * first, and are shown when their group has: of those nearer than FILL_NEAR (and some metres more, as the picture lags) only the ones that stand then, in a
+   * queue. While a group drives its first seconds the others stand where they are.
+   */
+  const FILL_UNITS = 70, FILL_GROUP = 12, FILL_NEAR = 65, FILL_WARM = 3, FILL_FAR = 150;
+  let filled = false, filling = false, hiding = false, warming = false, fillTries = 0, fillAt = 0, fillTick = 0;
+  const fillGroups: Car[][] = [];
+  const fill = (ex: number, ez: number, t: number): void => {
+    if (!filling) { filling = true; warming = false; fillTries = N * 8; fillGroups.length = 0; }
+    let units = FILL_UNITS;
+    if (fillTries > 0) {
+      hiding = true;
+      while (units > 0 && fillTries > 0 && live < want) { const was = live; tryAdd(ex, ez, true, (fillTries-- & 7) === 0); units -= live > was ? 3 : 0.5; }
+      hiding = false;
+      if (fillTries > 0 && live < want) return;
+      fillTries = 0;
+      // in groups: those out of sight now, the rest by how far, the farthest first
+      const shown: Car[] = [];
+      for (const c of pool) {
+        if (!c.live || !c.hid) continue;
+        const d = Math.hypot(c.x - ex, c.z - ez);
+        c.d2 = d * d;
+        if (seen(c.x, c.z, d)) shown.push(c); else c.hid = false;
+      }
+      shown.sort((a, b) => b.d2 - a.d2);
+      const nearer = shown.findIndex((c) => c.d2 < FILL_NEAR * FILL_NEAR), cut = nearer < 0 ? shown.length : nearer;
+      for (let i = 0; i < cut; i += FILL_GROUP) fillGroups.push(shown.slice(i, Math.min(cut, i + FILL_GROUP)));
+      if (cut < shown.length) fillGroups.push(shown.slice(cut));
+    }
+    while (fillGroups.length && units > 0) {
+      const g = fillGroups[0];
+      if (!warming) {                                                       // its first seconds begin FILL_WARM before now
+        warming = true; fillAt = t - (g[g.length - 1].d2 > FILL_FAR * FILL_FAR ? 1 : FILL_WARM); fillTick = 0;
+        for (const c of g) { c.still = fillAt; c.tc = fillAt; c.tb = fillAt - TICK; c.ta = fillAt - 2 * TICK; }
+      }
+      while (units > 0 && fillAt + TICK <= t) {
+        fillAt += TICK; now = fillAt; T = data.start + now; fillTick++;
+        sort(); units--;
+        for (const c of g) {
+          if (!c.live || (c.far && (fillTick & 1))) continue;
+          const dt = c.far ? 2 * TICK : TICK;
+          think(c, dt); move(c, dt);
+          if (!c.live) continue;
+          place(c); pose(c, dt, false); c.tc = now; units--;
+        }
+      }
+      now = t; T = data.start + t;
+      if (fillAt + TICK <= t) break;                                         // on in the next frame
+      for (const c of g) {
+        if (!c.live) continue;
+        const d = Math.hypot(c.x - ex, c.z - ez);
+        if (d < FILL_NEAR && c.v >= 0.3 && seen(c.x, c.z, d)) drop(c); else c.hid = false;
+      }
+      fillGroups.shift(); warming = false;
+    }
+    if (!fillGroups.length && fillTries === 0) { filled = true; filling = false; }
   };
 
   // ---- lenses: the heads nearest the eye, a place each for as long as they are near
@@ -893,7 +947,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const t = time, ex = eye[0], ez = eye[2];
       frame++;
       EX = ex; EZ = ez;
-      if (any && Math.hypot(ex - lastX, ez - lastZ) > JUMP) { for (const c of pool) if (c.live) drop(c); filled = false; }   // a jump: start anew
+      if (any && Math.hypot(ex - lastX, ez - lastZ) > JUMP) { for (const c of pool) if (c.live) drop(c); filled = false; filling = false; }   // a jump: start anew
       lastX = ex; lastZ = ez; any = true;
       // tiles: a few paths of one that came, and every so often which should be here
       if (building) { if (build(building, BUDGET)) building = null; }
@@ -903,10 +957,11 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         else asked.delete(key);
       }
       if (frame % 8 === 1 || !filled) tend(ex, ez);
-      if (!filled && ready) { now = t; fill(ex, ez); next = t; }
+      if (!filled && !filling && ready) next = t;
       if (t - next > 1) next = t;                                         // after a long pause no catching up
-      while (next <= t) { next += TICK / 4; now = next; T = data.start + now; if (filled) quarter(k, ex, ez); k = (k + 1) & 3; }
+      while (next <= t) { next += TICK / 4; now = next; T = data.start + now; if (filled || filling) quarter(k, ex, ez); k = (k + 1) & 3; }
       now = t; T = data.start + t;
+      if (!filled && (filling || ready)) fill(ex, ez, t);
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; lamps = hour > 16.9 || hour < 7.2; want = crowd(hour); }
       if (time - lensAt > 0.5 || time < lensAt) { lensAt = time; aim(ex, ez); }
       // cars: one step behind, between their last two
@@ -915,7 +970,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       let shown = 0;
       for (let i = 0; i < N; i++) {
         const c = pool[i];
-        if (!c.live) continue;
+        if (!c.live || c.hid) continue;
         // half the rate far away, once it is drawn two steps behind; the full rate at once when it comes near, its lag shrinking after
         if (c.d2 > FAR) c.far = true; else if (c.d2 < NEARER) c.far = false;
         if (c.far) { c.lag = Math.min(2 * TICK, c.lag + catchUp); c.slow = c.lag >= 2 * TICK - 1e-9; }
@@ -983,7 +1038,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && (!c.live || c.d2 > SEATED * 1.2)) { c.seat = -1; seats[j] = null; freed[j] = frame; } }
       for (let i = 0; i < N; i++) {
         const c = pool[i];
-        if (!c.live || c.seat >= 0 || !c.body.driver || c.d2 >= SEATED) continue;
+        if (!c.live || c.hid || c.seat >= 0 || !c.body.driver || c.d2 >= SEATED) continue;
         let j = seats.indexOf(null);
         while (j >= 0 && freed[j] === frame) { const k = seats.indexOf(null, j + 1); j = k; }
         if (j < 0) {
@@ -1009,7 +1064,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       // the nearest cars with their lamps on, two beams each, a little down the road
       best.length = 0;
       for (const c of pool) {
-        if (!c.live || !(hour > 16.9 + c.dusk || hour < 7.2 - c.dusk)) continue;
+        if (!c.live || c.hid || !(hour > 16.9 + c.dusk || hour < 7.2 - c.dusk)) continue;
         if (best.length < LAMPS) best.push(c);
         else if (c.d2 < best[LAMPS - 1].d2) best[LAMPS - 1] = c;
         else continue;
