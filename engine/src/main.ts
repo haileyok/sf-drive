@@ -34,7 +34,7 @@ async function main() {
   // the programs are compiled while the city comes over the line
   const families = await fetch(`${base}/families.json`).then((r) => (r.ok ? (r.json() as Promise<string[]>) : Promise.reject())).catch(async () => ((await (await fetchPacked(`${base}/scene.json`)).json()) as { families: string[] }).families), r = new Renderer(device, families); let ready = false; let share = 0;
   const live = new Live(r), programs = Promise.all([r.start(() => undefined), live.start()]).then(() => { ready = true; }), scene = await loadScene(device, base, (s, w) => { share = s; bar(s * 0.97, w); }); await Promise.race([r.made, programs]); r.place(scene); void share;
-  if (!ready) bar(0.98, "programs"); await programs;
+  if (!ready) bar(0.98, "programs"); await programs; if (q.has("still") || q.has("means")) await live.full; void (q.has("means") ? live.findMeans(true) : live.full.then(() => live.findMeans())).catch((e: Error) => console.error("the materials' colours:", e.message));
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");
   const size = () => { /* more than 4K the browser enlarges: there the card's time is better spent on traced pixels */ const f = Math.min(1, Math.sqrt(num("pixels", 6e6) / Math.max(1, innerWidth * innerHeight * devicePixelRatio ** 2))) * devicePixelRatio, w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * f) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * f); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);

@@ -24,17 +24,21 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = fresnel(f0, max(dot(v, h), 0.0));
   let lv = dot(L, v); let sg = rough * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let m = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; return base * (1.0 - all) * m * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl;
 }
+/** Two programs, compiled side by side (src/raster.ts), each in half the time of one: 1 paints the ground, whose surface is the longest, 2 the rest and the sky. 0: all in one. */
+const PART = 0u; const GROUND = 1u;
 @compute @workgroup_size(8, 8) fn fill(@builtin(global_invocation_id) g: vec3u) {
   let N = env.full.xy; if (any(vec2f(g.xy) >= N)) { return; } let u = (vec2f(g.xy) + 0.5 + env.full.zw) / N; let d = way_of(u * 2.0 - 1.0); let eye = env.eye.xyz; let v0 = drawn_at(g.xy, d); let glass = textureLoad(pane, g.xy, 0).x != 0u;
   let n = vec2f(env.size.xy); let at = u * n - env.shift.xy; let c0 = floor(at); let e0 = c0 + 0.5 - at; sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
   var add = vec3f(0.0); var ws = 0.0;
   if (v0 == 0u) {
+    if (PART == 1u) { return; }
     var c = select(sky_seen(d), vec3f(0.0), glass); if (!glass && dot(d, env.sun.xyz) > env.sun.w) { c += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); }
     for (var k = 0; k < 9; k++) { let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let b = noisy[env.size.x * env.size.y * 7u + i]; if ((b.w > 1.5) != glass || bitcast<f32>(seen[mine(i)].x) < 9e5) { continue; } let e = e0 + o; let x = exp(-1.2 * dot(e, e)); add += max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - select(b.rgb, vec3f(0.0), glass), vec3f(0.0)) * x; ws += x; }
     if (ws > 0.0) { c += add / ws; } let b = before(d, true); textureStore(full, g.xy, vec4f(min(c, vec3f(65000.0)), select(0.0, 2.0, glass))); textureStore(way, g.xy, vec4f((b.xy - u) * N, 60000.0, 60000.0)); return;
   }
   // the triangle, and where in it this pixel's ray meets it
   let f = drawn(v0, eye, d);
+  if (PART != 0u && (words[env.at0.y + tris[f.tri].w * 8u].x == GROUND) != (PART == 1u)) { return; }
   let t = f.t; let h = hit_of(f, eye, d, env.up.w * env.more.x * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let hair = is_hair(s); let nn = select(s.n, s.hair, hair); let p = eye + d * t; let own = env.up.w * t;
   let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y * edge(f0); let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   // light: from the nine traced pixels round it, as far as they lie on the same surface; if none does, from the one that lies nearest to it
