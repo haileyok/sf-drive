@@ -424,7 +424,7 @@ function lensMaterial(slot) {
   }
   return lensMats.get(slot);
 }
-/** form (node name) -> the meshes of LENS_ORDER, or null where it has no such lens; none where the heads of parts props@i_j shine by themselves (SF_LENSES=card) */
+/** form (node name) -> the meshes of LENS_ORDER, or null where it has no such lens; none where the heads of parts props@i_j shine by themselves (unless SF_LENSES=traffic) */
 const forms = {};
 let lensTris = 0;
 for (const [key, e] of Object.entries(man.kinds)) {

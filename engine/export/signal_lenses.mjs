@@ -1,14 +1,14 @@
 /**
- * The lit lenses of the signal heads, for part traffic (the nearest heads, lit by moves/traffic.ts) and for parts props@i_j, whose heads can shine by
- * themselves on the card: each lens an instance of its own whose surface (wgsl/surfaces/signal.wgsl) burns while its group's plan says so, from the
- * instance word and the signal clock (env.time, the seconds the movers have run). SF_LENSES=card turns that on, in both props@i_j and part traffic (which
- * then lights none itself); it needs the engine's signal family and env.time.
+ * The lit lenses of the signal heads. Those of parts props@i_j shine by themselves on the card: each lens of a head whose group has a plan is a mesh whose
+ * surface (wgsl/surfaces/signal.wgsl) burns while that plan says so, from its word and the signal clock (env.time, the seconds the movers have run). The
+ * word is in every corner's x (it stays when the far cells build the meshes in) and in the instance's word. Part traffic then lights none itself.
+ * SF_LENSES=traffic goes back to part traffic lighting the nearest heads (moves/traffic.ts), with the lenses of props dark where a plan rules them.
  */
 import { flatten, openGlb } from './glb.mjs';
 
 /** traffic.ts: T = START + the movers' seconds; seconds of a group's green in which the count runs (the hand flashes) */
 export const START = 26.6, CLEAR = 11;
-export const CARD = process.env.SF_LENSES === 'card';
+export const CARD = process.env.SF_LENSES !== 'traffic';
 /** cd/m2 and colour when lit, by the slot of the library's lens material */
 export const LIT = { lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0.02]], lens_green: [8000, [0.08, 1, 0.62]], ped_walk: [3000, [0.86, 0.92, 1]], ped_hand: [3000, [1, 0.38, 0.06]], ped_count: [2600, [1, 0.38, 0.06]] };
 /** signal.wgsl: which light of its group a lens is */
