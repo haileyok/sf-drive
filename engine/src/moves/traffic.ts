@@ -1,7 +1,9 @@
 /**
  * Part traffic (engine/export/traffic.mjs): the cars, buses, streetcars and cable cars over the whole map, and the lit lenses of the signals near the eye.
  * The rules are the game's (src/world/traffic/sim.ts, signals.ts): lanes, gaps, signals with right on red, stop signs, who yields to whom, never into a full junction,
- * buses that halt at their stops; they stop for the coupe, for her and for the crowd's people on the road (road.ts).
+ * buses that halt at their stops; they stop for the coupe, for her and for the crowd's people on the road (road.ts). Where a street bends so tightly that cars
+ * meeting there would touch (Beaver Street's hairpin: a lane's `narrow`), they go through one way at a time, whoever waited longest first; one that would
+ * have to stop in the junction before such a bend waits at its stop line.
  *
  * The lanes come by tile (moves_traffic.<i>_<j>.json, beside moves_traffic.json): those within 600 m of the eye are loaded, a few paths a frame, those beyond
  * 800 m forgotten once no car uses them. A turn into a lane of a tile that isn't here yet is not taken. Cars live within 350 m of the eye, 90 at most: they
@@ -32,7 +34,9 @@ export interface Mover {
 interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][] }
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
 /** box: metres at its start where turns from elsewhere cross (nobody stands there) */
-interface LaneJ { name?: string; street?: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; halts: number[] | null; box?: number }
+/** narrow: where a car going the other way would touch it in a bend (export/traffic_net.mjs narrows): [from, to, the other lane, its from, its to, ...], the metres
+ *  along each where the middle of a van may be then (NARROW_HALF) */
+interface LaneJ { name?: string; street?: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; halts: number[] | null; box?: number; narrow?: number[] }
 /** conflicts: [turn, metres along that turn past which its car is out of this one's way, ...]; clear: metres after its end until its car is out of the way */
 interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[]; clear?: number }
 /** y: the ground every metre along it, [left, middle, right], world y; or yc: the same in cm, each the difference from the one a metre before on its side (export/traffic.mjs) */
@@ -75,7 +79,14 @@ export function inlineNear(data: unknown, read: (key: string) => TileJ | null, p
 
 /** at, c, left: the light as last worked out, at which time (light()) */
 interface Group { plan: PlanJ; phases: number[]; at: number; c: number; left: number }
-interface Lane { name: string; street: string; ctl: number; group: Group | null; left: Group | null; stop: number; busy: number; turns: Path[]; halts: number[] | null; box: number }
+interface Lane { name: string; street: string; ctl: number; group: Group | null; left: Group | null; stop: number; busy: number; turns: Path[]; halts: number[] | null; box: number; narrow: Nar[] | null }
+/** A bend that two lanes of one street going opposite ways share: one way at a time. held: the cars in it (or on their way in) from either side; wait: those
+ *  that stand before it; n: the lanes here that have it */
+interface Sec { key: string; held: [Car[], Car[]]; wait: [Car[], Car[]]; n: number }
+/** a lane's part of a Sec: which side it is, metres along it where the middle of a van touches one coming the other way (a longer body: so much earlier and later) */
+interface Nar { sec: Sec; side: number; from: number; to: number }
+/** half the length of the van the bends were measured with: a car as long or shorter fits in it */
+const NARROW_HALF = 3;
 /** to: null while the tile of that lane isn't here; conflicts with, for each, the metres along it past which its car is out of the way (meet); want: the file's
  *  pairs (a conflict of another tile comes in when that one does) */
 interface Turn { from: Path; to: Path | null; toId: number; way: number; skip: number; lead: number[] | null; trail: number[] | null; conflicts: Path[]; meet: number[]; want: number[]; clear: number }
@@ -136,6 +147,8 @@ interface Car {
   route: Map<number, number> | null; line: number;
   /** paint and dirt; the hour after which its lamps burn; when its blinker flashes */
   word: number; dusk: number; beat: number;
+  /** the bend it holds or waits for (narLeft < 0: waits, since narSince), its side; holding: how far it drives until it is out of it */
+  nar: Sec | null; narSide: number; narLeft: number; narSince: number;
   /** x, y, z, heading, pitch, roll, steer, spin: at the end of its last three steps (pc the last), and their times */
   pa: Float64Array; pb: Float64Array; pc: Float64Array; ta: number; tb: number; tc: number; y: number; pitch: number; roll: number; pv: number;
   /** how far behind its steps it is drawn (seconds); it is far away (steps at half the rate once it lags two steps: slow); its last step left it where it was */
@@ -238,7 +251,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   const kinds: Record<string, number> = { bus: 0, streetcar: 0, cable: 0 };
 
   // ---- the tiles: loaded near the eye, forgotten far away
-  const tiles = new Map<string, Tile>(), byId = new Map<number, Path>(), waiting = new Map<number, Path[]>();
+  const tiles = new Map<string, Tile>(), byId = new Map<number, Path>(), waiting = new Map<number, Path[]>(), secs = new Map<string, Sec>();
   const have = new Set(data.tiles ?? []), asked = new Set<string>(), failed = new Set<string>(), came: [string, TileJ][] = [];
   let asking = 0, building: Tile | null = null, frame = 0;
   const out = <X>(list: X[], c: X): void => { const i = list.indexOf(c); if (i >= 0) list.splice(i, 1); };
@@ -260,7 +273,18 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const j = p.raw!;
       if (j.lane) {
         const l = j.lane;
-        p.lane = { name: l.name ?? '', street: l.street ?? '', ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : NONE, group: grp(l.group), left: grp(l.left), stop: l.stop, busy: l.busy, turns: [], halts: l.halts, box: l.box ?? 0 };
+        p.lane = { name: l.name ?? '', street: l.street ?? '', ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : NONE, group: grp(l.group), left: grp(l.left), stop: l.stop, busy: l.busy, turns: [], halts: l.halts, box: l.box ?? 0, narrow: null };
+        const nw = l.narrow;
+        if (nw) {                                                           // the same bend from either lane, whichever tile comes first
+          p.lane.narrow = [];
+          for (let k = 0; k + 4 < nw.length; k += 5) {
+            const first = p.id < nw[k + 2], key = first ? `${p.id} ${nw[k + 2]} ${nw[k]}` : `${nw[k + 2]} ${p.id} ${nw[k + 3]}`;
+            let sec = secs.get(key);
+            if (!sec) secs.set(key, (sec = { key, held: [[], []], wait: [[], []], n: 0 }));
+            sec.n++;
+            p.lane.narrow.push({ sec, side: first ? 0 : 1, from: nw[k], to: nw[k + 1] });
+          }
+        }
         if (p.lane.ctl === SIGNAL && !p.lane.group) p.lane.ctl = NONE;
         t.lanes.push(p);
       } else if (j.turn) {
@@ -323,6 +347,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }
     for (const p of t.lanes) for (const f of p.feeds) if (f.tile !== t) { f.turn!.to = null; wait(p.id, f); }
     for (const p of t.paths) byId.delete(p.id);
+    for (const p of t.lanes) for (const n of p.lane!.narrow ?? []) if (--n.sec.n <= 0) secs.delete(n.sec.key);
     for (const h of t.heads) if (h.slot >= 0) { lensOf[h.slot] = null; lensFreed[h.slot] = frame; h.slot = -1; }
     tiles.delete(t.key); asked.delete(t.key);
   };
@@ -359,7 +384,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   // ---- the cars: one place in the pool each, for as long as they live
   const N = Math.min(data.cars ?? 90, 90), pool: Car[] = [];
   for (let i = 0; i < N; i++) pool.push({
-    slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
+    slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [], nar: null, narSide: 0, narLeft: -1, narSince: 0,
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
     pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false,
@@ -389,10 +414,39 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     out(c.path.held, c);
     for (const p of c.tail) out(p.held, c);
     c.tail.length = 0; c.tailLeft.length = 0;
+    loose(c);
     if (c.body.transit) kinds[c.body.kind]--;
     c.live = false; live--; c.gone = frame; c.route = null; c.line = -1; c.next = null; c.prev = null;
   };
   const hold = (p: Path, c: Car): void => { if (p.held.indexOf(c) < 0) p.held.push(c); };
+  /** It lets go of its bend, or stops waiting for it. */
+  const loose = (c: Car): void => {
+    const sec = c.nar;
+    if (!sec) return;
+    out(sec.held[c.narSide], c); out(sec.wait[c.narSide], c);
+    c.nar = null; c.narLeft = -1;
+  };
+  /**
+   * Into a bend where those coming the other way would touch it: only while nobody of the other side is in it or on the way in, and nobody there has waited
+   * longer than it (so that a line on one side lets the other through in turn). Else it waits: `left`, how far it drives until it is out.
+   */
+  const claim = (c: Car, n: Nar, left: number): boolean => {
+    const sec = n.sec, side = n.side, o = 1 - side;
+    if (c.nar !== sec) { loose(c); c.nar = sec; c.narSide = side; c.narLeft = -1; c.narSince = now; sec.wait[side].push(c); }
+    let ok = sec.held[o].length === 0;
+    if (ok) for (const k of sec.wait[o]) if (k.narSince < c.narSince || (k.narSince === c.narSince && k.id < c.id)) { ok = false; break; }
+    if (!ok) return false;
+    out(sec.wait[side], c); sec.held[side].push(c); c.narLeft = left;
+    return true;
+  };
+  /** The bend at the start of the lane beyond its next junction, if that is too near for it to stop before out of the junction (it waits at the stop line then). */
+  const NARROW_IN = 10;
+  const extra = (c: Car): number => Math.max(0, c.length / 2 - NARROW_HALF);
+  const entry = (c: Car): Nar | null => {
+    const to = c.next?.turn?.to;
+    if (to) for (const n of to.lane!.narrow ?? []) if (n.from - extra(c) < NARROW_IN) return n;
+    return null;
+  };
 
   /** An ordinary body: most are cars, a few vans and cabs. */
   const draw = (): Body => {
@@ -427,7 +481,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
 
   const add = (c: Car, lane: Path, s: number, body: Body, line: number, vmax: number): void => {
     c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = Math.min(lane.speed * 0.6, body.vmax * 0.6, vmax); c.a = 0; c.length = body.length; c.base = body.base;
-    c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0;
+    c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0; c.nar = null; c.narLeft = -1;
     c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
     c.word = ((paint(body.paints ?? data.paints) & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
@@ -478,7 +532,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const o2 = turn.conflicts[n], meet = o2.turn!.to === to ? 1e9 : turn.meet[n];
       for (const k of o2.held) if (!(k.path === o2 && k.s - k.length / 2 > meet + 1)) { heldUp = true; return false; }   // a car there out of the way already: its rear is past the last place it touches this one
       const from = o2.turn!.from, other = from.lane!, waiting = from.on[0];
-      if (!waiting || waiting.next !== o2 || waiting === c) continue;
+      if (!waiting || waiting.next !== o2 || waiting === c || (waiting.nar && waiting.narLeft < 0)) continue;   // (one that waits for a bend beyond lets the others go)
       const far = other.stop - waiting.s - waiting.length / 2, soon = far / Math.max(3, waiting.v);
       if (lane.ctl === STOP && other.ctl === STOP) {
         if (waiting.stood > 0 && waiting.since < c.since) return false;   // whoever came first goes first
@@ -554,14 +608,22 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const lane = p.lane, d = lane.stop - c.s - c.length / 2, bends = p.bends;
       if (bends) for (let k = 0; k < bends.length; k += 3) if (c.s < bends[k + 1] + 1 && bends[k] - c.s < 60) want = Math.min(want, Math.sqrt(bends[k + 2] * bends[k + 2] + 2 * 1.6 * Math.max(0, bends[k] - c.s)));
       if (!c.next && lane.turns.length && p.len - c.s < 40) choose(c);   // a way that wasn't there: its tile may have come since
+      // a bend ahead on this lane that it shares with the other way, or the one beyond the junction: one way at a time
+      const there = c.nar && c.narLeft < 0 ? c.nar : null, e = extra(c);
+      let bend: Nar | null = null, blocked = false;
+      if (!c.nar || there) {
+        if (lane.narrow) for (const n of lane.narrow) if ((n.sec === there && c.s < n.to + e) || (n.from - e > c.s - 0.6 && n.from - e - c.s < (c.v * c.v) / (2 * DEC) + 8)) { bend = n; break; }   // (one that waits may have crept up to it)
+        if (bend) { if (!claim(c, bend, bend.to + e - c.s)) { stop = Math.max(0.01, bend.from - e - 0.5 - c.s); blocked = true; } }
+        else if (there && !(i === 0 && c.next && !c.go && entry(c)?.sec === there)) loose(c);   // no longer on its way to the one it waited for
+      }
       if (i === 0 && c.next) {
         if (!c.go) {
           if (d < 40 && !c.since) c.since = now;
           c.stood = c.v < 0.25 && d < 2.6 ? c.stood + dt : c.stood;
-          const reach = (c.v * c.v) / (2 * DEC) + 7;
-          if (d < reach && halt > 1e8 && may(c, lane.stop)) { c.go = true; hold(c.next, c); }
+          const reach = (c.v * c.v) / (2 * DEC) + 7, n = bend || (c.nar && c.narLeft >= 0) ? null : entry(c);
+          if (d < reach && halt > 1e8 && !blocked && may(c, lane.stop) && (!n || claim(c, n, p.len - c.s + c.next.len - c.next.turn!.skip + n.to + e))) { c.go = true; hold(c.next, c); }
           else if (d < reach && (full || heldUp) && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { choose(c); c.stuck = 6; }   // jammed that way: another one
-          if (!c.go) stop = Math.max(0.01, d);
+          if (!c.go) stop = Math.min(stop, Math.max(0.01, d));
         }
         if (c.next) {
           const v = c.next.speed;
@@ -596,6 +658,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     const v = Math.max(0, c.v + c.a * dt), ds = ((c.v + v) / 2) * dt;
     c.s += ds;
     for (let i = c.tail.length - 1; i >= 0; i--) if ((c.tailLeft[i] -= ds) <= 0) { out(c.tail[i].held, c); c.tail.splice(i, 1); c.tailLeft.splice(i, 1); }
+    if (c.nar && c.narLeft >= 0 && (c.narLeft -= ds) <= 0) loose(c);
     c.brake = c.a < -0.5 || (v < 0.3 && c.v < 0.3);
     c.v = v;
     while (c.s > c.path.len) {
@@ -728,12 +791,14 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     if (!anyhow && !hidden(o.x, o.z, d)) return false;
     if (!anyhow && d > SEEN && (ex - o.x) * o.dx + (ez - o.z) * o.dz < 0.2 * d && rnd() < 0.7) return false;   // mostly cars that come this way
     for (const k of lane.on) if (Math.abs(k.s - s) < (k.length + body.length) / 2 + 4) return false;
+    for (const n of l.narrow ?? []) { const e = Math.max(0, half - NARROW_HALF); if (s > n.from - e - 1 && s < n.to + e + 1) return false; }   // not in a bend that is one way at a time
     for (const k of pool) if (k.live && (k.x - o.x) ** 2 + (k.z - o.z) ** 2 < ((k.length + body.length) / 2 + 3) ** 2) return false;   // nor on anybody of another lane
     if (road.me.on && (o.x - road.me.x) ** 2 + (o.z - road.me.z) ** 2 < 10 * 10) return false;   // not on top of the coupe
     if (road.her.on && (o.x - road.her.x) ** 2 + (o.z - road.her.z) ** 2 < 6 * 6) return false;
     // as fast as it can still stop behind whoever is ahead on its lane, or at its stop line
     let room = l.stop - s - half;
     for (const k of lane.on) if (k.s > s) room = Math.min(room, k.s - k.length / 2 - s - half - GAP);
+    for (const n of l.narrow ?? []) if (n.from > s) room = Math.min(room, n.from - Math.max(0, half - NARROW_HALF) - s - 0.5);
     add(c, lane, s, body, line, Math.sqrt(2 * DEC * 0.7 * Math.max(0, room)));
     return true;
   };

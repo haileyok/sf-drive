@@ -12,7 +12,8 @@
  * 2 m grid), stop lines, bus stops, the signal plans of their groups, and the signal heads that part props@i_j draws there (its heads.json), whose lenses
  * this part lights. Who must wait for whom comes from what cars sweep (traffic_net.mjs junctionFix): stop lines pulled back before turns that cross the end
  * of a lane, a lane's `box` at its start where nobody may stand, a turn's `clear` (metres after it until its car is out of the way), and each turn's
- * conflicts as [turn, metres along that turn past which its car is out of the way, ...], whatever junction they belong to. The page (engine/src/moves/traffic.ts) loads the tiles near the eye and forgets the far ones. Run the tiles after ground and props.
+ * conflicts as [turn, metres along that turn past which its car is out of the way, ...], whatever junction they belong to; and a lane's `narrow`, the bends it
+ * shares with the lane the other way where cars would touch (traffic_net.mjs narrows: one way at a time). The page (engine/src/moves/traffic.ts) loads the tiles near the eye and forgets the far ones. Run the tiles after ground and props.
  * Meshes that stand nowhere by themselves (`moving`): for each body one mesh with all its materials (paint as car_paint, lamps as car_lamp, whose
  * instance word says which burn), one wheel, the rear wheels, the whole car for far away; for each signal head of the library its lenses lit, one mesh
  * per colour, in its own coordinates.
@@ -26,7 +27,7 @@ import { addGlb, readManifest, openGlb } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, driverSeat } from './props_cars.mjs';
 import { at } from '../../src/world/traffic/network.ts';
-import { loadNetwork, junctionFix, transitLines, tileKey, R7 } from './traffic_net.mjs';
+import { loadNetwork, junctionFix, transitLines, narrows, tileKey, R7 } from './traffic_net.mjs';
 import { LIT, CARD, START, CLEAR, lensesOf } from './signal_lenses.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -46,7 +47,7 @@ const PED = 'signal_head_ped';
 
 if (TILES.length) {
   let t0 = performance.now();
-  const N = loadNetwork(), F = junctionFix(N, transitLines(N, RAW));
+  const N = loadNetwork(), F = junctionFix(N, transitLines(N, RAW)), NW = narrows(N);
   console.log(`network: ${N.net.paths.length} paths over ${N.byTile.size} tiles, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   const grid = JSON.parse(readFileSync(join(R7, 'data/height.json'), 'utf8')), gridBin = readFileSync(join(R7, 'data/height.bin'));
   /** The 2 m grid of the round where no ground tile has anything. */
@@ -101,6 +102,7 @@ if (TILES.length) {
         if (stop < l.stop) pulled++;
         o.lane = { name: l.name, street: l.edge.name ?? '', ctl: l.ctl, group: l.group === null ? null : String(l.group), left: l.left === null ? null : String(l.left), stop: r2(stop), busy: l.busy, turns: l.turns.map((t) => t.id), halts: N.halts[l.name] ?? null };
         if (box > 0) o.lane.box = r2(box);
+        if (NW.has(p.id)) o.lane.narrow = NW.get(p.id).flat();
       } else {
         const t = p.turn, clear = F.clear(p);
         o.turn = { from: t.from.id, to: t.to.id, way: t.way, skip: r2(t.skip), lead: t.lead ? Array.from(t.lead, r2) : null, trail: t.trail ? Array.from(t.trail, r2) : null, conflicts: F.conflicts(p).flatMap(([c, m]) => [c.id, r2(m)]) };

@@ -65,7 +65,7 @@ export function transitLines(N, raw = join(homedir(), 'scratch-ref/sf-drive/raw/
 }
 
 /** Half its length, half its width (without the mirrors, which pass over each other), half the distance of its axles: a car, and the long ones of the transit lines. */
-const SIZE = { car: [2.45, 0.95, 1.4], bus: [6.2, 1.28, 3.5], streetcar: [7.3, 1.36, 4.6], cable: [4.7, 1.27, 2.6] };
+const SIZE = { car: [2.45, 0.95, 1.4], van: [3, 1.05, 1.85], bus: [6.2, 1.28, 3.5], streetcar: [7.3, 1.36, 4.6], cable: [4.7, 1.27, 2.6] };
 
 /**
  * Where cars of the network would touch although its junctions say nothing, and what to do about it; the same whichever tile asks (all from the geometry).
@@ -345,14 +345,80 @@ export function routeTurns(N, line, rail) {
   // the kept lane of each stretch (an edge one way)
   for (const [p, q] of on) { const k = `${p.lane.edge.id}:${p.lane.dir}`, g = groups.get(k); if (!g || q[0] < on.get(g)[0]) groups.set(k, p); }
   for (const p of groups.values()) spawn.push(p.id);
+  const way = new Map();
   for (const [p, [, , s1]] of on) {
     let best = null, fit = 1e9;
     for (const t of p.lane.turns) {
       const q = on.get(t.turn.to);
       if (q && q[1] > s1 - 30 && q[1] < s1 + 60 && q[0] < fit) { fit = q[0]; best = t; }
     }
-    if (best) out.push(p.id, best.id);
+    if (best) { out.push(p.id, best.id); way.set(p, best); }
     covered += p.len;
   }
+  // lanes the line's turns lead onto that it has no way on from (its shape strays from the lanes there, as on Stockton at Vallejo): the turn back onto the
+  // line (straight on if there are two), or straight on and back onto it one lane later; else the vehicles choose there as cars do
+  const back = (p) => { let best = null; for (const t of p.lane.turns) if (t.turn.to && way.has(t.turn.to) && (!best || t.turn.way === 'straight')) best = t; return best; };
+  for (const t of [...way.values()]) {
+    const p = t.turn.to;
+    if (!p?.lane || way.has(p) || p.lane.turns.length < 2) continue;
+    const b = back(p);
+    if (b) { out.push(p.id, b.id); way.set(p, b); continue; }
+    const s = p.lane.turns.find((u) => u.turn.way === 'straight'), q = s?.turn.to;
+    if (!q?.lane) continue;
+    if (way.has(q)) { out.push(p.id, s.id); way.set(p, s); continue; }
+    const b2 = back(q);
+    if (b2) { out.push(p.id, s.id, q.id, b2.id); way.set(p, s); way.set(q, b2); }
+  }
   return { pairs: out, spawn: spawn.sort((a, b) => a - b), lanes: on.size, covered, total: cum[cum.length - 1] };
+}
+
+/**
+ * Where two cars meeting on the two ways of one street would touch: in a tight bend (Beaver Street's hairpin) the body of a car cuts the corner into the
+ * other lane. For each lane, such stretches as [from, to, the other lane, its from, its to]: the metres along each where the middle of a car may be when it
+ * would come nearer one of the other way than `gap` metres (both as long and wide as a van, without the mirrors: SIZE.van; a shorter car fits in that, a
+ * longer one counts as being there for so much more of its length); only where one of the two bends by more than `bend` radians over
+ * its axles (on a straight two-way street the lanes are as far apart as the street gives, and cars pass there, even where the data has them a little close), or where
+ * they would be more than `-deep` metres in each other anyway (two lanes pinched together where they meet a junction, as Glenview Drive's). Cars go through such a
+ * stretch one way at a time (moves/traffic.ts).
+ */
+export function narrows(N, gap = 0.3, bend = 0.12, MARGIN = 3, deep = -0.5) {
+  const { net } = N, [HL, HW, HA] = SIZE.van, q = { x: 0, z: 0, dx: 0, dz: 0 }, r = { x: 0, z: 0, dx: 0, dz: 0 }, out = new Map();
+  // the poses of a car along a lane every half metre: middle, heading, how much it turns over its axles
+  const poses = (p) => {
+    const list = [];
+    for (let s = HL; s <= p.len - HL + 1e-6; s += 0.5) {
+      at(p, Math.min(p.len, s + HA), q); at(p, Math.max(0, s - HA), r);
+      const hx = q.x - r.x, hz = q.z - r.z, l = Math.hypot(hx, hz) || 1, turn = Math.abs(Math.atan2(q.dx * r.dz - q.dz * r.dx, q.dx * r.dx + q.dz * r.dz));
+      list.push({ s, x: (q.x + r.x) / 2, z: (q.z + r.z) / 2, fx: hx / l, fz: hz / l, turn });
+    }
+    return list;
+  };
+  // two boxes nearer each other than g (separating axes; g < 0: so far in each other)
+  const touch = (a, b, g) => {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    if (dx * dx + dz * dz > (2 * HL + g) ** 2) return false;
+    for (const [nx, nz] of [[a.fx, a.fz], [a.fz, -a.fx], [b.fx, b.fz], [b.fz, -b.fx]]) {
+      const ra = HL * Math.abs(a.fx * nx + a.fz * nz) + HW * Math.abs(a.fz * nx - a.fx * nz), rb = HL * Math.abs(b.fx * nx + b.fz * nz) + HW * Math.abs(b.fz * nx - b.fx * nz);
+      if (Math.abs(dx * nx + dz * nz) > ra + rb + g) return false;
+    }
+    return true;
+  };
+  const byEdge = new Map();
+  for (const p of net.lanes) { const e = p.lane.edge.id; (byEdge.get(e) ?? byEdge.set(e, []).get(e)).push(p); }
+  for (const list of byEdge.values()) {
+    for (const L of list) for (const O of list) {
+      if (L.lane.dir <= 0 || O.lane.dir >= 0 || L.len < 2 * HL || O.len < 2 * HL) continue;
+      const A = poses(L), B = poses(O);
+      let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+      const C = 2 * HL + gap, cells = new Map(), key = (x, z) => Math.floor(x / C) * 100003 + Math.floor(z / C);
+      for (const b of B) { const k = key(b.x, b.z); (cells.get(k) ?? cells.set(k, []).get(k)).push(b); }
+      for (const a of A) for (let u = -1; u <= 1; u++) for (let w = -1; w <= 1; w++) for (const b of cells.get(key(a.x + u * C, a.z + w * C)) ?? []) if (((a.turn > bend || b.turn > bend) && touch(a, b, gap)) || touch(a, b, deep)) { a0 = Math.min(a0, a.s); a1 = Math.max(a1, a.s); b0 = Math.min(b0, b.s); b1 = Math.max(b1, b.s); }
+      if (a0 > a1) continue;
+      // and a little before and after: cars keep to their lanes only so well (moves/traffic.ts c.side), and their mirrors stand out
+      const sa = [Math.max(0, a0 - MARGIN), Math.min(L.len, a1 + MARGIN)], sb = [Math.max(0, b0 - MARGIN), Math.min(O.len, b1 + MARGIN)];
+      (out.get(L.id) ?? out.set(L.id, []).get(L.id)).push([+sa[0].toFixed(1), +sa[1].toFixed(1), O.id, +sb[0].toFixed(1), +sb[1].toFixed(1)]);
+      (out.get(O.id) ?? out.set(O.id, []).get(O.id)).push([+sb[0].toFixed(1), +sb[1].toFixed(1), L.id, +sa[0].toFixed(1), +sa[1].toFixed(1)]);
+    }
+  }
+  return out;
 }
