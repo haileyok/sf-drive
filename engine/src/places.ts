@@ -12,7 +12,7 @@ export const PLACES: Place[] = [
   { key: "ferry", title: "Ferry Building", x: 1894.16, z: 1845.03, yaw: 46.0, car: [1909.9, 1859.0, 138.4] },                       // the clock tower at the end of Market
   { key: "cityhall", title: "City Hall", x: -192.84, z: 102.31, yaw: 273.7, car: [-201.76, 100.82, 350.5] },                        // its front and dome from Polk Street
   { key: "alamo", title: "Alamo Square", x: -1531.55, z: -270.88, yaw: 72.9, car: [-1524.36, -313.94, 80.5] },                      // the row on Steiner from the park
-  { key: "castro", title: "Castro", x: -1675.92, z: -1849.28, yaw: 29.3, car: [-1661.58, -1847.99, 354.9] },                        // the theatre up Castro Street
+  { key: "castro", title: "Castro", x: -1675.05, z: -1847.45, yaw: 29.3, car: [-1661.58, -1847.99, 354.9] },                        // the theatre up Castro Street
   { key: "corona", title: "Corona Heights", x: -2210.67, z: -1445.27, yaw: 54.9, car: [-2202.56, -1453.49, 45.4] },                 // downtown far off
   { key: "twinpeaks", title: "Twin Peaks", x: -2771.44, z: -2507.73, yaw: 49.6, car: [-2696.24, -2445.61, 318.7] },                // over the whole city
   { key: "dolores", title: "Mission Dolores", x: -882.53, z: -1562.34, yaw: 258.5, car: [-890.15, -1563.0, 355.0] },                // the basilica and the mission across Dolores; the coupe beside the parked row

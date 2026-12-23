@@ -45,6 +45,8 @@ const ASIDE = 0.75;
 /** below this speed she stands (the stand clip all), above the walk clip's share is full */
 const STILL = 0.15, WALKING = 0.9;
 /** the camera: how far behind, how high its target on her, its height over her feet, field of view, and how far it looks past her right shoulder */
+/** nothing nearer to it than NEAR is drawn, while she is far enough: what is thinner than a house (a parking meter, a pole) doesn't push it aside */
+export const NEAR = 0.9;
 const ARM = 2.5, AIM = 1.42, CAM_UP = 1.6, FOV = 50, PAST = 0.42;
 /** her size round the middle, to keep out of walls and poles */
 const RADIUS = 0.25;
@@ -78,7 +80,7 @@ export class Her {
   private readonly clips: number[]; private readonly c: ClipJ[]; private readonly hip: number; private readonly cycle: number[]; private readonly natural: number[];
   private readonly m = new Float64Array(12);
   readonly pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
-  private readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: FOV };
+  readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: FOV };
   private camX = NaN; private camY = 0; private camZ = 0; private camBack = ARM;
   /** the dressings by number in moves (-1: moves has it not): start; stop, stop with the other foot planted */
   private readonly once: number[];
@@ -315,7 +317,7 @@ export class Her {
     const k = 1 - Math.exp(-dt * 16);
     this.camX += (ex - this.camX) * k; this.camZ += (ez - this.camZ) * k; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 10));
     o.x = this.camX; o.y = this.camY; o.z = this.camZ; road.lens.on = true; road.lens.x = this.camX; road.lens.z = this.camZ;
-    o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D;
+    o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D; o.near = Math.max(0.05, Math.min(NEAR, r - 1.5));
     o.pitch = Math.atan2(ty - this.camY, Math.hypot(tx - this.camX, tz - this.camZ)) * D;
     o.fov = FOV + Math.min(8, this.speed * 1.5);
     return o;

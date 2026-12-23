@@ -29,7 +29,7 @@ export interface Controls { gas: number; brake: number; steer: number; hand: num
 export interface Lamp { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number]; near?: number }
 export type View = "behind" | "bonnet" | "inside";
 /** what camera() gives: an eye, where it looks (yaw clockwise from north, pitch up, both in degrees) and the vertical field of view in degrees */
-export interface Shot { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
+export interface Shot { x: number; y: number; z: number; yaw: number; pitch: number; fov: number; /** what is nearer than this isn't drawn, metres */ near?: number }
 
 /** The model's layout (moves_coupe.json can bring its own, as engine/export/coupe.mjs measured it). */
 export interface Layout {
@@ -125,7 +125,7 @@ export class Drive {
   // ---- scratch, so that nothing is allocated while it drives
   private readonly R = new Float64Array(12); private readonly M = new Float64Array(12); private readonly A = new Float64Array(12); private readonly B = new Float64Array(12); private readonly C = new Float64Array(12);
   private readonly out = new Float32Array(12);
-  private readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 60 };
+  readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 60 };
   private readonly beams: Lamp[] = [{ pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34], near: 3 }, { pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34], near: 3 }];
   /** a warm glow in each footwell at night, a few lumens, down onto the mats and pedals */
   private readonly feet: Lamp[] = [{ pos: [0, 0, 0], dir: [0, -1, 0], lumens: 5, color: [1, 0.86, 0.68], angle: [45, 80] }, { pos: [0, 0, 0], dir: [0, -1, 0], lumens: 5, color: [1, 0.86, 0.68], angle: [45, 80] }];
@@ -655,7 +655,7 @@ export class Drive {
       o.x = M[0] * at[0] + M[1] * at[1] + M[2] * at[2] + M[3]; o.y = M[4] * at[0] + M[5] * at[1] + M[6] * at[2] + M[7]; o.z = M[8] * at[0] + M[9] * at[1] + M[10] * at[2] + M[11];
       o.yaw = Math.atan2(M[2], M[10]) * D; o.pitch = Math.asin(Math.max(-1, Math.min(1, M[6]))) * D - (mode === "inside" ? 4 : 2.5);
       o.fov = (mode === "inside" ? 66 : 58) + Math.min(8, v * 0.12);
-      this.camX = NaN;
+      this.camX = NaN; o.near = 0.05;
       return o;
     }
     // where it heads: its course when it moves, half way between that and its nose, else its nose
@@ -674,7 +674,7 @@ export class Drive {
     const ex = tx - sy * this.camBack, ez = tz - cy * this.camBack, ey = Math.max(ty + lift - 0.95, this.height(ex, ez) + 0.5);
     if (Number.isNaN(this.camX)) { this.camX = ex; this.camY = ey; this.camZ = ez; this.camBack = room; this.camPitch = 0; }
     this.camX = ex; this.camZ = ez; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 9));
-    o.x = this.camX; o.y = this.camY; o.z = this.camZ;
+    o.x = this.camX; o.y = this.camY; o.z = this.camZ; o.near = Math.max(0.05, Math.min(1.2, this.camBack - 3.6));
     o.yaw = want * D;
     const pitch = Math.atan2(ty + 0.15 - this.camY, this.camBack) * D;
     this.camPitch += (pitch - this.camPitch) * (1 - Math.exp(-dt * 10));

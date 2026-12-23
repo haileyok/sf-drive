@@ -8,6 +8,6 @@ struct Point { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1)
   let aside = f32((b >> 16u) & 255u) / 255.0; let below = smoothstep(0.1, 0.8, v.y / d); let cd = exp2(c.w * 255.0 / 12.0) * mix(aside, 1.0, below) * smoothstep(140.0, 300.0, d); let wide = env.up.w * env.more.x;
   o.light = min(c.rgb * cd / (d2 * wide * wide) * 0.477 * exp(-d * env.haze.w), vec3f(9000.0));          // over a spot whose sum is 1 / 0.477 pixels
   o.q = vec2f(select(-2.5, 2.5, (vi & 1u) == 1u), select(-2.5, 2.5, vi > 1u)); let w = v * (1.0 - 1.5 / d); let zw = dot(w, env.ahead.xyz);        // a little nearer, or its own post hides it
-  o.at = vec4f(dot(w, env.right.xyz) / dot(env.right.xyz, env.right.xyz) + (o.q.x - env.full.z) * 2.0 / env.full.x * zw, dot(w, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + (o.q.y + env.full.w) * 2.0 / env.full.y * zw, 0.05, zw); return o;
+  o.at = vec4f(dot(w, env.right.xyz) / dot(env.right.xyz, env.right.xyz) + (o.q.x - env.full.z) * 2.0 / env.full.x * zw, dot(w, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + (o.q.y + env.full.w) * 2.0 / env.full.y * zw, env.more.w, zw); return o;
 }
 @fragment fn shine(i: Point) -> @location(0) vec4f { return vec4f(i.light * exp(-1.5 * dot(i.q, i.q)), 0.0); }

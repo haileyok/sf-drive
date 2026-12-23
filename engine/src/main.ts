@@ -5,7 +5,7 @@ import { loadScene } from "./scene";
 import { Live } from "./live";
 import { Movers } from "./movers";
 import { MOST } from "./figures";
-import { Her } from "./her";
+import { Her, NEAR } from "./her";
 import { START } from "./start";
 import { fetchPacked } from "./packed";
 import { mark } from "./mark";
@@ -157,6 +157,7 @@ async function main() {
     }
     if (tiles) { const [px, pz, pvx, pvz] = player(); where.update(px, pz, pvx, pvz); }
     if (!reference) { road.view.dx = Math.sin((v.yaw * Math.PI) / 180); road.view.dz = Math.cos((v.yaw * Math.PI) / 180); timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
+    live.near = coupe.driving ? coupe.car!.shot.near ?? 0.05 : onFoot() ? (begun ? her!.shot.near ?? NEAR : NEAR) : 0.05;
     if (stream) { stream.lines = live.h; const P = scene.pictures; if (P && drawn % 30 === 0) { const l = stream.left(); P.cap = !stream.slow ? 4096 : l.near + l.fine > 1e6 ? 512 : l.all > 2e7 ? 1024 : 4096; P.many = stream.slow ? 3 : 10; } }
     if (stream) stream.spare = Math.min(3.5, span() * 0.72 - cost());      // a card with time to spare takes in more
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;

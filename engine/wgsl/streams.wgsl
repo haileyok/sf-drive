@@ -37,6 +37,6 @@ struct Lamp { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) 
   let fade = smoothstep(near, near + 120.0, d) * smoothstep(0.0, 8.0, min(s, len - s)) * smoothstep(0.3, 0.6, env.night);
   o.light = min(colour * cd * fade / (d2 * wide * wide) * 0.477 * exp(-d * env.haze.w), vec3f(9000.0));           // over a spot whose sum is 1 / 0.477 pixels
   o.q = vec2f(select(-2.5, 2.5, (vi & 1u) == 1u), select(-2.5, 2.5, vi > 1u)); let w = vv * (1.0 - 1.5 / d); let zw = dot(w, env.ahead.xyz);   // a little nearer, as the lamps'
-  o.at = vec4f(dot(w, env.right.xyz) / dot(env.right.xyz, env.right.xyz) + (o.q.x - env.full.z) * 2.0 / env.full.x * zw, dot(w, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + (o.q.y + env.full.w) * 2.0 / env.full.y * zw, 0.05, zw); return o;
+  o.at = vec4f(dot(w, env.right.xyz) / dot(env.right.xyz, env.right.xyz) + (o.q.x - env.full.z) * 2.0 / env.full.x * zw, dot(w, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + (o.q.y + env.full.w) * 2.0 / env.full.y * zw, env.more.w, zw); return o;
 }
 @fragment fn lamp(i: Lamp) -> @location(0) vec4f { return vec4f(i.light * exp(-1.5 * dot(i.q, i.q)), 0.0); }
