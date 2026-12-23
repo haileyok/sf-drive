@@ -5,11 +5,15 @@ A city tile (i, j) covers world x 702 + 256 i .. + 256, z 2007 + 256 j .. + 256;
 reach into each. Every triangle is cut at the city tile's border by fine/split.py's sums (the same edge gives the same point on both sides),
 and every ground surface gets a skirt 40 cm deep there, so that a neighbour of the other finish, whose border is not the same, shows no gap.
 Where the round has no near tile (the west and south edges of the map, 66 and 41 m of them), the far land fills the tile.
+The decks of LANDMARKS' plan (landmarks_plan.json) get a slab of their own (fine/decks.py) instead of the round's deck, girders, parapets and
+columns, which LANDMARKS makes; beyond the map's tiles (rest) the round's stay.
 
 Per tile into <out>:
   tile/<i>_<j>.sfm     scene frame (world less (830, 0, 2135)), one mesh per name and material
   map/<i>_<j>.png      the ground map (fine/map.py: polish, oil, grime, hollows), worked out at 25 cm and given at 512 x 512
-  map/<i>_<j>.pak      the heights for whoever walks (fine/map.py write_pak: 1024 x 1024 cells of 25 cm, packed)
+  map/<i>_<j>.pak      the heights for whoever walks (fine/map.py write_pak: 1024 x 1024 cells of 25 cm, packed), the lower street where a
+                       deck runs over it
+  map/<i>_<j>.deck.pak the decks' tops the same way (255 where there is none), only in tiles that have a deck
   map/<i>_<j>.json     what was made and how long it took
 
   python ground_plain.py <out dir> "i,j i,j ..."
@@ -27,6 +31,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).with_name("fine")))
 from tiles import R7, TILE, sfm  # noqa: E402
 import split as sp  # noqa: E402
+import decks  # noqa: E402
+import cutout  # noqa: E402
 
 gm = importlib.import_module("map")
 
@@ -41,6 +47,7 @@ TAKE = {
     "markings": lambda m: True,
     "wear": lambda m: m["name"] in ("tar", "patch", "bed") or (m["name"] == "bays" and m["material"].startswith("paint_")),
 }
+LANDMARKS = {"deck", "girder", "parapet", "column"}     # the decks' structure: LANDMARKS' in the map's tiles (decks.py makes the slab)
 
 
 class KerbPaint:
@@ -205,7 +212,7 @@ def tile(out, i, j, paint):
             if not f.exists():
                 continue
             for m in sfm.read(f):
-                if not want(m):
+                if not want(m) or (what == "ground" and m["name"] in LANDMARKS):
                     continue
                 read += len(m["index"])
                 if m["name"] == "kerb":
@@ -217,7 +224,12 @@ def tile(out, i, j, paint):
                     pieces.append(d)
     have = (ROUND[0] * TILE, ROUND[2] * TILE, (ROUND[1] + 1) * TILE, (ROUND[3] + 1) * TILE)
     pieces += land_piece(box, have)
+    slabs, tops = decks.slabs(box)
+    pieces += slabs
     ms = merge(pieces)
+    holes = decks.site_holes(box)
+    if holes is not None:                        # the landmarks' own ground: a hole in ours
+        ms, _ = cutout.cut(ms, holes, (0.0, 0.0))
     nsk = 0
     for k, m in enumerate(ms):
         if m["name"] in sp.SKIRTED:
@@ -228,11 +240,19 @@ def tile(out, i, j, paint):
     tris = sum(len(m["index"]) for m in res)
     if res:
         sfm.write(out / "tile" / f"{i}_{j}.sfm", res)
+        if (i, j) == TUNNEL:
+            tris = tunnel(out / "tile" / f"{i}_{j}.sfm")
     elif (out / "tile" / f"{i}_{j}.sfm").exists():
         (out / "tile" / f"{i}_{j}.sfm").unlink()
     t2 = time.time()
     # the ground map and the heights for whoever walks, from the round's own near tiles (what this tile draws, less paint and structures)
     stat = gm.plain_tile(out / "map" / f"{i}_{j}.png", out / "map" / f"{i}_{j}.pak", i, j) if res else {}
+    dp = out / "map" / f"{i}_{j}.deck.pak"
+    if tops:
+        stat["deck"] = gm.deck_pak(dp, [(T, 1.0 if fw else 3.0) for _, T, fw in tops], i, j)
+        stat["decks"] = sorted({k for k, _, _ in tops})
+    elif dp.exists():
+        dp.unlink()
     t3 = time.time()
     info = dict(tile=[i, j], tris=int(tris), skirts=int(nsk), meshes=len(res), round_tiles=rt, read=int(read), seconds=dict(cut=round(t1 - t0, 2), write=round(t2 - t1, 2), map=round(t3 - t2, 2)), **stat)
     (out / "map" / f"{i}_{j}.json").write_text(json.dumps(info))
@@ -241,6 +261,19 @@ def tile(out, i, j, paint):
 
 
 MAP = (-17, 5, -21, 1)                       # the map's tiles: i0, i1, j0, j1
+TUNNEL = (-2, 0)                             # the Broadway tunnel's east portal: the round's near tile closes it (engine/export/tunnel.py opens it)
+TUNNEL_PART = [Path.home() / "scratch-ref/sf-drive/engine/parts" / d for d in ("landmarks@-3_0", "landmarks@-2_0", "landmarks")]
+
+
+def tunnel(f):
+    """The Broadway tunnel's mouth opened in the tile's file (tunnel.py, from LANDMARKS' vault); returns the triangles after."""
+    import tunnel as tn
+    part = next((d for d in TUNNEL_PART if (d / "part.json").exists() and '"broadway_tunnel"' in (d / "part.json").read_text()), None)
+    if part is None:
+        print(f"{f}: no part of LANDMARKS' with the Broadway tunnel in {[str(d) for d in TUNNEL_PART]}: the portal stays closed", flush=True)
+    else:
+        tn.main(str(Path(sp.__file__).resolve().parents[3] / "pipeline"), str(f), str(part), str(f), f"{ORIGIN[0]:g},{ORIGIN[2]:g}")
+    return sum(np.asarray(m["index"]).size for m in sfm.read(f)) // 3
 
 
 def rest(out):
@@ -308,5 +341,7 @@ def main(out, cells):
 if __name__ == "__main__":
     if sys.argv[2] == "--rest":
         rest(Path(sys.argv[1]))
+    elif sys.argv[2] == "--decks":
+        decks.build_tops()
     else:
         main(sys.argv[1], [tuple(map(int, c.split(","))) for c in sys.argv[2].replace(";", " ").split()])
