@@ -24,7 +24,7 @@ import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } fr
 import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
-import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
+import { bare, plates, rears, type Anchor, type BareWall, type RearWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs";
 import { TRADES, nameStats, shopTitle } from "./houses_names";
 import earcut from "earcut";
@@ -5557,6 +5557,199 @@ function chinaBlade(sp: { n: number[]; t: number[] }, E: number[], S: number, Pw
   return zh;
 }
 
+// ------------------------------------------------------------------------------------------------ yards
+
+/** Every house's outline in the tiles read (world x, z rings), in cells of 16 m: to know where a yard ends. */
+const FOOTS: number[][] = [], footCells = new Map<number, number[]>();
+const footKey = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
+function footAdd(ring: number[]) {
+  const k = FOOTS.push(ring) - 1;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]); }
+  for (let cx = Math.floor(x0 / 16); cx <= Math.floor(x1 / 16); cx++) for (let cz = Math.floor(z0 / 16); cz <= Math.floor(z1 / 16); cz++) { const key = footKey(cx, cz); (footCells.get(key) ?? footCells.set(key, []).get(key)!).push(k); }
+}
+/** Whether world (x, z) lies in a house (within m of its outline, outside it). */
+function inHouse(x: number, z: number, m = 0.3): boolean {
+  for (const k of footCells.get(footKey(Math.floor(x / 16), Math.floor(z / 16))) ?? []) {
+    const r = FOOTS[k];
+    let inside = false;
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const xi = r[i], zi = r[i + 1], xj = r[j], zj = r[j + 1];
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+      if (m > 0) { const dx = xj - xi, dz = zj - zi, l2 = dx * dx + dz * dz, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - xi) * dx + (z - zi) * dz) / l2)) : 0; if (Math.hypot(xi + dx * t - x, zi + dz * t - z) < m) return true; }
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+/** Whether scene (x, z) lies on a street, lane or alley (half its width and 0.5 m). */
+function onStreet(x: number, z: number): boolean {
+  for (const q of ALL_STREETS) for (let k = 0; k + 3 < q.p.length; k += 2) {
+    const ax = q.p[k], az = q.p[k + 1], dx = q.p[k + 2] - ax, dz = q.p[k + 3] - az, l2 = dx * dx + dz * dz, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+    if (Math.hypot(ax + dx * t - x, az + dz * t - z) < q.w / 2 + 0.5) return true;
+  }
+  return false;
+}
+let rearsNow: RearWall[] = [];
+const yardsOut: { a: number[]; b: number[]; n: number[]; depth: number; ground: number; has: string[] }[] = [];
+const yardStats = { walls: 0, yards: 0, stairs: 0, landings: 0, fences: 0, sheds: 0, lines: 0, clothes: 0, decks: 0, tris: 0 };
+const YM = {
+  stairs: () => mat("back stairs", { family: "pbr", base: [1, 1, 1], rough: 0.7, metal: 0 }),
+  boards: () => mat("yard boards", { family: "pbr", color: pic("slat_c.webp"), base: [1, 1, 1], rough: 0.8, metal: 0 }),
+  shed: () => mat("shed paint", { family: "pbr", color: pic("lap_c.webp"), base: [1, 1, 1], rough: 0.75, metal: 0 }),
+  roof: () => mat("shed roof", { family: "pbr", base: [1, 1, 1], rough: 0.85, metal: 0 }),
+  line: () => mat("clothes line", { family: "pbr", base: [0.8, 0.8, 0.78], rough: 0.6, metal: 0 }),
+  cloth: () => mat("laundry", { family: "pbr", flags: ["thin"], base: [1, 1, 1], rough: 0.9, metal: 0, p: [0.25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  pole: () => mat("yard pole", { family: "pbr", base: [0.55, 0.55, 0.54], rough: 0.5, metal: 0.6 }),
+};
+/** Paint of back stairs: white, grey, the house's brown, a weathered natural. */
+const STAIR_PAINT = [[0.8, 0.8, 0.77], [0.5, 0.5, 0.48], [0.32, 0.22, 0.15], [0.45, 0.36, 0.26], [0.62, 0.6, 0.55]];
+/**
+ * What stands behind houses of flats, seen from the hills: back stairs of wood zig-zagging up the rear wall from landing to landing (a landing at each floor up to the
+ * third, posts down to the ground, rails), a board fence along one side of the yard and across its end, a shed at the end of a deep yard, a clothes line from the top
+ * landing to a pole with washing on it, a low deck where there are no stairs. Only into ground that no house and no street covers (inHouse, onStreet). Each yard is
+ * told to ITEMS (yards.json beside the part).
+ */
+function backyards(out: Mesh, ox: number, oz: number, hk: number, fine: boolean) {
+  const t0 = out.idx.n / 3, up = [0, 1, 0];
+  for (const o of rearsNow) {
+    yardStats.walls++;
+    const { P, T, N } = frOf(o.F, ox, oz), len = o.len, W = (u: number, w: number) => { const q = P(u, 0, w); return [q[0] + ORIGIN[0], q[2] + ORIGIN[2]]; };
+    const free = (u: number, w: number) => { const q = P(u, 0, w), g = W(u, w); return !inHouse(g[0], g[1]) && !onStreet(q[0], q[2]); };
+    if (len < 3) continue;
+    let D = 0;
+    for (let d = 1.2; d <= 15.01; d += 1.2) { if (![0.25, 0.5, 0.75].every((f) => free(len * f, d))) break; D = d; }
+    if (D < 2.4) continue;
+    const c0 = W(0, 0), hs = Math.abs(Math.round(c0[0] * 3.1 + c0[1] * 7.7)) + hk, r = (q: number) => fh(hs * 0.0137 + q * 3.91), g = Math.min(o.ga, o.gb), has: string[] = [];
+    yardStats.yards++;
+    const paint = col8(STAIR_PAINT[Math.floor(r(1) * STAIR_PAINT.length)]), sm = YM.stairs(), dark = col8([0.12, 0.11, 0.1]);
+    // ---- back stairs: a flight for each floor along the wall, landings at alternate ends
+    const floors = Math.min(3, o.n - 1), riser = 0.2, tread = 0.21, wid = 0.95, land = 1.1;
+    let stairsTop: number[] | null = null;
+    if (floors >= 1 && o.fh > 2.4 && D >= 2.4 && r(2) < 0.7) {
+      const run0 = ((o.f0 + o.fh - g) / riser) * tread, run = (o.fh / riser) * tread, need = land * 2 + (floors > 1 ? run : 0) + 0.2;
+      // the first flight comes down from the first landing along the wall where there is room, else straight out into the yard
+      const left = r(3) < 0.5, a = left ? 0.15 : len - 0.15 - need, b = a + need;
+      const along1 = b - land - run0 >= 0.1, out1 = !along1 && D >= land + run0 + 0.4 && free(b - land / 2, land + run0 + 0.2);
+      if (need <= len - 0.2 && (along1 || out1)) {
+        const okAll = [a + 0.3, (a + b) / 2, b - 0.3].every((u) => free(u, 1.6));
+        if (okAll) {
+          for (let j = 1; j <= floors; j++) {
+            const y = o.f0 + j * o.fh, end = j % 2 ? 1 : 0, ua = end ? b - land : a, ub = end ? b : a + land, um = (ua + ub) / 2;
+            // the landing: a deck of boards on joists, posts at its outer corners down to the ground, a rail round its open sides
+            fbox(out, P(um, y - 0.06, land / 2 + 0.02), T, up, N, land / 2, 0.06, land / 2, [200, 196, 190, 255], YM.boards());
+            for (const u of [ua + 0.05, ub - 0.05]) fbox(out, P(u, (g + y - 0.12) / 2, land - 0.03), T, up, N, 0.045, (y - 0.12 - g) / 2, 0.045, paint, sm);
+            const rail = (p0: number[], p1: number[]) => { const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]), e = d.map((v) => v / L), side = unit3(cross3(e, up)); fbox(out, p0.map((v, k) => v + d[k] / 2), e, up, side, L / 2, 0.025, 0.03, paint, sm); };
+            const openOut = j === 1 && !along1;
+            if (!openOut) rail(P(ua, y + 1.0, land - 0.02), P(ub, y + 1.0, land - 0.02));
+            rail(P(end ? ub - 0.02 : ua + 0.02, y + 1.0, 0.05), P(end ? ub - 0.02 : ua + 0.02, y + 1.0, land - 0.02));
+            const nb = fine ? Math.round(land / 0.13) : 3;
+            if (!openOut) for (let k = 1; k < nb; k++) { const u = ua + ((ub - ua) * k) / nb; fbox(out, P(u, y + 0.5, land - 0.02), T, up, N, fine ? 0.012 : 0.02, 0.5, fine ? 0.012 : 0.02, paint, sm); }
+            for (let k = 1; k < nb; k++) { const w = (land * k) / nb, u = end ? ub - 0.02 : ua + 0.02; fbox(out, P(u, y + 0.5, w), T, up, N, fine ? 0.012 : 0.02, 0.5, fine ? 0.012 : 0.02, paint, sm); }
+            // the flight up to it, from the landing below at the other end (or the ground)
+            // (a flight between two landings runs from one to the other, its treads as long as that asks)
+            const y0 = j === 1 ? g : o.f0 + (j - 1) * o.fh, rise = y - y0, steps = Math.max(2, Math.round(rise / riser)), rr = rise / steps, tt = j === 1 ? tread : (need - 2 * land) / steps, sgn = end ? 1 : -1;
+            const top = end ? b - land : a + land, bot = top - sgn * steps * tt, wm = 0.12 + wid / 2;
+            if (j === 1 && !along1) {
+              // straight out from the landing's outer edge down to the yard: treads across N, stringers and a rail on both sides
+              const uc = ua + land / 2, w1 = land, w0 = land + steps * tt;
+              for (let k = 0; k < steps; k++) { const w = w0 - (k + 0.5) * tt, yk = y0 + (k + 1) * rr; fbox(out, P(uc, yk - 0.02, w), T, up, N, wid / 2, 0.02, tt / 2 + 0.01, [200, 196, 190, 255], YM.boards()); }
+              for (const du of [-wid / 2, wid / 2]) {
+                const p0 = P(uc + du, y0 - 0.1, w0), p1 = P(uc + du, y - 0.1, w1), d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]), e = d.map((v) => v / L), s2 = unit3(cross3(e, T));
+                fbox(out, p0.map((v, k) => v + d[k] / 2), e, s2, T, L / 2, 0.11, 0.02, paint, sm);
+                rail(P(uc + du, y0 + 0.9, w0), P(uc + du, y + 0.9, w1));
+                fbox(out, P(uc + du, y0 + 0.45, w0), T, up, N, 0.04, 0.45, 0.04, paint, sm);
+              }
+              yardStats.landings++;
+              stairsTop = P(end ? ub - 0.05 : ua + 0.05, y + 1.0, land - 0.03);
+              continue;
+            }
+            for (let k = 0; k < steps; k++) { const u = bot + sgn * (k + 0.5) * tt, yk = y0 + (k + 1) * rr; fbox(out, P(u, yk - 0.02, wm), T, up, N, tt / 2 + 0.01, 0.02, wid / 2, [200, 196, 190, 255], YM.boards()); }
+            for (const w of [0.12, 0.12 + wid]) { const p0 = P(bot, y0 - 0.1, w), p1 = P(top, y - 0.1, w), d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]), e = d.map((v) => v / L), s2 = unit3(cross3(e, N)); fbox(out, p0.map((v, k) => v + d[k] / 2), e, s2, N, L / 2, 0.11, 0.02, paint, sm); }
+            rail(P(bot, y0 + 0.9, 0.12 + wid), P(top, y + 0.9, 0.12 + wid));
+            fbox(out, P(bot, (y0 + y0 + 0.9) / 2, 0.12 + wid), T, up, N, 0.04, 0.45, 0.04, paint, sm);
+            yardStats.landings++;
+            stairsTop = P(end ? ub - 0.05 : ua + 0.05, y + 1.0, land - 0.03);
+          }
+          has.push("stairs");
+          yardStats.stairs++;
+        }
+      }
+    }
+    // ---- a board fence along the left side of the yard and across its end (the house to the right puts up its own left one), 1.8 m high
+    const fenceH = 1.8, fm = YM.boards(), fc = col8(r(4) < 0.5 ? [0.62, 0.6, 0.56] : [0.78, 0.72, 0.64]);
+    const fence = (pa: number[], pb: number[]) => {
+      const d = [pb[0] - pa[0], 0, pb[2] - pa[2]], L = Math.hypot(d[0], d[2]);
+      if (L < 1) return;
+      const e = [d[0] / L, 0, d[2] / L], nn = [-e[2], 0, e[0]], yb = g, yt = g + fenceH;
+      for (const s of [1, -1]) {
+        const o2 = 0.012 * s, q = (t: number, y: number) => [pa[0] + e[0] * t + nn[0] * o2, y, pa[2] + e[2] * t + nn[2] * o2];
+        const n2 = nn.map((v) => v * s), qd = s > 0 ? [q(0, yb), q(0, yt), q(L, yt), q(L, yb)] : [q(L, yb), q(L, yt), q(0, yt), q(0, yb)];
+        out.quad(qd, n2, s > 0 ? [0, 0, fenceH / 1.4, 0, fenceH / 1.4, L / 1.4, 0, L / 1.4] : [0, L / 1.4, fenceH / 1.4, L / 1.4, fenceH / 1.4, 0, 0, 0], fc, 0, fm);
+      }
+      fbox(out, [pa[0] + d[0] / 2, yt + 0.02, pa[2] + d[2] / 2], e, up, nn, L / 2, 0.02, 0.04, fc, fm);
+      if (fine) for (let t = 0; t <= L + 0.01; t += Math.max(1, L / Math.ceil(L / 2.4))) fbox(out, [pa[0] + e[0] * t, g + fenceH / 2, pa[2] + e[2] * t], e, up, nn, 0.045, fenceH / 2 + 0.03, 0.045, fc, fm);
+      yardStats.fences++;
+    };
+    let side = 0;
+    for (let d = 0.6; d <= D + 0.01; d += 0.6) { if (!free(0.15, d)) break; side = d; }
+    if (side >= 1.5) { fence(P(0.05, g, 0.1), P(0.05, g, side)); has.push("fence"); }
+    if (D <= 13 && [0.2, 0.5, 0.8].every((f) => free(len * f, D + 0.3))) fence(P(0.05, g, D), P(len - 0.05, g, D));
+    // ---- a shed in the far corner of a deep yard
+    if (D >= 6 && r(5) < 0.3) {
+      const sw = 2.2, sd = 1.8, sh = 2.1, su = r(6) < 0.5 ? len - 0.3 - sw / 2 : 0.3 + sw / 2, sw0 = D - 0.25 - sd / 2;
+      if (su - sw / 2 > 0 && su + sw / 2 < len && [su - sw / 2, su + sw / 2].every((u) => free(u, sw0 - sd / 2) && free(u, sw0 + sd / 2))) {
+        const shc = col8([[0.55, 0.6, 0.55], [0.7, 0.66, 0.58], [0.45, 0.32, 0.24], [0.6, 0.62, 0.66]][Math.floor(r(7) * 4)]);
+        fbox(out, P(su, g + sh / 2, sw0), T, up, N, sw / 2, sh / 2, sd / 2, shc, YM.shed());
+        // its roof, sloping to the back, a little over the walls; a door in the side towards the house
+        const rp = P(su, g + sh + 0.12, sw0), tilt = unit3([N[0] * 0.25, 1, N[2] * 0.25]), along = unit3(cross3(tilt, T));
+        fbox(out, rp, T, tilt, along, sw / 2 + 0.12, 0.03, sd / 2 + 0.18, col8([0.18, 0.18, 0.19]), YM.roof());
+        const dq = [P(su - 0.4, g, sw0 - sd / 2 - 0.005), P(su - 0.4, g + 1.9, sw0 - sd / 2 - 0.005), P(su + 0.4, g + 1.9, sw0 - sd / 2 - 0.005), P(su + 0.4, g, sw0 - sd / 2 - 0.005)];
+        out.quad(dq.reverse(), N.map((v) => -v), [0, 0, 0, 1, 1, 1, 1, 0], col8([0.3, 0.26, 0.2]), 0, YM.shed());
+        has.push("shed");
+        yardStats.sheds++;
+      }
+    }
+    // ---- a clothes line from the top landing to a pole across the yard, washing pegged on it
+    if (stairsTop && D >= 4 && r(8) < (districtNow === "mission" || districtNow === "richmond" || districtNow === "chinatown" ? 0.5 : 0.3)) {
+      const pu = Math.min(len - 0.4, Math.max(0.4, (len / 2) + (r(9) - 0.5) * 2)), pw = D - 0.4;
+      if (free(pu, pw)) {
+        const ptop = g + Math.min(stairsTop[1] - g, 3.2), pb = P(pu, g, pw), pt = [pb[0], ptop, pb[2]];
+        fbox(out, [pb[0], (g + ptop) / 2, pb[2]], T, up, N, 0.035, (ptop - g) / 2, 0.035, [255, 255, 255, 255], YM.pole());
+        const line = (p0: number[], p1: number[]) => { const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], L = Math.hypot(d[0], d[1], d[2]), e = d.map((v) => v / L), s2 = unit3(cross3(e, up)); fbox(out, p0.map((v, k) => v + d[k] / 2), e, up, s2, L / 2, 0.004, 0.004, [230, 228, 220, 255], YM.line()); return { e, L }; };
+        const { e, L } = line(stairsTop, pt);
+        const items = 3 + Math.floor(r(10) * 5), cm = YM.cloth(), side2 = unit3(cross3(e, up));
+        for (let k = 0; k < items; k++) {
+          const t = (0.15 + 0.7 * ((k + r(11 + k) * 0.6) / items)) * L, at = stairsTop.map((v, q) => v + e[q] * t), sag = 0.12 * Math.sin((t / L) * Math.PI);
+          const cw = 0.35 + 0.35 * r(20 + k), ch = 0.45 + 0.45 * r(30 + k), cc = col8([[0.85, 0.85, 0.82], [0.15, 0.2, 0.4], [0.6, 0.1, 0.1], [0.85, 0.7, 0.2], [0.2, 0.45, 0.3], [0.7, 0.5, 0.6], [0.4, 0.4, 0.42]][Math.floor(r(40 + k) * 7)]);
+          const q0 = [at[0] - e[0] * cw / 2, at[1] - sag, at[2] - e[2] * cw / 2], q1 = [at[0] + e[0] * cw / 2, at[1] - sag, at[2] + e[2] * cw / 2];
+          for (const s of [1, -1]) {
+            const ofs = side2.map((v) => v * 0.003 * s), A = q0.map((v, i) => v + ofs[i]), B = q1.map((v, i) => v + ofs[i]), lo = (p: number[]) => [p[0], p[1] - ch, p[2]];
+            out.quad(s > 0 ? [lo(A), A, B, lo(B)] : [lo(B), B, A, lo(A)], side2.map((v) => v * s), [0, 0, 0, 1, 1, 1, 1, 0], cc, 0, cm);
+          }
+          yardStats.clothes++;
+        }
+        has.push("clothes line");
+        yardStats.lines++;
+      }
+    }
+    // ---- a low deck by the wall where there are no stairs
+    if (!stairsTop && D >= 3.6 && len >= 4 && r(12) < 0.3) {
+      const ua = len * 0.15, ub = len * 0.85, dd = Math.min(3, D - 0.6), y = g + 0.35;
+      if ([ua, ub].every((u) => free(u, dd))) {
+        fbox(out, P((ua + ub) / 2, y - 0.04, dd / 2 + 0.05), T, up, N, (ub - ua) / 2, 0.04, dd / 2, [205, 200, 192, 255], YM.boards());
+        for (const u of [ua + 0.1, ub - 0.1]) for (const w of [0.4, dd - 0.05]) fbox(out, P(u, (g + y - 0.08) / 2, w), T, up, N, 0.05, (y - 0.08 - g) / 2, 0.05, paint, sm);
+        has.push("deck");
+        yardStats.decks++;
+      }
+    }
+    const b0 = W(0, 0), b1 = W(len, 0);
+    yardsOut.push({ a: b0.map(r3), b: b1.map(r3), n: [r3(N[0]), r3(N[2])], depth: r3(D), ground: r3(g), has });
+  }
+  yardStats.tris += out.idx.n / 3 - t0;
+  rearsNow = [];
+}
+
 // ------------------------------------------------------------------------------------------------ the other parts of town
 
 /** Invented names on the boards of North Beach (Italian), Jackson Square (antiques, art, design, the law) and the Financial District's edge. */
@@ -6035,6 +6228,7 @@ const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
 for (const tile of tiles) {
   const json = JSON.parse(readFileSync(tileFile(tile), "utf8")) as TileJson, [ti, tj] = tile.split("_").map(Number), north = tileFile(tile).startsWith(NORTH);
   (json.buildings ?? []).forEach((b: Building, i: number) => {
+    for (const p of b.parts) footAdd(p.ring.map((v, k) => v + (k % 2 ? tj : ti) * 256));
     const under = UNDER.get(String(b.id)), cut = CUTS.get(String(b.id));
     if (b.landmark || under?.all) return;
     if (under) b.parts = b.parts.filter((_, pi) => !under.parts.has(pi));
@@ -6122,6 +6316,8 @@ for (const w of want) {
   bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
   platesNow = [];
   plates.on = near ? (o) => platesNow.push(o) : null;
+  rearsNow = [];
+  rears.on = near && CELL ? (o) => rearsNow.push(o) : null;
   doorsNow = []; marqueesNow = [];
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
   marquees.on = near ? (o) => marqueesNow.push({ o, ox, oz }) : null;
@@ -6191,6 +6387,7 @@ for (const w of want) {
   if (CELL) doorsOf(ox, oz);
   if (boards.length) tm("signs", () => { signs(out, boards, ring === "A"); boards.length = 0; });
   if (garageArtNow.length) tm("garage murals", () => garageMurals(out));
+  if (rearsNow.length && !process.env.NO_YARDS) tm("yards", () => backyards(out, ox, oz, hk, ring === "A"));
   if (shopRoomsNow.length) tm("empty shops", () => { emptyShops(out); shopsForItems(); });
   if (near && districtNow === "chinatown" && !process.env.NO_CHINA) tm("chinatown", () => { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); });
   if (near && districtNow === "jackson" && !process.env.NO_DISTRICTS) jackson(out, f0, foot, hk, winStart, ring === "A");
@@ -6224,6 +6421,7 @@ console.log("blade signs:", blades.length, "triangles", bladeTris, "things of it
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
 if (TUNNEL) console.log("houses cut for the Broadway tunnel's bores:", JSON.stringify(tunnelStats));
 console.log("chinatown:", JSON.stringify(chinaStats), "jackson square and the financial district:", JSON.stringify(districtStats));
+console.log("yards behind houses of flats:", JSON.stringify(yardStats));
 console.log("shop names (asked, made, tries, none found):", JSON.stringify(nameStats), "on glass and small blades:", JSON.stringify(glassStats));
 console.log("street floors by part of town: roll-down shutters", JSON.stringify(shutStats), "murals on garage doors, alley walls, other Mission walls", JSON.stringify(artStats));
 if (CELL && !DRY && DATA && want.length) {
@@ -6283,5 +6481,6 @@ if (part && !part.json.meshes.length) {
 } else if (part) {
   for (const { m } of mats) part.material(m);
   part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));
+  if (CELL) writeFileSync(join(part.dir, "yards.json"), JSON.stringify({ about: "yards behind houses of flats (houses.ts backyards): world x, z of the rear wall's ends, outward normal, depth free of houses and streets (m), ground height, and what stands in it (fence, shed, stairs); for ITEMS' trees", yards: yardsOut }));
   part.done();
 }
