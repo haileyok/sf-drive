@@ -25,11 +25,12 @@ export const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2
 export interface Mats { families: string[]; materials: string[]; words: Uint32Array }
 /** What the simplifier has to know about every material. */
 export class Kinds {
+  /* hair of strands gets fewer and thicker ones; a cap with painted strands (p[9] = 1, hair.wgsl) is a shape like any other */
   readonly near: Uint8Array; readonly mid: Uint8Array; readonly far: Uint8Array; readonly timed: Uint8Array; readonly gone: Uint8Array; readonly never: Uint8Array; private readsWord: boolean[]; readonly m: Mats;
   constructor(m: Mats) {
     this.m = m;
-    const Q = m.words, n = m.materials.length, kinds = new Uint8Array(n); this.readsWord = m.families.map((f) => { const p = join(import.meta.dirname, `../wgsl/surfaces/${f}.wgsl`); return existsSync(p) && /\bh\.ix\b/.test(readFileSync(p, 'utf8')); });
-    for (let i = 0; i < n; i++) { const flags = Q[i * 32 + 1], label = m.materials[i]; kinds[i] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : m.families[Q[i * 32]] === 'hair' ? 4 : 0; }
+    const Q = m.words, F = new Float32Array(Q.buffer, Q.byteOffset, Q.length), n = m.materials.length, kinds = new Uint8Array(n); this.readsWord = m.families.map((f) => { const p = join(import.meta.dirname, `../wgsl/surfaces/${f}.wgsl`); return existsSync(p) && /\bh\.ix\b/.test(readFileSync(p, 'utf8')); });
+    for (let i = 0; i < n; i++) { const flags = Q[i * 32 + 1], label = m.materials[i]; kinds[i] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : m.families[Q[i * 32]] === 'hair' && F[i * 32 + 29] !== 1 ? 4 : 0; }
     this.mid = kinds; this.timed = Uint8Array.from(kinds, (_, i) => (Q[i * 32 + 1] & 32 ? 1 : 0));                   // their corners' words say when they burn
     this.far = Uint8Array.from(kinds, (k) => (k === 1 ? 6 : k));                                                     // far off even the ground's borders may give
     this.gone = Uint8Array.from(kinds, (_, i) => (/^ground\/(joint|weed)/.test(m.materials[i]) ? 1 : 0));              // what lies in cracks a hand wide and less: nobody sees it from 80 m on
