@@ -50,6 +50,10 @@ export class Coarser {
   /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones; `paint`: it has its colours in its
    *  corners (painted); `most`: no more triangles than that, however coarse it gets. */
   async make(lump: Lump, level: number, o: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; most?: number } = {}): Promise<Lump> {
+    // what shines at night (lit floors, crowns, signs) is little, and would be the first to go where the rest has to get very coarse: by itself, only as coarse as one can't see
+    if (o.paint && o.most) {
+      const plain = this.k.m.materials.indexOf('far/plain'), [lit, rest] = parted(lump, (m) => m !== plain); if (lit.mats.length && rest.mats.length) { const { most, ...open } = o; let a = await this.once(lit, level, 1, open); if (a.mats.length > most * 0.4) a = await this.make(lit, level, { ...open, most: Math.round(most * 0.4) }); const b = await this.make(rest, level, { ...o, most: most - a.mats.length }); return joined([a, b].filter((q) => q.mats.length)); }
+    }
     let l = lump; for (let by = 1; ; by *= 1.5) { l = await this.once(l, level, by, o); if (!o.most || l.mats.length <= o.most * 1.15) return l; if (by > 5) return this.once(l, level, 1, { ...o, share: o.most / l.mats.length }); }
   }
   private once(lump: Lump, level: number, by: number, { scale: size = 1, lock = 0, off = [0, 0], bends = false, paint = 0, share = 0 }: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; share?: number }): Promise<Lump> {
@@ -62,6 +66,11 @@ export class Coarser {
   end() { for (const f of this.pool) void f.w.terminate(); }
 }
 
+/** A lump in two: the triangles whose material is asked for, and the others. */
+export function parted(l: Lump, of: (m: number) => boolean): [Lump, Lump] {
+  const is = l.mats.map((m) => (of(m) ? 1 : 0)), some = is.reduce((a, b) => a + b, 0); if (!some || some === l.mats.length) return some ? [l, none()] : [none(), l];
+  return [1, 0].map((w) => { const num = new Map<number, number>(), from: number[] = [], idx: number[] = [], mats: number[] = []; for (let k = 0; k < l.mats.length; k++) { if (is[k] !== w) continue; mats.push(l.mats[k]); for (let c = 0; c < 3; c++) { const q = l.idx[k * 3 + c]; let n = num.get(q); if (n === undefined) { num.set(q, (n = from.length)); from.push(q); } idx.push(n); } } const v = new Uint32Array(from.length * 8); from.forEach((q, i) => v.set(l.v.subarray(q * 8, q * 8 + 8), i * 8)); return { v, idx: Uint32Array.from(idx), mats: Uint32Array.from(mats) }; }) as [Lump, Lump];
+}
 export function joined(l: Lump[]): Lump {
   if (l.length === 1) return l[0]; let nv = 0, nt = 0; for (const a of l) { nv += a.v.length; nt += a.mats.length; } const v = new Uint32Array(nv), idx = new Uint32Array(nt * 3), mats = new Uint32Array(nt); let a = 0, b = 0;
   for (const q of l) { v.set(q.v, a); for (let i = 0; i < q.idx.length; i++) idx[b * 3 + i] = q.idx[i] + a / 8; mats.set(q.mats, b); a += q.v.length; b += q.mats.length; } return { v, idx, mats };
