@@ -396,6 +396,7 @@ class More:
         self.rows, self.clear = [], []         # what goes, and the boxes a site clears (x, z, half along, half across, heading, y up to)
         self.clear_mask, self.clear_mask_top, self.placed_rows = None, 0.0, []     # and the cells of a lot it clears whole
         self.where = []                        # for the lead: places worth a picture
+        self.on_road = []                      # footprints of a site's pieces that stand on the road: sites.json, for the cars
         self.K = None
         if G0 is not None:
             from scipy.ndimage import distance_transform_edt
@@ -1196,7 +1197,11 @@ class More:
         lo, hi = self.box(kind, look)
         cx, cz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
         s, c = math.sin(h), math.cos(h)
-        self.clear.append((X + c * cx + s * cz, Z - s * cx + c * cz, (hi[0] - lo[0]) / 2 + pad, (hi[2] - lo[2]) / 2 + pad, h, Y + clear_up))
+        mx, mz = X + c * cx + s * cz, Z - s * cx + c * cz
+        self.clear.append((mx, mz, (hi[0] - lo[0]) / 2 + pad, (hi[2] - lo[2]) / 2 + pad, h, Y + clear_up))
+        if self.kind_at(mx, mz) == 1:
+            a, b = (hi[0] - lo[0]) / 2 * k, (hi[2] - lo[2]) / 2 * k     # local +x is world (cos h, -sin h), +z is (sin h, cos h)
+            self.on_road.append([(mx + c * ea * a + s * eb * b, mz - s * ea * a + c * eb * b) for ea, eb in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
         self.put(kind, look, X, Y, Z, h, k, sx, sz, why="site")
 
     def site_scaffold(self):
@@ -1554,5 +1559,27 @@ class More:
                                hoarding=put_))
         return True
 
+    def road_outline(self):
+        """the outline of what a site puts on the road (its pieces' footprints, their hull, 30 cm round): for the cars; None if nothing"""
+        if not self.on_road:
+            return None
+        import shapely
+        from shapely.geometry.polygon import orient
+        hull = orient(shapely.MultiPoint([q for r in self.on_road for q in r]).convex_hull.buffer(.3, join_style="mitre").simplify(.05), 1.0)
+        w = self.where[-1] if self.where else {}
+        return dict(tile=[self.i, self.j], what=w.get("what", "site"), street=w.get("street", ""), pieces=len(self.on_road),
+                    area=round(hull.area, 1), polygon=[[round(x, 2), round(z, 2)] for x, z in list(hull.exterior.coords)[:-1]])
+
+    def sites_only(self):
+        """only the tile's site, with nothing of the placement round it (the pieces on the road need none of it): for sites.json"""
+        if self.G0 is None or self.K is None:
+            return None
+        self.walls = Walls((self.i, self.j), self.finish)
+        self.free = Free()
+        self.placed_rows = []
+        self.site()
+        return self.road_outline()
+
     def report(self):
-        return dict(version=VERSION, counts=dict(sorted(self.n.items())), added=dict(sorted(self.added.items())), places=self.where)
+        return dict(version=VERSION, counts=dict(sorted(self.n.items())), added=dict(sorted(self.added.items())), places=self.where,
+                    road=self.road_outline())
