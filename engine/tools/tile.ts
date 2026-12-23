@@ -75,6 +75,8 @@ say(`${fresh.length} kinds made anew`);
 
 // --- the levels, from the finest up
 /** the most triangles a whole tile has from 400 m on, and from 1200 m on */ const FAR = [90000, 9000];
+// towers are seen from the hills and across the bay: a tile that has some gets more
+{ const h: number[] = []; for (let i = 0; i < V.length / 8; i += 7) h.push(Vf[i * 8 + 1]); h.sort((a, b) => a - b); const up = h.length ? h[Math.floor(h.length * 0.995)] - h[Math.floor(h.length * 0.1)] : 0; if (up > 70) { FAR[0] = 150000; FAR[1] = 30000; say(`towers, ${up.toFixed(0)} m high`); } }
 const all: Cell[] = [], walk = (c: Cell) => { c.kids = [...c.map.values()]; for (const k of c.kids) walk(k); all.push(c); }; walk(root);
 for (let l = 0; l <= TILE; l++) await Promise.all(all.filter((c) => c.level === l).map(async (c) => {
   if (c.kids.length) c.things = c.kids.flatMap((k) => k.things); const built: Lump[] = [];
