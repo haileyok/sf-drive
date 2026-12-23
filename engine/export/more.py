@@ -1303,7 +1303,13 @@ class More:
                         yq = self.height(q[0], q[1])
                         if yq is not None and self.kind_at(q[0], q[1]) == 1:
                             self.site_put("traffic_cone", int(hashed("scaffold cone", house, e) * 9), q[0], yq, q[1], 0.0)
-            self.where.append(dict(what="scaffold", x=round(float(c0[0] + n[0] * (front + 6)), 1), z=round(float(c0[1] + n[1] * (front + 6)), 1),
+            eye = c0 + n * (front + 6)          # for a picture: from across the street and a little aside, where that is open ground
+            for d_, a_ in ((14, 7), (14, -7), (11, 5), (11, -5), (8, 4), (8, -4)):
+                q = c0 + n * (front + d_) + u * a_
+                if self.kind_at(q[0], q[1]) in (1, 2, 3) and self.height(q[0], q[1]) is not None:
+                    eye = q
+                    break
+            self.where.append(dict(what="scaffold", x=round(float(eye[0]), 1), z=round(float(eye[1]), 1),
                                    look_at=[round(float(c0[0]), 1), round(float(top / 2 + g / 2), 1), round(float(c0[1]), 1)],
                                    bays=nb, stacks=ns, top=round(float(top - g), 1)))
             return True
