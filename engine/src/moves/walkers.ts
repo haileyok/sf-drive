@@ -4,8 +4,10 @@
  * sets (the tint, figures.ts). What they do is crowd/sim.ts on the lines of moves_walkers.walks.bin (export/walkers_net.mjs): along the kerbs, keeping right, out of each
  * other's way and hers, waiting at the lights of part traffic (the same clock) and at the kerb, at bus stops, at shop windows, talking.
  *
- * moves_walkers.json: { bones, head, tail, people: [{ name, hip, offsets, clips: { walk, stands, talk, rests, jog }, tall, pace, share, kind, sets, height }], clips: [{ name, first, frames,
- * loop, metres, seconds }] }. A clip's `metres` is per cycle and divided by the hips' height, so a figure covers metres * hip * scale per cycle.
+ * moves_walkers.json: { bones, head, tail, people: [{ name, hip, offsets, clips: { walk, stands, talk, rests, jog, ride }, bike, tall, pace, share, kind, sets, height }], clips: [{ name,
+ * first, frames, loop, metres, seconds }], bike }. A clip's `metres` is per cycle and divided by the hips' height, so a figure covers metres * hip * scale per cycle.
+ * The traffic's cyclists (road.riders) get riders of the crowd's (Riders): each fitted to its bicycle (export/walkers_ride.py BIKE, as `bike` here), its
+ * ride clip turning once a turn of the cranks, a helmet (`<name> helmet`, another head) on some.
  *
  * Every frame: who is due steps (ten times a second each), and everybody is drawn between their last two steps, the nearest first (they get the finest bodies while there is
  * room on the card). No allocation per frame. ?crowd=N: at most N people (0: none).
@@ -23,16 +25,23 @@ export interface Put {
   (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void;
   /** the card's own: body and head of `person` placed by m (rows of 3x4, scene) and bent by the pose; `slot` counts figures by themselves (below figures.ts MOST) and
    * stays with the same one from frame to frame */
-  figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose): void;
+  figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose, /** another head of theirs (a helmet on) */ head?: string): void;
 }
 export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void }
 
-interface PersonJ { name: string; hip: number; offsets: number[]; clips?: { walk: string; stands: string[]; talk: string[]; rests?: string[]; jog?: string | null }; tall?: [number, number]; pace?: number; share?: number; kind?: string[]; sets?: number[]; height?: number }
+interface PersonJ { name: string; hip: number; offsets: number[]; clips?: { walk: string; stands: string[]; talk: string[]; rests?: string[]; jog?: string | null; ride?: string | null }; bike?: number; helmet?: boolean; tall?: [number, number]; pace?: number; share?: number; kind?: string[]; sets?: number[]; height?: number }
 interface ClipJ { name: string; first: number; frames: number; loop: boolean; metres: number; seconds: number }
-export interface Data { bones: { name: string; parent: number }[]; head: number; people: PersonJ[]; clips: ClipJ[] }
+/** export/walkers_ride.py bike(): the bicycle the ride clips are for, at size 1 (metres; x right, y up, z forward, the ground under the wheels, z 0 midway
+ * between the axles): wheels, the cranks' axle (y, z), crank, pedals, the saddle's top under the sitting bones (y, z), a grip's middle (x, y, z), metres a turn
+ * of the cranks; frames of a ride clip (a turn, the right crank straight up in the first, turning forward) and the feet's tilt over it (degrees toes down:
+ * toes[0] + toes[1] cos t + toes[2] sin t, t the crank's angle from straight up) */
+export interface Bike { wheel_r: number; axles: number[]; bb: number[]; crank: number; pedal_x: number; pedal_top: number; sit: number[]; grip: number[]; metres: number; frames: number; toes: number[] }
+export interface Data { bones: { name: string; parent: number }[]; head: number; people: PersonJ[]; clips: ClipJ[]; bike?: Bike }
 
-/** At most so many people (figures.ts MOST less her). */
+/** At most so many people (figures.ts MOST less her and the riders). */
 const MOST_PEOPLE = 140;
+/** Riders on the traffic's bicycles in figures from MOST_PEOPLE on (figures.ts MOST 160 less her, in the last); the share of them in helmets */
+const RIDER_SLOTS = 19, HELMETS = 0.85;
 /** Metres from the eye within which their feet follow sloping ground (all of it to the first, none beyond the second), and the slope (metres a metre) from which it
  * fades out to none at the second: steps and stairs, which a plane under the feet cannot follow, stay as the clips have them. */
 const FEET = [12, 16], STEEP = [0.38, 0.5];
@@ -57,6 +66,77 @@ export function looksOf(data: Data): Look[] {
       rests: rests.length === 4 ? rests : [], jog, jogStride, jogNatural: j ? jogStride / j.seconds : 0 });
   }
   return looks;
+}
+
+/** One of the crowd who rides: its clip, the bicycle's size it was made for (BIKE times it at the figure's own scale), its height as built and the heights it
+ * is shown at, how many colour sets, and its head with a helmet on (empty: none). */
+export interface RiderLook { name: string; clip: number; frames: number; bike: number; height: number; tall: [number, number]; sets: number; helmet: string }
+
+/** The people of moves_walkers.json who ride. */
+export function ridersOf(data: Data): RiderLook[] {
+  const out: RiderLook[] = [];
+  for (const p of data.people) {
+    const ride = p.clips?.ride, i = ride ? data.clips.findIndex((c) => c.name === ride) : -1;
+    if (i < 0 || !p.bike || !p.height) continue;
+    out.push({ name: p.name, clip: i, frames: data.clips[i].frames, bike: p.bike, height: p.height, tall: p.tall ?? [1.6, 1.85], sets: Math.floor((p.sets?.length ?? 0) / 12), helmet: p.helmet ? `${p.name} helmet` : "" });
+  }
+  return out;
+}
+
+const hash = (a: number, b: number): number => { let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35); h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; return (h >>> 0) / 4294967296; };
+
+/**
+ * road.riders as figures: for each cyclist (by its id, the same from frame to frame) one of the riders whose height on that bicycle is one of theirs
+ * (the figure's scale is the bicycle's size over the size the clip was made for), a colour set and a helmet or not; a figure of its own among RIDER_SLOTS,
+ * the nearest first. The pedals go round with the way ridden: a turn of the cranks in `metres` times the bicycle's size. No allocation per frame but
+ * for a cyclist first seen.
+ */
+export class Riders {
+  /** per cyclist ever seen (forgotten past 4096): look + 256 * set + 65536 * helmet */
+  private readonly who = new Map<number, number>();
+  /** whose figure each of RIDER_SLOTS is (NaN: nobody's), and the nearest this frame (indices into road.riders) */
+  private readonly ids = new Float64Array(RIDER_SLOTS).fill(NaN); private readonly order = new Int32Array(RIDER_SLOTS); private readonly d2 = new Float64Array(64);
+  constructor(readonly looks: RiderLook[], private readonly metres: number) {}
+  /** a rider for a cyclist on a bicycle of `size`: by its id among those it fits (else the nearest to fitting), a set, a helmet on some */
+  private choose(id: number, size: number): number {
+    const L = this.looks, off = (k: number) => { const t = (size / L[k].bike) * L[k].height; return t < L[k].tall[0] ? L[k].tall[0] - t : t > L[k].tall[1] ? t - L[k].tall[1] : 0; };
+    let fit = 0; for (let k = 0; k < L.length; k++) if (off(k) === 0) fit++;
+    let pick = Math.floor(hash(id, 1) * fit), best = 0, gap = 1e9;
+    for (let k = 0; k < L.length; k++) { const o = off(k); if (fit ? o === 0 && pick-- === 0 : o < gap) { best = k; gap = o; if (fit) break; } }
+    const l = L[best], set = l.sets ? Math.floor(hash(id, 2) * l.sets) : 0, helmet = l.helmet && hash(id, 3) < HELMETS ? 1 : 0;
+    return best + 256 * set + 65536 * helmet;
+  }
+  draw(put: Put, eye: ArrayLike<number>, m: Float64Array, pose: Pose): void {
+    const R = road.riders, L = this.looks, n = Math.min(R.n, this.d2.length), d2 = this.d2, order = this.order, ids = this.ids;
+    if (!L.length) return;
+    // the nearest RIDER_SLOTS of them
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const r = R.list[i], d = (r.x - eye[0]) ** 2 + (r.z - eye[2]) ** 2; d2[i] = d;
+      if (k === RIDER_SLOTS && d >= d2[order[k - 1]]) continue;
+      let j = k < RIDER_SLOTS ? k++ : k - 1;
+      while (j > 0 && d2[order[j - 1]] > d) { order[j] = order[j - 1]; j--; }
+      order[j] = i;
+    }
+    // figures of those gone free again
+    for (let f = 0; f < RIDER_SLOTS; f++) { if (Number.isNaN(ids[f])) continue; let on = false; for (let i = 0; i < k && !on; i++) on = R.list[order[i]].id === ids[f]; if (!on) ids[f] = NaN; }
+    if (this.who.size > 4096) this.who.clear();
+    const clip = pose.clip, at = pose.at, share = pose.share, g = (pose.ground ??= [0, 0, 0, 0]);
+    pose.lean[0] = pose.lean[1] = pose.look[0] = pose.look[1] = 0; share[0] = 1; share[1] = share[2] = 0; g[0] = g[1] = g[2] = g[3] = 0;
+    for (let i = 0; i < k; i++) {
+      const r = R.list[order[i]];
+      let w = this.who.get(r.id); if (w === undefined) { w = this.choose(r.id, r.size); this.who.set(r.id, w); }
+      let slot = -1; for (let f = 0; f < RIDER_SLOTS; f++) if (ids[f] === r.id) { slot = f; break; }
+      if (slot < 0) { for (let f = 0; f < RIDER_SLOTS; f++) if (Number.isNaN(ids[f])) { slot = f; ids[f] = r.id; break; } if (slot < 0) continue; }
+      const l = L[w & 0xff], s = r.size / l.bike, hl = Math.hypot(r.hx, r.hz) || 1, fx = r.hx / hl, fz = r.hz / hl, c = Math.cos(r.lean), sn = Math.sin(r.lean);
+      // model x (their right) -> (fz, 0, -fx) leaning down by `lean`, y up leaning toward it, z (ahead) -> (fx, 0, fz); at the bicycle's origin
+      m[0] = fz * c * s; m[4] = -sn * s; m[8] = -fx * c * s; m[1] = fz * sn * s; m[5] = c * s; m[9] = -fx * sn * s; m[2] = fx * s; m[6] = 0; m[10] = fz * s;
+      m[3] = r.x; m[7] = r.y; m[11] = r.z;
+      const turn = r.ridden / (this.metres * r.size);
+      clip[0] = clip[1] = clip[2] = l.clip; at[0] = (turn - Math.floor(turn)) * l.frames; at[1] = at[2] = 0;
+      put.figure(MOST_PEOPLE + slot, l.name, m, (w >> 8) & 0xff, pose, w >> 16 ? l.helmet : undefined);
+    }
+  }
 }
 
 /** What the crowd sees of the world, filled in every frame from the eye, road.ts and the clock. */
@@ -191,9 +271,11 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }).catch((e) => console.warn(`the crowd has nowhere to walk: ${e}`));
   }
   const seen = new Seen(), order = new Int32Array(MOST_PEOPLE), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
+  const riders = new Riders(ridersOf(data), data.bike?.metres ?? 5.2);
   return {
     slots: 0,                                                                            // figures have numbers of their own
     step(time, dt, eye, put) {
+      riders.draw(put, eye, m, pose);                                                    // on the traffic's bicycles
       const c = crowd; if (!c) return;
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; }
       if (tiles) {

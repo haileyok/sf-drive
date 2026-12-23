@@ -8,6 +8,8 @@ export const MOST_CARS = 128;
 export const MOST_FEET = 32;
 /** and so many of them nearest to her, whom she doesn't walk through */
 export const MOST_FOLK = 12;
+/** at most so many cyclists of the traffic's at once, each with a rider of the crowd's on it */
+export const MOST_RIDERS = 40;
 
 export const road = {
   /** the coupe: whether it is there, the middle of its outline, heading as a unit vector (x, z), speed along it and over the ground, half length and width */
@@ -25,4 +27,8 @@ export const road = {
   /** the traffic's cars near the coupe or near her, 8 numbers each: x, z, half along, half across, cos and sin of the heading (z and x of its forward), vx, vz */
   cars: new Float32Array(MOST_CARS * 8),
   count: 0,
+  /** the traffic's cyclists (src/moves/traffic.ts writes them, `n` of them, every frame), on each of which moves/walkers.ts sets a rider of the crowd's: an
+   * id that stays with it, the bicycle's origin (the ground midway between its axles), heading as a unit vector (x, z), how far it leans to its right
+   * (radians), metres ridden (the cranks turn once in 5.2 m times its size) and its size (moves_walkers.json `bike`: those numbers times it) */
+  riders: { n: 0, list: Array.from({ length: MOST_RIDERS }, () => ({ id: 0, x: 0, y: 0, z: 0, hx: 0, hz: 1, lean: 0, ridden: 0, size: 1 })) },
 };
