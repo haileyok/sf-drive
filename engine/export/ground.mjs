@@ -71,19 +71,21 @@ const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 // our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar, 8 tactile, 9 gutter, 10 scored walk, 11 plain in fields),
 // scan and the reflectance it should
 // have on average, a second scan (and its reflectance) mixed in, a third (asphalt: the road's own 30 m scan; walk: stains), how much it strays at
-// large, how much darker it gets when wet, `scale` how much larger than its own size the scan is laid; `plain` stays in the pbr family
+// large, how much darker it gets when wet, `scale` how much larger than its own size the scan is laid; `plain` stays in the pbr family.
+// `map`: it reads the tile's ground map (fine/map.py: tyre polish and oil on the road and the paint on it, grime at the kerb, the hollows
+// puddles fill on road and walk, their joints among them), so it is the tile's own; the others are the same in every tile
 const KINDS = {
-  asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
-  tar: { kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
+  asphalt: { map: true, kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  tar: { map: true, kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
   // patches: the road's own asphalt laid a little coarser (its stones don't run on across the cut), their age a tint (fine/mend.py); the
   // new ones of the calmer, finer scan, as rough as the road (a smoother one shines with the sky)
-  patch: { kind: 1, scan: 'asphalt_02c', scale: 1.13, refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
-  patch_new: { kind: 1, scan: 'clean_asphalt', refl: 0.10, rough: 1.15, b: ['asphalt_02c', 0.10], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.25 },
-  walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
+  patch: { map: true, kind: 1, scan: 'asphalt_02c', scale: 1.13, refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  patch_new: { map: true, kind: 1, scan: 'clean_asphalt', refl: 0.10, rough: 1.15, b: ['asphalt_02c', 0.10], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.25 },
+  walk: { map: true, kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
   // the round's walks, not cut into slabs: the program scores them in squares of 3 ft along the block's side (their uv is the round's frame of it)
-  scored: { kind: 10, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45, ownUv: true },
-  kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
-  kerb_a: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
+  scored: { map: true, kind: 10, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45, ownUv: true },
+  kerb: { map: true, kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
+  kerb_a: { map: true, kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
   // lots and yards of concrete: in fields of slabs where the round's uv.y says so (their direction + 4 * their size), drawn by the program
   lot: { kind: 11, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4, ownUv: true },
   paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
@@ -92,21 +94,21 @@ const KINDS = {
   wild: { kind: 0, scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7], vary: 0.2, soak: 0.2 },
   dirt: { kind: 0, scan: 'park_dirt', refl: 0.12, vary: 0.12, soak: 0.45 },
   soil: { kind: 0, scan: 'park_dirt', refl: 0.08, tint: [0.9, 0.85, 0.8], vary: 0.1, soak: 0.45 },
-  joint: { kind: 5, scan: 'dirty_concrete', refl: 0.14, vary: 0.1, soak: 0.4 },
+  joint: { map: true, kind: 5, scan: 'dirty_concrete', refl: 0.14, vary: 0.1, soak: 0.4 },
   rock: { kind: 0, scan: 'granular_concrete', refl: 0.20, vary: 0.1, soak: 0.3 },
   concrete: { kind: 0, scan: 'concrete_wall_008', refl: 0.35, b: ['dirty_concrete', 0.3], vary: 0.08, soak: 0.4 },
   collar: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['concrete_floor_02', 0.18], vary: 0.1, soak: 0.4 },
-  paver: { kind: 0, scan: 'concrete_floor_02', refl: 0.22, tint: [1.0, 0.52, 0.40], b: ['dirty_concrete', 0.2], vary: 0.05, soak: 0.5 },
-  flag: { kind: 0, scan: 'granular_concrete', refl: 0.30, tint: [0.96, 0.96, 0.98], b: ['gravel_concrete', 0.3], vary: 0.04, soak: 0.25 },
-  pothole: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['gravel_concrete', 0.18], vary: 0.12, soak: 0.45 },
-  gutter: { kind: 9, scan: 'dirty_concrete', refl: 0.25, b: ['concrete_floor_02', 0.22], vary: 0.08, soak: 0.4, ownUv: true },
+  paver: { map: true, kind: 0, scan: 'concrete_floor_02', refl: 0.22, tint: [1.0, 0.52, 0.40], b: ['dirty_concrete', 0.2], vary: 0.05, soak: 0.5 },
+  flag: { map: true, kind: 0, scan: 'granular_concrete', refl: 0.30, tint: [0.96, 0.96, 0.98], b: ['gravel_concrete', 0.3], vary: 0.04, soak: 0.25 },
+  pothole: { map: true, kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['gravel_concrete', 0.18], vary: 0.12, soak: 0.45 },
+  gutter: { map: true, kind: 9, scan: 'dirty_concrete', refl: 0.25, b: ['concrete_floor_02', 0.22], vary: 0.08, soak: 0.4, ownUv: true },
   tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
   water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
   terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
-  paint_white: { kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
-  paint_yellow: { kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
-  paint_red: { kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
-  paint_green: { kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
+  paint_white: { map: true, kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
+  paint_yellow: { map: true, kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
+  paint_red: { map: true, kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
+  paint_green: { map: true, kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
   steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1 },
   kerb_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.25, metal: 1, rough: 0.9, vary: 0.6 },
 };
@@ -154,23 +156,31 @@ function begin(name, map, cell, letters) {
     }
     return extra.get(sn);
   };
-  // the ground map: a tile's says in p[10] which tile it covers: its number in the textures + 512 ((i + 64) 128 + j + 64)
-  const mapTex = map ? part.texture(part.picture(map, 'ground_map.png'), 'linear') : -1;
-  const mapRef = mapTex < 0 ? -1 : cell ? mapTex + 512 * ((cell[0] + 64) * 128 + cell[1] + 64) : mapTex;
+  // the part's list of textures is the same in every tile (the scans that are mixed in, in one order; the fine finish adds the kerbs' stencils,
+  // which are the same in every tile too), so that a material which doesn't read the ground map is the same in every tile and the city keeps it
+  // once (tools/world.ts knows a material by its numbers, its pictures and its part's list)
+  for (const d of Object.values(KINDS)) { if (d.b) scanTex(d.b[0]); if (d.c) scanTex(d.c); }
   // the stencils on the kerbs (fine/stencils.py): a square picture, 1.44 m across, 16 rows of 9 cm
   const lettersTex = letters ? part.texture(part.picture(letters), 'linear') : -1;
-  for (const [k, d] of Object.entries(KINDS)) {
-    if (d.plain) { matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }); continue; }
-    const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan];
-    const p = [d.kind, s.metres * (own.scale ?? 1), own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapRef, d.paint ? 0.1 : own.soak ?? 0.3];
+  // the ground map: the material's own picture (`height`) in those that read it (KINDS' `map`), and in p[10] which tile it covers:
+  // 512 ((i + 64) 128 + j + 64), 0 for ring A's
+  const mapPic = map ? part.picture(map, 'ground_map.png') : '';
+  const mapCode = !map ? -1 : cell ? 512 * ((cell[0] + 64) * 128 + cell[1] + 64) : 0;
+  /** The material of kind k, made the first time a mesh wants it (a tile brings only those it uses). */
+  const matOf = (k) => {
+    if (matId[k] !== undefined) return matId[k];
+    const d = KINDS[k];
+    if (d.plain) return (matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }));
+    const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan], reads = d.map && mapCode >= 0;
+    const p = [d.kind, s.metres * (own.scale ?? 1), own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, reads ? mapCode : -1, d.paint ? 0.1 : own.soak ?? 0.3];
     if (own.b) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
     if (own.c) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
     if (d.letters && lettersTex >= 0) { p[6] = lettersTex; p[7] = 1.44; p[8] = 0.09; }
-    matId[k] = part.material({
-      name: k, family: 'ground', color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)),
+    return (matId[k] = part.material({
+      name: k, family: 'ground', color: part.picture(join(TEX, s.color)), detail: part.picture(join(TEX, s.detail)), ...(reads ? { height: mapPic } : {}),
       base: d.paint ?? d.color ?? d.tint ?? [1, 1, 1], rough: d.rough ?? 1, metal: d.metal ?? 0, bump: 1, p: p.map((v) => +v.toFixed(5)),
-    });
-  }
+    }));
+  };
 
   /** One mesh of many sfm meshes: positions moved by `off` and then by -ORIGIN, normals unpacked, uv from the place, a material per triangle. */
   function merge(mname, list, off) {
@@ -182,7 +192,7 @@ function begin(name, map, cell, letters) {
     const xw = list.some((m) => m.attrs.word) ? new Uint32Array(nv) : undefined;           // the vertex word (kerbs: what is stencilled there)
     let v0 = 0, t0 = 0;
     for (const m of list) {
-      const k = kindOf(m), id = matId[k], s = 1;               // uv in metres: the ground program lays each scan at its size
+      const k = kindOf(m), id = matOf(k), s = 1;               // uv in metres: the ground program lays each scan at its size
       if (col && m.attrs.color) { const C = m.attrs.color.data, cs = m.attrs.color.size; for (let i = 0; i < m.verts; i++) for (let c = 0; c < 4; c++) col[(v0 + i) * 4 + c] = c < cs ? C[i * cs + c] : 255; }
       else if (col && NO_COL_A[KINDS[k].kind] !== undefined) for (let i = 0; i < m.verts; i++) col[(v0 + i) * 4 + 3] = NO_COL_A[KINDS[k].kind];
       if (xw && m.attrs.word) { const X = m.attrs.word.data; for (let i = 0; i < m.verts; i++) xw[v0 + i] = Math.round(X[i]); }
