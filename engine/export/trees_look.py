@@ -349,6 +349,10 @@ def main():
                 p = p - np.r_[u, 0] * .5
                 cam = np.r_[p[:2] + u * 2.5, max(1.7, p[2] - 1.0)]
                 shoot(tuple(cam), tuple(p), f, 35)
+            elif v == "crown":    # 9 m from the trunk, a little under the crown's top: the crown itself (a palm's, a tall tree's)
+                shoot((9 * .77, -9 * .64, max(1.7, h - 3.0)), (0, 0, max(1.0, h - 1.8)), f, 35)
+            elif v == "up":       # 18 m off on the walk, a long lens on the crown: as one sees it down a street
+                shoot((18 * .77, -18 * .64, 1.7), (0, 0, max(1.0, h - 2.0)), f, 85)
             else:
                 shoot((40 * .77, -40 * .64, 1.7), (0, 0, h * .5), f, 50)
             frames.append((f, label, v))

@@ -390,7 +390,7 @@ def leaf_sheet(name, out: Path, seed=1):
     fill = rgbm / np.maximum(w, 1e-6)
     col[..., :3] = np.where(col[..., 3:] > 0, col[..., :3], fill)
     img = np.concatenate([lin2s(col[..., :3]), col[..., 3:]], -1)
-    im = Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA").resize((4 * CELL, 4 * CELL), Image.LANCZOS)
+    im = resized(Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA"), (4 * CELL, 4 * CELL), Image.LANCZOS)
     out.mkdir(parents=True, exist_ok=True)
     im.save(out / f"leaf_{name}_c.png")
     # detail: normal from the height (green up), roughness 0.5, metal 0
@@ -572,12 +572,21 @@ def leaf_strips(name, out: Path, P=3):
     return cells
 
 
-def smaller(src: Path, out: Path, size=512):
-    """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png"""
+def resized(im, size, filt):
+    """a picture at another size, each channel on its own: Pillow resizes RGBA with the alpha multiplied in, which leaves nothing of the
+    colour bled out under the cut (dark edges) and turns a detail picture whose fourth channel is 0 (metal) into zeros"""
+    if im.mode not in ("RGBA", "LA"):
+        return im.resize(size, filt)
+    return Image.merge(im.mode, [c.resize(size, filt) for c in im.split()])
+
+
+def smaller(src: Path, out: Path, size=512, again=False):
+    """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png. Written
+    over the file itself (the parts' pictures are links to it)"""
     f = out / f"{src.stem}_{size}.png"
-    if not f.exists() or f.stat().st_mtime < src.stat().st_mtime:
+    if again or not f.exists() or f.stat().st_mtime < src.stat().st_mtime:
         im = Image.open(src)
-        im.resize((size, size * im.size[1] // im.size[0]), Image.BOX).save(f)
+        resized(im, (size, size * im.size[1] // im.size[0]), Image.BOX).save(f)
     return f
 
 
@@ -586,7 +595,10 @@ def s2lin(c):
     return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
 
 
-def cluster_sheet(name, out: Path, card, size=512, seed=3):
+SHADE = .1                                                         # how much a leaf darkens those under it on a plain card
+
+
+def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
     """The plain finish's sheet of species `name`: 16 cells, each a little branch carrying the fine sheet's own leaves (or sprays, for a
     species whose fine card is a spray), so that a plain tree's leaves are the fine tree's. card = (length, width, branchlets a side, their
     angle from the twig in degrees, leaves' spacing along a branch as a share of a fine leaf's length) in metres; the card's outline is the
@@ -725,7 +737,7 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3):
             o = max(1, int(round(.004 / px)))
             sh[o:, :-o] = a[:-o, o:]
             tgt = cell[r0:r1, c0:c1]
-            tgt[..., :3] *= (1 - .22 * (sh * (tgt[..., 3] > .5) * (1 - a)))[..., None]
+            tgt[..., :3] *= (1 - SHADE * (sh * (tgt[..., 3] > .5) * (1 - a)))[..., None]
             for ch, v in ((slice(0, 3), rgb), (slice(4, 6), ncard)):
                 tgt[..., ch] = v * a[..., None] + tgt[..., ch] * (1 - a[..., None])
             tgt[..., 3] = a + tgt[..., 3] * (1 - a)
@@ -743,21 +755,37 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3):
         covers.append(float(cell[..., 3].mean()))
         counts.append(n_on)
         sheet[(c // 4) * N:(c // 4 + 1) * N, (c % 4) * N:(c % 4 + 1) * N] = cell
+    # as bright as the fine leaves: the sound cells' mean colour (linear, by alpha) that of the fine sheet's sound cells, so that a crown
+    # doesn't darken when its tile turns plain (the shade between the leaves and the twigs took some 10 to 20 %)
+    def mean_of(img, M):
+        cells = [img[(k // 4) * M:(k // 4 + 1) * M, (k % 4) * M:(k % 4 + 1) * M].reshape(-1, img.shape[-1]) for k in range(12)]
+        q = np.concatenate(cells)
+        return (q[:, :3] * q[:, 3:4]).sum(0) / max(q[:, 3].sum(), 1e-6)
+    gain = np.clip(mean_of(src[..., :4], S) / np.maximum(mean_of(sheet[..., :4] / np.maximum(sheet[..., 3:4], 1e-4) * (sheet[..., 3:4] > 0) *
+                                                                   np.array([1, 1, 1, 0]) + np.concatenate([np.zeros_like(sheet[..., :3]), sheet[..., 3:4]], -1), N), 1e-4),
+                   1.0, 1.4)
+    sheet[..., :3] *= gain
     # the colour bleeds out under the outline, so that the edge never shows black
     a = sheet[..., 3:4]
-    rgbm, w = sheet[..., :3] * a, a.copy()
+    rgbm, w = sheet[..., :3].copy(), a.copy()                         # (the sheet's colour has its alpha multiplied in already)
     for _ in range(6):
         rgbm = rgbm + np.roll(rgbm, 1, 0) + np.roll(rgbm, -1, 0) + np.roll(rgbm, 1, 1) + np.roll(rgbm, -1, 1)
         w = w + np.roll(w, 1, 0) + np.roll(w, -1, 0) + np.roll(w, 1, 1) + np.roll(w, -1, 1)
     rgb = np.where(a > 1e-4, sheet[..., :3] / np.maximum(a, 1e-4), rgbm / np.maximum(w, 1e-6))        # stored with alpha multiplied in
     img = np.concatenate([lin2s(rgb), np.clip(a, 0, 1)], -1)
-    pc, pd = out / f"leaf_{name}_plain_c.png", out / f"leaf_{name}_plain_d.png"
-    Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA").resize((size, size), Image.LANCZOS).save(pc)
+    pc, pd = out / f"leaf_{name}_{tag}_c.png", out / f"leaf_{name}_{tag}_d.png"
+    small = np.asarray(resized(Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA"), (size, size), Image.LANCZOS), np.float32) / 255
+    # and once more as stored (thin needles lose some to the smaller picture's edges): its sound cells' mean that of the fine sheet's
+    lin_small = np.concatenate([s2lin(small[..., :3]), small[..., 3:]], -1)
+    more = np.clip(mean_of(src[..., :4], S) / np.maximum(mean_of(lin_small, size // 4), 1e-4), 1.0, 1.25)
+    gain = gain * more
+    small[..., :3] = lin2s(np.clip(lin_small[..., :3] * more, 0, 1))
+    Image.fromarray(np.round(np.clip(small, 0, 1) * 255).astype(np.uint8), "RGBA").save(pc)
     n = sheet[..., 4:6] / np.maximum(a, 1e-4)
     nz = np.sqrt(np.clip(1 - (n ** 2).sum(-1), 0, 1))
     det = np.stack([n[..., 0] * .5 + .5, n[..., 1] * .5 + .5, np.full(nz.shape, .5), np.zeros(nz.shape)], -1)
-    Image.fromarray(np.round(np.clip(det, 0, 1) * 255).astype(np.uint8), "RGBA").resize((size, size), Image.LANCZOS).save(pd)
+    resized(Image.fromarray(np.round(np.clip(det, 0, 1) * 255).astype(np.uint8), "RGBA"), (size, size), Image.LANCZOS).save(pd)
     info = dict(cover=round(float(np.mean(covers[:12])), 4), leaf_area=round(sound_alpha * lcell * wcell, 7), per_card=round(float(np.mean(counts[:12])), 1),
-                card=list(card))
-    (out / f"leaf_{name}_plain.json").write_text(json.dumps(info))
+                card=list(card), gain=np.round(gain, 3).tolist())
+    (out / f"leaf_{name}_{tag}.json").write_text(json.dumps(info))
     return pc, pd, info
