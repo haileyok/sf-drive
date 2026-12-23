@@ -29,9 +29,9 @@ function allowed(req, res) {
 }
 
 /** The page itself. A link shown elsewhere has a picture (og:image), and that needs a whole address: the one the page was asked for at. */
-const pages = new Map(), pack = promisify(brotliCompress), HOST = /^[a-z0-9.-]{1,120}(?::\d{1,5})?$/i;
+const ENGINE = "/share/engine/", pages = new Map(), pack = promisify(brotliCompress), HOST = /^[a-z0-9.-]{1,120}(?::\d{1,5})?$/i;
 async function page(req, res) {
-  const host = HOST.test(req.headers.host ?? "") ? req.headers.host.toLowerCase() : "127.0.0.1", file = join(root, "index.html"), st = await stat(file), key = `${host} ${st.mtimeMs} ${st.size}`;
+  const host = HOST.test(req.headers.host ?? "") ? req.headers.host.toLowerCase() : "127.0.0.1", file = join(root, req.url.startsWith(ENGINE) ? ENGINE : "", "index.html"), st = await stat(file), key = `${host} ${file} ${st.mtimeMs} ${st.size}`;
   let p = pages.get(key);
   if (!p) {
     const raw = Buffer.from((await readFile(file, "utf8")).replaceAll("https://__ORIGIN__", `${/^(127\.|localhost)/.test(host) ? "http" : "https"}://${host}`));
@@ -70,6 +70,6 @@ createServer((req, res) => {
   } catch { res.statusCode = 400; return res.end(); }
   if (req.method === "POST") return report(req, res);
   res.setHeader("X-Robots-Tag", "noindex");
-  if (/^\/(?:index\.html)?(?:\?|$)/.test(req.url) && (req.method === "GET" || req.method === "HEAD")) return void page(req, res).catch((e) => { console.error(req.url, e.message); res.statusCode = 500; res.end("error"); });
+  if (/^\/(?:share\/engine\/)?(?:index\.html)?(?:\?|$)/.test(req.url) && (req.method === "GET" || req.method === "HEAD")) return void page(req, res).catch((e) => { console.error(req.url, e.message); res.statusCode = 500; res.end("error"); });
   void send(req, res, (e) => { res.statusCode = e ? 500 : 404; res.end(e ? "error" : "not found"); if (e) console.error(req.url, e.message); });
 }).listen(Number(port), "127.0.0.1", () => console.log(`http://127.0.0.1:${port}/`));
