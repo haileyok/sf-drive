@@ -314,10 +314,10 @@ export class Her {
     return this.solid.inside(x + sy, z + cy, this.y + 0.4) || this.solid.inside(x + sy, z + cy, this.y + 1.3);
   }
 
-  /** out of poles, trees, benches and parked cars she has walked into */
+  /** out of poles, trees, benches, parked cars, café tables and chairs, boards, bikes and people she has walked into (the light things too: solid.ts) */
   private push(): void {
     const S = this.solid; if (!S) return;
-    S.qx = this.x; S.qz = this.z; S.qs = 0; S.qc = 1; S.qhl = RADIUS; S.qhw = RADIUS; S.qlo = this.y + 0.1; S.qhi = this.y + 1.6;
+    S.qx = this.x; S.qz = this.z; S.qs = 0; S.qc = 1; S.qhl = RADIUS; S.qhw = RADIUS; S.qlo = this.y + 0.1; S.qhi = this.y + 1.6; S.qlight = 1;
     const n = S.ask();
     for (let i = 0; i < n; i++) { const t = S.touches[i]; this.x += t.nx * t.depth; this.z += t.nz * t.depth; }
   }

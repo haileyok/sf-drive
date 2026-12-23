@@ -1,60 +1,114 @@
 import type { Grid } from "./drive";
 
 /**
- * What the coupe (drive.ts) bumps into: building outlines, poles, trees, parked cars, hydrants, benches as shapes seen from above, each with the heights between which it
- * stands, and the cars of the traffic as boxes that move. Made by engine/export/coupe_solid.mjs, read from the coupe's data files (unpack() below; older scenes
- * carry it base64 as `solid`). Scene coordinates.
+ * What the coupe (drive.ts) and she (her.ts) bump into: building outlines, poles, trees, parked cars, hydrants, benches as shapes seen from above, each with the
+ * heights between which it stands, and the cars of the traffic as boxes that move. Some are light (café tables and chairs, boards, crates, bikes, people): they
+ * stop her, while the coupe only knocks them and goes on (qlight below). Made by engine/export/coupe_solid.mjs, read from the coupe's data files (unpack()
+ * below; older scenes carry it base64 as `solid`). Scene coordinates.
  *
- * Binary, little-endian, 32-bit words:
- *   header  "SOL1", circles, boxes, polygons, corners, x0, z0, cell, nx, nz              (counts u32, x0 z0 cell f32, nx nz u32)
- *   circles x, z, r, lo, hi                                                              (f32 x 5 each)
- *   boxes   x, z, half along, half across, cos, sin of the heading, lo, hi              (f32 x 8: "along" is the box's own z, heading clockwise from north)
- *   polys   first corner, corners, lo, hi                                                (u32, u32, f32, f32), the outline either way round
- *   corners x, z                                                                         (f32 x 2)
- *   cells   nx * nz + 1 offsets into the list that follows, then the list: shape << 2 | kind (0 circle, 1 box, 2 polygon)
+ * Binary, little-endian. "SOL2" (engine/export/solid_file.mjs writes it), small numbers that pack well:
+ *   header  "SOL2", circles, boxes, polygons, corners, x0, z0, cell, nx, nz,             (32-bit words: counts u32, x0 z0 cell f32, nx nz u32)
+ *           heavy circles, heavy boxes, step                                             (u32: the circles and boxes from there on are light; f32: m a step of x, z)
+ *   then arrays of 16-bit numbers, one field after another, each array padded to 4 bytes:
+ *   circles x, z, r, lo, hi                       x, z i16 steps from the scene's origin; r u16 mm; lo, hi i16 cm (world heights between which it stands)
+ *   boxes   x, z, half along, half across, heading, lo, hi        halves u16 mm; heading u16 in 1/65536 of a turn clockwise from north ("along" is the box's own z)
+ *   polys   corners, lo, hi                       u16, i16 cm, i16 cm: each outline's corners follow the last one's, the outline either way round
+ *   corners x, z                                  u16: each the difference (mod 65536, steps) from the corner before it
+ *   cells   nx * nz counts (u16), then the list: shape << 2 | kind (0 circle, 1 box, 2 polygon), rising within each cell and each stored as its difference from the one
+ *           before, as u16 low halves, then u16 high halves
+ * "SOL1" (older scenes, tests) is 32-bit words: the header to nz, then circles (f32 x 5), boxes (f32 x 8: x, z, halves, cos, sin, lo, hi), polys (first corner u32,
+ * corners u32, lo, hi f32), corners (f32 x 2), cells (nx * nz + 1 offsets u32, then the list); everything in it is heavy.
  */
 
 /** One touch: where (px, pz), which way the car is pushed out (nx, nz, a unit vector), how deep, and how fast the other thing moves there (vx, vz). */
 export interface Touch { px: number; pz: number; nx: number; nz: number; depth: number; vx: number; vz: number }
 
-const MOST_TOUCHES = 8, MOST_CARS = 128;
+const MOST_TOUCHES = 8, MOST_CARS = 128, MOST_LIGHTS = 16;
 /** points of the car's outline tested against buildings, as (along, across) in halves: the corners, the middles of the ends, three more along each side */
 const SAMPLES = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0.5, 1, 0.5, -1, 0, 1, 0, -1, -0.5, 1, -0.5, -1];
+/** and for a box no bigger than a person (her.ts): the corners and the middles of the sides */
+const SMALL = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0, 1, 0, -1];
 
 export class Solid {
   circles!: Float32Array; boxes!: Float32Array; polys!: Uint32Array; polyH!: Float32Array; corners!: Float32Array;
   x0 = 0; z0 = 0; cell = 1; nx = 1; nz = 1;
+  /** circles and boxes from these on are light */
+  heavyCircles = 0; heavyBoxes = 0;
   private start!: Uint32Array; private list!: Uint32Array;
+  /** made on load, for quick misses: each box's half extent along x and z, each outline's box (x0, z0, x1, z1) */
+  private reach!: Float32Array; private polyBox!: Float32Array;
   /** shapes seen in this query, so that one in several cells counts once */
   private stamp!: Uint32Array; private now = 0;
   /** the cars of the traffic near the coupe as boxes, set by them (traffic.ts) in every step: x, z, half along, half across, cos, sin, vx, vz */
   readonly cars = new Float32Array(MOST_CARS * 8); carCount = 0;
   /** what the last query found */
   readonly touches: Touch[] = Array.from({ length: MOST_TOUCHES }, () => ({ px: 0, pz: 0, nx: 0, nz: 0, depth: 0, vx: 0, vz: 0 })); count = 0;
+  /** with qlight 2, the light things the last query met, apart from the touches: their ids (a circle's number, or circles + a box's number; see size()) */
+  readonly lights = new Int32Array(MOST_LIGHTS); lightCount = 0;
 
   constructor(data: ArrayBuffer | Uint8Array | string | null) { this.load(data); }
 
   /** Another map in place of this one (the nearer part comes first, all of it later): the format above, base64 or bytes; null for nothing to bump into. */
   load(data: ArrayBuffer | Uint8Array | string | null): void {
     const bytes = typeof data === "string" ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : data instanceof Uint8Array ? data : data ? new Uint8Array(data) : new Uint8Array(0);
-    if (bytes.length < 40 || bytes[0] !== 83 || bytes[1] !== 79 || bytes[2] !== 76 || bytes[3] !== 49) {
+    const two = bytes.length >= 52 && bytes[3] === 50;
+    if (bytes.length < 40 || bytes[0] !== 83 || bytes[1] !== 79 || bytes[2] !== 76 || (bytes[3] !== 49 && !two)) {
       // nothing to bump into: an empty map of one cell
       this.circles = new Float32Array(0); this.boxes = new Float32Array(0); this.polys = new Uint32Array(0); this.polyH = new Float32Array(0); this.corners = new Float32Array(0);
-      this.x0 = this.z0 = -1e6; this.cell = 2e6; this.nx = this.nz = 1; this.start = new Uint32Array(2); this.list = new Uint32Array(0); this.stamp = new Uint32Array(0); return;
+      this.x0 = this.z0 = -1e6; this.cell = 2e6; this.nx = this.nz = 1; this.start = new Uint32Array(2); this.list = new Uint32Array(0); this.stamp = new Uint32Array(0);
+      this.heavyCircles = this.heavyBoxes = 0; this.reach = new Float32Array(0); this.polyBox = new Float32Array(0); return;
     }
     const buf = bytes.byteOffset % 4 ? bytes.slice().buffer : bytes.buffer, o = bytes.byteOffset % 4 ? 0 : bytes.byteOffset;
-    const u = new Uint32Array(buf, o, 10), f = new Float32Array(buf, o, 10);
+    const u = new Uint32Array(buf, o, 13), f = new Float32Array(buf, o, 13);
     const nc = u[1], nb = u[2], np = u[3], nv = u[4];
     this.x0 = f[5]; this.z0 = f[6]; this.cell = f[7]; this.nx = u[8]; this.nz = u[9];
-    let at = o + 40;
-    this.circles = new Float32Array(buf, at, nc * 5); at += nc * 20;
-    this.boxes = new Float32Array(buf, at, nb * 8); at += nb * 32;
-    this.polys = new Uint32Array(buf, at, np * 4); this.polyH = new Float32Array(buf, at, np * 4); at += np * 16;
-    this.corners = new Float32Array(buf, at, nv * 2); at += nv * 8;
     const cells = this.nx * this.nz;
-    this.start = new Uint32Array(buf, at, cells + 1); at += (cells + 1) * 4;
-    this.list = new Uint32Array(buf, at, this.start[cells]);
+    if (!two) {
+      this.heavyCircles = nc; this.heavyBoxes = nb;
+      let at = o + 40;
+      this.circles = new Float32Array(buf, at, nc * 5); at += nc * 20;
+      this.boxes = new Float32Array(buf, at, nb * 8); at += nb * 32;
+      this.polys = new Uint32Array(buf, at, np * 4); this.polyH = new Float32Array(buf, at, np * 4); at += np * 16;
+      this.corners = new Float32Array(buf, at, nv * 2); at += nv * 8;
+      this.start = new Uint32Array(buf, at, cells + 1); at += (cells + 1) * 4;
+      this.list = new Uint32Array(buf, at, this.start[cells]);
+    } else {
+      this.heavyCircles = u[10]; this.heavyBoxes = u[11];
+      const step = f[12];
+      let at = o + 52;
+      const i16 = (n: number): Int16Array => { const a = new Int16Array(buf, at, n); at += (n * 2 + 3) & ~3; return a; };
+      const u16 = (n: number): Uint16Array => { const a = new Uint16Array(buf, at, n); at += (n * 2 + 3) & ~3; return a; };
+      const C = (this.circles = new Float32Array(nc * 5));
+      { const x = i16(nc), z = i16(nc), r = u16(nc), lo = i16(nc), hi = i16(nc); for (let n = 0; n < nc; n++) { const b = n * 5; C[b] = x[n] * step; C[b + 1] = z[n] * step; C[b + 2] = r[n] / 1000; C[b + 3] = lo[n] / 100; C[b + 4] = hi[n] / 100; } }
+      const B = (this.boxes = new Float32Array(nb * 8));
+      {
+        const x = i16(nb), z = i16(nb), hl = u16(nb), hw = u16(nb), h = u16(nb), lo = i16(nb), hi = i16(nb);
+        for (let n = 0; n < nb; n++) { const b = n * 8, a = (h[n] / 65536) * 2 * Math.PI; B[b] = x[n] * step; B[b + 1] = z[n] * step; B[b + 2] = hl[n] / 1000; B[b + 3] = hw[n] / 1000; B[b + 4] = Math.cos(a); B[b + 5] = Math.sin(a); B[b + 6] = lo[n] / 100; B[b + 7] = hi[n] / 100; }
+      }
+      const P = (this.polys = new Uint32Array(np * 4)), PH = (this.polyH = new Float32Array(P.buffer));
+      { const k = u16(np), lo = i16(np), hi = i16(np); let first = 0; for (let n = 0; n < np; n++) { P[n * 4] = first; P[n * 4 + 1] = k[n]; PH[n * 4 + 2] = lo[n] / 100; PH[n * 4 + 3] = hi[n] / 100; first += k[n]; } }
+      const V = (this.corners = new Float32Array(nv * 2));
+      { const dx = u16(nv), dz = u16(nv); let x = 0, z = 0; for (let k = 0; k < nv; k++) { x = (x + dx[k]) & 0xffff; z = (z + dz[k]) & 0xffff; V[k * 2] = ((x << 16) >> 16) * step; V[k * 2 + 1] = ((z << 16) >> 16) * step; } }
+      const count = u16(cells), S = (this.start = new Uint32Array(cells + 1));
+      for (let c = 0; c < cells; c++) S[c + 1] = S[c] + count[c];
+      const m = S[cells], lo = u16(m), hi = u16(m), L = (this.list = new Uint32Array(m));
+      for (let c = 0; c < cells; c++) { let e = 0; for (let j = S[c]; j < S[c + 1]; j++) { e = (e + (lo[j] | (hi[j] << 16))) >>> 0; L[j] = e; } }
+    }
     this.stamp = new Uint32Array(nc + nb + np); this.now = 0;
+    const B = this.boxes, R = (this.reach = new Float32Array(nb * 2));
+    for (let n = 0; n < nb; n++) { const b = n * 8, c = Math.abs(B[b + 4]), s = Math.abs(B[b + 5]); R[n * 2] = s * B[b + 2] + c * B[b + 3]; R[n * 2 + 1] = c * B[b + 2] + s * B[b + 3]; }
+    const P = this.polys, V = this.corners, PB = (this.polyBox = new Float32Array(np * 4));
+    for (let n = 0; n < np; n++) {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (let k = P[n * 4], e = k + P[n * 4 + 1]; k < e; k++) { const x = V[k * 2], z = V[k * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      PB[n * 4] = x0; PB[n * 4 + 1] = z0; PB[n * 4 + 2] = x1; PB[n * 4 + 3] = z1;
+    }
+  }
+
+  /** How big a light (or any) thing is: a circle's radius, a box's longer half side; id as in lights. */
+  size(id: number): number {
+    const nc = this.circles.length / 5;
+    return id < nc ? this.circles[id * 5 + 2] : Math.max(this.boxes[(id - nc) * 8 + 2], this.boxes[(id - nc) * 8 + 3]);
   }
 
   /** Is the point inside a building's outline (that stands higher than y)? For the camera's arm. */
@@ -65,8 +119,8 @@ export class Solid {
     for (let j = this.start[c]; j < this.start[c + 1]; j++) {
       const e = L[j], s = e >> 2;
       if ((e & 3) !== 2) continue;
-      const P = this.polys, base = s * 4;
-      if (this.polyH[base + 3] < y) continue;
+      const P = this.polys, base = s * 4, PB = this.polyBox;
+      if (x < PB[base] || x > PB[base + 2] || z < PB[base + 1] || z > PB[base + 3] || this.polyH[base + 3] < y) continue;
       if (inPoly(this.corners, P[base], P[base + 1], x, z)) return true;
     }
     return false;
@@ -74,34 +128,55 @@ export class Solid {
 
   /**
    * What a box (the car seen from above: middle cx, cz, heading's sin and cos, half length and width) between heights lo and hi touches: `touches[0 .. count)`,
-   * the deepest first. Buildings, things that stand, and the cars of the traffic. (For what is not done in every step; the step sets the q fields and calls ask().)
+   * the deepest first. Buildings, things that stand, and the cars of the traffic; light things as `light` says (qlight). (For what is not done in every step; the
+   * step sets the q fields and calls ask().)
    */
-  query(cx: number, cz: number, s: number, c: number, hl: number, hw: number, lo: number, hi: number): number {
-    this.qx = cx; this.qz = cz; this.qs = s; this.qc = c; this.qhl = hl; this.qhw = hw; this.qlo = lo; this.qhi = hi;
+  query(cx: number, cz: number, s: number, c: number, hl: number, hw: number, lo: number, hi: number, light = 0): number {
+    this.qx = cx; this.qz = cz; this.qs = s; this.qc = c; this.qhl = hl; this.qhw = hw; this.qlo = lo; this.qhi = hi; this.qlight = light;
     return this.ask();
   }
 
   /** the box that ask() tests, as query() takes it; numbers go by fields, never as arguments, so that a step makes nothing new on the heap */
   qx = 0; qz = 0; qs = 0; qc = 1; qhl = 0; qhw = 0; qlo = 0; qhi = 0;
+  /** light things: 0 not asked for (the coupe's knocks), 1 they touch as the rest do (her), 2 they are listed apart in lights (what the coupe goes through) */
+  qlight = 0;
   /** query() on the q fields */
   ask(): number {
-    this.count = 0;
-    const cx = this.qx, cz = this.qz, lo = this.qlo, hi = this.qhi, reach = this.qhl + this.qhw + 1;
-    const i0 = Math.max(0, Math.floor((cx - reach - this.x0) / this.cell)), i1 = Math.min(this.nx - 1, Math.floor((cx + reach - this.x0) / this.cell));
-    const k0 = Math.max(0, Math.floor((cz - reach - this.z0) / this.cell)), k1 = Math.min(this.nz - 1, Math.floor((cz + reach - this.z0) / this.cell));
-    const nc = this.circles.length / 5, nb = this.boxes.length / 8;
-    this.now = (this.now + 1) >>> 0; if (this.now === 0) { this.stamp.fill(0); this.now = 1; }
+    this.count = 0; this.lightCount = 0;
+    const cx = this.qx, cz = this.qz, lo = this.qlo, hi = this.qhi, reach = this.qhl + this.qhw, light = this.qlight;
+    // the box round the query: whatever lies wholly outside it is missed at once
+    const ax0 = cx - reach, ax1 = cx + reach, az0 = cz - reach, az1 = cz + reach;
+    const i0 = Math.max(0, Math.floor((ax0 - this.x0) / this.cell)), i1 = Math.min(this.nx - 1, Math.floor((ax1 - this.x0) / this.cell));
+    const k0 = Math.max(0, Math.floor((az0 - this.z0) / this.cell)), k1 = Math.min(this.nz - 1, Math.floor((az1 - this.z0) / this.cell));
+    const nc = this.circles.length / 5, nb = this.boxes.length / 8, hc = this.heavyCircles, hb = this.heavyBoxes;
+    const C = this.circles, B = this.boxes, R = this.reach, PB = this.polyBox, PH = this.polyH, L = this.list, st = this.start, stamp = this.stamp;
+    this.now = (this.now + 1) >>> 0; if (this.now === 0) { stamp.fill(0); this.now = 1; }
+    const now = this.now;
     for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
       const cell = k * this.nx + i;
-      for (let j = this.start[cell]; j < this.start[cell + 1]; j++) {
-        const e = this.list[j], kind = e & 3, n = e >> 2, id = kind === 0 ? n : kind === 1 ? nc + n : nc + nb + n;
-        if (this.stamp[id] === this.now) continue;
-        this.stamp[id] = this.now;
-        if (kind === 0) { const C = this.circles, b = n * 5; if (C[b + 4] < lo || C[b + 3] > hi) continue; this.circle(b); }
-        else if (kind === 1) { const B = this.boxes, b = n * 8; if (B[b + 7] < lo || B[b + 6] > hi) continue; this.box(B, b, 0); }
-        else { const b = n * 4; if (this.polyH[b + 3] < lo || this.polyH[b + 2] > hi) continue; this.poly(this.polys[b], this.polys[b + 1]); }
+      for (let j = st[cell], e1 = st[cell + 1]; j < e1; j++) {
+        const e = L[j], kind = e & 3, n = e >>> 2;
+        if (kind === 0) {
+          if (n >= hc && light === 0) continue;
+          const b = n * 5, x = C[b], z = C[b + 1], r = C[b + 2];
+          if (x + r < ax0 || x - r > ax1 || z + r < az0 || z - r > az1 || C[b + 4] < lo || C[b + 3] > hi || stamp[n] === now) continue;
+          stamp[n] = now; this.alight = n >= hc && light === 2; this.aid = n;
+          this.circle(b);
+        } else if (kind === 1) {
+          if (n >= hb && light === 0) continue;
+          const b = n * 8, x = B[b], z = B[b + 1], rx = R[n * 2], rz = R[n * 2 + 1], id = nc + n;
+          if (x + rx < ax0 || x - rx > ax1 || z + rz < az0 || z - rz > az1 || B[b + 7] < lo || B[b + 6] > hi || stamp[id] === now) continue;
+          stamp[id] = now; this.alight = n >= hb && light === 2; this.aid = id;
+          this.box(B, b, 0);
+        } else {
+          const b = n * 4, id = nc + nb + n;
+          if (PB[b + 2] < ax0 || PB[b] > ax1 || PB[b + 3] < az0 || PB[b + 1] > az1 || PH[b + 3] < lo || PH[b + 2] > hi || stamp[id] === now) continue;
+          stamp[id] = now; this.alight = false;
+          this.poly(this.polys[b], this.polys[b + 1]);
+        }
       }
     }
+    this.alight = false;
     const K = this.cars, rq = this.qhl + this.qhw;
     for (let j = 0; j < this.carCount; j++) {
       const b = j * 8, dx = K[b] - cx, dz = K[b + 1] - cz, r = rq + K[b + 2] + K[b + 3];
@@ -113,9 +188,12 @@ export class Solid {
 
   /** a touch to add (add() reads these) */
   private apx = 0; private apz = 0; private anx = 0; private anz = 0; private adepth = 0; private avx = 0; private avz = 0;
+  /** the shape being tested: listed apart (qlight 2) rather than touched, and its id */
+  private alight = false; private aid = 0;
   private add(): void {
     const depth = this.adepth;
     if (!(depth > 0)) return;
+    if (this.alight) { if (this.lightCount < MOST_LIGHTS) this.lights[this.lightCount++] = this.aid; return; }
     const T = this.touches;
     let at = this.count;
     if (at === MOST_TOUCHES) { if (depth <= T[at - 1].depth) return; at--; } else this.count++;
@@ -170,10 +248,24 @@ export class Solid {
   /** a building: the car's corners and the middles of its sides that are inside, and the building's corners that are inside the car */
   private poly(first: number, n: number): void {
     const V = this.corners, cx = this.qx, cz = this.qz, s = this.qs, c = this.qc, hl = this.qhl, hw = this.qhw;
+    // missed if the box's middle is outside and the outline is further from it than the box's corners
+    {
+      let inside = false, d2 = Infinity;
+      for (let j = 0, m = n - 1; j < n; m = j++) {
+        const a = (first + j) * 2, b = (first + m) * 2, ax = V[a], az = V[a + 1], bx = V[b], bz = V[b + 1];
+        if (az > cz !== bz > cz && cx < ((bx - ax) * (cz - az)) / (bz - az) + ax) inside = !inside;
+        const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez;
+        let t = l2 > 0 ? ((cx - ax) * ex + (cz - az) * ez) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const px = ax + ex * t - cx, pz = az + ez * t - cz, e2 = px * px + pz * pz;
+        if (e2 < d2) d2 = e2;
+      }
+      if (!inside && d2 > hl * hl + hw * hw) return;
+    }
     // the deepest point, or the middle of those as deep as it within 2 cm (a nose square on a wall is pushed at its middle, not at one corner)
     let best = 0, bx = 0, bz = 0, bnx = 0, bnz = 0, sx = 0, sz = 0, many = 0;
-    for (let k = 0; k < SAMPLES.length; k += 2) {
-      const f = SAMPLES[k], r = SAMPLES[k + 1];
+    const SM = hl <= 0.5 && hw <= 0.5 ? SMALL : SAMPLES;
+    for (let k = 0; k < SM.length; k += 2) {
+      const f = SM[k], r = SM[k + 1];
       const qx = cx + s * f * hl + c * r * hw, qz = cz + c * f * hl - s * r * hw;
       // inside the outline? (crossing number)
       let inside = false;

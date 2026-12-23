@@ -338,7 +338,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
     const back = -(dx * ox + dz * oz);
     if (back > 0 && (back > fw || (back === fw && o2.id > c.id))) return;
     const p = c.path, rear = o2.length / 2 - 0.4, tx = o2.x - ox * rear, tz = o2.z - oz * rear, u = c.s + Math.max(0, (tx - c.x) * hx + (tz - c.z) * hz);
-    if (u <= p.len) at(p, u, q); else { const n = p.turn ? p.turn.to : c.next; if (!n) return; at(n, u - p.len, q); }
+    if (u > p.len && !p.turn && !c.next) return;
+    spot(c, u, q);                                                    // where it will drive, moved aside as it will be before and after a junction
     if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > 2.7) return;
     const g = u - c.s - c.length / 2 - 0.4;
     if (g < gap && g > -1.5) { gap = Math.max(0.3, g); lead = Math.max(0, o2.v * w); }

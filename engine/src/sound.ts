@@ -307,8 +307,8 @@ export class Sound {
       if (v > 0.45 && this.thumpWait[j] <= 0) { bump = Math.max(bump, Math.min(1, v / 1.8)); this.thumpWait[j] = 0.15; }
     }
     if (bump > 0) { this.thump.gain.cancelScheduledValues(t); this.thump.gain.setValueAtTime(0.7 * bump, t); this.thump.gain.setTargetAtTime(0, t + 0.01, 0.05); }
-    // what it hits: a knock, or a scrape while it slides along
-    const hit = d.crash;
+    // what it hits: a knock (also a light thing knocked aside), or a scrape while it slides along
+    const hit = Math.max(d.crash, d.knock);
     if (hit > 1.5) { this.knock.gain.cancelScheduledValues(t); this.knock.gain.setValueAtTime(Math.min(0.7, hit / 8), t); this.knock.gain.setTargetAtTime(0, t + 0.02, 0.12); }
     this.to(this.scrape.gain, hit > 0.15 && hit <= 1.5 ? 0.15 + 0.3 * (hit / 1.5) : 0, t, hit > 0.15 ? 0.01 : 0.08);
     // the horn
