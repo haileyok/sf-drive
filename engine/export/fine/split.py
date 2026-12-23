@@ -21,6 +21,8 @@ import numpy as np
 
 from tiles import TILE, sfm
 import decks
+import squares
+import markers
 
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 GRID = 256.0
@@ -29,7 +31,7 @@ SKIRT = 0.4                                            # m: how deep the ground 
 # surfaces that close with a skirt there (not what lies on others: paint, tar, patches, seams; not structures, whose undersides may be seen;
 # not water, which meets its neighbour at one level); the round's names and fine/build.py's
 SKIRTED = {"road", "parking", "sidewalk", "median", "ramp", "curb", "kerb", "tactile", "path", "yard", "lot", "grass", "meadow", "dirt", "mulch",
-           "rock", "pitch", "brick", "ivy", "weeds", "terrain", "bed", "stairs", "slab", "gutter", "paver", "flag", "bed soil", "step", "pothole"}
+           "rock", "pitch", "brick", "ivy", "weeds", "terrain", "bed", "stairs", "slab", "gutter", "paver", "flag", "bed soil", "step", "pothole"} | squares.SKIRTED
 
 
 def cell_of(x, z):
@@ -171,7 +173,9 @@ def main(region, cells):
     (region / "tile").mkdir(exist_ok=True)
     (region / "rest").mkdir(exist_ok=True)
     for c, ms in tiles_out.items():
-        ms = merge_names(ms)
+        ms = merge_names(squares.dress(merge_names(ms), ORIGIN))      # squares, paths, beds, lots by what they are made of; lawns' edges (squares.py)
+        wb = (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1))
+        ms += markers.street(ms, ORIGIN, box=wb)                      # raised markers: yellow between double yellow lines, blue at hydrants
         # the landmarks' share (fine/decks.py): their own ground a hole, the decks a slab of ours, the rest of them theirs
         ms, _ = decks.landmarks_ground(ms, (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1)))
         # the ground closes at the tile's border with a skirt (in the scene's frame, where the cuts lie exactly on the border too)

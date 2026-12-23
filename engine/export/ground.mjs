@@ -68,7 +68,8 @@ function readSfm(file) {
 
 const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 
-// our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar, 8 tactile, 9 gutter, 10 scored walk, 11 plain in fields),
+// our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar, 8 tactile, 9 gutter, 10 scored walk, 11 plain in fields,
+// 12 units: slabs, brick, setts, pavers, 13 walk in fields),
 // scan and the reflectance it should
 // have on average, a second scan (and its reflectance) mixed in, a third (asphalt: the road's own 30 m scan; walk: stains), how much it strays at
 // large, how much darker it gets when wet, `scale` how much larger than its own size the scan is laid; `plain` stays in the pbr family.
@@ -90,7 +91,7 @@ const KINDS = {
   lot: { kind: 11, scan: 'dirty_concrete', refl: 0.22, b: ['concrete_floor_02', 0.2], vary: 0.1, soak: 0.4, ownUv: true },
   paving: { kind: 0, scan: 'floor_pavement', refl: 0.28, vary: 0.06, soak: 0.4 },
   brick: { kind: 0, scan: 'floor_pavement', refl: 0.18, tint: [1.0, 0.55, 0.42], vary: 0.08, soak: 0.4 },
-  grass: { kind: 0, scan: 'Grass004', refl: 0.08, vary: 0.15, soak: 0.2 },
+  grass: { kind: 0, scan: 'Grass004', refl: 0.08, vary: 0.15, soak: 0.2 },               // (rough and colour: ground.wgsl ground_what)
   wild: { kind: 0, scan: 'Grass004', refl: 0.06, tint: [0.85, 0.9, 0.7], vary: 0.2, soak: 0.2 },
   dirt: { kind: 0, scan: 'park_dirt', refl: 0.12, vary: 0.12, soak: 0.45 },
   soil: { kind: 0, scan: 'park_dirt', refl: 0.08, tint: [0.9, 0.85, 0.8], vary: 0.1, soak: 0.45 },
@@ -111,8 +112,33 @@ const KINDS = {
   deck_paint_yellow: { kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
   paint_white: { map: true, kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
   paint_yellow: { map: true, kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
-  paint_red: { map: true, kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
+  paint_red: { map: true, kind: 3, paint: [0.36, 0.034, 0.024], rough: 0.6 },              // the transit lanes' red (ground_paint: it wears less)
   paint_green: { map: true, kind: 3, paint: [0.08, 0.30, 0.10], rough: 0.5 },
+  // squares, paths, play, beds (fine/squares.py): units the program lays (kind 12: uv.x the pattern, uv.y direction + 4 * variant, ground_units),
+  // concrete in fields with the walk's look (kind 13, ground_fields), the rest scans as they are
+  granite: { kind: 12, scan: 'granular_concrete', refl: 0.34, tint: [0.95, 0.965, 1.0], b: ['gravel_concrete', 0.32], vary: 0.05, soak: 0.3, ownUv: true },
+  brick_pavers: { kind: 12, scan: 'granular_concrete', refl: 0.17, tint: [1.0, 0.42, 0.27], vary: 0.06, soak: 0.45, ownUv: true },
+  setts: { kind: 12, scan: 'granular_concrete', refl: 0.22, tint: [0.96, 0.96, 0.98], b: ['gravel_concrete', 0.2], vary: 0.08, soak: 0.35, ownUv: true },
+  lid: { kind: 12, scan: 'concrete_floor_02', refl: 0.26, b: ['granular_concrete', 0.26], vary: 0.08, soak: 0.4, ownUv: true },
+  pavers: { kind: 12, scan: 'granular_concrete', refl: 0.27, tint: [0.98, 0.96, 0.93], b: ['gravel_concrete', 0.26], vary: 0.05, soak: 0.45, ownUv: true },
+  path_concrete: { kind: 13, scan: 'gravel_concrete', refl: 0.32, tint: [0.9, 0.93, 0.98], b: ['granular_concrete', 0.3], vary: 0.07, soak: 0.45, ownUv: true },
+  aggregate: { kind: 13, scan: 'granular_concrete', refl: 0.25, tint: [1.0, 0.98, 0.95], b: ['gravel_concrete', 0.25], vary: 0.06, soak: 0.45, ownUv: true },
+  path_asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.115, b: ['clean_asphalt', 0.105], c: 'aerial_asphalt_01', vary: 0.14, soak: 0.3 },
+  dg: { kind: 0, scan: 'gravelly_sand', refl: 0.24, tint: [0.97, 0.93, 0.86], b: ['park_dirt', 0.18], vary: 0.08, soak: 0.45 },
+  rubber: { kind: 0, scan: 'granular_concrete', refl: 0.09, tint: [1.0, 0.42, 0.3], vary: 0.12, soak: 0.2, rough: 1.0 },
+  sand: { kind: 0, scan: 'gravelly_sand', refl: 0.3, tint: [1.0, 0.97, 0.9], vary: 0.1, soak: 0.5 },
+  mulch: { kind: 0, scan: 'wood_chips', refl: 0.07, vary: 0.15, soak: 0.5 },
+  ivy: { kind: 0, scan: 'Grass004', refl: 0.045, tint: [0.6, 0.8, 0.5], b: ['park_dirt', 0.05], vary: 0.2, soak: 0.2 },
+  gravel: { kind: 0, scan: 'gravel_floor_02', refl: 0.3, rough: 1.8, vary: 0.08, soak: 0.35 },
+  weeds: { kind: 0, scan: 'park_dirt', refl: 0.1, b: ['Grass004', 0.07], vary: 0.15, soak: 0.4 },
+  // where a lawn meets paving: a concrete mow strip, a granite kerb, an edge of weathering steel
+  edge_concrete: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
+  edge_stone: { kind: 4, scan: 'granular_concrete', refl: 0.3, tint: [0.95, 0.965, 1.0], b: ['gravel_concrete', 0.3], vary: 0.05, soak: 0.3 },
+  edge_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.2, tint: [0.75, 0.5, 0.38], metal: 0, rough: 0.9 },
+  // raised pavement markers (fine/markers.py): plastic housings, their faces the reflectors
+  marker_white: { plain: [0.7, 0.7, 0.68], rough: 0.3 },
+  marker_yellow: { plain: [0.72, 0.5, 0.05], rough: 0.3 },
+  marker_blue: { plain: [0.02, 0.08, 0.4], rough: 0.3 },
   steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.3, metal: 1 },
   kerb_steel: { kind: 6, scan: 'rusty_metal_02', refl: 0.25, metal: 1, rough: 0.9, vary: 0.6 },
 };
@@ -125,10 +151,14 @@ const BY_NAME = {
   slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', seam: 'tar', patch: 'patch', 'patch new': 'patch_new', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
   paver: 'paver', 'paver joint': 'joint', flag: 'flag', 'flag joint': 'joint', step: 'walk', 'step riser': 'walk', 'step side': 'walk',
   bed: 'soil',
+  'plaza granite': 'granite', 'plaza brick': 'brick_pavers', 'plaza setts': 'setts', 'plaza lid': 'lid', 'path concrete': 'path_concrete', 'path aggregate': 'aggregate',
+  'path asphalt': 'path_asphalt', 'path dg': 'dg', 'path earth': 'dirt', 'path pavers': 'pavers', 'path brick': 'brick_pavers', 'path setts': 'setts',
+  'path granite': 'granite', 'path mulch': 'mulch', 'path rubber': 'rubber', 'play rubber': 'rubber', 'play sand': 'sand', 'yard mulch': 'mulch',
+  'yard ivy': 'ivy', 'yard gravel': 'gravel', 'yard weeds': 'weeds', 'edge concrete': 'edge_concrete', 'edge stone': 'edge_stone', 'edge steel': 'edge_steel',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 // (paint goes by its material: roadwear's parking bays are `bays` of paint_white and paint_yellow; lots, yards and stairs by theirs)
-const kindOf = (m) => (m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
+const kindOf = (m) => (m.material.startsWith('marker_') ? m.material : m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
   : m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
 
 /** col.a of a mesh that brings none, by kind (a missing col reads as white with a = 1): a walk some dirt, a kerb no paint, paint little wear. */

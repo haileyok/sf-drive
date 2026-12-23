@@ -33,6 +33,8 @@ from tiles import R7, TILE, sfm  # noqa: E402
 import split as sp  # noqa: E402
 import decks  # noqa: E402
 import cutout  # noqa: E402
+import squares  # noqa: E402
+import markers  # noqa: E402
 
 gm = importlib.import_module("map")
 
@@ -226,7 +228,8 @@ def tile(out, i, j, paint):
     pieces += land_piece(box, have)
     slabs, tops = decks.slabs(box)
     pieces += slabs
-    ms = merge(pieces)
+    ms = merge(squares.dress(merge(pieces)))     # squares, paths, beds and lots by what they are made of, edges at the lawns (fine/squares.py)
+    ms += markers.street(ms, box=box)            # raised markers: yellow on the double yellow lines, blue at hydrants (fine/markers.py)
     holes = decks.site_holes(box)
     if holes is not None:                        # the landmarks' own ground: a hole in ours
         ms, _ = cutout.cut(ms, holes, (0.0, 0.0))
