@@ -10,6 +10,7 @@
  */
 import { readFileSync, openSync, readSync, closeSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { PARTS, ORIGIN, FINE_PARTS, PLAIN_PARTS } from './part.mjs';
 
 const CELL = 2;
@@ -24,11 +25,28 @@ function tileHeights(box) {
     if (!g || !existsSync(join(parts, d, g.file))) continue;
     const size = g.step * g.n;
     if (g.x0 + size < box[0] || g.x0 > box[2] || g.z0 + size < box[1] || g.z0 > box[3]) continue;
-    const b = readFileSync(join(parts, d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    const b = readFileSync(join(parts, d, g.file));
     seen.add(d);
+    if (g.file.endsWith('.pak')) { out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size, ...readPak(gunzipSync(b)) }); continue; }
+    const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
     out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
   }
   return out;
+}
+
+/** The heights and kinds of a plain tile's `ground.pak` once ungzipped (engine/src/groundpak.ts readGroundPak): kinds, then the heights in steps as what the
+ *  predictor left + below - below-left leaves, zigzagged, low bytes then high bytes; NaN where there is no ground. */
+function readPak(raw) {
+  if (raw[0] !== 0x53 || raw[1] !== 0x46 || raw[2] !== 0x47 || raw[3] !== 0x31) throw new Error('ground.pak: not SFG1');
+  const d = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), n = d.getUint32(4, true), base = d.getFloat32(20, true), step = d.getFloat32(24, true), N = n * n;
+  if (raw.length < 32 + 3 * N) throw new Error('ground.pak: short');
+  const k = raw.slice(32, 32 + N), lo = raw.subarray(32 + N, 32 + 2 * N), hi = raw.subarray(32 + 2 * N, 32 + 3 * N), q = new Uint16Array(N), h = new Float32Array(N);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) {
+    const p = y === 0 ? (x === 0 ? 0 : q[i - 1]) : x === 0 ? q[i - n] : q[i - 1] + q[i - n] - q[i - n - 1], z = lo[i] | (hi[i] << 8), r = z & 1 ? -((z + 1) >> 1) : z >> 1;
+    q[i] = (p + r) & 0xffff;
+    h[i] = k[i] === 255 ? NaN : base + step * q[i];
+  }
+  return { h, k };
 }
 
 /** A tile's height at (x, z): bilinear between the four nearest cells of the kind of the cell (x, z) lies in, else that cell's own, else the
