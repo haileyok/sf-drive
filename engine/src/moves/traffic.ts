@@ -19,11 +19,19 @@
  * nothing after it (`portal` 1) a car is gone at its end; where one comes out of one (`portal` 2, `onto` metres from its start) cars may come in sight. A long
  * freeway lane lies in the tile of its end: a turn into it names that tile (`home`), which is asked for while the turn's tile is near.
  *
+ * Lanes beside each other the same way (one street's: export/traffic.mjs names them `edge:dir:n`) let a car change over: to pass one that stands or crawls by
+ * itself (a van double parked, a bus at its stop, a cable car with room ahead; not a queue before a junction), or, as it comes onto a lane, to get to a turn
+ * that only the lane beside it has (LC_TURNS of those that could). Its blinker goes LC_SIGNAL seconds first; it moves over in LC_SECS seconds (LC_MIN to
+ * LC_MAX metres) only when the gaps behind and ahead in the other lane are safe for both speeds, never nearer than LC_STOP to the stop line except to turn,
+ * and done before it; one that can't get over in time for its turn keeps to its own way. Whoever follows in the old lane keeps behind it until it is out.
+ * Delivery vans double park in the kerb lane of such streets downtown, in Chinatown and in the Mission (DPARK_AT): DPARK_MIN to DPARK_MAX seconds in the
+ * middle of a block, hazards on, a little over towards the parked cars; some are there already when the eye comes.
+ *
  * Time: every car looks around and moves 15 times a second, a quarter of them at a time, so that every frame does about as much; those beyond 125 m half as often (back
  * at the full rate nearer than 115 m), half of them in one step and half in the next. What is drawn lies one step behind (two for those at half the rate) and glides
  * between the poses on either side of that moment: the body, the two front wheels (they steer), the rear wheels as one (rolling). Going from one rate to the other the
  * picture lags less or more by a tenth of the time that passes, so that nobody sees a car stand or jump. The nearest cars within 70 m get a driver from a few places of their own.
- * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl).
+ * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl); hazards: both blinkers.
  * Lenses: the 128 signal heads nearest the eye within 150 m get a place each, its lit lens as its plan says (the heads of part props are dark where a plan rules them).
  * Where the heads of part props shine by themselves (moves.json without forms: export/signal_lenses.mjs) there are no such places.
  */
@@ -91,7 +99,9 @@ interface Lane { name: string; street: string; ctl: number; group: Group | null;
    *  tunnel, or from off the map: `onto` metres from its start, where it comes onto it) */
   portal: number; onto: number;
   /** a freeway's or its ramp's: from one into another a car goes on while the one ahead beyond moves (no queue on the way as at a street's junction) */
-  fast: boolean }
+  fast: boolean;
+  /** the lane beside it on the left and on the right, the same way (of the same street, 2 to 5.5 m away): a car may change over to it */
+  lc: Path | null; rc: Path | null }
 /** A bend that two lanes of one street going opposite ways share: one way at a time. held: the cars in it (or on their way in) from either side; wait: those
  *  that stand before it; n: the lanes here that have it */
 interface Sec { key: string; held: [Car[], Car[]]; wait: [Car[], Car[]]; n: number }
@@ -124,6 +134,18 @@ function at(p: Path, s: number, out: Spot): void {
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m] <= s) lo = m; else hi = m - 1; }
   const l = c[lo + 1] - c[lo] || 1e-6, t = (s - c[lo]) / l, x = p.pts[lo * 2], z = p.pts[lo * 2 + 1], ex = p.pts[lo * 2 + 2] - x, ez = p.pts[lo * 2 + 3] - z;
   out.x = x + ex * t; out.z = z + ez * t; out.dx = ex / l; out.dz = ez / l;
+}
+/** The metres along p nearest to (x, z), looking within 25 m of `guess`. */
+function nearest(p: Path, x: number, z: number, guess: number): number {
+  const c = p.cum, n = c.length;
+  let best = guess, bd = 1e18;
+  for (let i = 0; i + 1 < n; i++) {
+    if (c[i + 1] < guess - 25 || c[i] > guess + 25) continue;
+    const ax = p.pts[i * 2], az = p.pts[i * 2 + 1], ex = p.pts[i * 2 + 2] - ax, ez = p.pts[i * 2 + 3] - az, l2 = ex * ex + ez * ez || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2)), dx = ax + ex * t - x, dz = az + ez * t - z, d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = c[i] + t * (c[i + 1] - c[i]); }
+  }
+  return best;
 }
 /** Metres to the right that a car keeps from its lane `k` metres before or behind a junction. */
 function beside(o: number[] | null, k: number): number {
@@ -171,6 +193,12 @@ interface Car {
   rest: boolean; drawn: boolean; near: boolean;
   /** not shown yet: one of the first cars (or after a jump) whose group still drives its first seconds */
   hid: boolean;
+  /** changing lanes: the side it wants to go to (-1 left, 1 right, its blinker), since when, why (PASS, TURN), to which lane and for which turn of it (TURN);
+   *  while it moves over: the lane it comes from, metres along its new lane where it begins (its front axle) and how long it takes, how far to the right the
+   *  old lane lies, the old lane's metres minus the new one's */
+  lcWant: number; lcAt: number; lcWhy: number; lcTo: Path | null; lcTurn: Path | null; lcFrom: Path | null; lcS0: number; lcLen: number; lcOff: number; lcDs: number;
+  /** double parked: seconds it still stands there with its hazards on (0: it drives); where on its lane it means to stop for it (0: nowhere), and how long */
+  dpark: number; dparkS: number; dparkFor: number;
 }
 
 /** It stands so many seconds at a stop, and moves over by so much for it (buses). */
@@ -199,6 +227,21 @@ const FAR = 125 * 125, NEARER = 115 * 115, CATCH = 0.1;
 const CELL = 32, ROW = 64;
 /** Springs: how fast the body follows the road and the brakes, at one step. */
 const K9 = 1 - Math.exp(-9 * TICK), K22 = 1 - Math.exp(-22 * TICK), K9_2 = 1 - Math.exp(-18 * TICK), K22_2 = 1 - Math.exp(-44 * TICK);
+/**
+ * Lane changes: metres it takes to move over at speed v (LC_SECS seconds, LC_MIN to LC_MAX metres); seconds its blinker goes before it moves; nearer than
+ * LC_STOP to the stop line nobody begins one, except to get to its turn; how much further back it waits behind one that stands while it wants to pass it.
+ */
+const LC_SECS = 3.5, LC_MIN = 7, LC_MAX = 45, LC_SIGNAL = 1.4, LC_STOP = 25, LC_ROOM = 3.5, PASS = 1, TURN = 2;
+/** Of the cars that come onto a lane beside which another one goes where this one doesn't (a turn), so many want that turn and change over for it. */
+const LC_TURNS = 0.3;
+/**
+ * Double parking: delivery vans stop in the kerb lane of a street with a lane beside it the same way, hazards on, DPARK_MIN to DPARK_MAX seconds, in the
+ * middle of a block, downtown, in Chinatown and in the Mission (scene x, z and radius; the full share within half of it). Of the cars that come in there,
+ * DPARK_VANS are vans; of the vans that come onto such a lane, DPARK_SHARE stop.
+ */
+const DPARK_AT: number[][] = [[320, -985, 750], [120, -1385, 500], [620, -1435, 450], [40, -375, 380], [-1250, -3735, 650], [-1080, -4635, 750]];
+const DPARK_MIN = 60, DPARK_MAX = 240, DPARK_VANS = 0.12, DPARK_SHARE = 0.35;
+const dparkHere = (x: number, z: number): number => { let w = 0; for (const [cx, cz, r] of DPARK_AT) w = Math.max(w, Math.min(1, Math.max(0, (1 - Math.hypot(x - cx, z - cz) / r) * 2))); return w; };
 /** Head lamps: so many cars get lights of their own, two each. */
 const LAMPS = 12, LAMP = { lumens: 1100, color: [1, 0.85, 0.74], angle: [14, 38] as [number, number] };
 
@@ -250,7 +293,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12],
   }));
   const ofKind = (k: string): Body[] => bodies.filter((b) => b.kind === k);
-  const ordinary = bodies.filter((b) => b.share > 0 && !b.transit);
+  const ordinary = bodies.filter((b) => b.share > 0 && !b.transit), vans = ofKind('van');
   let shareSum = 0;
   for (const b of ordinary) shareSum += b.share;
 
@@ -290,7 +333,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const j = p.raw!;
       if (j.lane) {
         const l = j.lane;
-        p.lane = { name: l.name ?? '', street: l.street ?? '', ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : l.ctl === 'yield' ? YIELD : NONE, group: grp(l.group), left: grp(l.left), stop: l.stop, busy: l.busy, turns: [], halts: l.halts, box: l.box ?? 0, narrow: null, portal: l.portal ?? 0, onto: l.onto ?? 0, fast: !!l.fast };
+        p.lane = { name: l.name ?? '', street: l.street ?? '', ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : l.ctl === 'yield' ? YIELD : NONE, group: grp(l.group), left: grp(l.left), stop: l.stop, busy: l.busy, turns: [], halts: l.halts, box: l.box ?? 0, narrow: null, portal: l.portal ?? 0, onto: l.onto ?? 0, fast: !!l.fast, lc: null, rc: null };
         const nw = l.narrow;
         if (nw) {                                                           // the same bend from either lane, whichever tile comes first
           p.lane.narrow = [];
@@ -327,6 +370,22 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       p.raw = null;
     }
     for (const p of t.lanes) { const w = waiting.get(p.id); if (w) { for (const q of w) { q.turn!.to = p; p.feeds.push(q); } waiting.delete(p.id); } }
+    // the lanes beside each other the same way (one street's: `edge:dir:n`, all in the tile of their end): the nearest on either side 2 to 5.5 m away over
+    // the middle, in line with it
+    const ways = new Map<string, Path[]>(), q: Spot = { x: 0, z: 0, dx: 0, dz: 0 }, r: Spot = { x: 0, z: 0, dx: 0, dz: 0 };
+    for (const p of t.lanes) { const nm = p.lane!.name, k = nm.lastIndexOf(':'); if (k > 0) { const key = nm.slice(0, k), w = ways.get(key); if (w) w.push(p); else ways.set(key, [p]); } }
+    for (const w of ways.values()) if (w.length > 1) for (const p of w) {
+      at(p, p.len / 2, q);
+      let left = -1e9, right = 1e9;
+      for (const o2 of w) {
+        if (o2 === p || Math.abs(o2.len - p.len) > 0.25 * p.len + 3) continue;
+        at(o2, nearest(o2, q.x, q.z, o2.len / 2), r);
+        if (r.dx * q.dx + r.dz * q.dz < 0.95) continue;
+        const lat = (r.x - q.x) * q.dz - (r.z - q.z) * q.dx;
+        if (lat >= 2 && lat <= 5.5 && lat < right) { right = lat; p.lane!.rc = o2; }
+        if (lat <= -2 && lat >= -5.5 && lat > left) { left = lat; p.lane!.lc = o2; }
+      }
+    }
     // where cars come in: lanes long enough that somebody drives on, by length and how busy they are
     const cum = new Float64Array(t.lanes.length);
     let sum = 0;
@@ -415,6 +474,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
     pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false, hid: false,
+    lcWant: 0, lcAt: 0, lcWhy: 0, lcTo: null, lcTurn: null, lcFrom: null, lcS0: 0, lcLen: 0, lcOff: 0, lcDs: 0, dpark: 0, dparkS: 0, dparkFor: 0,
   });
   if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
     const t = newTile('inline', 0, 0, { plans: data.plans ?? [], paths: data.paths, heads: data.heads ?? [] });
@@ -444,6 +504,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     loose(c);
     if (c.body.transit) kinds[c.body.kind]--;
     c.live = false; live--; c.gone = frame; c.route = null; c.line = -1; c.next = null; c.prev = null; c.hid = false;
+    c.lcWant = 0; c.lcAt = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; c.lcFrom = null; c.dpark = 0; c.dparkS = 0;
   };
   const hold = (p: Path, c: Car): void => { if (p.held.indexOf(c) < 0) p.held.push(c); };
   /** It lets go of its bend, or stops waiting for it. */
@@ -491,8 +552,9 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   /** The stops of the lane a bus is on; null for everybody else. */
   const stops = (c: Car): number[] | null => (c.body.transit && c.path.lane ? c.path.lane.halts : null);
 
-  const choose = (c: Car): void => {
-    const t = c.path.lane!.turns;
+  /** Its way at the end of its lane. `plan`: as it comes onto the lane, it may want a turn that only the lane beside it has, and change over for it. */
+  const choose = (c: Car, plan = false): void => {
+    const lane = c.path.lane!, t = lane.turns;
     c.go = false; c.stood = 0; c.since = 0; c.stuck = 0;
     if (c.route) {
       const id = c.route.get(c.path.id);
@@ -501,14 +563,38 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     let sum = 0;
     for (const p of t) { const to = p.turn!.to; if (to) sum += WEIGHT[p.turn!.way] * (0.4 + to.lane!.busy); }
     c.next = null;
-    if (sum <= 0) return;
-    let x = rnd() * sum;
-    for (const p of t) { const to = p.turn!.to; if (!to) continue; c.next = p; if ((x -= WEIGHT[p.turn!.way] * (0.4 + to.lane!.busy)) <= 0) break; }
+    if (sum > 0) {
+      let x = rnd() * sum;
+      for (const p of t) { const to = p.turn!.to; if (!to) continue; c.next = p; if ((x -= WEIGHT[p.turn!.way] * (0.4 + to.lane!.busy)) <= 0) break; }
+    }
+    if (!plan || c.body.transit) return;
+    // a van in the kerb lane of a street with a lane beside it: a delivery, double parked in the middle of the block
+    if (c.body.kind === 'van' && lane.lc && !lane.rc && !lane.fast && !lane.narrow && c.dpark <= 0) {
+      const lo = Math.max(c.s + 15, 30), hi = lane.stop - 45;
+      if (hi > lo) { at(c.path, (lo + hi) / 2, o); if (rnd() < DPARK_SHARE * dparkHere(o.x, o.z)) { c.dparkS = lo + rnd() * (hi - lo); c.dparkFor = DPARK_MIN + rnd() * (DPARK_MAX - DPARK_MIN); return; } }
+    }
+    if (c.path.len - c.s < 60 || rnd() > LC_TURNS) return;
+    // a turn of the lane beside it that its own lane doesn't have (either side first)
+    const first = rnd() < 0.5 ? -1 : 1;
+    for (let side = first, n = 0; n < 2; n++, side = -side) {
+      const o2 = side < 0 ? lane.lc : lane.rc;
+      if (!o2) continue;
+      let w = 0, pick: Path | null = null;
+      for (const p of o2.lane!.turns) {
+        const tn = p.turn!, to = tn.to;
+        if (!to || t.some((u) => u.turn!.way === tn.way)) continue;
+        const k = WEIGHT[tn.way] * (0.4 + to.lane!.busy);
+        w += k;
+        if (rnd() * w < k) pick = p;
+      }
+      if (pick) { c.lcWant = side; c.lcAt = 0; c.lcWhy = TURN; c.lcTo = o2; c.lcTurn = pick; return; }
+    }
   };
 
   const add = (c: Car, lane: Path, s: number, body: Body, line: number, vmax: number): void => {
     c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = Math.min(lane.speed * 0.6, body.vmax * 0.6, vmax); c.a = 0; c.length = body.length; c.base = body.base;
     c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0; c.nar = null; c.narLeft = -1;
+    c.lcWant = 0; c.lcAt = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; c.lcFrom = null; c.dpark = 0; c.dparkS = 0;
     c.hid = hiding; c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
     c.word = ((paint(body.paints ?? data.paints) & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
@@ -517,7 +603,8 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     if (body.transit) kinds[body.kind]++;
     const calls = stops(c);
     while (calls && c.halt < calls.length && calls[c.halt] < s + c.length / 2) c.halt++;
-    choose(c);
+    choose(c, true);
+    if (c.dparkS > 0 && s > 30 && s < lane.lane!.stop - 45 && rnd() < 0.5) { c.dpark = c.dparkFor * (0.2 + 0.8 * rnd()); c.dparkS = 0; c.v = 0; c.over = 0.35; }   // there already
     const l = lane.on;
     l.push(c); l.sort((a, b) => b.s - a.s);
     place(c);
@@ -575,6 +662,86 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     return true;
   };
 
+  // ---- changing lanes
+  const stats = { changes: 0, passing: 0, turning: 0, gaveUp: 0, parked: 0 };
+  const sp: Spot = { x: 0, z: 0, dx: 0, dz: 0 };
+  const lcLen = (v: number): number => Math.min(LC_MAX, Math.max(LC_MIN, v * LC_SECS));
+  /** How far to the right of its new lane a car that changes over is, u metres along that lane (its old lane's offset, going to nothing). */
+  const lcShift = (c: Car, u: number): number => { const t = (u - c.lcS0) / c.lcLen; return t <= 0 ? c.lcOff : t >= 1 ? 0 : c.lcOff * (1 - t * t * (3 - 2 * t)); };
+  /** Does it stand or crawl by itself, so that those behind may pass it: double parked, a bus at its stop, one slower by make (a cable car) with room ahead. */
+  const stands = (k: Car, want: number): boolean => {
+    if (k.dpark > 0) return true;
+    if (k.body.kerb && (k.wait > 0 || (k.over > 0.15 && k.v < 3))) return true;
+    if (k.body.vmax + 2 > want || !k.path.lane) return false;
+    const row = k.path.on, i = row.indexOf(k);
+    return i < 1 ? k.path.lane.stop - k.s - k.length / 2 > 40 : row[i - 1].s - row[i - 1].length / 2 - k.s - k.length / 2 > 20;
+  };
+  /** The one that stands ahead of car i of a row, or at the head of the queue it waits in; null if it waits for the junction or follows a moving car. */
+  const standing = (row: Car[], i: number, want: number): Car | null => {
+    for (let j = i - 1, n = 0; j >= 0 && n < 6; j--, n++) {
+      const k = row[j];
+      if (stands(k, want)) return k;
+      if (k.v > 2 || j === 0 || row[j - 1].s - row[j - 1].length / 2 - k.s - k.length / 2 > 12) return null;
+    }
+    return null;
+  };
+  /** Is there room on lane B, sB metres along it, for car c to come over in L metres (and in front of it then up to its stop line)? */
+  const safe = (c: Car, B: Path, sB: number, L: number, turning: boolean): boolean => {
+    const bl = B.lane!, half = c.length / 2, h = c.base / 2;
+    if (bl.narrow || sB < 18 || bl.stop - (sB + L + 2 * h) - half < (turning ? 4 : 8)) return false;
+    for (const k of B.on) {
+      if (k.s > sB) { const g = k.s - k.length / 2 - sB - half; if (g < 4 + c.v * 0.9 + Math.max(0, c.v - k.v) * 1.5 || (!turning && g < 40 && k.v < 2.5)) return false; }
+      else { const g = sB - half - k.s - k.length / 2; if (g < 3 + k.v * 1.1 + Math.max(0, k.v - c.v) * 1.8) return false; }
+    }
+    for (const u of B.feeds) for (const k of u.on) { const g = sB - half - (k.s - u.len) - k.length / 2; if (g < 3 + k.v * 1.1 + Math.max(0, k.v - c.v) * 1.8) return false; }
+    // one moving out of B, still partly in it
+    for (const k of pool) if (k.live && k.lcFrom === B) { const sk = k.s + k.lcDs; if (sk > sB - k.length - 8 && sk < sB + L + k.length + 8) return false; }
+    at(B, Math.min(B.len, sB + L / 2), sp);
+    if (road.me.on && Math.hypot(road.me.x - sp.x, road.me.z - sp.z) < L / 2 + 12) return false;
+    if (road.her.on && Math.hypot(road.her.x - sp.x, road.her.z - sp.z) < L / 2 + 8) return false;
+    return true;
+  };
+  /**
+   * Car c on a lane with another beside it the same way: wants to change over to pass one that stands or crawls ahead (not a queue before the junction),
+   * or to get to a turn of the lane beside it (choose()); blinks LC_SIGNAL seconds, then moves over in lcLen() metres when the gaps behind and ahead there
+   * are safe. Nobody begins one nearer than LC_STOP to the stop line, except to turn; one that can't get over for its turn in time keeps to its own way.
+   */
+  const changeLanes = (c: Car): void => {
+    const p = c.path, lane = p.lane!, h = c.base / 2, d = lane.stop - c.s - c.length / 2, L = lcLen(c.v);
+    if (c.nar || c.go || c.dpark > 0 || (!lane.lc && !lane.rc)) { if (c.lcWhy === TURN) stats.gaveUp++; c.lcWant = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; return; }
+    const row = p.on, i = row.indexOf(c), want = Math.min(p.speed * c.bold, c.body.vmax);
+    let k: Car | null = null;
+    if (c.lcWhy === TURN) {
+      if (d < L + 2 * h + 4 || !c.lcTurn!.turn!.to || (c.lcTo !== lane.lc && c.lcTo !== lane.rc)) { stats.gaveUp++; c.lcWant = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; return; }
+    } else {
+      k = i > 0 && c.s > 12 && d > LC_STOP + L + 2 * h ? standing(row, i, want) : null;
+      if (!k) { c.lcWant = 0; c.lcWhy = 0; return; }
+      if (!c.lcWhy) { c.lcWhy = PASS; c.lcWant = lane.lc ? -1 : 1; c.lcAt = 0; }
+    }
+    if (!c.lcAt) c.lcAt = Math.max(now, 1e-6);
+    if (now - c.lcAt < LC_SIGNAL) return;
+    // room before the one ahead in its own lane to move out
+    if (i > 0) { const a = row[i - 1], g = a.s - a.length / 2 - c.s - c.length / 2; if (g < 0.55 * L + 1.5) return; }
+    at(p, c.s, o);
+    const B = c.lcWhy === TURN ? c.lcTo! : c.lcWant < 0 ? lane.lc! : lane.rc!, sB = nearest(B, o.x, o.z, c.s * B.len / p.len);
+    if (!safe(c, B, sB, L, c.lcWhy === TURN)) {
+      const other = c.lcWhy === PASS ? (c.lcWant < 0 ? lane.rc : lane.lc) : null;    // to pass, the other side will do too
+      if (other) { const s2 = nearest(other, o.x, o.z, c.s * other.len / p.len); if (safe(c, other, s2, L, false)) { c.lcWant = -c.lcWant; c.lcAt = now; } }
+      return;
+    }
+    at(B, sB, q);
+    c.lcOff = (o.x - q.x) * q.dz - (o.z - q.z) * q.dx; c.lcDs = c.s - sB; c.lcLen = L; c.lcS0 = sB + h; c.lcFrom = p;
+    out(row, c);
+    const n = B.on; n.push(c);
+    c.s = sB; c.path = B; c.prev = null; c.dparkS = 0;
+    for (let j = n.length - 1; j > 0 && n[j].s > n[j - 1].s; j--) { const t = n[j]; n[j] = n[j - 1]; n[j - 1] = t; }
+    const turn = c.lcWhy === TURN ? c.lcTurn : null;
+    if (turn && turn.turn!.from === B && turn.turn!.to) { c.next = turn; c.go = false; c.stood = 0; c.since = 0; c.stuck = 0; } else choose(c);
+    if (c.lcWhy === TURN) stats.turning++; else stats.passing++;
+    stats.changes++;
+    c.lcWhy = 0; c.lcTo = null; c.lcTurn = null;
+  };
+
   // ---- looking around (sim.ts think(), without people and bicycles)
   let gap = 0, lead = 0;
   /** Car `c` follows `o` too, if that one is ahead of it on a way that runs into its own. */
@@ -588,7 +755,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     const p = c.path, rear = o2.length / 2 - 0.4, tx = o2.x - ox * rear, tz = o2.z - oz * rear, u = c.s + Math.max(0, (tx - c.x) * hx + (tz - c.z) * hz);
     if (u > p.len && !p.turn && !c.next) return;
     spot(c, u, q);                                                    // where it will drive, moved aside as it will be before and after a junction
-    if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > 2.7) return;
+    if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > (o2.lcFrom === p ? 5.3 : 2.7)) return;   // (one moving out of this lane: until it is out)
     const g = u - c.s - c.length / 2 - 0.4;
     if (g < gap && g > -1.5) { gap = Math.max(0.3, g); lead = Math.max(0, o2.v * w); }
   };
@@ -621,19 +788,34 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     if (b.length) { const k = b[b.length - 1], g = rest + t.len + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } }
   };
   const think = (c: Car, dt: number): void => {
+    if (c.path.lane && !c.lcFrom && !c.body.transit && (c.lcWhy || c.path.lane.lc || c.path.lane.rc)) changeLanes(c);
     const p = c.path;
     let want = Math.min(p.speed * (p.lane ? c.bold : 1), c.body.vmax);
     gap = 1e9; lead = 0;
     const row = p.on, i = row.indexOf(c);
-    if (i > 0) { gap = row[i - 1].s - row[i - 1].length / 2 - c.s - c.length / 2; lead = row[i - 1].v; }
+    if (i > 0) { gap = row[i - 1].s - row[i - 1].length / 2 - c.s - c.length / 2; lead = row[i - 1].v; if (c.lcWhy === PASS) gap = Math.max(0.3, gap - LC_ROOM); }   // room to pull out
+    if (c.lcFrom) {
+      // moving over: the one ahead in the old lane is in the way until the front is out of it
+      const off = Math.abs(c.lcOff - lcShift(c, c.s + c.base / 2));
+      if (off < c.body.width / 2 + 1.35) {
+        const so = c.s + c.lcDs, a = c.lcFrom.on;
+        for (let j = a.length - 1; j >= 0; j--) { const k = a[j]; if (k.s <= so) continue; const g = k.s - k.length / 2 - so - c.length / 2; if (g < gap) { gap = Math.max(0.3, g); lead = k.v; } break; }
+      }
+    }
     let stop = 1e9, halt = 1e9;
+    if (c.dparkS > 0) {                                                // on its way to double park: stops there
+      const left = c.dparkS - c.s;
+      if (left < 0.8 && c.v < 0.3) { c.dpark = c.dparkFor; c.dparkS = 0; stats.parked++; } else stop = Math.max(0.01, left);
+    }
+    if (c.dpark > 0) { stop = 0.01; if ((c.dpark -= dt) <= 0) c.dpark = 0; }
     const calls = stops(c);
     if (calls && c.halt < calls.length) {
       halt = calls[c.halt] - c.s - c.length / 2;
       if (c.v < 0.25 && halt < 1.6) { if (!c.wait) c.wait = STAND * (0.7 + 1.1 * rnd()); if ((c.wait -= dt) <= 0) { c.wait = 0; c.halt++; halt = 1e9; } }
       else if (halt < -2) { c.halt++; c.wait = 0; halt = 1e9; }
     }
-    if (c.body.kerb || c.over) c.over += ((halt < 16 && c.body.kerb ? OVER : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));
+    const parks = c.dpark > 0 || (c.dparkS > 0 && c.dparkS - c.s < 14);
+    if (c.body.kerb || c.over || parks) c.over += ((halt < 16 && c.body.kerb ? OVER : parks ? 0.35 : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));   // (a double parked van as near the parked cars as it gets)
     if (p.lane) {
       const lane = p.lane, d = lane.stop - c.s - c.length / 2, bends = p.bends;
       if (bends) for (let k = 0; k < bends.length; k += 3) if (c.s < bends[k + 1] + 1 && bends[k] - c.s < 60) want = Math.min(want, Math.sqrt(bends[k + 2] * bends[k + 2] + 2 * 1.6 * Math.max(0, bends[k] - c.s)));
@@ -690,6 +872,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     c.s += ds;
     for (let i = c.tail.length - 1; i >= 0; i--) if ((c.tailLeft[i] -= ds) <= 0) { out(c.tail[i].held, c); c.tail.splice(i, 1); c.tailLeft.splice(i, 1); }
     if (c.nar && c.narLeft >= 0 && (c.narLeft -= ds) <= 0) loose(c);
+    if (c.lcFrom && c.s - c.base / 2 >= c.lcS0 + c.lcLen) { c.lcFrom = null; c.lcWant = 0; c.lcAt = 0; }   // over
     c.brake = c.a < -0.5 || (v < 0.3 && c.v < 0.3);
     c.v = v;
     while (c.s > c.path.len) {
@@ -704,11 +887,12 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         to = c.next;
       } else to = p.turn!.to!;
       out(p.on, c);
+      if (c.lcFrom) { c.lcFrom = null; c.lcWant = 0; c.lcAt = 0; }
       if (p.turn) { c.tail.push(p); c.tailLeft.push(c.length / 2 + p.turn.clear); }   // the junction is free again once the tail is out, and out of the way
       c.s -= p.len - (p.turn ? p.turn.skip : 0); c.prev = p; c.path = to;
       const n = to.on; n.push(c);
       for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
-      if (to.lane) { c.next = null; choose(c); c.halt = 0; c.wait = 0; }
+      if (to.lane) { c.next = null; c.lcWant = 0; c.lcWhy = 0; c.lcAt = 0; c.lcTo = null; c.lcTurn = null; c.dparkS = 0; choose(c, true); c.halt = 0; c.wait = 0; }
     }
   };
 
@@ -736,6 +920,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     const h = c.base / 2;
     spot(c, c.s + h, f);
     spot(c, c.s - h, r);
+    if (c.lcFrom) { const a = lcShift(c, c.s + h), b = lcShift(c, c.s - h); f.x += f.dz * a; f.z -= f.dx * a; r.x += r.dz * b; r.z -= r.dx * b; }   // moving over
     const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz), side = c.side + c.over;
     c.x = (f.x + r.x) / 2 + (dz / l) * side; c.z = (f.z + r.z) / 2 - (dx / l) * side;
     c.heading = Math.atan2(dx, dz); c.hx = dx / l; c.hz = dz / l;
@@ -744,6 +929,8 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     c.blink = way === LEFT || way === BACK ? -1 : way === RIGHT ? 1 : 0;
     if (c.path.lane && c.path.len - c.s > 45) c.blink = 0;
     if (c.over > 0.12) c.blink = c.wait > 1.5 || (c.v > 0.3 && c.a < 0) ? 1 : -1;   // to the kerb, and out again
+    if (c.lcWant && (c.lcFrom || c.lcAt)) c.blink = c.lcWant;                       // to the lane beside it
+    if (c.dpark > 0 || (c.dparkS > 0 && c.dparkS - c.s < 12)) c.blink = 2;          // hazards
   };
 
   /** The ground under the car `s` metres along its path, on its way before or after. */
@@ -810,6 +997,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] <= y) lo = m + 1; else hi = m; }
       lane = t.lanes[lo];
       body = draw();
+      if (vans.length && lane.lane!.lc && !lane.lane!.rc) { at(lane, lane.len / 2, o); if (rnd() < DPARK_VANS * dparkHere(o.x, o.z)) body = vans[Math.floor(rnd() * vans.length)]; }
     }
     if (!lane) return false;
     // somewhere behind its stop line and out of the box at its start, the whole body
@@ -970,8 +1158,10 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
 
   const mover = {
     slots,
+    /** for tests: lane changes so far */
+    stats,
     /** for tests: what the car in each place is doing */
-    look: (i: number) => { const c = pool[i]; return c && c.live ? { id: c.id, kind: c.body.kind, path: c.path.id, lane: !!c.path.lane, s: +c.s.toFixed(2), len: +c.path.len.toFixed(2), stop: c.path.lane ? c.path.lane.stop : -1, next: c.next ? c.next.id : -1, go: c.go, v: +c.v.toFixed(2), line: c.line, halt: c.halt, prev: c.prev ? c.prev.id : -1 } : null; },
+    look: (i: number) => { const c = pool[i]; return c && c.live ? { id: c.id, kind: c.body.kind, path: c.path.id, lane: !!c.path.lane, s: +c.s.toFixed(2), len: +c.path.len.toFixed(2), stop: c.path.lane ? c.path.lane.stop : -1, next: c.next ? c.next.id : -1, go: c.go, v: +c.v.toFixed(2), line: c.line, halt: c.halt, prev: c.prev ? c.prev.id : -1, from: c.lcFrom ? c.lcFrom.id : -1, want: c.lcWant, park: +c.dpark.toFixed(1) } : null; },
     step(time: number, _dt: number, eye: [number, number, number], put: Put) {
       const t = time, ex = eye[0], ez = eye[2];
       frame++;
@@ -1053,7 +1243,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
           C[o + 4] = fz; C[o + 5] = fx; C[o + 6] = c.hx * c.v; C[o + 7] = c.hz * c.v;
         }
         const lit = lamps && hour > 16.9 + c.dusk || lamps && hour < 7.2 - c.dusk, blinkOn = c.blink !== 0 && (flash + c.beat) % 1 < 0.5;
-        const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && c.blink < 0 ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
+        const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && (c.blink < 0 || c.blink === 2) ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
         if (!b.wheel || !b.rear) put(slot, b.mesh, M, word);
         else if (c.near || !b.whole) {
           put(slot, b.mesh, M, word);
