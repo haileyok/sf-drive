@@ -180,7 +180,7 @@ for (const p of parts) if (p.json.data) { writeFileSync(join(out, `moves_${p.n}.
 const movers = parts.filter((p) => p.json.moving?.length).map((p) => p.n);
 
 const save = (f: string, a: ArrayBufferView) => writeFileSync(join(out, f), new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength));
-save('verts.bin', new Uint8Array(vb, 0, v0 * 32)); save('tris.bin', tris.subarray(0, tr0 * 4)); if (world) { if (matBase.size) families.splice(0, families.length, ...world.families); for (const f of ['mats', 'recs', 'texrefs', ...CLASSES.map((c) => `tex_${c}`)]) linkSync(join(BASE, 'scene', `${WORLD}.world`, `${f}.bin`), join(out, `${f}.bin`)); } else save('mats.bin', Uint32Array.from(mats));
+save('verts.bin', new Uint8Array(vb, 0, v0 * 32)); save('tris.bin', tris.subarray(0, tr0 * 4)); if (world) { if (matBase.size) families.splice(0, families.length, ...world.families); for (const f of BARE ? [] : ['mats', 'recs', 'texrefs', ...CLASSES.map((c) => `tex_${c}`)]) linkSync(join(BASE, 'scene', `${WORLD}.world`, `${f}.bin`), join(out, `${f}.bin`)); } else save('mats.bin', Uint32Array.from(mats));
 save('meshes.bin', Uint32Array.from(meshes)); save('place.bin', Uint32Array.from(place));
 if (!BARE) { execFileSync(join(BASE, 'bin/bvh'), [out], { stdio: 'inherit' }); say('trees'); }
 let at = 0;
