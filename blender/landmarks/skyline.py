@@ -158,7 +158,7 @@ def piers(B, w, z0, z1, street=False, pier=(1.0, .45), bay=3.0, storey=3.9, tint
     L = w.L
     n = max(1, round(L / bay))
     p = L / n
-    if L < 2.5 or z1 - z0 < 3:
+    if L < pier[0] + .5 or z1 - z0 < 3:                 # too narrow for a window between two piers
         with B.paint(tint, .03):
             w.rect(0, L, z0, z1, mat, 0.0)
         return
@@ -351,9 +351,9 @@ def pinnacles(B, ring, z, every=4.2, h=2.8, tint=col("#cfc4b2"), mat=None):
                 B.box((c[0], c[1], z + 1.0 + h / 2), (.6, .6, h), mat, .02, taper=.35)
 
 
-def tower(name, main, base=None, top=None, facing=(0, 1), text="", names=None, least=60.0, keep=None, crown=None, roof_tint=col("#c9c5bc")):
+def tower(name, main, base=None, top=None, facing=(0, 1), text="", names=None, least=60.0, keep=None, crown=None, roof_tint=col("#c9c5bc"), base_roof=None):
     """everything a tower script needs: (D, S, PARTS, build, EYES). main/base(B, w, z0, z1, street) draw the fronts, top(B, w, z0, z1) the
-    plant's walls; crown(B, kind, ring, z) adds to a roof; keep: which of the lidar's levels to use"""
+    plant's walls; crown(B, kind, ring, z) adds to a roof; keep: which of the lidar's levels to use; base_roof(B, ring, z) the low parts' roofs"""
     D = block(name)
     if keep:
         D.levels = [D.levels[i] for i in keep]
@@ -369,6 +369,8 @@ def tower(name, main, base=None, top=None, facing=(0, 1), text="", names=None, l
             main(B, w, z0, z1, street)
 
     def roof_(B, kind, ring, z):
+        if kind == "base" and base_roof:
+            return base_roof(B, ring, z)
         roof(B, ring, z, parapet=1.1, tint=roof_tint, plant=kind != "top", seed=len(name))
         if crown:
             crown(B, kind, ring, z)

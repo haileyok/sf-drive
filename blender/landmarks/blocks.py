@@ -52,9 +52,10 @@ class Block:
         w = [1 / v ** 2 for v in d]
         return sum(a * b for a, b in zip(w, gs)) / sum(w)
 
-    def masses(self, B, parts, front, top):
+    def masses(self, B, parts, front, top, core=None, core_tint=None):
         """parts: [(shapely polygon in the model, height of its roof, kind)]. Each side of a part gets a wall down to what is next to it: the street
-        (down to the pavement, 25 cm into it) or a lower part (down to that one's roof); front(kind, w, z0, z1, street) draws it, top(kind, ring, z) the roof."""
+        (down to the pavement, 25 cm into it) or a lower part (down to that one's roof); front(kind, w, z0, z1, street) draws it, top(kind, ring, z) the roof.
+        Behind it all a closed body (core_body()), so that what is far off stays whole when its panes are gone."""
         from shapely.geometry import Point
         from shapely.geometry.polygon import orient
         out = Polygon(self.ring)
@@ -83,6 +84,40 @@ class Block:
                     continue
                 front(kind, w, z0, z, h is None)
             top(kind, r, z)
+        core = self.core if core is None else core
+        if core:
+            core_body(B, [(P, z) for P, z, _ in parts], core, core_tint or self.core_tint)
+
+    core, core_tint = .65, None         # a script may set D.core = 0 (none) or another inset, D.core_tint the wall's colour
+
+
+CORE = lambda: plain("lm_core", "#ffffff", .85, 0)
+SHADE = raw("#59646f")          # glass in shade, linear (0.10, 0.13, 0.16)
+
+
+def core_body(B, parts, inset=.65, tint=None, low=-.25, mat=None):
+    """the closed body behind the fronts: a prism per setback, `inset` behind the outer face (30 cm behind the deepest glass), closed on top just under
+    each roof. Near by nothing sees it; from 400 m on, when the panes are gone, it is what stays (lumps.ts makes far shapes coarse)"""
+    from shapely.ops import unary_union
+    from shapely.geometry.polygon import orient
+    mat = mat or CORE()
+    hs = sorted({round(z, 2) for _, z in parts})
+    below = low
+    with B.paint(tint or SHADE, 0):
+        for h in hs:
+            R = unary_union([P.buffer(.02, join_style=2) for P, z in parts if z >= h - .01])
+            Q = R.buffer(-inset - .02, join_style=2).simplify(.15)
+            top = h - .12
+            for g in polys(Q, 2.0):
+                g = orient(g, 1)
+                rings = [list(g.exterior.coords)[:-1]] + [list(q.coords)[:-1] for q in g.interiors]
+                for r in rings:
+                    for i in range(len(r)):
+                        a, b = r[i], r[(i + 1) % len(r)]
+                        if math.hypot(b[0] - a[0], b[1] - a[1]) > .02:
+                            Wall(B, a, b).rect(0, math.hypot(b[0] - a[0], b[1] - a[1]), below, top, mat)
+                B.flat(rings, top, mat)
+            below = top - .05
 
 
 def block(name):
