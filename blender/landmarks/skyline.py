@@ -85,7 +85,7 @@ def planters(B, w, z0, skip=()):
         with B.paint((1, 1, 1), .12):
             for j, e in enumerate((-.6, 0, .6)):
                 q = w.P(u + e, z0 + .9, 1.6)
-                B.sphere(q, .48 - .06 * (j % 2), SHRUB(), 8 if B.fine else 5, 5 if B.fine else 3, sz=.8)
+                B.sphere(q, .48 - .06 * (j % 2), SHRUB(), 7 if B.fine else 5, 3, sz=.8, z0=-.2)
 
 
 def lobby(B, w, z0, z1, street, shop, tint, bay=7.5):
@@ -188,15 +188,43 @@ def piers(B, w, z0, z1, street=False, pier=(1.0, .45), bay=3.0, storey=3.9, tint
 
 
 def ribbons(B, w, z0, z1, street=False, storey=3.6, glass_h=1.5, tint=col("#c9c9c4"), shop=7.0, base=col("#6f6a64"), du=3.0, pw=1.5):
-    """a band of cladding and a ribbon of glass to each floor"""
+    """a band of cladding and a ribbon of glass set back to each floor; with no glass (glass_h near 0) the louvres of a plant floor"""
     z0 = lobby(B, w, z0, z1, street, shop, base)
+    L = w.L
     zs = floors(z0, z1, storey)
-    rib = [(a + (b - a - glass_h) * .55, a + (b - a - glass_h) * .55 + glass_h) for a, b in zip(zs, zs[1:]) if b - a > glass_h + .6]
-    if w.L < 2 or not rib:
-        with B.paint(tint, .03):
-            w.rect(0, w.L, z0, z1, M.alu, 0.0)
+    if L < 2 or z1 - z0 < 1:
         return
-    panels(B, w, 0, w.L, z0, z1, ribbons=rib, du=du, dz=storey - glass_h, tint=tint, hall=TOWER_HALL, pw=pw)
+    if glass_h < .05 or zs[1] - zs[0] < glass_h + .6:
+        with B.paint(raw("#2c2e2f"), 0):
+            w.rect(0, L, z0, z1, M.metal, -.12)
+        with B.paint(tint, .03):
+            for z in np.arange(z0 + .15, z1 - .1, .45):
+                w.slab(0, L, z, z + .08, -.12, .02, M.alu, "FTB")
+            w.slab(0, L, z1 - .3, z1, -.12, .06, M.alu, "FTB")
+        return
+    n = max(1, round(L / pw))
+    p = L / n
+    rib = [(c + (d - c - glass_h) * .55, c + (d - c - glass_h) * .55 + glass_h) for c, d in zip(zs, zs[1:])]
+    t, B.tint = B.tint, (1, 1, 1)
+    for g0, g1 in rib:
+        for j in range(n):
+            TOWER_HALL.pane(B, w, p * j, p * (j + 1), g0, g1, -.15, (int(g0), j // 4), p * (j + .5), g0)
+    B.tint = t
+    with B.paint(raw("#34383a"), 0):
+        for g0, g1 in rib:
+            for j in range(1, n):
+                w.rect(p * j - .03, p * j + .03, g0, g1, M.metal, -.14)
+    with B.paint(tint, .04):
+        edges = [z0] + [v for r in rib for v in r] + [z1]
+        for c, d in zip(edges[0::2], edges[1::2]):
+            k = max(1, round(L / du))                       # the cladding in panels, a hairline joint between them
+            for i in range(k):
+                w.rect(L * i / k + (.006 if i else 0), L * (i + 1) / k - (.006 if i < k - 1 else 0), c, d, M.alu, 0.0)
+        for g0, g1 in rib:
+            w.reveal(0, L, g0, g1, 0.0, -.15, M.alu, "TB")
+    with B.paint(raw("#2a2c2d"), 0):
+        for c, d in zip(edges[0::2], edges[1::2]):
+            w.rect(0, L, c, d, M.metal, -.03)               # behind the joints
 
 
 def xbrace(B, w, z0, z1, street=False, cols=3, rise=11.6, steel=col("#4a4642"), **k):
@@ -283,3 +311,68 @@ def street_eyes(D, far=60.0, high=None):
             ((mx + n[0] * 16 - t[0] * 12, my + n[1] * 16 - t[1] * 12, 1.7), (mx, my, 14.0), 76, 0)] + \
         ([((ENTRY["p"][0] + ENTRY["n"][0] * 13 + ENTRY["n"][1] * 7, ENTRY["p"][1] + ENTRY["n"][1] * 13 - ENTRY["n"][0] * 7, 1.7),
            (ENTRY["p"][0], ENTRY["p"][1], 3.5), 70, 0)] if ENTRY else [])
+
+
+def auto_names(D):
+    """names of the levels: the last a plant floor when it stands less than 14 m over the one below, low wide ones the base, the rest tower"""
+    zs = [z for z, _ in D.levels]
+    ar = [sum(Polygon(r).area for r in rs) for _, rs in D.levels]
+    top, out = max(zs), []
+    for k, z in enumerate(zs):
+        if k == len(zs) - 1 and k and z - zs[k - 1] < 14 and ar[k] < .7 * ar[k - 1]:
+            out.append("top")
+        elif k + 1 < len(zs) and z < .4 * top and ar[k] > 1.25 * ar[k + 1]:
+            out.append("base")
+        else:
+            out.append("tower")
+    return out
+
+
+def plant_front(B, w, z0, z1, tint=col("#bfc1bf")):
+    """the walls of the plant on top: metal louvres"""
+    ribbons(B, w, z0, z1, False, storey=2.4, glass_h=.01, tint=tint)
+
+
+def pinnacles(B, ring, z, every=4.2, h=2.8, tint=col("#cfc4b2"), mat=None):
+    """a parapet with small tapering piers along a ring (the Gothic tops of the twenties)"""
+    mat = mat or M.ashlar
+    with B.paint(tint, .03):
+        for i in range(len(ring)):
+            a, b = ring[i], ring[(i + 1) % len(ring)]
+            L = math.hypot(b[0] - a[0], b[1] - a[1])
+            if L < 1.5:
+                continue
+            w = Wall(B, a, b)
+            w.slab(0, L, z, z + 1.0, -.45, 0.0, mat, "FTLR")
+            n = max(1, round(L / every))
+            for k in range(n + 1):
+                u = min(L - .35, max(.35, L * k / n))
+                c = w.P(u, z, -.2)
+                B.box((c[0], c[1], z + 1.0 + h / 2), (.6, .6, h), mat, .02, taper=.35)
+
+
+def tower(name, main, base=None, top=None, facing=(0, 1), text="", names=None, least=60.0, keep=None, crown=None, roof_tint=col("#c9c5bc")):
+    """everything a tower script needs: (D, S, PARTS, build, EYES). main/base(B, w, z0, z1, street) draw the fronts, top(B, w, z0, z1) the
+    plant's walls; crown(B, kind, ring, z) adds to a roof; keep: which of the lidar's levels to use"""
+    D = block(name)
+    if keep:
+        D.levels = [D.levels[i] for i in keep]
+    entry(D, facing, text)
+    PARTS = layered(D, least=least, names=names or auto_names(D))
+
+    def front(B, kind, w, z0, z1, street):
+        if kind == "top" and is_plant(z0, z1):
+            (top or plant_front)(B, w, z0, z1)
+        elif kind == "base" and base:
+            base(B, w, z0, z1, street)
+        else:
+            main(B, w, z0, z1, street)
+
+    def roof_(B, kind, ring, z):
+        roof(B, ring, z, parapet=1.1, tint=roof_tint, plant=kind != "top", seed=len(name))
+        if crown:
+            crown(B, kind, ring, z)
+
+    def build(B):
+        D.masses(B, PARTS, lambda *a: front(B, *a), lambda *a: roof_(B, *a))
+    return D, D.site, PARTS, build, street_eyes(D)

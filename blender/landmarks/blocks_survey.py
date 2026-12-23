@@ -50,6 +50,23 @@ BLOCKS = {
     "one_maritime_plaza": ["w28240176"],
     "50_fremont": ["w288716396"],
     "park_tower": ["w611390934"],
+    "1455_market": ["w103538672"],
+    "100_van_ness": ["w35174722"],
+    "49_south_van_ness": ["w32945902"],
+    "nema": ["w285840933"],
+    "1275_market": ["w35176298"],
+    "parc_55": ["w288512967"],
+    "uc_law_tower": ["w256042681"],
+    "44_montgomery": ["w32963370"],
+    "one_sansome": ["w32963344"],
+    "first_market_tower": ["w32946570"],
+    "chevron_tower": ["w32963382"],
+    "the_avery": ["w693629257"],
+    "spear_tower": ["w132238423"],
+    "one_front": ["w148710877"],
+    "706_mission": ["w693632325"],
+    "hilton_tower_2": ["w79375246"],
+    "russ_building": ["w129142347"],
 }
 
 
@@ -58,6 +75,8 @@ def main(names):
     ds = np.load(WORK / "dsm05.npy", mmap_mode="r")
     gh = np.load(WORK / "ground_h.npy", mmap_mode="r")
     by = {}
+    for q in osm["parts"]:                                  # a tower that OpenStreetMap draws as a part of a larger building, by its id
+        by.setdefault(str(q["id"]), []).append(q)
     for q in osm["buildings"]:
         by.setdefault(str(q["id"]), []).append(q)
         if q["tags"].get("name"):
