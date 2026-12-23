@@ -21,6 +21,7 @@ import numpy as np
 import shapely
 from scipy import ndimage
 
+import geo
 import stencils
 from geo import footprint
 from tiles import Heights
@@ -71,21 +72,28 @@ class Line:
         d = np.gradient(self.at(q), axis=0)
         d = ndimage.gaussian_filter1d(d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12), 20, axis=0, mode="nearest")
         self.dq, self.dd = q, d
-        rr = np.random.default_rng(int(abs(c[0, 0] * 1013 + c[0, 1] * 7919)) % 2 ** 31)
+        # what is drawn hangs on the line's corners, not on where it begins (a line the build cut short begins elsewhere): the steel and the
+        # arris from its corner furthest south-west (self.anchor, also the gutters' and the words'), the joints and chips afresh from each corner
+        closed = len(c) > 3 and np.array_equal(c[0], c[-1])
+        ck = geo.corners(c, closed)
+        self.anchor = c[ck[np.lexsort((c[ck, 1], c[ck, 0]))[0]]] if len(ck) else c[0]
+        rr = geo.rng_at(61, self.anchor)
         self.steel = rr.random() < 0.33
         self.r = rr.uniform(0.015, 0.04)
-        self.joints = []
-        s = rr.uniform(0.4, 3.0)
-        while s < self.L - 0.3:
-            self.joints.append(s)
-            s += rr.uniform(2.4, 3.6)
-        self.chips = []
-        if not self.steel:
-            s = rr.uniform(0.2, 4.0)
-            while s < self.L - 0.1:
-                n = rr.uniform(0.04, 0.25)
-                self.chips.append((s, min(s + n, self.L), rr.uniform(0.006, 0.025), int(rr.integers(1 << 30))))
-                s += n + rr.uniform(2.5, 9.0)
+        self.joints, self.chips = [], []
+        marks = np.unique(np.r_[0.0, self.s0[ck], self.L])
+        for sa, sb in zip(marks[:-1], marks[1:]):
+            rr = geo.rng_at(62, self.at(np.array([sa]))[0])
+            s = sa + rr.uniform(0.4, 3.0)
+            while s < sb - 0.3:
+                self.joints.append(s)
+                s += rr.uniform(2.4, 3.6)
+            if not self.steel:
+                s = sa + rr.uniform(0.2, 4.0)
+                while s < sb - 0.1:
+                    n = rr.uniform(0.04, 0.25)
+                    self.chips.append((s, min(s + n, sb), rr.uniform(0.006, 0.025), int(rr.integers(1 << 30))))
+                    s += n + rr.uniform(2.5, 9.0)
         # stations: as few as keep the line within 2 mm of its plan, its turn under 3 degrees and the heights of the road and of the kerb
         # within 2 mm of what they are, at most STEP apart; then every 2 cm over a chip and four at every joint
         cand = np.unique(np.r_[np.arange(0, self.L, 0.0625), self.s0, self.L])
@@ -260,6 +268,21 @@ def kerb_paint_fn():
         return lambda p: np.zeros(len(p), int)
 
 
+def canon(g):
+    """A kerb line as every build gives it, wherever GEOS began it: a closed one anticlockwise from its corner furthest south-west, an open
+    one from its end furthest south-west. Its joints, chips, steel and words are drawn from its start."""
+    c = np.asarray(g.coords, float)
+    if len(c) > 3 and np.array_equal(c[0], c[-1]):
+        r = c[:-1]
+        if (r[:, 0] * np.roll(r[:, 1], -1) - np.roll(r[:, 0], -1) * r[:, 1]).sum() < 0:
+            r = r[::-1]
+        k = np.lexsort((r[:, 1], r[:, 0]))[0]
+        c = np.concatenate([r[k:], r[:k], r[k:k + 1]])
+    elif (c[-1, 0], c[-1, 1]) < (c[0, 0], c[0, 1]):
+        c = c[::-1]
+    return shapely.LineString(c)
+
+
 def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
     """curb, road: the tiles' meshes; walk_h(points) -> heights of the walk; near: where kerbs are rebuilt; letters: where the picture of the
     stencils' letters goes; gut: the gutters (gutters.py), which are told each line and say where its foot must stand lower and where it
@@ -268,7 +291,7 @@ def build(curb, road, walk_h, near, letters, least=0.3, gut=None):
     width = stencils.atlas(letters)
     K, R = footprint(curb, up=0.0), footprint(road)
     lines = shapely.line_merge(shapely.intersection(K.boundary, R.buffer(0.01)))
-    lines = [g for g in shapely.get_parts(lines) if g.length > least and g.intersects(near)]
+    lines = [canon(g) for g in shapely.get_parts(lines) if g.length > least and g.intersects(near)]
     road_h, curb_h = Heights(road), Heights(curb)
 
     def heights(ln):

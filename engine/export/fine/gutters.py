@@ -207,7 +207,7 @@ class Gutters:
             sa, sb = s[a], s[min(b - 1, len(s) - 1)]
             if sb - sa >= 1.5:
                 runs.append((float(sa), float(sb)))
-        rr = np.random.default_rng(int(abs(ln.c[0, 0] * 7919 + ln.c[0, 1] * 104729)) % 2 ** 31)
+        rr = np.random.default_rng(int(abs(ln.anchor[0] * 7919 + ln.anchor[1] * 104729)) % 2 ** 31)     # (kerbs.Line: from its corner)
         g = GLine(ln, runs, s, omax, rr) if runs else None
         self.lines[key] = g
         return g

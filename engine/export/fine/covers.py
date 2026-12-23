@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from geo import rng_at
+
 HOME = Path.home()
 SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = (830.0, 2135.0)
@@ -101,6 +103,7 @@ def collars(covers, road, rng):
     for c in covers:
         if c.kind not in LIDS or not road.contains(c.plan.centroid):
             continue
+        rng = rng_at(31, c.plan.centroid.coords[0])           # each lid its own (rng is not used: the same collar in every build)
         if rng.random() > 0.9:                           # (few lids lie in the road: nearly all of them have one)
             continue
         ctr = np.asarray(c.plan.centroid.coords[0])
@@ -126,7 +129,7 @@ def dips(covers, road, rng):
     for c in covers:
         if c.kind == "steel_plate" or not road.contains(c.plan.centroid):
             continue
-        out.append((np.round(np.asarray(c.plan.exterior.coords), 4).tolist(), round(float(rng.uniform(0.002, 0.007)), 4)))
+        out.append((np.round(np.asarray(c.plan.exterior.coords), 4).tolist(), round(float(rng_at(33, c.plan.centroid.coords[0]).uniform(0.002, 0.007)), 4)))
     return out
 
 

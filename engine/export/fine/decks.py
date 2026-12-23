@@ -47,6 +47,24 @@ def plan():
 SITE_IN = 0.3                 # m: the plan's sites are drawn to 0.3 m; the hole stays that much inside them, so that no slot opens at their edge
 
 
+LANDMARKS = {"deck", "girder", "parapet", "column"}     # the round's deck structure: LANDMARKS' in the map's tiles (here the slab instead)
+
+
+def landmarks_ground(ms, box):
+    """A tile's meshes as fine/split.py has them (scene frame, float32) for the tile's box (world): without the round's deck structure, with
+    holes where the landmarks lay their own ground, with the decks' slabs. Returns (meshes, the slabs' tops as slabs() gives them)."""
+    import cutout
+    ms = [m for m in ms if m["name"] not in LANDMARKS]
+    holes = site_holes(box)
+    if holes is not None:
+        ms, _ = cutout.cut(ms, holes, (ORIGIN[0], ORIGIN[2]))
+    more, tops_ = slabs(box)
+    for m in more:
+        ms.append(dict(name=m["name"], material=m["material"], position=(m["position"] - ORIGIN).astype(np.float32),
+                       normal=m["normal"].astype(np.float32), index=np.asarray(m["index"], np.uint32).reshape(-1)))
+    return ms, tops_
+
+
 def site_holes(box):
     """Where a landmark lays its own ground (the plan's `sites`: the Pyramid's park, City Hall's steps) in the box (x0, z0, x1, z1, world), less
     SITE_IN round the edge: a shapely geometry in world xz, or None."""

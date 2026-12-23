@@ -85,7 +85,7 @@ def atlas(path):
 
 def place(ln, S, pc, face, width):
     """The words along one kerb line: S its stations, pc their paint, face the straight face's length at each. -> word per station."""
-    rng = np.random.default_rng(int(abs(ln.c[0, 0] * 7919 + ln.c[0, 1] * 104729)) % 2 ** 31)
+    rng = np.random.default_rng(int(abs(ln.anchor[0] * 7919 + ln.anchor[1] * 104729)) % 2 ** 31)       # (kerbs.Line: from its corner)
     flip = 0 if ln.side > 0 else 1
     words = np.zeros(len(S), np.uint32)
     if ln.steel:
