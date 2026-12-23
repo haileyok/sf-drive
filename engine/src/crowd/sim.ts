@@ -1,7 +1,8 @@
 /**
  * The crowd: people on foot around the eye. They walk along the kerbs, keep to the right, step aside for each other and for her, go round what stands there, wait for the
  * light (the clock of part traffic) and, where there is none, for the cars; they wait for the bus, look at shop windows, stand about and talk, and come and go where nobody
- * looks. The game's src/world/people/sim.ts, on a fixed pool and without allocating once it runs.
+ * looks; they sit on benches, café chairs and picnic tables and sit and lie on the lawns, and some jog beside the parks and along the water (crowd_tile.mjs: rests,
+ * green). The game's src/world/people/sim.ts, on a fixed pool and without allocating once it runs.
  *
  * Time: everybody thinks and moves ten times a second (STEP), each at a moment of their own, so that every frame does about as much; what is drawn lies between their last two
  * steps (`k`, from `t1`, `span` apart). Who is further from the eye does so less often: five times a second beyond FAR_STEP[0], three and two and a half beyond
@@ -10,7 +11,7 @@
  * No page here: it runs in node for tests
  * (tools/crowd_test.ts).
  */
-import { SIDEWALK, type Net, type Spot } from "./net.ts";
+import { SIDEWALK, LAWN, SEAT, type Net, type Spot, type Rest } from "./net.ts";
 import { Things } from "./things.ts";
 
 export const STEP = 0.1;
@@ -28,11 +29,18 @@ export interface Look {
   walk: Clip; stands: Clip[];
   /** where talking and then listening are in `stands`, behind the others; 0 for people who cannot */
   talk: number;
+  /** at rest (walkers_life.py): on a seat upright, on a seat leaning back, on the ground, lying; none for who carries something */
+  rests: Clip[];
+  /** their jog, if they jog: its clip, metres a cycle at their height as built, how fast it goes as made */
+  jog: Clip | null; jogStride: number; jogNatural: number;
   /** how many colour sets they have (figures.ts, people[].sets) */
   sets: number;
 }
 
 const WALKS = 0, WAITS = 1, STANDS = 2;
+export const RESTS = 3;
+/** the clips at rest, as Look.rests has them */
+const SIT = 0, SIT_BACK = 1, GROUND = 2, LIE = 3;
 /** Radians the head turns at most, and what they look at: where they go, a friend, a direction, somebody else. */
 export const GAZE = 1.1;
 const AHEAD = 0, FRIEND = 1, THERE = 2, SOMEBODY = 3;
@@ -58,6 +66,8 @@ export interface Person {
   turns: number;
   /** the bus stop they wait at, or -1 */
   stop: number;
+  /** where they rest (RESTS) and how (SIT .. LIE), or null; whether they jog */
+  rest: Rest | null; rclip: number; jog: boolean;
   /** how far the head is turned, now and a step ago; what they look at, which way, whom, and until when; how far they stand turned away from the way over */
   gaze: number; gaze0: number; sees: number; way: number; whom: Person | null; till: number; turned: number;
   lat: number; flee: number; /** seconds they have been held up; below 0: they squeeze past */ held: number;
@@ -102,11 +112,22 @@ const ALIKE = 40;
 const DENSITY = 0.6;
 /** the fastest anybody goes, fleeing from a car (the walk can't look like more) */
 const FLEE = 2.4;
+/**
+ * At rest: of the seats (benches, café chairs, picnic tables) SEATED of them are taken at the busiest hour, of the lawns' spots LOUNGING (a group of one to four each);
+ * beyond REST_NEAR metres from the eye fewer, as the square of the distance (so that the pool isn't all on a park's lawns); at most REST_SHARE of the pool rests.
+ */
+const SEATED = 0.45, LOUNGING = 0.22, REST_NEAR = 40, REST_SHARE = 0.4;
+/** of those who come on an edge that is all the joggers' (net.ts jogs), so many jog at the hour they most do */
+const JOGGERS = 0.3;
 
 /** How many people are out at an hour, 0 .. 1: before shops, before offices, at home. */
 export const shopping = (h: number) => Math.min(1, bell(h, 13, 3.2) + 0.9 * bell(h, 18.2, 2.4) + 0.22 * bell(h, 22, 2) + 0.012);
 export const working = (h: number) => Math.min(1, 0.95 * bell(h, 8.6, 1) + 0.95 * bell(h, 12.6, 1.3) + bell(h, 17.4, 1.2) + 0.3 * bell(h, 14, 4) + 0.008);
 export const living = (h: number) => Math.min(1, 0.6 * bell(h, 8, 1.6) + 0.55 * bell(h, 13, 4) + bell(h, 18, 2.2) + 0.2 * bell(h, 21.5, 1.6) + 0.015);
+/** How many sit outside, lie on the lawns and jog at an hour, 0 .. 1. */
+export const seated = (h: number) => Math.min(1, bell(h, 13, 3) + 0.7 * bell(h, 18.5, 2) + 0.25 * bell(h, 21.5, 1.5) + 0.03);
+export const lounging = (h: number) => Math.min(1, bell(h, 14.5, 2.6) + 0.25 * bell(h, 18.5, 1.4) + 0.005);
+export const jogging = (h: number) => Math.min(1, bell(h, 7.3, 1.3) + 0.8 * bell(h, 18, 1.6) + 0.3 * bell(h, 12.5, 2.5) + 0.01);
 
 export class Crowd {
   /** the pool; `live[0 .. count]` are the slots of those who are out */
@@ -185,7 +206,7 @@ export class Crowd {
   /** Tiles came or went (net.ts): nobody stays on a line that isn't there, the halts are found again. */
   private refit(): void {
     const n = this.net;
-    for (let i = this.count - 1; i >= 0; i--) if (!n.present[this.pool[this.live[i]].e]) this.drop(i);
+    for (let i = this.count - 1; i >= 0; i--) { const p = this.pool[this.live[i]]; if (p.does === RESTS ? !p.rest?.on : !n.present[p.e]) this.drop(i); }
     this.halt(); this.version = n.version;
   }
 
@@ -193,7 +214,7 @@ export class Crowd {
     return {
       slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, gx: 0, gz: 0,
       x0: 0, y0: 0, z0: 0, yaw0: 0, walk: 0, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, clip: 0, aim: 0, since: 0, until: 0, face: NaN, waitAt: 0, friend: null, side: 1,
-      mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
+      mate: null, behind: 0, turns: 0, stop: -1, rest: null, rclip: 0, jog: false, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
     };
   }
 
@@ -229,6 +250,54 @@ export class Crowd {
     }
   }
 
+  /**
+   * Those at rest: on the seats and lawns round the eye (net.ts rests) as many as the hour has (SEATED, LOUNGING, fewer far off), coming where nobody looks, the
+   * nearest first, REST_SHARE of the pool at most. A place stays as it is while its people are there; whether one is taken is the place's own (`like`).
+   */
+  private rest(w: World, first: boolean): void {
+    const R = this.net.rests, P = this.pool, L = this.live, h = w.hour, cap = Math.round(this.most * REST_SHARE), reach = Math.min(this.reach + 20, FAR);
+    if (!R.length) return;
+    let resting = 0;
+    for (let i = 0; i < this.count; i++) if (P[L[i]].does === RESTS) resting++;
+    const seats = SEATED * seated(h), lawns = LOUNGING * lounging(h);
+    for (let near = 1; near >= 0; near--) for (let k = 0; k < R.length; k++) {
+      if (resting >= cap || this.count >= this.most) return;
+      const r = R[k];
+      if (r.by) continue;
+      const d = Math.hypot(r.x - w.x, r.z - w.z);
+      if (d > reach || (d < REST_NEAR) !== (near === 1)) continue;
+      if (r.like >= (r.kind === LAWN ? lawns : seats) * (d < REST_NEAR ? 1 : (REST_NEAR / d) ** 2)) continue;
+      if ((!first && this.sees(w, r.x, r.z, FAR)) || (w.other.on && Math.hypot(r.x - w.other.x, r.z - w.other.z) < 3) || (w.lens.on && Math.hypot(r.x - w.lens.x, r.z - w.lens.z) < 2)) continue;
+      resting += this.sit(r, h);
+    }
+  }
+
+  /**
+   * Somebody at a place to rest: on the seat, upright or (a seat with a back) leaning back; on a lawn one alone, two side by side, three or four round, sitting or lying
+   * (of those round, not more than half lie, heads in). How many came.
+   */
+  private sit(r: Rest, hour: number): number {
+    const lawn = r.kind === LAWN, n = lawn ? Math.max(1, r.size) : 1, sx = Math.cos(r.heading), sz = -Math.sin(r.heading);
+    let came = 0, lying = 0;
+    for (let k = 0; k < n; k++) {
+      let x = r.x, z = r.z, yaw = r.heading;
+      if (n === 2) { const o = k ? 0.42 : -0.42; x += sx * o; z += sz * o; yaw += (this.rnd() - 0.5) * 0.3; }
+      else if (n > 2) { const a = r.heading + (k / n) * 6.283185307 + (this.rnd() - 0.5) * 0.4; x += Math.sin(a) * 1.1; z += Math.cos(a) * 1.1; yaw = a + Math.PI; }
+      const p = this.come(-1, 0, hour, x, z, 1);
+      if (!p) break;
+      const l = this.looks[p.look];
+      if (l.rests.length <= LIE) { this.drop(this.count - 1); break; }                         // nobody of the crowd can rest: none (come() put them last)
+      let c = SIT;
+      if (!lawn) c = r.kind === SEAT && this.rnd() < 0.4 ? SIT_BACK : SIT;
+      else if (this.rnd() < (n > 2 ? (lying < n / 2 ? 0.35 : 0) : 0.45)) { c = LIE; lying++; if (n > 2) yaw += Math.PI; }        // round: the head in
+      else c = GROUND;
+      p.does = RESTS; p.rest = r; p.rclip = c; p.yaw = p.face = yaw; p.y = r.y + (lawn ? r.gx * (x - r.x) + r.gz * (z - r.z) : 0); p.v = 0; p.mix = 0; p.until = Infinity;
+      p.stand = this.rnd() * l.rests[c].frames; p.gx = lawn ? r.gx : 0; p.gz = lawn ? r.gz : 0;
+      this.keepStill(p); r.by++; came++;
+    }
+    return came;
+  }
+
   /** Is anybody within sqrt(r2) of a place? */
   private crowded(x: number, z: number, r2: number): boolean {
     const P = this.pool, L = this.live;
@@ -252,8 +321,9 @@ export class Crowd {
   private populate(w: World, first: boolean): void {
     const P = this.pool, L = this.live, { want, m } = this.gather(w, first);
     this.wait(w, first);
+    this.rest(w, first);
     let waiting = 0;
-    for (let i = 0; i < this.count; i++) if (P[L[i]].stop >= 0) waiting++;
+    for (let i = 0; i < this.count; i++) if (P[L[i]].stop >= 0 || P[L[i]].does === RESTS) waiting++;
     this.want = want + waiting;
     const full = want, all = Math.min(this.most, Math.round(want) + waiting);
     for (let i = this.count - 1; i >= 0; i--) {
@@ -307,8 +377,13 @@ export class Crowd {
 
   /** Somebody new at a place (arrive()): walking by, or sitting by a shop, now and then two together. False: the pool is out. */
   private put(e: number, s: number, w: World, all: number): boolean {
-    const n = this.net, p = this.come(e, s, w.hour);
+    const n = this.net, jog = n.jogs[e] > 0 && n.kind[e] === SIDEWALK && this.rnd() < (n.jogs[e] / 255) * JOGGERS * jogging(w.hour), p = this.come(e, s, w.hour, NaN, NaN, jog ? 2 : 0);
     if (!p) return false;
+    const l = this.looks[p.look];
+    if (jog && l.jog) {                                                        // a jogger: alone, on and on, as fast as their jog was made (some faster, some slower)
+      p.jog = true; p.pace = p.v = l.jogNatural * (p.tall / l.height) * (0.85 + 0.25 * this.rnd()); p.walk = this.rnd() * l.jog.frames; this.keepStill(p);
+      return true;
+    }
     const talk = this.count < all && this.rnd() < 0.24;
     if (this.rnd() < 0.16 && n.shops[e] > 40) {
       this.settle(p, 30 + this.rnd() * 160);
@@ -369,12 +444,14 @@ export class Crowd {
   private like(l: Look, night: boolean, desk: boolean): number {
     return l.share * (l.kind.includes("night") ? (night ? 3 : 0.4) : l.kind.includes("office") ? (desk ? 1.6 : 0.35) : l.kind.includes("old") ? (night ? 0.1 : 0.7) : 1);
   }
-  private pick(hour: number): number {
-    const L = this.looks, night = hour > 20.5 || hour < 5.5, desk = hour > 7 && hour < 18.5;
+  /** a look for the hour; `need`: one who can rest (1) or jog (2), if anybody can */
+  private pick(hour: number, need = 0): number {
+    const L = this.looks, night = hour > 20.5 || hour < 5.5, desk = hour > 7 && hour < 18.5, can = (l: Look) => (need === 1 ? l.rests.length > LIE : need === 2 ? !!l.jog : true);
     let sum = 0;
-    for (const l of L) sum += this.like(l, night, desk);
+    for (const l of L) if (can(l)) sum += this.like(l, night, desk);
+    if (!sum) return need ? this.pick(hour) : 0;
     let r = this.rnd() * sum;
-    for (let i = 0; i < L.length; i++) if ((r -= this.like(L[i], night, desk)) < 0) return i;
+    for (let i = 0; i < L.length; i++) if (can(L[i]) && (r -= this.like(L[i], night, desk)) < 0) return i;
     return 0;
   }
 
@@ -382,11 +459,11 @@ export class Crowd {
    * A look and its colour set for somebody who turns up at x, z, so that nobody meets their double: a look that nobody near has, if one of eight tries finds it, and of its sets
    * the one least worn near here, the nearer the more it counts.
    */
-  private guise(hour: number, x: number, z: number): number {
+  private guise(hour: number, x: number, z: number, need = 0): number {
     const P = this.pool, Lv = this.live;
     let look = 0, best = Infinity;
     for (let i = 0; i < 8 && best > 0; i++) {
-      const l = this.pick(hour);
+      const l = this.pick(hour, need);
       let n = 0;
       for (let j = 0; j < this.count; j++) { const p = P[Lv[j]]; if (p.look === l) n += Math.max(0, 1 - Math.hypot(p.x - x, p.z - z) / ALIKE); }
       if (n < best) { best = n; look = l; }
@@ -403,27 +480,28 @@ export class Crowd {
     return look * 16 + set;
   }
 
-  /** Somebody new from the pool at a place; null when the pool is out. */
-  private come(e: number, s: number, hour: number): Person | null {
+  /** Somebody new from the pool at a place: on an edge, or (e < 0) at x, z, standing; `need` as pick(). Null when the pool is out. */
+  private come(e: number, s: number, hour: number, X = NaN, Z = NaN, need = 0): Person | null {
     if (this.count >= this.most) return null;
     let slot = -1;
     for (let i = 0; i < this.most; i++) if (!this.pool[i].live) { slot = i; break; }
     if (slot < 0) return null;
-    const at = this.net.spot(e, s, this.p), g = this.guise(hour, at.x, at.z), look = g >> 4, l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
-    const p = this.pool[slot], o = this.net.spot(e, s, this.p);
+    const at = e >= 0 ? this.net.spot(e, s, this.p) : null, g = this.guise(hour, at ? at.x : X, at ? at.z : Z, need), look = g >> 4, l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
+    const p = this.pool[slot], o = e >= 0 ? this.net.spot(e, s, this.p) : null;
     p.live = true; p.veiled = false; p.id = this.ids++; p.look = look; p.tall = tall; p.set = g & 15; p.pace = l.pace * (0.88 + 0.26 * this.rnd()); p.bold = this.rnd(); p.keep = 0.08 + 0.5 * this.rnd();
-    p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.gx = 0; p.gz = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
+    p.does = WALKS; p.e = Math.max(0, e); p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.gx = 0; p.gz = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
     p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length)); p.since = this.time; p.until = 0; p.face = NaN; p.waitAt = 0; p.friend = null; p.side = 1; p.mate = null; p.behind = 0;
-    p.turns = 0; p.stop = -1; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
+    p.turns = 0; p.stop = -1; p.rest = null; p.rclip = 0; p.jog = false; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
     p.stand = this.rnd() * l.stands[p.clip].frames;
-    p.off = this.things.free(e, s, dir, 0.4, 0.4, this.wish(p, o), o.lo, o.hi); p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = Math.atan2(o.dx * dir, o.dz * dir); p.aim = p.yaw + (this.rnd() - 0.5) * 1.2; p.v = p.pace;
+    if (o) { p.off = this.things.free(e, s, dir, 0.4, 0.4, this.wish(p, o), o.lo, o.hi); p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = Math.atan2(o.dx * dir, o.dz * dir); p.aim = p.yaw + (this.rnd() - 0.5) * 1.2; p.v = p.pace; }
+    else { p.off = 0; p.x = X; p.z = Z; p.y = 0; p.yaw = 0; p.aim = 0; p.v = 0; }
     p.due = this.time + this.rnd() * STEP; p.t1 = p.due - STEP; p.span = STEP;
     this.keepStill(p);
     this.live[this.count++] = slot;
     return p;
   }
   private keepStill(p: Person): void {
-    const l = this.looks[p.look], W = l.walk.frames, S = l.stands[p.clip].frames;
+    const l = this.looks[p.look], W = (p.jog && l.jog ? l.jog : l.walk).frames, S = l.stands[p.clip].frames;
     if (p.walk >= W) { const k = Math.floor(p.walk / W) * W; p.walk -= k; }
     if (p.stand >= S * 2) { const k = Math.floor(p.stand / S - 1) * S; p.stand -= k; }
     p.x0 = p.x; p.y0 = p.y; p.z0 = p.z; p.yaw0 = p.yaw; p.walk0 = p.walk; p.stand0 = p.stand; p.mix0 = p.mix; p.gaze0 = p.gaze;
@@ -433,6 +511,7 @@ export class Crowd {
     const P = this.pool, L = this.live, p = P[L[i]];
     for (let j = 0; j < this.count; j++) { const q = P[L[j]]; if (q.friend === p) q.friend = null; if (q.mate === p) q.mate = null; if (q.whom === p) { q.whom = null; q.till = 0; } }
     p.live = false; p.friend = p.mate = p.whom = null;
+    if (p.rest) { p.rest.by = Math.max(0, p.rest.by - 1); p.rest = null; }
     L[i] = L[--this.count];
   }
 
@@ -487,7 +566,7 @@ export class Crowd {
     for (let i = 0; i < this.count && T < taken.length; i++) {
       const q = P[L[i]];
       if (q === p || q.friend === p || q.does === WALKS || Math.abs(q.x - p.x) >= 6 || Math.abs(q.z - p.z) >= 6) continue;
-      if (q.friend || q.does === STANDS) { taken[T++] = q.x; taken[T++] = q.z; continue; }                    // stands beside the friend, wherever that is
+      if (q.friend || q.does === STANDS || q.does === RESTS) { taken[T++] = q.x; taken[T++] = q.z; continue; }                    // stands beside the friend, wherever that is
       n.spot(q.e, q.s, o); taken[T++] = o.x - o.dz * q.off; taken[T++] = o.z + o.dx * q.off;
     }
     // along the kerb first (beyond the crossing's own width where the paving round the corner goes on), in a row behind only where that is full
@@ -693,7 +772,7 @@ export class Crowd {
       const dx = p.x - w.x, dz = p.z - w.z, e2 = dx * dx + dz * dz, d2 = dx * w.dx + dz * w.dz < 0 ? e2 * 2.25 : e2, F = FAR_STEP;
       let steps = d2 < F[0] * F[0] ? 1 : d2 < F[1] * F[1] ? 2 : d2 < F[2] * F[2] ? 3 : 4;
       // two who walk together every 2 at most; who stands still (not at a kerb, where the light may change) beyond FAR_STEP[0] every 3 at least: little of it to see
-      const still = p.does === STANDS && p.v < 0.05;
+      const still = (p.does === STANDS && p.v < 0.05) || p.does === RESTS;
       if (steps > 2 && !still && (p.friend || p.mate)) steps = 2; else if (steps === 2 && still) steps = 3;
       const dt = steps * STEP;
       this.dt = p.span = dt; this.steps = steps; p.t1 = this.time; p.due = Math.max(p.due + dt, this.time + dt * 0.5);
@@ -752,6 +831,11 @@ export class Crowd {
 
   private move(p: Person, w: World): void {
     const n = this.net, l = this.looks[p.look];
+    if (p.does === RESTS) {                                                    // at rest: the clip goes on, they look about (not lying)
+      const c = l.rests[p.rclip]; p.stand += (this.dt * c.frames) / c.seconds; p.v = 0;
+      if (this.steps < 3 && p.rclip !== LIE) this.look(p);
+      return;
+    }
     let tx = NaN, tz = NaN, want = p.pace, stop = false, passing = false;
     // held up beside her on the way to their friend: on alone (they meet again further on, or not)
     if (p.friend && w.other.on && p.held > 2 && Math.hypot(w.other.x - p.x, w.other.z - p.z) < 1.5) { p.friend = null; p.held = 0; }
@@ -919,8 +1003,9 @@ export class Crowd {
       p.gx += (along * ox - tilt * oz - p.gx) * GRADE[k]; p.gz += (along * oz + tilt * ox - p.gz) * GRADE[k];
     }
     // the clips: a stride of the walk as long as the legs and the speed have it (longer a little when faster than the walk was made for), standing by the clock
-    const scale = p.tall / l.height, v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0));
-    p.walk += (p.v * this.dt * l.walk.frames) / stride;
+    const scale = p.tall / l.height, jog = p.jog && l.jog;
+    if (jog) { const v0 = l.jogNatural * scale, stride = l.jogStride * scale * (0.6 + 0.4 * Math.min(1.3, p.v / v0)); p.walk += (p.v * this.dt * l.jog!.frames) / stride; }
+    else { const v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0)); p.walk += (p.v * this.dt * l.walk.frames) / stride; }
     const c = l.stands[p.clip], round = Math.floor(p.stand / c.frames); p.stand += (this.dt * c.frames) / c.seconds;
     // two who talk take turns: both clips begin and end alike
     if (l.talk && p.clip >= l.talk && Math.floor(p.stand / c.frames) !== round) p.clip = p.clip === l.talk ? l.talk + 1 : l.talk;

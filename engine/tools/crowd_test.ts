@@ -130,6 +130,7 @@ for (let f = 0; f < N; f++) {
       const p = P[L[i]]; row.push(p.slot, +p.x.toFixed(2), +p.z.toFixed(2), p.does, p.v > 0.1 ? 1 : 0);
       // nobody within another; the feet on the ground of the line they walk by
       for (let j = i + 1; j < crowd.count; j++) { const q = P[L[j]]; if (q.friend === p || p.friend === q) continue; const d = Math.hypot(p.x - q.x, p.z - q.z); closest = Math.min(closest, d); if (d < 0.35) { tight++; if (tight < 12) console.log(`  close: ${d.toFixed(2)} m at t ${t.toFixed(1)}: ${p.slot} does ${p.does} v ${p.v.toFixed(2)} e ${p.e} kind ${net.kind[p.e]}; ${q.slot} does ${q.does} v ${q.v.toFixed(2)} e ${q.e} kind ${net.kind[q.e]}`); } }
+      if (p.rest) continue;                                                     // at rest: on a seat or a lawn, not by a line
       const s = net.nearest(p.e, p.x, p.z, p.s, 3); net.spot(p.e, Math.max(0, Math.min(net.len[p.e], s)), o);
       const lat = (p.x - o.x) * -o.dz + (p.z - o.z) * o.dx, g = o.y + o.tilt * Math.max(-o.lo - 0.5, Math.min(o.hi + 0.5, lat)); samples++;
       if (p.y > g + 0.12) air++; if (p.y < g - 0.12) under++;
@@ -154,9 +155,14 @@ console.log(`a frame (step and draw): median ${q(0.5)} ms, 99% ${q(0.99)} ms, mo
 console.log(`within 4 m of the eye's spot on the pavement, on average from 10 s on: ${(around / Math.max(1, aroundN)).toFixed(2)}${herOn ? " (she stands there)" : ""}; of them walk/stand/wait ${why.slice(0, 3).map((k) => (k / Math.max(1, aroundN)).toFixed(2)).join("/")}, slower than 0.3 m/s ${(why[3] / Math.max(1, aroundN)).toFixed(2)}, 0.3-0.8 ${(why[6] / Math.max(1, aroundN)).toFixed(2)}, held ${(why[4] / Math.max(1, aroundN)).toFixed(2)}, in twos ${(why[5] / Math.max(1, aroundN)).toFixed(2)}`);
 if (herOn || lensOn) console.log(`her: frame-people within 45 cm of her ${herIn}, within 35 cm of the camera ${lensIn}; within 4 m of her: ${round4.join(", ")}`);
 if (traffic) console.log(`traffic: car outlines within 2 m of somebody on the road ${near} frame-pairs, centre inside them ${hits} (moving over 1 m/s: ${hitFast})`);
-const P = crowd.pool, L = crowd.live, by = [0, 0, 0], far = [0, 0, 0, 0];
-for (let i = 0; i < crowd.count; i++) { const p = P[L[i]]; by[p.does]++; const d = Math.hypot(p.x - ex, p.z - ez); far[d < 30 ? 0 : d < 70 ? 1 : d < 150 ? 2 : 3]++; }
-console.log(`now: walking ${by[0]}, waiting at a kerb ${by[1]}, standing ${by[2]}; within 30 m ${far[0]}, 30-70 ${far[1]}, 70-150 ${far[2]}, beyond ${far[3]}`);
+const P = crowd.pool, L = crowd.live, by = [0, 0, 0, 0], far = [0, 0, 0, 0], how = [0, 0, 0, 0];
+let seated = 0, jogs = 0, restClose = 1e9;
+for (let i = 0; i < crowd.count; i++) {
+  const p = P[L[i]]; by[p.does]++; const d = Math.hypot(p.x - ex, p.z - ez); far[d < 30 ? 0 : d < 70 ? 1 : d < 150 ? 2 : 3]++;
+  if (p.jog && p.does === 0) jogs++;
+  if (p.rest) { how[p.rclip]++; if (p.rest.kind !== 2) seated++; for (let j = i + 1; j < crowd.count; j++) { const q = P[L[j]]; if (q.rest) restClose = Math.min(restClose, Math.hypot(p.x - q.x, p.z - q.z)); } }
+}
+console.log(`now: walking ${by[0]} (jogging ${jogs}), waiting at a kerb ${by[1]}, standing ${by[2]}, at rest ${by[3]} (on seats ${seated}: upright ${how[0]}, leaning back ${how[1]}; on lawns ${by[3] - seated}: sitting ${how[2]}, lying ${how[3]}; the closest two at rest ${restClose < 1e9 ? restClose.toFixed(2) : "-"} m); within 30 m ${far[0]}, 30-70 ${far[1]}, 70-150 ${far[2]}, beyond ${far[3]}`);
 const used = new Map<string, number>(); for (let i = 0; i < crowd.count; i++) { const p = P[L[i]], k = `${looks[p.look].name}/${p.set}`; used.set(k, (used.get(k) ?? 0) + 1); }
 console.log(`looks: ${used.size} of ${looks.reduce((s, l) => s + l.sets, 0)} person/set pairs out, the most worn ${Math.max(...used.values())} times`);
 if (trackOut) {
