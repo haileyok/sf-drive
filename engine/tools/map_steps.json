@@ -1,0 +1,8 @@
+{
+  "plain": [
+    { "name": "ground", "version": 1, "threads": 2, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/ground.mjs" },
+    { "name": "landmarks", "version": 1, "threads": 1, "minutes": 5, "cmd": "node engine/export/landmarks.mjs" },
+    { "name": "houses", "version": 1, "threads": 1, "minutes": 6, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=8000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs" }
+  ],
+  "fine": []
+}
