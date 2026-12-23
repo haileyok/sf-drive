@@ -3,7 +3,7 @@
  * card, `opened` here (without the tree). What the card can work out by itself isn't sent: the boxes of the tree come from its triangles, from the lowest tier up; only leaves that hold a
  * part of a triangle (its tree was built with triangles cut in two) carry how much smaller their box is.
  *
- * Words: a head of 24 (clips, tiers, first node of each of up to 16 tiers, how many uvs, normals, colours, words of their own are sent, by how many bits normals and uvs are blunted), then 12 for each
+ * Words: a head of 48 (clips, tiers, first node of each of up to 40 tiers, how many uvs, normals, colours, words of their own are sent, by how many bits normals and uvs are blunted), then 12 for each
  * 256 corners (low corner, grid, uv: low and step, first of the four lists of its own), one for each 256 triangles (newest corner so far), three for each 64 nodes (first branch, triangle, clip).
  * Bytes, those of a kind together: places as steps from the corner before (3 x 4 planes) | for uv, normal, colour and word: 0 it has its own, or it is as that of so many corners before | the four lists of
  * their own (4 planes each) | for each triangle three corners counted back from the newest (0: a new one) and its material (4 x 4 planes) | for each node eight branches (0 none, 1 to 3
@@ -12,7 +12,7 @@
 /** corners (8 words each), triangles (3 corners, material), nodes and tested triangles as bin/bvh writes them, and where each unit's begin (meshat.bin) */
 export interface Lists { V: Uint32Array; T: Uint32Array; N: Uint32Array; B: Uint32Array; at: Uint32Array; units: number }
 export interface Small { b: Uint8Array; nc: number; nt: number; nn: number; /** first node of each tier of the tree */ tiers: number[] }
-export const HEAD = 24, TIERS = 16;
+export const HEAD = 48, TIERS = 40;
 const zig = (d: number) => ((d << 1) ^ (d >> 31)) >>> 0, popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
 /** the grid of positions by level, as a power of two of a quarter of a millimetre; and how many of their lowest bits normals and pictures' places may lose */
 const GRID = [1, 2, 4, 5, 6, 8, 9], BLUNT = [5, 5, 7, 8, 8, 9, 9], SMEAR = [1, 1, 3, 4, 5, 6, 6], /** a corner that looks like one so many before it says only that */ BACK = 8;
@@ -54,7 +54,7 @@ export function small(L: Lists, i: number, level: number): Small {
       for (let a = 0; a < 3; a++) { const w = Math.max(1e-9, hi[a] - lo[a]); clips.push(Math.max(0, Math.min(255, Math.floor(((l[a] - lo[a]) / w) * 255)))); } for (let a = 0; a < 3; a++) { const w = Math.max(1e-9, hi[a] - lo[a]); clips.push(Math.max(0, Math.min(255, Math.floor(((hi[a] - h[a]) / w) * 255)))); }
     }
   }
-  const nq = clips.length / 6, head = new Uint32Array(HEAD); head[0] = nq; head[1] = tiers.length; head.set(tiers, 2); own.forEach((l, w) => { head[18 + w] = l.length; }); head[22] = BLUNT[level]; head[23] = SMEAR[level];
+  const nq = clips.length / 6, head = new Uint32Array(HEAD); head[0] = nq; head[1] = tiers.length; head.set(tiers, 2); own.forEach((l, w) => { head[42 + w] = l.length; }); head[46] = BLUNT[level]; head[47] = SMEAR[level];
   const bytes = (HEAD + cb.length + high.length + blocks.length) * 4 + nc * 16 + own.reduce((a, l) => a + l.length * 4, 0) + nt * 16 + nn * 13 + clips.length, b = new Uint8Array(Math.ceil(bytes / 4) * 4); let p = 0; for (const a of [head, cb, high, blocks]) { b.set(new Uint8Array(a.buffer), p); p += a.byteLength; }
   const planes = (a: ArrayLike<number>, n: number) => { for (let w = 0; w < a.length / (n || 1); w++) { for (let j = 0; j < n; j++) { const v = a[w * n + j]; b[p + j] = v; b[p + n + j] = v >>> 8; b[p + n * 2 + j] = v >>> 16; b[p + n * 3 + j] = v >>> 24; } p += n * 4; } }, turned = (a: ArrayLike<number>, n: number, k: number) => { for (let j = 0; j < n; j++) for (let w = 0; w < k; w++) b[p + w * n + j] = a[j * k + w]; p += n * k; };
   planes(p3, nc); b.set(like, p); p += like.length; for (const l of own) planes(l, l.length); planes(t4, nt); turned(kinds, nn, 8); planes(bases, nn); b.set(masks, p); p += nn; turned(clips, nq, 6); if (p !== bytes) throw new Error('a unit of the wrong length'); return { b, nc, nt, nn, tiers };
@@ -63,13 +63,13 @@ export function small(L: Lists, i: number, level: number): Small {
 /** Back from the line's form: corners and triangles (numbers within the unit) in the order in which they went out. */
 export function opened(b: Uint8Array, nc: number, nt: number): { V: Uint32Array; T: Uint32Array } {
   const u = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)), f = new Float32Array(u.buffer), s = new Int32Array(u.buffer), kb = Math.ceil(nc / 256), nn = 0, word = (o: number, n: number, i: number) => (b[o + i] | (b[o + n + i] << 8) | (b[o + n * 2 + i] << 16) | (b[o + n * 3 + i] << 24)) >>> 0, zag = (v: number) => (v >>> 1) ^ -(v & 1); void nn;
-  const V = new Uint32Array(nc * 8), F = new Float32Array(V.buffer), T = new Uint32Array(nt * 4), q = [0, 0, 0], next = [0, 0, 0, 0], bn = 1 << u[22], bu = 1 << u[23]; let low = Infinity;
+  const V = new Uint32Array(nc * 8), F = new Float32Array(V.buffer), T = new Uint32Array(nt * 4), q = [0, 0, 0], next = [0, 0, 0, 0], bn = 1 << u[46], bu = 1 << u[47]; let low = Infinity;
   // the nodes' count isn't known here; their blocks lie before the bytes, and what lies behind the triangles tells how many there are
-  const lists = u[18] + u[19] + u[20] + u[21], fix = (HEAD + kb * 12 + Math.ceil(nt / 256)) * 4 + nc * 16 + lists * 4 + nt * 16 + u[0] * 6; for (let n = Math.max(1, Math.floor((b.byteLength - fix) / 13.2) - 8); ; n++) { const w = fix + Math.ceil(n / 64) * 12 + n * 13; if (Math.ceil(w / 4) * 4 === b.byteLength) { low = n; break; } if (w > b.byteLength + 64) throw new Error('a unit that doesn\'t fit its length'); }
-  const o0 = (HEAD + kb * 12 + Math.ceil(nt / 256) + Math.ceil(low / 64) * 3) * 4, o1 = o0 + nc * 12, o2 = [0, 1, 2, 3].map((w) => o1 + nc * 4 + [18, 19, 20, 21].slice(0, w).reduce((a, k) => a + u[k] * 4, 0)), o3 = o1 + nc * 4 + lists * 4, sign = (v: number) => (v << 16) >> 16;
+  const lists = u[42] + u[43] + u[44] + u[45], fix = (HEAD + kb * 12 + Math.ceil(nt / 256)) * 4 + nc * 16 + lists * 4 + nt * 16 + u[0] * 6; for (let n = Math.max(1, Math.floor((b.byteLength - fix) / 13.2) - 8); ; n++) { const w = fix + Math.ceil(n / 64) * 12 + n * 13; if (Math.ceil(w / 4) * 4 === b.byteLength) { low = n; break; } if (w > b.byteLength + 64) throw new Error('a unit that doesn\'t fit its length'); }
+  const o0 = (HEAD + kb * 12 + Math.ceil(nt / 256) + Math.ceil(low / 64) * 3) * 4, o1 = o0 + nc * 12, o2 = [0, 1, 2, 3].map((w) => o1 + nc * 4 + [42, 43, 44, 45].slice(0, w).reduce((a, k) => a + u[k] * 4, 0)), o3 = o1 + nc * 4 + lists * 4, sign = (v: number) => (v << 16) >> 16;
   for (let i = 0; i < nc; i++) {
     const k = HEAD + (i >> 8) * 12, o = i * 8; if (!(i & 255)) { q.fill(0); for (let w = 0; w < 4; w++) next[w] = u[k + 8 + w]; } const step = 2 ** u[k + 3] / 4096; for (let c = 0; c < 3; c++) { q[c] += zag(word(o0 + nc * 4 * c, nc, i)); F[o + c] = (s[k + c] + q[c]) * step; }
-    const m = [0, 1, 2, 3].map((w) => b[o1 + nc * w + i]), get = (w: number) => word(o2[w], u[18 + w], next[w]++);
+    const m = [0, 1, 2, 3].map((w) => b[o1 + nc * w + i]), get = (w: number) => word(o2[w], u[42 + w], next[w]++);
     if (m[0]) { V[o + 4] = V[o - m[0] * 8 + 4]; V[o + 5] = V[o - m[0] * 8 + 5]; } else { const p = get(0); F[o + 4] = f[k + 4] + (p & 65535) * bu * f[k + 6]; F[o + 5] = f[k + 5] + (p >>> 16) * bu * f[k + 7]; }
     if (m[1]) V[o + 3] = V[o - m[1] * 8 + 3]; else { const p = get(1), c = (v: number) => Math.max(-32767, Math.min(32767, sign(v) * bn)) & 0xffff; V[o + 3] = (c(p) | (c(p >>> 16) << 16)) >>> 0; } V[o + 6] = m[2] ? V[o - m[2] * 8 + 6] : get(2); V[o + 7] = m[3] ? V[o - m[3] * 8 + 7] : get(3);
   }

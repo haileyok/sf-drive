@@ -8,7 +8,7 @@ struct How { nc: u32, nt: u32, nn: u32, mats: u32, toC: u32, toT: u32, toN: u32,
 @group(0) @binding(5) var<storage, read_write> btris: array<vec4u>;
 @group(0) @binding(6) var<storage, read> words: array<vec4u>;
 @group(0) @binding(7) var<storage, read_write> boxes: array<vec4f>;      // two for each node of this unit, while its tree is worked out
-const HEAD = 24u; const NONE = 0xffffffffu;
+const HEAD = 48u; const NONE = 0xffffffffu;
 fn byte(i: u32) -> u32 { return (raw[i >> 2u] >> ((i & 3u) * 8u)) & 255u; }
 /** Number `i` of a list of `n`, whose four planes of bytes begin at byte `o`. */
 fn plane(o: u32, n: u32, i: u32) -> u32 { let b = o + i; return byte(b) | (byte(b + n) << 8u) | (byte(b + n * 2u) << 16u) | (byte(b + n * 3u) << 24u); }
@@ -17,11 +17,11 @@ fn high_at() -> u32 { return HEAD + ((H.nc + 255u) >> 8u) * 12u; }
 fn blocks_at() -> u32 { return high_at() + ((H.nt + 255u) >> 8u); }
 fn bytes_at() -> u32 { return (blocks_at() + ((H.nn + 63u) >> 6u) * 3u) * 4u; }
 fn lists_at() -> u32 { return bytes_at() + H.nc * 16u; }
-fn tris_at() -> u32 { return lists_at() + (raw[18] + raw[19] + raw[20] + raw[21]) * 4u; }
+fn tris_at() -> u32 { return lists_at() + (raw[42] + raw[43] + raw[44] + raw[45]) * 4u; }
 fn kinds_at() -> u32 { return tris_at() + H.nt * 16u; }
 @compute @workgroup_size(32) fn corners(@builtin(global_invocation_id) g: vec3u) {          // 256 each
-  let n = H.nc; let bl = g.x + (H.begin >> 8u); if (bl * 256u >= n) { return; } let b = HEAD + bl * 12u; let step = exp2(f32(raw[b + 3u])) / 4096.0; let low = bitcast<vec3i>(vec3u(raw[b], raw[b + 1u], raw[b + 2u])); let uv0 = bitcast<vec2f>(vec2u(raw[b + 4u], raw[b + 5u])); let uvs = bitcast<vec2f>(vec2u(raw[b + 6u], raw[b + 7u])) * f32(1u << raw[23]);
-  let blunt = i32(1u << raw[22]); let o = bytes_at(); let m = o + n * 12u; var next = vec4u(raw[b + 8u], raw[b + 9u], raw[b + 10u], raw[b + 11u]); let count = vec4u(raw[18], raw[19], raw[20], raw[21]); let l0 = lists_at(); let lists = vec4u(l0, l0 + count.x * 4u, l0 + (count.x + count.y) * 4u, l0 + (count.x + count.y + count.z) * 4u); var q = vec3i(0);
+  let n = H.nc; let bl = g.x + (H.begin >> 8u); if (bl * 256u >= n) { return; } let b = HEAD + bl * 12u; let step = exp2(f32(raw[b + 3u])) / 4096.0; let low = bitcast<vec3i>(vec3u(raw[b], raw[b + 1u], raw[b + 2u])); let uv0 = bitcast<vec2f>(vec2u(raw[b + 4u], raw[b + 5u])); let uvs = bitcast<vec2f>(vec2u(raw[b + 6u], raw[b + 7u])) * f32(1u << raw[47]);
+  let blunt = i32(1u << raw[46]); let o = bytes_at(); let m = o + n * 12u; var next = vec4u(raw[b + 8u], raw[b + 9u], raw[b + 10u], raw[b + 11u]); let count = vec4u(raw[42], raw[43], raw[44], raw[45]); let l0 = lists_at(); let lists = vec4u(l0, l0 + count.x * 4u, l0 + (count.x + count.y) * 4u, l0 + (count.x + count.y + count.z) * 4u); var q = vec3i(0);
   for (var i = bl * 256u; i < min(n, bl * 256u + 256u); i++) {
     q += bitcast<vec3i>(vec3u(zag(plane(o, n, i)), zag(plane(o + n * 4u, n, i)), zag(plane(o + n * 8u, n, i)))); let k = (H.toC + i) * 2u;
     // as that of a corner shortly before, or its own
