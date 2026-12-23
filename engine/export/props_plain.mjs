@@ -1,0 +1,311 @@
+/**
+ * Part `props@i_j` in the plain finish (CONTRACT.md, "The whole map"): what stands in the street of any of the city's tiles, from round7's props rows
+ * (pipeline/streets*.py) and signals.json, in near forms, every one a thing of one fixed library: parked cars in the map's paint, signals and stop signs
+ * where the data has them, lamps with their lights (at night), hydrants, meters, bins, signs, blades with the street's name, Muni stops, poles.
+ * Trees and palms are part trees@i_j's. Signal lenses stay dark where part traffic lights them (every head whose group has a plan); heads.json says
+ * where the heads stand, for part traffic.
+ *   SF_FINISH=plain SF_TILES="0,0 1,-3" node engine/export/props_plain.mjs
+ * Writes parts_plain/props@i_j (part.mjs PARTS). A tile with nothing in it gets no part.
+ *
+ * Looks are chosen by a hash of the place, never by what else was made: the same row gives the same thing in every run, and a mesh that several tiles
+ * use has the same name and content in each. The library is fixed: of the props manifest every look, but of parked cars one or two looks a body, of
+ * scooters and parklets two (a parked car's near form is some 14 000 triangles; all looks of all bodies would be 640 000).
+ * Parked cars whose middle comes nearer than 2.3 m to a drive lane's line, alongside it, are left out (they would stand where the traffic drives).
+ */
+import { readFileSync, existsSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, relative } from 'node:path';
+import { homedir } from 'node:os';
+import { Part, ORIGIN, PARTS, FINISH, tilesOf, tileBox } from './part.mjs';
+import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
+import { groundAt } from './props_ground.mjs';
+
+const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
+const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
+const BASE_NAME = 'props', TILE7 = 256;
+/** the moment of the signal plans that heads without a plan in part traffic show (props.mjs DEFAULT_TIME) */
+const TIME = 26.6;
+if (FINISH !== 'plain') throw new Error('props_plain.mjs makes the plain finish: SF_FINISH=plain (the fine one is props.mjs)');
+const TILES = tilesOf();
+if (!TILES.length) throw new Error('SF_TILES="i,j i,j ..." or SF_TILE=i,j');
+
+// ---------------------------------------------------------------- the library
+
+const man = readManifest(join(R7, 'assets/props'));
+if (existsSync(join(CARS, 'manifest.json'))) {
+  const c = readManifest(CARS, { trees: false }), rel = (f) => f && relative(man.dir, join(CARS, f));
+  for (const [k, e] of Object.entries(c.kinds)) if (/^(parked_)?car\.v\d+/.test(k)) man.kinds[k] = { ...e, glb: rel(e.glb), near: rel(e.near), mid: rel(e.mid) };
+  for (const [k, n] of Object.entries(c.looks ?? {})) if (/^parked_car\.v\d+$/.test(k)) man.looks[k] = n;
+  Object.assign(man.materials, c.materials);
+}
+/** Of these the library holds only the looks named (each with its own share): a body's common look; for vans and cabs a second with their livery. */
+const ONLY = {
+  'parked_car.v0': ['parked_car.v0.v0'], 'parked_car.v1': ['parked_car.v1.v0'], 'parked_car.v2': ['parked_car.v2.v0'], 'parked_car.v3': ['parked_car.v3.v0'],
+  'parked_car.v4': ['parked_car.v4.v0'], 'parked_car.v5': ['parked_car.v5.v0'], 'parked_car.v6': ['parked_car.v6.v0'], 'parked_car.v7': ['parked_car.v7.v0', 'parked_car.v7.v3'],
+  'parked_car.v8': ['parked_car.v8.v0'], 'parked_car.v9': ['parked_car.v9.v0'], 'parked_car.v10': ['parked_car.v10.v0', 'parked_car.v10.v3'],
+  'scooter.v0': ['scooter.v0.v0'], 'scooter.v1': ['scooter.v1.v0'], 'parklet.v0': ['parklet.v0.v0', 'parklet.v0.v1'],
+};
+/** Not this part's: trees and palms (part trees@i_j), their beds. */
+const NOT_MINE = /^(tree|palm)_|^tree(bed|foot)$/;
+const placeHash = (x, z) => (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+const mix = (h) => { h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0; return Math.imul(h ^ (h >>> 13), 3266489917) >>> 0; };
+/** The looks of a family (`hydrant.v0`): the library's, else the manifest's when it has two or more; null if none. */
+function looksOf(fam) {
+  if (ONLY[fam]) return ONLY[fam].filter((k) => k in man.kinds);
+  const n = man.looks[fam] ?? 0;
+  if (n < 2) return null;
+  const out = [];
+  for (let k = 0; k < n; k++) if (`${fam}.v${k}` in man.kinds) out.push(`${fam}.v${k}`);
+  return out.length ? out : null;
+}
+/** One of a family's looks, by the place and each look's share. */
+function pick(fam, x, z) {
+  const list = looksOf(fam);
+  if (!list) return null;
+  const w = list.map((k) => man.kinds[k].share ?? 1), sum = w.reduce((a, b) => a + b, 0);
+  let u = (mix(placeHash(x, z) ^ 0x9e3779b9) / 4294967296) * sum;
+  for (let i = 0; i < list.length; i++) if ((u -= w[i]) < 0) return list[i];
+  return list[list.length - 1];
+}
+function resolve(kind, variant) {
+  const k = man.kinds;
+  return `${kind}.v${variant}` in k ? `${kind}.v${variant}` : kind in k ? kind : `${kind}.v0` in k ? `${kind}.v0` : null;
+}
+/** The library's key for a row: its family's look, else the kind's, else the kind itself. Parked cars, scooters and parklets only from the library. */
+function keyOf(kind, variant, x, z) {
+  const key = pick(`${kind}.v${variant}`, x, z) ?? pick(kind, x, z) ?? resolve(kind, variant);
+  if (key && /^(parked_car|scooter|parklet)\./.test(key) && !Object.values(ONLY).some((l) => l.includes(key))) return pick(`${kind}.v0`, x, z);
+  return key;
+}
+
+// ---------------------------------------------------------------- forms
+
+const nodesOf = new Map();
+async function nodeNames(file) {
+  if (!nodesOf.has(file)) nodesOf.set(file, existsSync(file) ? new Set((await openGlb(file)).json.nodes.map((n) => n.name)) : new Set());
+  return nodesOf.get(file);
+}
+/** The near form of a key (its level 1, or its only one): [file, node]. */
+async function nearForm(key) {
+  const e = man.kinds[key], l = Math.min(1, e.lods.length - 1), node = e.lods[l].node;
+  for (const f of [e.mid, e.glb, e.near].filter(Boolean)) {
+    const file = join(man.dir, f);
+    if ((await nodeNames(file)).has(node)) return [file, node];
+  }
+  throw new Error(`${key}: ${node} is in none of its files`);
+}
+/** Car paint as a clear coat over flakes, coloured by the instance (engine/wgsl/surfaces/car_paint.wgsl). */
+function always(slot, m) {
+  if (slot === 'paint' || slot.startsWith('paint_')) return { ...m, family: 'car_paint', rough: 1, metal: 1, p: [0, 1, 0.55, 0.38, slot === 'paint' ? 0 : 1, 0, 0, 0, 0, 0, 0, 0] };
+  return m;
+}
+
+/** Babylon's yaw-pitch-roll as props.ts make() has it, as the contract's rows of a 3x4 matrix, relative to the origin. */
+function matrix(x, y, z, h, s, pitch = 0, roll = 0, sx = 1) {
+  const cy = Math.cos(h), sy = Math.sin(h), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  const m = [s * (cr * cy + sr * sp * sy) * sx, s * sr * cp * sx, s * (-cr * sy + sr * sp * cy) * sx, s * (-sr * cy + cr * sp * sy), s * cr * cp, s * (sr * sy + cr * sp * cy), s * cp * sy, s * -sp, s * cp * cy];
+  return [m[0], m[3], m[6], x - ORIGIN[0], m[1], m[4], m[7], y - ORIGIN[1], m[2], m[5], m[8], z - ORIGIN[2]];
+}
+const apply = (M, p) => [M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[3], M[4] * p[0] + M[5] * p[1] + M[6] * p[2] + M[7], M[8] * p[0] + M[9] * p[1] + M[10] * p[2] + M[11]];
+/** The instance word of a car for car_paint.wgsl and car_lamp.wgsl: paint 0xRRGGBB, dirt 0..15 in bits 24-27. */
+const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 15) << 24)) >>> 0;
+
+// ---------------------------------------------------------------- lamps (props.mjs: pipeline/streets_lamps.py LENS and COLOR)
+
+const LENS = {
+  lamp_cobra: [[[0, 8.6, 2.5]], 0, 7.0], lamp_cobra_tall: [[[0, 10.4, 3.1]], 1, 13.0], lamp_cobra_double: [[[0, 10.4, 2.6], [0, 10.4, -2.6]], 1, 11.0],
+  lamp_wood_arm: [[[0, 7.6, 2.0]], 2, 5.5], lamp_path_of_gold: [[[0, 9.6, 0], [0.75, 8.9, 0], [-0.75, 8.9, 0]], 3, 5.0],
+  lamp_golden_triangle: [[[0.55, 4.9, 0], [-0.55, 4.9, 0]], 4, 3.2], lamp_dragon: [[[0, 4.9, 0]], 5, 4.2], lamp_acorn: [[[0, 3.8, 0]], 4, 3.4],
+  signal_mast_lamp: [[[2.5, 9.0, 0]], 1, 9.0],
+};
+const COLOR = [[1.0, 0.76, 0.49], [1.0, 0.87, 0.72], [1.0, 0.55, 0.16], [1.0, 0.66, 0.28], [1.0, 0.74, 0.46], [1.0, 0.62, 0.30]];
+const WHY = ['LED street lamp, 3000 K', 'LED street lamp, 4000 K', 'high-pressure sodium', 'Path of Gold globe', 'globe, warm white', 'dragon lantern'];
+const SPOT = /^(lamp_cobra|lamp_wood_arm|signal_mast_lamp)/;
+const glowArea = new Map();
+/** Square metres of a form's glowing surface (lamp_glow), to give it the luminance its lumens make. */
+async function areaOf(file, node) {
+  const k = `${file}>${node}`;
+  if (glowArea.has(k)) return glowArea.get(k);
+  const g = await openGlb(file), slot = (i) => g.json.materials[i]?.name?.replace(/\.\d+$/, '');
+  let a = 0;
+  for (const n of flatten(g, (q) => q === node))
+    for (const p of n.prims) {
+      if (slot(p.material) !== 'lamp_glow') continue;
+      for (let t = 0; t < p.idx.length; t += 3) {
+        const [i, j, k2] = [p.idx[t] * 3, p.idx[t + 1] * 3, p.idx[t + 2] * 3], P = p.pos;
+        const u = [P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]], v = [P[k2] - P[i], P[k2 + 1] - P[i + 1], P[k2 + 2] - P[i + 2]];
+        a += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+      }
+    }
+  glowArea.set(k, a);
+  return a;
+}
+
+// Signal lenses, cd/m² when lit (props.mjs LIT)
+const LIT = {
+  lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0.02]], lens_green: [8000, [0.08, 1, 0.62]],
+  ped_hand: [3000, [1, 0.38, 0.06]], ped_walk: [3000, [0.86, 0.92, 1]], ped_count: [3000, [1, 0.38, 0.06]],
+};
+const sig = JSON.parse(readFileSync(join(R7, 'data/signals.json'), 'utf8'));
+const groups = new Map();
+for (const p of sig.intersections ?? sig.plans ?? []) p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const g = groups.get(String(a)) ?? groups.set(String(a), { plan: p, phases: [] }).get(String(a)); g.phases.push(i); } });
+/** What a head without a plan shows (props.mjs state()): green */
+const headsByTile = new Map();
+for (const h of sig.heads) {
+  const i = Math.round((h.x - 830) / 256), j = Math.round((h.z - 2135) / 256), k = `${i},${j}`;
+  (headsByTile.get(k) ?? headsByTile.set(k, []).get(k)).push(h);
+}
+
+// ---------------------------------------------------------------- the drive lanes, for parked cars in their way (props.mjs laneBeside)
+
+const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
+/** network.ts strip(): the line of a lane, `off` metres to the right of the edge's line, from s0 to s1 metres along it */
+function strip(e, s0, s1, off) {
+  const P = e.points, n = P.length, out = [], right = [], seg = [];
+  for (let i = 0; i < n - 1; i++) { const dx = P[i + 1][0] - P[i][0], dz = P[i + 1][1] - P[i][1], l = Math.hypot(dx, dz) || 1; seg.push([dz / l, -dx / l]); }
+  for (let i = 0; i < n; i++) { const a = seg[Math.max(0, i - 1)], b = seg[Math.min(n - 2, i)], k = 1 / Math.max(0.5, 1 + a[0] * b[0] + a[1] * b[1]); right.push([(a[0] + b[0]) * k, (a[1] + b[1]) * k]); }
+  let run = 0;
+  const put = (i, t) => { const rx = right[i][0] + (right[i + 1][0] - right[i][0]) * t, rz = right[i][1] + (right[i + 1][1] - right[i][1]) * t; out.push([P[i][0] + (P[i + 1][0] - P[i][0]) * t + rx * off, P[i][1] + (P[i + 1][1] - P[i][1]) * t + rz * off]); };
+  for (let i = 0; i < n - 1; i++) {
+    const l = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) || 1e-6;
+    if (run <= s0 && s0 < run + l) put(i, (s0 - run) / l);
+    if (run + l > s0 && run + l < s1) put(i, 1);
+    if (run < s1 && s1 <= run + l + 1e-6) { put(i, Math.min(1, (s1 - run) / l)); break; }
+    run += l;
+  }
+  return out;
+}
+const LANE_ROOM = 2.3, laneSegs = new Map();
+for (const e of graph.edges) {
+  if (e.level !== 0) continue;
+  const whole = e.points.reduce((t, q, i) => (i ? t + Math.hypot(q[0] - e.points[i - 1][0], q[1] - e.points[i - 1][1]) : 0), 0);
+  for (const l of e.lanes) {
+    if (l.kind !== 'drive') continue;
+    const L = strip(e, 0, whole, l.offset);
+    for (let k = 1; k < L.length; k++) {
+      const [ax, az] = L[k - 1], [bx, bz] = L[k];
+      for (let gx = Math.floor(Math.min(ax, bx) / 16) - 1; gx <= Math.floor(Math.max(ax, bx) / 16) + 1; gx++)
+        for (let gz = Math.floor(Math.min(az, bz) / 16) - 1; gz <= Math.floor(Math.max(az, bz) / 16) + 1; gz++) { const key = gx * 100003 + gz; (laneSegs.get(key) ?? laneSegs.set(key, []).get(key)).push([ax, az, bx, bz]); }
+    }
+  }
+}
+/** the nearest drive lane's line beside a parked car at (x, z) heading h (its line within 30 degrees of the car's), metres; Infinity if none */
+function laneBeside(x, z, h) {
+  const fx = Math.sin(h), fz = Math.cos(h);
+  let best = Infinity;
+  for (const [ax, az, bx, bz] of laneSegs.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16)) ?? []) {
+    const ex = bx - ax, ez = bz - az, l = Math.hypot(ex, ez);
+    if (l < 1e-6 || Math.abs((ex * fx + ez * fz) / l) < 0.87) continue;
+    const t = ((x - ax) * ex + (z - az) * ez) / (l * l);
+    if (t < -0.1 || t > 1.1) continue;
+    best = Math.min(best, Math.abs((x - ax) * ez - (z - az) * ex) / l);
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- street names (props_blades.py, half size: no picture of a tile larger than 512)
+
+const bladeLength = (text, big) => { const n = text.length + 2.5; return big ? Math.min(1.83, Math.max(1.07, n * 0.118)) : Math.min(0.92, Math.max(0.61, n * 0.075)); };
+const bladeName = (n) => ({ text: String(n[6] ?? ''), block: Number(n[7] ?? 0), big: n[5] === 1 });
+const bladeFile = (b) => join(CACHE, 'blades', `${b.text.replace(/[^A-Z0-9]+/gi, '_')}_${b.block}_${b.big ? 'big' : 'post'}_512.png`);
+
+// ---------------------------------------------------------------- one tile
+
+async function makeTile(ti, tj) {
+  const t0 = Date.now(), box = tileBox(ti, tj), inside = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
+  const name = `${BASE_NAME}@${ti}_${tj}`, count = new Map(), fell = new Map(), bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
+  // the round's rows whose origin lies in the tile
+  const rows = [];
+  for (let j = Math.floor(box[1] / TILE7); j <= Math.floor((box[3] - 1e-6) / TILE7); j++)
+    for (let i = Math.floor(box[0] / TILE7); i <= Math.floor((box[2] - 1e-6) / TILE7); i++) {
+      const f = join(R7, 'data/props', `${i}_${j}.json`);
+      if (!existsSync(f)) continue;
+      for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) for (const n of list) { const x = n[0] + i * TILE7, z = n[2] + j * TILE7; if (inside(x, z)) rows.push({ kind, n, x, z }); }
+    }
+  const heads = headsByTile.get(`${ti},${tj}`) ?? [];
+  const todo = rows.filter((r) => !NOT_MINE.test(r.kind));
+  for (const r of rows) if (NOT_MINE.test(r.kind)) bump(count, 'trees and palms: part trees');
+  if (!todo.length && !heads.length) { rmSync(join(PARTS, name), { recursive: true, force: true }); return { name, empty: true, ms: Date.now() - t0 }; }
+  // a stable order (the files' order is the round's), so that the part comes out the same in every run
+  todo.sort((a, b) => a.x - b.x || a.z - b.z || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
+
+  const part = new Part(name), meshes = new Map();
+  const ground = groundAt([box[0] - 30, box[1] - 30, box[2] + 30, box[3] + 30]);
+  const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
+  /** The mesh of a form; `tag` and `override` make a version with other materials (a lit lamp, a blade's name). */
+  async function mesh(file, node, tag = '', override) {
+    const k = `${file}>${node}>${tag}`;
+    if (!meshes.has(k)) {
+      const both = (slot, m, g) => (override ? override(slot, always(slot, m), g) : always(slot, m));
+      const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag: tag ? `${tag} ${node}` : '', override: both, prefix: tag ? `${tag} ` : '', col: true });
+      meshes.set(k, r.meshes.get(node));
+    }
+    return meshes.get(k);
+  }
+  async function lamp(kind, file, node, M) {
+    const L = LENS[kind];
+    if (!L) return null;
+    const [lenses, cls, klm] = L, col = COLOR[cls], area = await areaOf(file, node);
+    for (const p of lenses) {
+      const pos = apply(M, p), spot = SPOT.test(kind);
+      part.light({ kind: spot ? 'spot' : 'point', pos: pos.map((v) => +v.toFixed(3)), dir: [0, -1, 0], radius: spot ? 0.14 : 0.12, ...(spot ? { angle: [50, 76] } : {}), lumens: klm * 1000, color: col, when: 'night', why: `${WHY[cls]} (${kind})` });
+    }
+    const lm = klm * 1000 * lenses.length, nits = area > 0 ? Math.min(lm / (Math.PI * area), 60000) : 20000;
+    return { tag: `${kind} lit`, override: (slot, m) => (slot === 'lamp_glow' ? { ...m, flags: [...m.flags, 'lit'], when: 'night', emit: col.map((c) => +(c * nits).toFixed(1)) } : m) };
+  }
+  // street names first (one picture per name and block)
+  const jobs = new Map();
+  for (const { kind, n } of todo) if (kind === 'street_blade') { const b = bladeName(n); if (b.text) jobs.set(bladeFile(b), { ...b, out: bladeFile(b), small: true }); }
+  if (jobs.size) execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_blades.py')], { input: JSON.stringify([...jobs.values()]) });
+
+  let drawn = 0;
+  for (const { kind, n, x, z } of todo) {
+    if (kind === 'parked_car' && laneBeside(x, z, n[3]) < LANE_ROOM) { bump(count, 'parked cars left out of a drive lane'); continue; }
+    const key = keyOf(kind, n[5] ?? 0, x, z);
+    if (!key) { bump(fell, kind); continue; }
+    const car = /^(parked_car|scooter|cable_)/.test(kind);
+    const [file, node] = await nearForm(key);
+    let sx = 1, blade = null;
+    if (kind === 'street_blade') { blade = bladeName(n); sx = bladeLength(blade.text, blade.big); }   // the model is 1 m long
+    const M = matrix(x, onGround(x, n[1], z), z, n[3], n[4] ?? 1, car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
+    const lit = kind.startsWith('lamp_') || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), file, node, M) : null;
+    const named = blade?.text ? { tag: `blade ${blade.text} ${blade.block}${blade.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(blade)), base: [1, 1, 1] } : mat) } : null;
+    const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override);
+    if (m === undefined) { bump(fell, `${key} (empty)`); continue; }
+    const more = {};
+    if (kind === 'parked_car' || kind === 'scooter') {
+      const h = mix(placeHash(x, z) ^ 0x51ed27);
+      more.x = carWord(n[6] ?? 0xeceae5, 0.15 + ((h >>> 20) & 255) / 255 * 0.8);
+    }
+    part.instance(m, M, more);
+    bump(count, kind);
+    drawn += part.json.meshes[m].tris;
+  }
+
+  // signal heads where the data has them; part traffic lights the lenses of those whose group has a plan
+  const out = [];
+  for (const h of heads) {
+    const key = pick(`${h.kind}.v${h.variant ?? 0}`, h.x, h.z) ?? resolve(h.kind, h.variant ?? 0);
+    if (!key) { bump(fell, h.kind); continue; }
+    const [file, node] = await nearForm(key), planned = groups.has(String(h.group));
+    const on = planned ? '' : h.kind === 'signal_head_ped' ? 'ped_hand' : 'lens_green';
+    const m = await mesh(file, node, on, (slot, mat) => (slot !== on ? mat : { ...mat, emit: LIT[slot][1].map((v) => +(v * LIT[slot][0]).toFixed(1)) }));
+    const HM = matrix(h.x, h.y, h.z, h.heading, 1);
+    part.instance(m, HM);
+    out.push({ group: String(h.group), kind: h.kind, key, node, file, x: h.x, z: h.z, m: HM.map((v) => +v.toFixed(5)) });
+    bump(count, planned ? h.kind : `${h.kind} without a plan, lit`);
+    drawn += part.json.meshes[m].tris;
+  }
+  writeFileSync(join(part.dir, 'heads.json'), JSON.stringify({ why: 'signal heads as drawn here, for the lit lenses of part traffic', moving: true, heads: out }));
+  const own = part.json.meshes.reduce((s, q) => s + q.tris, 0);
+  part.done();
+  return { name, ms: Date.now() - t0, own, drawn, instances: part.json.instances.length, lights: part.json.lights.length, blades: jobs.size, count, fell };
+}
+
+for (const [i, j] of TILES) {
+  const r = await makeTile(i, j);
+  if (r.empty) { console.log(`${r.name}: nothing here (${r.ms} ms)`); continue; }
+  console.log(`${r.name}: ${(r.ms / 1000).toFixed(1)} s, ${(r.own / 1e6).toFixed(3)} M triangles once per mesh${r.own > 4e5 ? ' (OVER 0.4 M)' : ''}, ${(r.drawn / 1e6).toFixed(2)} M drawn, ${r.instances} instances, ${r.lights} lights, ${r.blades} street name pictures`);
+  console.log(`  ${[...r.count].sort().map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  if (r.fell.size) console.log(`  without a model: ${[...r.fell].map(([k, v]) => `${k} ${v}`).join(', ')}`);
+}

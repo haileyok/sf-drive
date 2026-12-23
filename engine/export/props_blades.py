@@ -2,7 +2,8 @@
 
 San Francisco's blades are white with black capitals and a thin black rim, the block's first number small at the end. The face is stretched over a blade
 of the length BladeText.length gives, so the letters are drawn narrow by the same factor and come out in shape.
-stdin: [{"text", "block", "big", "out"}]; writes each `out` (PNG) that does not exist yet; stdout: the list of files.
+stdin: [{"text", "block", "big", "out", "small"}]; writes each `out` (PNG) that does not exist yet, half as large where `small` (the plain finish: 512 x 128); stdout:
+the list of files.
 """
 import json
 import os
@@ -30,7 +31,7 @@ def squeezed(text, size, k, ink):
     return img.resize((w, img.height), Image.LANCZOS), f.getmetrics()[0]
 
 
-def draw(text, block, big, out):
+def draw(text, block, big, out, small=False):
     metres, tall = length(text, big), 0.3 if big else 0.2
     sx = (W / metres) * (tall / H)                 # letters keep their shape on the stretched face
     room = W / sx                                  # the face's width in unstretched pixels
@@ -52,6 +53,8 @@ def draw(text, block, big, out):
     img = face.resize((W, H), Image.LANCZOS).convert("RGB")
     d = ImageDraw.Draw(img)
     d.rectangle([6 * K, 6 * K, W - 1 - 6 * K, H - 1 - 6 * K], outline=(22, 24, 26), width=3 * K)
+    if small:
+        img = img.resize((W // 2, H // 2), Image.LANCZOS)
     tmp = Path(out).with_name(f".{Path(out).name}.{os.getpid()}")
     img.save(tmp, format="PNG")
     os.replace(tmp, out)
@@ -62,7 +65,7 @@ def main():
     for j in jobs:
         if not Path(j["out"]).exists():
             Path(j["out"]).parent.mkdir(parents=True, exist_ok=True)
-            draw(j["text"], j["block"], j["big"], j["out"])
+            draw(j["text"], j["block"], j["big"], j["out"], j.get("small", False))
     json.dump([j["out"] for j in jobs], sys.stdout)
 
 

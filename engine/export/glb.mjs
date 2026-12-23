@@ -47,6 +47,16 @@ const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 
 /** Opens a GLB: its JSON, its binary chunk, and a reader for accessors that undoes meshopt and quantization. */
 export async function openGlb(file) {
+  // the last few files opened stay open: a run of many tiles opens the same forms again and again
+  const known = OPEN.get(file);
+  if (known) { OPEN.delete(file); OPEN.set(file, known); return known; }
+  const p = readGlb(file);
+  OPEN.set(file, p);
+  if (OPEN.size > 96) OPEN.delete(OPEN.keys().next().value);
+  return p;
+}
+const OPEN = new Map();
+async function readGlb(file) {
   await MeshoptDecoder.ready;
   const buf = readFileSync(file);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -314,6 +324,8 @@ function paneMaterials(part, mn, glass, p, m16, t0, col, v0) {
   col.fill(255, v0 * 4, (v0 + p.pos.length / 3) * 4);
 }
 
+/** glb_pictures.py's answers by the job asked (its JSON) */
+const PICTURES = new Map();
 /** Materials for the glTF materials `list` ([{ i, slot }]); returns Map(glTF index -> part material number). Shared within a part by slot and source. */
 function materials(part, glb, list, opts) {
   const s = store(part), out = new Map(), jobs = [], todo = [];
@@ -328,8 +340,12 @@ function materials(part, glb, list, opts) {
     todo.push({ i, slot, d, gm, key, t });
   }
   if (jobs.length) {
-    const t0 = Date.now(), got = JSON.parse(execFileSync(PYTHON, ["-I", join(HERE, "glb_pictures.py")], { input: JSON.stringify(jobs), maxBuffer: 1 << 26 }).toString());
-    if (process.env.SF_DEBUG) console.log(`pictures for ${jobs.length} materials: ${Date.now() - t0} ms`);
+    // the pictures of each material are found once a process (a run of many tiles asks for the same ones again and again)
+    const keys = jobs.map((j) => JSON.stringify(j)), ask = [...new Set(keys.filter((k) => !PICTURES.has(k)))];
+    const t0 = Date.now();
+    if (ask.length) JSON.parse(execFileSync(PYTHON, ["-I", join(HERE, "glb_pictures.py")], { input: `[${ask.join(',')}]`, maxBuffer: 1 << 26 }).toString()).forEach((r, k) => PICTURES.set(ask[k], r));
+    const got = keys.map((k) => PICTURES.get(k));
+    if (process.env.SF_DEBUG) console.log(`pictures for ${jobs.length} materials (${ask.length} new): ${Date.now() - t0} ms`);
     todo.forEach((w, k) => {
       const m = describe(part, w, got[k]);
       const done = opts.override ? opts.override(w.slot, m, w.gm) ?? m : m;
@@ -385,10 +401,10 @@ const through = (c, a) => {
 };
 
 function describe(part, w, got) {
-  const { slot, t } = w, tag = slot.replace(/[^\w-]/g, '_');
+  const { slot, t } = w;
   const m = { name: slot, flags: [] };
   if (got.color) m.color = picture(part, got.color, '');
-  if (got.detail) m.detail = picture(part, got.detail, `${tag}_d`);
+  if (got.detail) m.detail = picture(part, got.detail, 'detail');            // named after the picture, not after whichever slot asked first: the same in every part
   const leaves = /^leaves_|^leaf/.test(slot) || t.through !== undefined;
   if (t.cutoff !== undefined || (t.blend && got.alpha)) m.flags.push('cutout');
   if (leaves) { m.flags.push('thin'); m.p = [Math.min(Math.max(t.through ?? 0.4, 0.3), 0.5), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; }
@@ -404,7 +420,7 @@ function describe(part, w, got) {
   if (t.emissive && !FAKE_GLOW.has(slot)) {
     const nits = NITS[slot] ?? 300;
     m.emit = round(t.emissive.map((v) => v * nits), 2);
-    if (t.emissivePic) m.emissive = picture(part, t.emissivePic, `${tag}_e`);
+    if (t.emissivePic) m.emissive = picture(part, t.emissivePic, 'glow');
   }
   m.from = { color: got.from.color, normal: got.from.normal, orm: got.from.orm };
   return m;
