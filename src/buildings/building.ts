@@ -155,6 +155,13 @@ export const bare: { on: ((o: BareWall) => void) | null } = { on: null };
 /** Tie-rod plates (anchors), told to houses.ts for the rust that runs down under each: the wall's frame, where the plate's middle is, its half size, the wall's skin and how its picture lies. */
 export interface Anchor { F: Frame; u: number; v: number; half: number; m: Mat; shift: number; seed: number }
 export const plates: { on: ((o: Anchor) => void) | null } = { on: null };
+/**
+ * The rear walls of houses of flats, over the yards behind them: frame, length, ground at both ends, the floor lines (f0, every fh, n storeys) and the top. For tools that
+ * furnish yards (engine/export/houses.ts: back stairs and landings, fences, sheds, clothes lines).
+ */
+export interface RearWall { F: Frame; len: number; ga: number; gb: number; f0: number; fh: number; n: number; top: number; b: Building }
+export const rears: { on: ((o: RearWall) => void) | null } = { on: null };
+const YARDED: Partial<Record<Style, 1>> = { victorian: 1, edwardian: 1, marina: 1, apartment_old: 1, midcentury: 1, modern_res: 1 };
 
 /** Floor lines up to the top of a part that is taller than the first, whose floors the levels are. */
 function storeys(lv: Levels, top: number): number[] {
@@ -466,6 +473,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (x.far && !shape.pitched) { wideGrid(x, F, len, bottom, top, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street")); continue; }
     const grid = gridSpec(x, len, (end - f0) / n, w.k === "street");
     wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, grid);
+    if (lod < 2 && w.k === "rear" && YARDED[b.style] && !up) rears.on?.({ F, len, ga: w.ga, gb: w.gb, f0, fh: (end - f0) / n, n, top: part.y1, b });
     if (lod < 2 && w.k !== "street" && !w.jog && len > 3) {
       const lines = Array.from({ length: n + 1 }, (_, j) => f0 + (j * (end - f0)) / n);
       if (c.frame) posts(x, F, bottom, shape.pitched ? end : top, lines, grid.n);
