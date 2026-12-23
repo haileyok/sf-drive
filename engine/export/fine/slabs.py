@@ -296,7 +296,8 @@ def meshes(tops, walls, bottoms, surface):
         for p, h in zip(map(tuple, np.round(V2, 6)), y):
             top_y[p] = h
             top_c[p] = c
-    out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # sides: from each slab's edge down to the joint
     Vs, Ns, Fs, Cs, n = [], [], [], [], 0
     for c in walls:
@@ -317,7 +318,8 @@ def meshes(tops, walls, bottoms, surface):
         Nq = np.concatenate([nrm, nrm, nrm, nrm])
         F = np.concatenate([np.column_stack([k, k + m, k + 2 * m]), np.column_stack([k, k + 2 * m, k + 3 * m])])
         Vs.append(P); Ns.append(Nq); Fs.append(F + n); Cs.append(np.tile(col, (len(P), 1))); n += len(P)
-    out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # joints: 6 mm down, but at the walk's own edge where it meets the kerb, the lots and the ramps
     Vs, Ns, Fs, n = [], [], [], 0
     for V2, F, comp in bottoms:
@@ -326,5 +328,6 @@ def meshes(tops, walls, bottoms, surface):
         y = np.where(edge, y, y - DEPTH)
         V, N = flat(V2, y, F)
         Vs.append(V); Ns.append(N); Fs.append(F + n); n += len(V)
-    out["joint"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["joint"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
     return out

@@ -12,6 +12,8 @@ the nearest street, on the hydrant's side.
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import json
 import pickle
 

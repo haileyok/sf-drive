@@ -22,6 +22,8 @@ a broken line sits a white raised marker (fine/markers.py).
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import pickle
 from types import SimpleNamespace
 
