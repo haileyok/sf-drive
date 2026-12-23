@@ -6,8 +6,11 @@ shapes (tools/lumps.ts) have dropped the small panes, the tower stays whole inst
 How: the model is cut every half metre; each cut's walls, drawn on a grid of 25 cm, are closed over gaps of up to 1.5 m and filled, then shrunk by
 `inset` (deeper than the glass by 30 cm); only where a roof lies at least 40 cm higher (the highest face that looks up), so that the body never
 shows on a roof or in a court. Cuts that agree become one prism, closed on top and below. The blocks' towers (blocks.py) get theirs while built.
-Running it again replaces the body it added before. The body is one material, lm_core, in the colour of glass in shade or of the wall."""
+Running it again replaces the body it added before. The body is one material, lm_core, in the colour of glass in shade or of the wall.
+It also gives every landmark with a ground round it (work/landmarks/ctx) the dirt at the foot of its walls (foot()), which the game baked into its
+weather sheets and the dumps leave out."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -214,58 +217,156 @@ def prisms(bs, lo):
     return np.asarray(T, np.float32).reshape(-1, 3, 3), np.asarray(UV, np.float32).reshape(-1, 3, 2)
 
 
-def run(d, name):
-    j, (P, UV, C, M, X, F) = load(d, name)
-    had = j.get("core", {}).get("tris", 0)
-    if had:                                                # what an earlier run added
-        P, UV, C, M, X, F = P[:-3 * had], UV[:-3 * had], C[:-3 * had], M[:-had], X[:-had], F[:-had]
-    o = CORES[name]
-    mats = j["mats"]
+FOOT_SKIP = re.compile(r"glass$|window|_glow|lm_core|lamp|neon|flag|banner|leaf|leaves|foliage|water")
+NO_FOOT = re.compile(r"^decks_|^golden_gate$|^sutro_tower$|^treasure_island$|^alcatraz$")
+
+
+def body(P, M, mats, o):
+    """the closed body: triangles (k, 3, 3), uvs (k, 3, 2), prisms"""
     if "rect" in o:
         x0, y0, x1, y1 = o["rect"]
-        z0, z1 = float(P[:, 2].min()) - .25, float(o.get("top", 0)) or None
+        z0 = float(P[:, 2].min()) - .25
         tri = P.reshape(-1, 3, 3)
         cx = (tri[:, :, 0].mean(1) > x0) & (tri[:, :, 0].mean(1) < x1) & (tri[:, :, 1].mean(1) > y0) & (tri[:, :, 1].mean(1) < y1)
-        z1 = z1 or float(tri[cx][:, :, 2].max()) - .2
-        from shapely.geometry import box as sbox
-        q = sbox(x0, y0, x1, y1)
-        r = np.asarray(q.exterior.coords)[:-1]
-        e, f = r[1] - r[0], r[2] - r[1]
-        if e[0] * f[1] - e[1] * f[0] < 0:
-            r = r[::-1]
+        z1 = float(o.get("top", 0)) or float(tri[cx][:, :, 2].max()) - .2
+        r = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], float)
         Tl, Ul = [], []
         for a, b in zip(r, np.roll(r, -1, 0)):
             L = float(np.hypot(*(b - a)))
             a0, b0, b1, a1 = (a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)
             Tl += [(a0, b0, b1), (a0, b1, a1)]
             Ul += [((0, z0), (L, z0), (L, z1)), ((0, z0), (L, z1), (0, z1))]
-        Tl += [((r[0][0], r[0][1], z1), (r[1][0], r[1][1], z1), (r[2][0], r[2][1], z1)), ((r[0][0], r[0][1], z1), (r[2][0], r[2][1], z1), (r[3][0], r[3][1], z1))]
-        Ul += [(tuple(r[0]), tuple(r[1]), tuple(r[2])), (tuple(r[0]), tuple(r[2]), tuple(r[3]))]
-        T, U = np.asarray(Tl, np.float32), np.asarray(Ul, np.float32)
-        nb = 1
-    else:
-        cuts, lo, _ = masks(P, M, mats, o.get("inset", .6), o.get("low", 0.0))
-        bs = bands(cuts)
-        if bs and o.get("down"):                           # on a slope: the lowest band goes on down into the hill, where the cuts can't close
-            bs[0] = (float(P[:, 2].min()) - .25, bs[0][1], bs[0][2])
-        T, U = prisms(bs, lo)
-        nb = len(bs)
-    names = [m["name"] for m in mats]
-    if "lm_core" not in names:
-        mats.append(dict(name="lm_core", color=[1.0, 1.0, 1.0], rough=.85, metal=0.0, emit=None, double=False, tile=1.0, engine=None, sheet=None))
-        names.append("lm_core")
-    mi = names.index("lm_core")
-    k = len(T)
-    tint = np.asarray(o.get("tint", SHADE), np.float32)
-    P = np.concatenate([P, T.reshape(-1, 3)])
-    UV = np.concatenate([UV, U.reshape(-1, 2)])
-    C = np.concatenate([C, np.tile(tint, (3 * k, 1))])
-    M = np.concatenate([M, np.full(k, mi, np.uint16)])
-    X = np.concatenate([X, np.zeros(k, np.uint32)])
-    F = np.concatenate([F, np.zeros((k, 3), np.float32)])
-    j.update(corners=len(P), tris=len(M), mats=mats, core=dict(tris=k, bands=nb))
+        Tl += [tuple((q[0], q[1], z1) for q in r[[0, 1, 2]]), tuple((q[0], q[1], z1) for q in r[[0, 2, 3]])]
+        Ul += [tuple(map(tuple, r[[0, 1, 2]])), tuple(map(tuple, r[[0, 2, 3]]))]
+        return np.asarray(Tl, np.float32), np.asarray(Ul, np.float32), 1
+    cuts, lo, _ = masks(P, M, mats, o.get("inset", .6), o.get("low", 0.0))
+    bs = bands(cuts)
+    if bs and o.get("down"):                           # on a slope: the lowest band goes on down into the hill, where the cuts can't close
+        bs[0] = (float(P[:, 2].min()) - .25, bs[0][1], bs[0][2])
+    T, U = prisms(bs, lo)
+    return T, U, len(bs)
+
+
+def foot(P, UV, C, M, mats, ctx, h=.7):
+    """what the street does to the foot of a wall: splashed and kicked dirt, darkest at the pavement and gone by `h` over it. Each face that stands
+    on the ground (the game's ground round the landmark, work/landmarks/ctx) gets its lowest `h` again, 3 mm before it, in its own material and
+    uv, the tint darker and browner the lower it is; the top row keeps the wall's own tint, so there is no edge. Glass, windows and lights are left."""
+    from rasterio import features
+    from rasterio.transform import Affine
+    z = np.load(ctx)
+    G = [z[k].reshape(-1, 3, 3) for k in z.files if z[k].size]
+    if not G:
+        return None
+    G = np.concatenate(G).astype(np.float64)
+    lo, hi = G.reshape(-1, 3)[:, :2].min(0) - 1, G.reshape(-1, 3)[:, :2].max(0) + 1
+    R = .25
+    W, H = int(np.ceil((hi[0] - lo[0]) / R)), int(np.ceil((hi[1] - lo[1]) / R))
+    G = G[np.argsort(G[:, :, 2].mean(1))]
+    hm = features.rasterize((({"type": "Polygon", "coordinates": [[tuple(p[:2]) for p in t] + [tuple(t[0][:2])]]}, float(t[:, 2].mean())) for t in G),
+                            out_shape=(H, W), transform=Affine(R, 0, lo[0], 0, R, lo[1]), fill=-1e9, dtype="float64", all_touched=True)
+
+    def ground(x, y):
+        i, k = ((y - lo[1]) / R).astype(int), ((x - lo[0]) / R).astype(int)
+        ok = (i >= 0) & (i < H) & (k >= 0) & (k < W)
+        out = np.full(len(x), -1e9)
+        out[ok] = hm[i[ok], k[ok]]
+        return out
+    skip = np.array([bool(FOOT_SKIP.search(m["name"])) or bool(m.get("double")) for m in mats])
+    tri = P.reshape(-1, 3, 3).astype(np.float64)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = np.linalg.norm(n, axis=1) / 2
+    nn = n / (2 * area[:, None] + 1e-12)
+    zb, zt = tri[:, :, 2].min(1), tri[:, :, 2].max(1)
+    c = tri.mean(1)
+    # the landmark's own paving, steps and terraces, near the ground, are ground too
+    edge = np.max([np.linalg.norm(tri[:, i] - tri[:, (i + 1) % 3], axis=1) for i in range(3)], axis=0)
+    up = np.flatnonzero((nn[:, 2] > .9) & (area > .5) & (2 * area / (edge + 1e-9) > .6) & (c[:, 2] < ground(c[:, 0], c[:, 1]) + 3) & ~skip[M])     # not the tops of plinths and sills
+    if len(up):
+        U = tri[up][np.argsort(c[up, 2])]
+        own = features.rasterize((({"type": "Polygon", "coordinates": [[tuple(p[:2]) for p in t] + [tuple(t[0][:2])]]}, float(t[:, 2].mean())) for t in U),
+                                 out_shape=(H, W), transform=Affine(R, 0, lo[0], 0, R, lo[1]), fill=-1e9, dtype="float64", all_touched=False)
+        hm[:] = np.where(own > -1e8, own, hm)             # where the landmark paves the ground itself, its paving is what the wall stands on
+    out = np.hypot(nn[:, 0], nn[:, 1]) + 1e-9
+    g = np.maximum(ground(c[:, 0] + nn[:, 0] / out * .2, c[:, 1] + nn[:, 1] / out * .2), ground(c[:, 0] + nn[:, 0] / out * .45, c[:, 1] + nn[:, 1] / out * .45))
+    pick = np.flatnonzero((np.abs(nn[:, 2]) < .3) & (area > .03) & ~skip[M] & (g > -1e8) & (zb < g + .3) & (zt > g + .03))
+    rows = (-.08, .12, .32, h)
+    Tn, Un, Cn, Mn, Xi = [], [], [], [], []
+    for t in pick:
+        q = tri[t]
+        gt = g[t]
+        amp = .75 + .4 * ((np.sin(c[t, 0] * 12.9898 + c[t, 1] * 78.233) * 43758.5453) % 1.0)
+        for a, b in zip(rows, rows[1:]):
+            poly = [(np.eye(3)[i], q[i]) for i in range(3)]
+            for lim, keep in ((gt + a, lambda zz, l: zz >= l), (gt + b, lambda zz, l: zz <= l)):
+                res = []
+                for i in range(len(poly)):
+                    (wa, pa), (wb, pb) = poly[i], poly[(i + 1) % len(poly)]
+                    ia, ib = keep(pa[2], lim), keep(pb[2], lim)
+                    if ia:
+                        res.append((wa, pa))
+                    if ia != ib:
+                        f = (lim - pa[2]) / (pb[2] - pa[2])
+                        res.append((wa + (wb - wa) * f, pa + (pb - pa) * f))
+                poly = res
+                if len(poly) < 3:
+                    break
+            if len(poly) < 3:
+                continue
+            for i in range(1, len(poly) - 1):
+                v = [poly[0], poly[i], poly[i + 1]]
+                Tn.append([p + nn[t] * .003 for _, p in v])
+                Un.append([w @ UV[3 * t:3 * t + 3] for w, _ in v])
+                cc = []
+                for w, p in v:
+                    tt = max(0.0, p[2] - gt)
+                    f = 1 - amp * (.48 * np.exp(-tt / .12) + .2 * np.exp(-tt / .4))
+                    f = 1.0 if p[2] >= gt + h - 1e-4 else max(.25, f)
+                    cc.append((w @ C[3 * t:3 * t + 3]) * np.array([f ** .9, f, f ** 1.15]))
+                Cn.append(cc)
+                Mn.append(M[t])
+                Xi.append(t)
+    if not Tn:
+        return None
+    return (np.asarray(Tn, np.float32), np.asarray(Un, np.float32), np.asarray(Cn, np.float32), np.asarray(Mn, np.uint16), np.asarray(Xi))
+
+
+def run(d, name, ctx=None):
+    """the closed body (CORES) and the dirt at the foot of the walls, in place of what an earlier run added"""
+    if name not in CORES and NO_FOOT.search(name):
+        return
+    j0 = json.loads((d / f"{name}.json").read_text())
+    if not (j0.get("words") and j0.get("fixed")):          # an older dump without the words and kept normals: leave it
+        print(f"> {name}: an older dump, left as it is")
+        return
+    j, (P, UV, C, M, X, F) = load(d, name)
+    had = j.get("core", {}).get("tris", 0)
+    if had:
+        P, UV, C, M, X, F = P[:-3 * had], UV[:-3 * had], C[:-3 * had], M[:-had], X[:-had], F[:-had]
+    mats = j["mats"]
+    add, nb, kb, kf = [], 0, 0, 0
+    if name in CORES:
+        o = CORES[name]
+        T, U, nb = body(P, M, mats, o)
+        names = [m["name"] for m in mats]
+        if "lm_core" not in names:
+            mats.append(dict(name="lm_core", color=[1.0, 1.0, 1.0], rough=.85, metal=0.0, emit=None, double=False, tile=1.0, engine=None, sheet=None))
+            names.append("lm_core")
+        kb = len(T)
+        tint = np.asarray(o.get("tint", SHADE), np.float32)
+        add.append((T.reshape(-1, 3), U.reshape(-1, 2), np.tile(tint, (3 * kb, 1)), np.full(kb, names.index("lm_core"), np.uint16),
+                    np.zeros(kb, np.uint32), np.zeros((kb, 3), np.float32)))
+    ctx = ctx or d.parent.parent / "ctx" / f"{name}.npz"
+    if ctx.exists() and not NO_FOOT.search(name):
+        r = foot(P, UV, C, M, mats, ctx)
+        if r:
+            T, U, Cc, Mm, src = r
+            kf = len(T)
+            add.append((T.reshape(-1, 3), U.reshape(-1, 2), Cc.reshape(-1, 3), Mm, X[src], F[src]))
+    for a in add:
+        P, UV, C, M, X, F = (np.concatenate([x, y.astype(x.dtype)]) for x, y in zip((P, UV, C, M, X, F), a))
+    j.update(corners=len(P), tris=len(M), mats=mats, core=dict(tris=kb + kf, bands=nb, body=kb, foot=kf))
     save(d, name, j, (P, UV, C, M, X, F))
-    print(f"> {name}: a body of {nb} prisms, {k} triangles")
+    print(f"> {name}: a body of {nb} prisms, {kb} triangles; dirt at the foot of the walls, {kf} triangles")
 
 
 if __name__ == "__main__":

@@ -206,10 +206,11 @@ def mesh(name, pos, nrm, idx, uv=None, col=None, mats=None, mat=None, x=None, at
 # ------------------------------------------------------------------ the landmarks
 total, LIGHTS = 0, []
 FRESH = set(range(10 ** 5))          # materials landmarks_glow.py may still give their light at night (each once, the first time it meets one)
-import landmarks_core                # a fresh dump of a landmark made by hand gets its closed body first (the blocks' towers have theirs from blocks.py)
-for name in landmarks_core.CORES:
-    if (DUMP / f"{name}.json").exists() and "core" not in json.loads((DUMP / f"{name}.json").read_text()):
-        landmarks_core.run(DUMP, name)
+import landmarks_core                # a fresh dump gets the dirt at the foot of its walls and, if made by hand (CORES), its closed body first
+for f in sorted(DUMP.glob("*.json")):
+    j = json.loads(f.read_text())
+    if not j.get("mid") and "core" not in j:
+        landmarks_core.run(DUMP, f.stem)
 for f in sorted(DUMP.glob("*.json")):
     j = json.loads(f.read_text())
     if j.get("mid"):
