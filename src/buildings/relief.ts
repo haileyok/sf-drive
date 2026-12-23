@@ -7,7 +7,7 @@ import { furniture } from "./furniture";
 import { BARE, FURNISHED, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
 import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopProbe, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
-import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, SLIM, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, PLAIN_LOOK, SEEN, SHADE, SHADE_NEAR, SLIM, type Sink, type WinSpec } from "./sink";
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 /** Layers that are laid or cast, not joined: a panel or a board drawn in one of them shows its joints running across it. */
@@ -71,7 +71,7 @@ export const FRAME: Prof = [0, 0, 0, 0.012, 0.006, 0.02, 0.018, 0.022, 0.026, 0.
 /** Turned on an axis that points out of the wall: knobs, rosettes. Profile of (radius, height), from the wall outwards. */
 export function boss(s: Sink, F: Frame, u: number, v: number, w: number, p0: Prof, n0: number, ao = 1): void {
   // above the eyes a rosette of a few centimetres needs neither twelve sides nor every step of its rings (a square plate stays square)
-  const t = tolAt(s, v), p = thinProf(p0, t * 0.8), n = t > 0 && n0 > 6 ? Math.max(6, Math.round((n0 * 2) / 3)) : n0;
+  const t = tolAt(s, v), plain = PLAIN_LOOK.on && s.high(v), p = plain && p0.length > 4 ? [p0[0], p0[1], p0[p0.length - 2], p0[p0.length - 1]] : thinProf(p0, t * 0.8), n = plain ? Math.min(n0, 6) : t > 0 && n0 > 6 ? Math.max(6, Math.round((n0 * 2) / 3)) : n0;
   s.only(SEEN, () => { for (let i = 0; i + 3 < p.length; i += 2)
     for (let j = 0; j < n; j++) {
       const a = (j / n) * Math.PI * 2, b = ((j + 1) / n) * Math.PI * 2;

@@ -6,12 +6,13 @@
  * through when it meets the house (any face but glass) before it is under the house's lowest point (it has left the house downwards), when it comes out into the street again
  * and meets the ground, or when it goes out through another pane of the house (across a bay, from side to side or over its corner). An eye under a house's rooms (open on
  * the ground map where its outline of a building is narrower than the house) is left out.
- * Env: SF_PARTS (as part.mjs), SHOW=n (the first n misses, with where they go down), FLOOR=1 (also count rays that go up and meet nothing: holes in ceilings), DUMP=file (every
+ * Env: SF_PARTS (as part.mjs; the ground comes from the real parts, fine before plain, or SF_GROUND_PARTS), SHOW=n (the first n misses, with where they go down), FLOOR=1 (also count rays that go up and meet nothing: holes in ceilings), DUMP=file (every
  * miss as a line of JSON), WHY=1 (with the dump: the nearest floor where the ray is at the pane's foot), BLOCKED=1 (what stops rays before they reach the pane, by house and
  * material), LOW=m (stricter: a hit has to come within m under the pane's foot or the pavement).
  */
 import { readFileSync, openSync, readSync, closeSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { homedir } from 'node:os';
 
 const PARTS = process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), ORIGIN = [830, 0, 2135];
@@ -19,12 +20,22 @@ const NINE = ['-1_-1', '0_-1', '1_-1', '-1_0', '0_0', '1_0', '-1_1', '0_1', '1_1
 const tiles = process.argv.slice(2).length ? process.argv.slice(2) : NINE, SHOW = Number(process.env.SHOW ?? 0);
 
 // ---- the ground: heights and kinds of every tile there is, by world x, z
-const grounds = [];
-for (const t of NINE) {
-  const d = join(PARTS, `ground@${t}`);
-  if (!existsSync(join(d, 'part.json'))) continue;
+// of the tiles asked for and their neighbours, GROUND's fine tile where there is one, else the plain one (ground.pak: engine/src/groundpak.ts has the layout)
+const grounds = [], ENGINE = join(homedir(), 'scratch-ref/sf-drive/engine'), GROUND_DIRS = process.env.SF_GROUND_PARTS ? [process.env.SF_GROUND_PARTS] : [join(ENGINE, 'parts'), join(ENGINE, 'parts_plain')];
+const near = new Set(tiles.flatMap((t) => { const [i, j] = t.split('_').map(Number); return [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => `${i + a}_${j + b}`)); }));
+for (const t of near) {
+  const d = GROUND_DIRS.map((r) => join(r, `ground@${t}`)).find((q) => existsSync(join(q, 'part.json')));
+  if (!d) continue;
   const g = JSON.parse(readFileSync(join(d, 'part.json'), 'utf8')).ground, buf = readFileSync(join(d, g.file ?? 'ground.bin'));
-  grounds.push({ ...g, h: new Float32Array(buf.buffer, buf.byteOffset, g.n * g.n), k: buf.subarray(g.n * g.n * 4, g.n * g.n * 5) });
+  if (!(g.file ?? '').endsWith('.pak')) { grounds.push({ ...g, h: new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + g.n * g.n * 4)), k: buf.subarray(g.n * g.n * 4, g.n * g.n * 5) }); continue; }
+  const raw = gunzipSync(buf), n = raw.readUInt32LE(4), cell = raw.readFloatLE(8), base = raw.readFloatLE(20), step = raw.readFloatLE(24), N = n * n;
+  const k = raw.subarray(32, 32 + N), lo = raw.subarray(32 + N, 32 + 2 * N), hi = raw.subarray(32 + 2 * N, 32 + 3 * N), q = new Uint16Array(N), h = new Float32Array(N);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) {
+    const p = y === 0 ? (x === 0 ? 0 : q[i - 1]) : x === 0 ? q[i - n] : q[i - 1] + q[i - n] - q[i - n - 1], z = lo[i] | (hi[i] << 8);
+    q[i] = (p + (z & 1 ? -((z + 1) >> 1) : z >> 1)) & 0xffff;
+    h[i] = k[i] === 255 ? NaN : base + step * q[i];
+  }
+  grounds.push({ x0: g.x0, z0: g.z0, step: cell, n, h, k });
 }
 /** [height, kind] of the ground at world x, z; kind 255 (height NaN) where a building stands, -1 off every map. */
 const groundAt = (x, z) => {
