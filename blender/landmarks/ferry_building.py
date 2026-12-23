@@ -996,6 +996,7 @@ ROOFM = lambda: plain("ferry_shelter_roof", "#8a9092", .35, .9)
 WOOD = lambda: plain("ferry_bench_wood", "#7b5c3f", .72, 0)
 BOLL = lambda: plain("ferry_bollard", "#26292a", .45, .6)
 PYLON = lambda: plain("ferry_pylon_glow", "#cdd6dc", .3, 0, "#e4eef7", 2.2)
+TUBE = lambda: plain("ferry_shelter_lamp_glow", "#e6e8ea", .3, 0, "#f3f5ff", 4.0)
 # the two F line platforms in the middle of the Embarcadero, from the outlines in the map: x0, x1, y_back, y_track, ground (model z)
 PLATFORMS = ((17.2, 41.1, -68.5, -65.8, .80), (-41.1, -18.0, -54.3, -57.2, .47))
 SHELTERS = ((29.2, 9.0), (-29.6, 9.0))           # middle and length of each shelter
@@ -1041,6 +1042,8 @@ def platform(B, x0, x1, yb, yt, g, sx, sl):
     with B.paint(raw("#7d8486"), .02):
         y0, y1 = yp - q * .25, yp + q * 2.05
         B.box((sx, (y0 + y1) / 2, top + 2.98), (sl + .5, abs(y1 - y0), .1), ROOFM(), .015)
+    with B.paint((1, 1, 1), 0):
+        B.box((sx, yp + q * 1.0, top + 2.915), (sl * .8, .1, .03), TUBE(), 0, faces="z")         # the strip light under the roof
     with B.paint(raw("#cfd6d6"), 0):
         for i in range(n):
             x = a + sl * (i + .5) / n
