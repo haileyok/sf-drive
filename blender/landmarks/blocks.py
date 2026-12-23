@@ -352,3 +352,52 @@ def layered(D, snap=2.5, least=60.0, tol=1.4, names=None):
 def facing(w):
     """the outward normal of a wall in the world (x east, z north) when the site's heading is 0"""
     return (-w.n.x, -w.n.y)
+
+
+def stone_front(B, w, z0, z1, street, tint, bay=3.6, storey=4.2, win=(1.7, 2.3), shop=6.0, mat=None, shop_tint=col("#6f6b67"), cornice=True):
+    """a stone block's side: on the street the shop floor with its canopy under punched windows, above the street the same windows"""
+    L = w.L
+    if street and z1 - z0 > shop + 4:
+        g = z0 + .25
+        store(B, w, 0, L, z0, g + shop, bay=max(5.0, bay * 2), tint=shop_tint)
+        z0 = g + shop
+    if L > 2.5 and z1 - z0 > 3.0:
+        stone(B, w, 0, L, z0, z1, bay=bay, storey=storey, win=win, mat=mat, tint=tint, base=.6 if z0 > 1 else 1.2, cornice=cornice)
+    else:
+        with B.paint(tint, .03):
+            w.rect(0, L, z0, z1, mat or M.ashlar, 0.0)
+
+
+def cap(B, w, z1, tint, d=.35):
+    with B.paint(tint, .02):
+        w.slab(-.02, w.L + .02, z1, z1 + .6, 0.0, d, M.ashlar, "FTBLR")
+
+
+def simple_main(S, D, build, parts, eyes, to=260):
+    """the end of a block's script: --count, --look, else publish"""
+    from shapely.geometry.polygon import orient
+
+    def far(B):
+        F = far_mat()
+        for P, z, _ in parts:
+            r = list(orient(P, 1).exterior.coords)[:-1]
+            for i in range(len(r)):
+                a, b = r[i], r[(i + 1) % len(r)]
+                if math.hypot(b[0] - a[0], b[1] - a[1]) > .05:
+                    w = Wall(B, a, b)
+                    w.rect(0, w.L, -.5, z, F)
+            B.flat([r], z, F)
+    reset()
+    lkit.LM = CM
+    if flag("count"):
+        b = CM("x")
+        b.fine = True
+        build(b)
+        log("all", sum(len(q) - 2 for q in b.f), [(round(P.area), round(z, 1), k) for P, z, k in parts])
+        sys.exit()
+    if flag("look"):
+        ob = built(S, far if flag("far") else build, ao=not flag("fast"), fine=not flag("mid"))
+        k = flag("look")
+        look(ob, S.name, eyes, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 32)))
+        sys.exit()
+    publish(S, build, far, [(-40, 25, 200, (0, 0, 12), 50), (140, 25, 200, (0, 0, 12), 50)], footprint=list(D.ring), extrude=2.0, reach=5.0, far_size=1024, size=(900, 700), mid=0, to=to)
