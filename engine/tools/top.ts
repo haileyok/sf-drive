@@ -24,8 +24,8 @@ const listed: [number, string][] = [], number = new Map<TileInfo, number>();
 for (const t of tiles) { const [i, j] = t.tile, x = i * 256 - 128, z = j * 256 - 128; let u = -1; if (t.unit) { const [n, b, ...r] = t.unit as [string, number, ...number[]]; u = table.push([pack(n, b), ...r]) - 1; } number.set(t, cells.length); listed.push([cells.length, `${i}_${j}.${t.mark}`]); cells.push([TILE, x, z, x + 256, z + 256, u, 0, 0, []]); }
 // --- above them
 const groups = new Map<string, TileInfo[]>(); for (const t of tiles) { const k = `${Math.floor((t.tile[0] - WEST) / GROUP)},${Math.floor((t.tile[1] - SOUTH) / GROUP)}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(t); }
-const off: [number, number] = [BLOCK[0], BLOCK[1]], over: { lump: Lump; box: number[]; kids: number[] }[] = [];
-for (const [k, l] of groups) { const [a, b] = k.split(',').map(Number), S = GROUP * 256, x = BLOCK[0] + a * S, z = BLOCK[1] + b * S, lumps = l.map((t) => join(TILES, t.tile.join('_'), 'top.lump')).filter((f) => existsSync(f)).map(loadLump).filter((q) => q.mats.length); if (!lumps.length) continue; over.push({ lump: await coarser.make(welded(joined(lumps)), TOP, 1, S, off), box: [x, z, x + S, z + S], kids: l.map((t) => number.get(t)!) }); }
+const over: { lump: Lump; box: number[]; kids: number[] }[] = [];
+for (const [k, l] of groups) { const [a, b] = k.split(',').map(Number), S = GROUP * 256, x = BLOCK[0] + a * S, z = BLOCK[1] + b * S, lumps = l.map((t) => join(TILES, t.tile.join('_'), 'top.lump')).filter((f) => existsSync(f)).map(loadLump).filter((q) => q.mats.length); if (!lumps.length) continue; over.push({ lump: welded(joined(lumps)), box: [x, z, x + S, z + S], kids: l.map((t) => number.get(t)!) }); }
 say(`${tiles.length} tiles (${tiles.filter((t) => t.fine).length} fine), ${over.length} cells above them with ${(over.reduce((a, o) => a + o.lump.mats.length, 0) / 1e6).toFixed(2)} M triangles`);
 { const u = keep(await units(over.map((o) => ({ lump: o.lump, level: TOP })), mats, join(BASE, 'scene', `${city}.top`))); over.forEach((o, i) => cells.push([TOP, ...o.box, u[i], 0, 0, o.kids])); }
 
@@ -46,7 +46,7 @@ else if (existsSync(join(BASE, 'scene', `${city}@far`, 'scene.json'))) {
 const kinds: number[][] = [], moving: { name: string; kind: number }[] = [], tiers: Record<string, number[]> = {}, BENDS = /^walkers\/.* (body|tail)$/; let movers: string[] = [];
 if (existsSync(join(BASE, 'scene', `${city}@movers`, 'scene.json'))) {
   const s = sceneOf(`${city}@movers`); movers = s.j.movers ?? []; const list: { lump: Lump; level: number; bent: boolean; k: number }[] = [];
-  await Promise.all((s.j.moving ?? []).map(async (g, k) => { const bent = BENDS.test(g.name); let l = s.lump(s.M[g.mesh * 2], s.M[g.mesh * 2 + 1]); moving[k] = { name: g.name, kind: k }; kinds[k] = [-1, -1, -1]; for (let q = 0; q < 3; q++) { if (q) l = await coarser.make(l, q, 1, 0, [0, 0], bent); if (l.mats.length) list.push({ lump: l, level: q, bent, k }); } }));
+  await Promise.all((s.j.moving ?? []).map(async (g, k) => { const bent = BENDS.test(g.name); let l = s.lump(s.M[g.mesh * 2], s.M[g.mesh * 2 + 1]); moving[k] = { name: g.name, kind: k }; kinds[k] = [-1, -1, -1]; for (let q = 0; q < 3; q++) { if (q) l = await coarser.make(l, q, { bends: bent }); if (l.mats.length) list.push({ lump: l, level: q, bent, k }); } }));
   list.sort((a, b) => b.level - a.level || a.k - b.k); const made = await units(list.map(({ lump, level, bent }) => ({ lump, level, bent })), mats, join(BASE, 'scene', `${city}.moves`)), u = keep(made); list.forEach((e, i) => { kinds[e.k][e.level] = u[i]; if (e.bent) tiers[u[i]] = made[i].tiers; });
   for (const f of readdirSync(s.dir)) if (movers.some((m) => f.startsWith(`moves_${m}.`)) && !f.endsWith('.gz')) { copyFileSync(join(s.dir, f), join(SHIP, f)); writeFileSync(join(SHIP, `${f}.gz`), gzipSync(readFileSync(join(s.dir, f)), { level: 9 })); } say(`${moving.length} shapes that move`);
 }

@@ -35,6 +35,8 @@ function picture(dir: string, n: string, from: string | object | undefined, use:
   }
   return ((t.class << 16) | t.layer) >>> 0;
 }
+// what is far off is painted with the mean colour of its material and has only this one (tools/tile.ts)
+if (!matNames.includes('far/plain')) { const w = [0, 0, NONE, NONE, NONE, NONE, 0, 0, F(1), F(1), F(1), F(0.85), F(0), F(0), 0, 0, 0, 0, 0, 0, ...Array(12).fill(0)]; known.set(`far/plain|${w.join()}`, matNames.push('far/plain') - 1); mats.push(...w); }
 for (const n of names) {
   const dir = dirOf(n), json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')) as PartFile; let list = 0, rec = 0;
   if (json.textures?.length) { const refs = json.textures.map((t) => picture(dir, n, t.file, t.use)), key = refs.join(); const had = lists.get(key); if (had === undefined) { lists.set(key, (list = texrefs.length)); texrefs.push(...refs); } else list = had; }

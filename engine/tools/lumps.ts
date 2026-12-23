@@ -17,9 +17,10 @@ export const none = (): Lump => ({ v: new Uint32Array(0), idx: new Uint32Array(0
 
 /** metres of a cell's side; nearest eye it is made for. The one of 256 m is a tile of the city; those above it lie over 8 x 8 tiles. A cell gives way only when all below it are there, so one far wider than
  *  those makes much come early that isn't near. */
+export const PAINTED = 5;      // from this level on
 export const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 256, from: 400 }, { size: 2048, from: 1200 }], TILE = 5, TOP = 6, FIRST = 3;
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
-const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
+export const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 
 export interface Mats { families: string[]; materials: string[]; words: Uint32Array }
 /** What the simplifier has to know about every material. */
@@ -46,11 +47,15 @@ export class Coarser {
     for (let i = 0; i < threads; i++) { const f = { w: new Worker(new URL('./cells.worker.ts', import.meta.url)), busy: false }; f.w.on('message', (r: { id: number; lump: Lump }) => { f.busy = false; const d = this.open.get(r.id)!; this.open.delete(r.id); d(r.lump); this.push(); }); f.w.on('error', (e) => { throw e; }); this.pool.push(f); }
   }
   private push() { for (const f of this.pool) { if (f.busy) continue; const j = this.waiting.pop(); if (!j) return; f.busy = true; this.open.set(j.t.id, j.done); f.w.postMessage(j.t); } }
-  /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones. */
-  make(lump: Lump, level: number, scale = 1, lock = 0, off: [number, number] = [0, 0], bends = false): Promise<Lump> {
-    if (!lump.mats.length) return Promise.resolve(lump); const k = this.k, l = level;
+  /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones; `paint`: it has its colours in its
+   *  corners (painted); `most`: no more triangles than that, however coarse it gets. */
+  async make(lump: Lump, level: number, o: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; most?: number } = {}): Promise<Lump> {
+    let l = lump; for (let by = 1; ; by *= 1.5) { l = await this.once(l, level, by, o); if (!o.most || l.mats.length <= o.most * 1.15 || by > 12) return l; }
+  }
+  private once(lump: Lump, level: number, by: number, { scale: size = 1, lock = 0, off = [0, 0], bends = false, paint = 0 }: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number }): Promise<Lump> {
+    if (!lump.mats.length) return Promise.resolve(lump); const k = this.k, l = level, scale = size / by;
     return new Promise<Lump>((done) => {
-      this.waiting.push({ t: { id: this.n++, lump, lock, off, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l], corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l], stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
+      this.waiting.push({ t: { id: this.n++, lump, lock, off, paint, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l] / by, corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l] * by, stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
       this.waiting.sort((a, b) => a.t.lump.mats.length - b.t.lump.mats.length); this.push();
     });
   }
@@ -79,6 +84,18 @@ export function placed(l: Lump, at: ArrayLike<number>, tint: number): Lump {
     if (tint !== 0xffffffff) { const w = v[k + 6]; v[k + 6] = (s8(lin[w & 255] * lin[tint & 255]) | (s8(lin[(w >>> 8) & 255] * lin[(tint >>> 8) & 255]) << 8) | (s8(lin[(w >>> 16) & 255] * lin[(tint >>> 16) & 255]) << 16) | (w & 0xff000000)) >>> 0; }
   }
   const idx = new Uint32Array(l.idx); if (flip) for (let k = 0; k < idx.length; k += 3) { const w = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = w; } return { v, idx, mats: l.mats };
+}
+
+/** What is far off, in one material with the mean colours of its own in its corners: so walls, windows and trim can become one. What shines keeps its material, for the city's lights at night. */
+export class Painter {
+  private readonly plain: number; private readonly mean: Uint32Array; private readonly Q: Uint32Array; private readonly F: Float32Array;
+  constructor(k: Kinds, means: Uint32Array) { this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
+  private colour(m: number): number[] { const w = this.mean[m]; if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
+  paint(l: Lump): Lump {
+    const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
+    for (let k = 0; k < l.mats.length; k++) { const m = l.mats[k], keep = m === this.plain || shines(m); mats[k] = keep ? m : this.plain; for (let c = 0; c < 3; c++) { const v = l.idx[k * 3 + c], key = v * most + (keep ? most - 1 : m); let n = num.get(key); if (n === undefined) { num.set(key, (n = from.length)); from.push(v); ms.push(keep ? -1 : m); } idx[k * 3 + c] = n; } }
+    const v = new Uint32Array(from.length * 8), cache = new Map<number, number[]>(); from.forEach((q, i) => { v.set(l.v.subarray(q * 8, q * 8 + 8), i * 8); const m = ms[i]; if (m < 0) return; let c = cache.get(m); if (!c) cache.set(m, (c = this.colour(m))); const w = l.v[q * 8 + 6]; let o = 0xff000000; for (let e = 0; e < 3; e++) o |= Math.max(0, Math.min(255, Math.round((s8(lin[(w >>> (e * 8)) & 255] * c[e])) / 6) * 6)) << (e * 8); v[i * 8 + 4] = v[i * 8 + 5] = v[i * 8 + 7] = 0; v[i * 8 + 6] = o >>> 0; }); return { v, idx, mats };
+  }
 }
 
 /** A lump as a file, and back: how many corners and triangles, then the lists. */
