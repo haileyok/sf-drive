@@ -19,6 +19,7 @@ import { homedir } from 'node:os';
 import { Part, ORIGIN, PARTS, FINISH, tilesOf, tileBox } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
+import { utilityPoles, poleFoot } from './wires_poles.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
@@ -211,6 +212,10 @@ const bladeFile = (b) => join(CACHE, 'blades', `${b.text.replace(/[^A-Z0-9]+/gi,
 
 // ---------------------------------------------------------------- one tile
 
+/** round7's utility poles by tile and row, as part wires has them */
+let poles = null;
+const poleOf = () => (poles ??= new Map(utilityPoles().poles.map((p) => [`${p.i}_${p.j}_${p.row}`, p])));
+
 async function makeTile(ti, tj) {
   const t0 = Date.now(), box = tileBox(ti, tj), inside = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
   const name = `${BASE_NAME}@${ti}_${tj}`, count = new Map(), fell = new Map(), bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
@@ -220,7 +225,7 @@ async function makeTile(ti, tj) {
     for (let i = Math.floor(box[0] / TILE7); i <= Math.floor((box[2] - 1e-6) / TILE7); i++) {
       const f = join(R7, 'data/props', `${i}_${j}.json`);
       if (!existsSync(f)) continue;
-      for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) for (const n of list) { const x = n[0] + i * TILE7, z = n[2] + j * TILE7; if (inside(x, z)) rows.push({ kind, n, x, z }); }
+      for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) list.forEach((n, row) => { const x = n[0] + i * TILE7, z = n[2] + j * TILE7; if (inside(x, z)) rows.push({ kind, n, x, z, at: `${i}_${j}_${row}` }); });
     }
   const heads = headsByTile.get(`${ti},${tj}`) ?? [];
   const todo = rows.filter((r) => !NOT_MINE.test(r.kind));
@@ -259,15 +264,17 @@ async function makeTile(ti, tj) {
   if (jobs.size) execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_blades.py')], { input: JSON.stringify([...jobs.values()]) });
 
   let drawn = 0;
-  for (const { kind, n, x, z } of todo) {
+  for (const { kind, n, x, z, at } of todo) {
     if (kind === 'parked_car' && laneBeside(x, z, n[3]) < LANE_ROOM) { bump(count, 'parked cars left out of a drive lane'); continue; }
-    const key = keyOf(kind, n[5] ?? 0, x, z);
+    // a wooden pole stands, is turned and is of the model as part wires hangs its lines on it (wires_poles.mjs)
+    const pole = kind === 'utility_pole' ? poleOf().get(at) : null;
+    const key = pole ? pole.key : keyOf(kind, n[5] ?? 0, x, z);
     if (!key) { bump(fell, kind); continue; }
     const car = /^(parked_car|scooter|cable_)/.test(kind);
     const [file, node] = await nearForm(key);
     let sx = 1, blade = null;
     if (kind === 'street_blade') { blade = bladeName(n); sx = bladeLength(blade.text, blade.big); }   // the model is 1 m long
-    const M = matrix(x, onGround(x, n[1], z), z, n[3], n[4] ?? 1, car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
+    const M = pole ? matrix(x, poleFoot(ground, pole), z, pole.heading, 1) : matrix(x, onGround(x, n[1], z), z, n[3], n[4] ?? 1, car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
     const lit = kind.startsWith('lamp_') || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), file, node, M) : null;
     const named = blade?.text ? { tag: `blade ${blade.text} ${blade.block}${blade.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(blade)), base: [1, 1, 1] } : mat) } : null;
     const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override);
