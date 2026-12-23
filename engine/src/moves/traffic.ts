@@ -416,6 +416,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o2 = pool[n]; if (o2 !== c && o2.path !== p) follow(c, o2); }
     if (road.me.on) guest(c, road.me);
     if (road.her.on) guest(c, road.her);
+    for (let k = 0; k < road.feet.n; k++) guest(c, road.feet.list[k]);
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
     let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
     if (halt < 1e8) stop = Math.min(stop, Math.max(0.01, halt));

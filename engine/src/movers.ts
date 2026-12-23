@@ -68,8 +68,10 @@ export class Movers {
   /** One step in time; to be called before the frame is drawn. */
   step(dt: number, eye: [number, number, number]) {
     if (!this.any) return; this.time += dt; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
-    const F = this.figures; F?.begin(); this.tails = 0; this.eye = eye; this.put_.figure = this.figure; for (const g of this.list) { this.of = g; g.m.step(this.time, dt, eye, this.put_); }
+    const F = this.figures; F?.begin(); this.tails = 0; this.eye = eye; this.put_.figure = this.figure;
+    // she comes first: her figure gets its room on the card before the crowd's, and the others see where she is now
     if (this.guest) { const g = this.list.find((q) => q.meshes.has("her body")); if (g) { this.of = g; this.guest(this.put_, dt); } }
+    for (const g of this.list) { this.of = g; g.m.step(this.time, dt, eye, this.put_); }
     const d = this.r.device, L = this.lamps; let n = 0;
     for (const { m } of this.list) m.lights?.((l) => {
       if (n >= MOVING_LIGHTS) return; const c = l.color, sum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], a = Math.cos((l.angle[0] * Math.PI) / 180), b = Math.cos((l.angle[1] * Math.PI) / 180), k = l.lumens / (2 * Math.PI * (1 - (a + b) / 2)) / sum, o = n++ * 16, q = Math.hypot(l.dir[0], l.dir[1], l.dir[2]) || 1;
