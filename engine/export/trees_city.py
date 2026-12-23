@@ -47,7 +47,7 @@ TEX = WORK / "tex"
 ORIGIN_X, ORIGIN_Z, TILE = 830.0, 2135.0, 256.0
 MAP = (-17, 5, -21, 1)                                         # i0, i1, j0, j1
 LIBRARY = [tuple(x) for x in json.loads(Path(__file__).with_name("trees_library.json").read_text())["looks"]]
-PVERSION = "p3"                                                # of the plain looks in the cache: change it when they change
+PVERSION = "p4"                                                # of the plain looks in the cache and their meshes' names: change it when they change
 PLAIN_TREE = 25_000                                            # triangles of a plain look, at most
 PLAIN_TILE = 600_000                                           # of a tile's plain looks, counted once (CONTRACT, "The whole map")
 SPEC_OF = {**T.SPEC_OF, "palm_fan": "palm_fan"}
@@ -336,6 +336,69 @@ def park_rows(i, j, street):
     return out
 
 
+YARD_TALL = _mix(("cypress", .35), ("pine", .28), ("eucalyptus", .2), ("redwood", .17))
+YARD_MID = _mix(("cypress", .15), ("pine", .1), ("redwood", .08), ("plum", .1), ("magnolia", .1), ("metrosideros", .15), ("pittosporum", .15),
+                ("ficus", .1), ("olive", .07))
+YARD_LOW = _mix(("pittosporum", .2), ("plum", .15), ("cherry", .1), ("magnolia", .1), ("olive", .1), ("metrosideros", .14), ("brisbane", .09),
+                ("palm_queen", .06), ("palm_fan", .06))
+YARD = dict(spacing=4, least=2.5, most=400)                    # the lidar's tops (m apart at least, m high at least) and how many a tile at most
+
+
+def yard_rows(i, j, have):
+    """the trees behind the houses and in the lots, from the lidar's canopy where there is no park, no street tree and no park tree (3.5 m),
+    standing on other ground (GROUND's cells: not a road, a kerb, a walk or a house, 0.6 m round), clear of the paths; one a crown (the
+    tallest first, crowns kept a quarter of their height apart), at most YARD['most'] a tile, the tallest"""
+    from matplotlib.path import Path as MPath
+    from scipy.ndimage import gaussian_filter, maximum_filter
+    from scipy.spatial import cKDTree
+    cells = ground_cells(i, j)
+    if cells is None:
+        return []
+    _, K = cells
+    X0, Z0 = -3884, -3628
+    C = np.load(SF / "work/canopy.npy", mmap_mode="r")
+    box = tile_box(i, j)
+    win = [int(math.floor(v)) for v in tile_box(i, j, 12)]
+    A = gaussian_filter(np.array(C[win[1] - Z0:win[3] - Z0, win[0] - X0:win[2] - X0], np.float32), 1.0)
+    top = (A == maximum_filter(A, YARD["spacing"])) & (A > YARD["least"])
+    zz, xx = np.nonzero(top)
+    X, Z, Hh = xx + win[0] + .5, zz + win[1] + .5, A[zz, xx]
+    ins = (X >= box[0]) & (X < box[2]) & (Z >= box[1]) & (Z < box[3])
+    X, Z, Hh = X[ins], Z[ins], Hh[ins]
+    if not len(X):
+        return []
+    green = [MPath(np.array(a["ring"])) for a in parks_of(i, j)]
+    out_park = ~np.any([P.contains_points(np.column_stack([X, Z]), radius=-2.0) for P in green], axis=0) if green else np.ones(len(X), bool)
+    X, Z, Hh = X[out_park], Z[out_park], Hh[out_park]
+    x0, z0 = box[0], box[1]
+
+    def kind_ok(x, z):
+        for dx, dz in ((0, 0), (.6, 0), (-.6, 0), (0, .6), (0, -.6)):
+            c, r = int((x + dx - x0) * 4), int((z + dz - z0) * 4)
+            if 0 <= c < 1024 and 0 <= r < 1024 and K[r, c] != 0:
+                return False
+        return True
+    st = cKDTree(np.array([[r["x"], r["z"]] for r in have])) if have else None
+    keep = keepout_of(i, j)
+    took, out = [], []
+    for n in np.argsort(-Hh):
+        x, z, h = float(X[n]), float(Z[n]), float(Hh[n])
+        if st is not None and st.query([x, z])[0] < 3.5:
+            continue
+        if any(math.hypot(x - a, z - b) < max(3.0, .25 * max(h, hb)) for a, b, hb in took):
+            continue
+        if not kind_ok(x, z) or not T.clear_of((x, z), keep, line=1.8, ring=1.5, point=1.2):
+            continue
+        took.append((x, z, h))
+        r = hashed("yard", round(x, 1), round(z, 1))
+        sp = YARD_TALL(r) if h > 18 else YARD_MID(r) if h > 9 else YARD_LOW(r)
+        out.append(dict(kind="yard", species=sp, x=round(x, 2), y=None, z=round(z, 2), heading=r * TG.TAU, want=float(np.clip(h, 4, 36)),
+                        park=False, yard=True))
+        if len(out) >= YARD["most"]:
+            break
+    return out
+
+
 def tile_rows(i, j):
     """every tree whose origin lies in tile i, j"""
     box = tile_box(i, j)
@@ -349,6 +412,7 @@ def tile_rows(i, j):
         s = [r for r in s if not any(P.contains_point((r["x"], r["z"]), radius=-1.0) or P.contains_point((r["x"], r["z"]), radius=1.0) for P in park)
              and float(np.min(np.hypot(crowns[:, 0] - r["x"], crowns[:, 1] - r["z"]))) > 2.5]
     rows = s + park_rows(i, j, s)
+    rows += yard_rows(i, j, rows)
     rows = [r for r in rows if box[0] <= r["x"] < box[2] and box[1] <= r["z"] < box[3]]
     # the city's list has trees in the parks too: no kerb to turn to there, no grate on a park's path
     from matplotlib.path import Path as MPath
@@ -379,6 +443,44 @@ def plain_species(name):
                             arrange="alt", fold=.08, droop=.15, yellow=sp.yellow * .5, brown=sp.brown * .4)    # a whole yellow card is a patch
     TG.SPECIES[key] = v
     return v
+
+
+FINE_CLUSTER = 16.0                                            # m: a wild tree this tall has cluster cards in the fine finish too (its crown out of reach)
+CVERSION = "c1"                                                # of such looks (their cache and their meshes' names)
+CLUSTER_SIZE = 2048                                            # px of their sheet (the plain one's 512)
+
+
+def crown_scale(s, h):
+    """how many more leaves a crown of height h has than the species' usual one: its surface, with the height squared (1 to 5)"""
+    return float(np.clip((h / TG.SPECIES[s].ref) ** 2, 1.0, 5.0))
+
+
+def cluster_species(name):
+    """the cluster variant for a fine wild tree too tall to reach (FINE_CLUSTER): the plain one's cards on a sheet of CLUSTER_SIZE px,
+    registered as trees_grow.SPECIES[name + '_cluster']"""
+    key = f"{name}_cluster"
+    if key in TG.SPECIES:
+        return TG.SPECIES[key]
+    f, c = TEX / f"leaf_{name}_cluster.json", TEX / f"leaf_{name}_cluster_c.png"
+    ok = lambda: f.exists() and c.exists() and json.loads(f.read_text()).get("card") == list(PLAIN_CARD[name])
+    if not ok():
+        with locked(f"sheet_{name}_cluster"):
+            if not ok():
+                TT.cluster_sheet(name, TEX, PLAIN_CARD[name], size=CLUSTER_SIZE, tag="cluster")
+    TG.SPECIES[key] = dataclasses.replace(plain_species(name), name=key)
+    return TG.SPECIES[key]
+
+
+def is_cluster(look):
+    return look[2] in T.WILD and look[3] >= FINE_CLUSTER and not look[4]
+
+
+FINE_TAG = {"palm_fan": "p2"}                                  # a species whose fine looks changed after the nine tiles: its cache and meshes' names
+
+
+def fine_tag(look):
+    """what tells a fine look's cache file and mesh from those it replaces ('' for the nine tiles' looks as they were)"""
+    return CVERSION if is_cluster(look) else FINE_TAG.get(look[2], "")
 
 
 def _load(f):
@@ -414,6 +516,7 @@ def grown_plain(look):
             for _ in range(5):
                 m = TG.Mesher(t)
                 m.plain, m.leaf_k, m.card_k = var, k, min(2.2, k ** -.5)   # fewer cards, each larger: the crown keeps its leaf area
+                m.leaf_scale = crown_scale(s, h) if s in T.WILD else 1.0
                 pieces = m.build()
                 n = sum(len(d["idx"]) for d in pieces.values())
                 lr = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
@@ -431,10 +534,12 @@ def grown_fine(look):
     """one look of the library in the fine finish: trees.py grown() (the same cache file, so the nine tiles' 69 looks are these), made under
     a lock and written whole, so that ten processes can grow the same look at once"""
     key, v, s, h, young = look
-    f = WORK / "cache" / f"{T.VERSION}{T.FAST[s][0] if s in T.FAST else ''}_{key}_{v}.npz"
+    if is_cluster(look):
+        return grown_cluster(look)
+    f = WORK / "cache" / f"{T.VERSION}{T.FAST[s][0] if s in T.FAST else ''}{fine_tag(look)}_{key}_{v}.npz"
     if f.exists():
         return _load(f)
-    with locked(f"fine_{key}_{v}"):
+    with locked(f"fine_{key}_{v}{fine_tag(look)}"):
         if f.exists():
             return _load(f)
         sp = TG.SPECIES[s]
@@ -456,6 +561,45 @@ def grown_fine(look):
         np.savez(tmp, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
         os.replace(tmp, f)
         return pieces
+
+
+CLUSTER_BARK = 110_000                                         # triangles of bark of a fine wild tree with cluster cards, at most
+
+
+def grown_cluster(look):
+    """a fine wild tree too tall to reach: the fine look's skeleton and limbs (at most CLUSTER_BARK triangles of bark), and under its crown
+    the cluster cards of the plain finish on a sheet of CLUSTER_SIZE px, as many as a crown of its size carries (crown_scale), within trees.py
+    BUDGET by fewer and larger cards"""
+    key, v, s, h, young = look
+    f = WORK / "cache" / f"{T.VERSION}{CVERSION}_{key}_{v}.npz"
+    if f.exists():
+        return _load(f)
+    with locked(f"fine_{key}_{v}_{CVERSION}"):
+        if f.exists():
+            return _load(f)
+        sp = TG.SPECIES[s]
+        seed = 1000 + 37 * v + len(key)
+        t = TG.Tree(sp, h, seed, young=young, kerb=1e9, house=-1e9).grow()
+        var = cluster_species(s)
+        k = 1.0
+        for _ in range(6):
+            m = TG.Mesher(t)
+            m.plain, m.coarse, m.leaf_k, m.card_k, m.bark_budget = var, False, k, min(1.6, k ** -.5), CLUSTER_BARK
+            m.leaf_scale = crown_scale(s, h) * FINE_DENSE.get(s, 1.0)
+            pieces = m.build()
+            n = sum(len(d["idx"]) for d in pieces.values())
+            lr = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
+            if n <= T.BUDGET or not lr:
+                break
+            k *= max(.2, (T.BUDGET * .97 - (n - lr)) / lr)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f".{f.stem}.{os.getpid()}.npz")
+        np.savez(tmp, **{f"{m_}/{a}": d[a] for m_, d in pieces.items() for a in d})
+        os.replace(tmp, f)
+        return pieces
+
+
+FINE_DENSE = {"cypress": 1.0, "pine": 1.0, "eucalyptus": 1.0, "redwood": 1.0, "poplar": 1.0}   # more cards than the plain finish's
 
 
 def grown_look(look, finish):
@@ -570,6 +714,9 @@ def pit(r, trunk):
         return None
     k = r.get("kerb") or [math.cos(r["heading"]), -math.sin(r["heading"])]
     heading = round(math.atan2(-k[1], k[0]), 4)
+    if r.get("yard"):                                          # behind the houses: a planted bed round it, larger round a thick trunk
+        k = r.get("kerb") or [math.cos(r["heading"]), -math.sin(r["heading"])]
+        return dict(border=dict(heading=round(math.atan2(-k[1], k[0]), 4), y=r["y"], scale=round(float(np.clip(trunk / .12, 1.0, 2.0)), 3)))
     fit = [(o, look) for o, look, side in OPENINGS if trunk + .03 <= o <= trunk + .2]
     if fit and (r.get("kerb") or trunk > BORDER_MOST):        # off the street (no road within 6 m: a lot, a yard) a bed with plants where it fits
         o, look = fit[0]
@@ -585,35 +732,41 @@ WELL, ROOM, MOST = 1.2, .25, 2.5                               # fine/build.py: 
 DOWNTOWN = (250.0, -300.0)                                     # world x, z: east and north of it most wells have grates (the nine tiles: trees.py's rule)
 
 
+def ground_cells(i, j):
+    """GROUND's cells of tile i, j as the build will draw them (ground_grid): (heights, kinds: 0 other ground, 1 road, 2 kerb top, 3 walk,
+    255 in a house) or None"""
+    env = [Path(os.environ["SF_PARTS"])] if os.environ.get("SF_PARTS") else []
+    for base in dict.fromkeys(env + [SF / "engine/parts"]):
+        f = base / f"ground@{i}_{j}" / "ground.bin"
+        if f.exists():
+            raw = np.fromfile(f, dtype=np.uint8)
+            return raw[:1024 * 1024 * 4].view(np.float32).reshape(1024, 1024).copy(), raw[1024 * 1024 * 4:1024 * 1024 * 5].reshape(1024, 1024).copy()
+    for base in dict.fromkeys(env + [SF / "engine/parts_plain"]):
+        f = base / f"ground@{i}_{j}" / "ground.pak"
+        if f.exists():
+            import gzip
+            raw = gzip.decompress(f.read_bytes())
+            if raw[:4] != b"SFG1":
+                continue
+            n = int(np.frombuffer(raw, np.uint32, 1, 4)[0])
+            base_, step = (float(v) for v in np.frombuffer(raw, np.float32, 2, 20))
+            N = n * n
+            k = np.frombuffer(raw, np.uint8, N, 32).reshape(n, n).copy()
+            z = np.frombuffer(raw, np.uint8, N, 32 + N).astype(np.int64) | (np.frombuffer(raw, np.uint8, N, 32 + 2 * N).astype(np.int64) << 8)
+            q = np.cumsum(np.cumsum(np.where(z & 1, -((z + 1) >> 1), z >> 1).reshape(n, n), 0), 1) & 0xFFFF
+            h = (base_ + step * q).astype(np.float32)
+            h[k == 255] = np.nan
+            return h, k
+    return None
+
+
 def ground_grid(i, j):
     """the heights of tile i, j as the build will draw its ground: GROUND's fine ground.bin where it is made, else its plain ground.pak
     (engine/src/groundpak.ts; the predictor's residuals summed along both ways give the steps back): 1024 x 1024 cells of 25 cm from the
     tile's south-west corner, rows along z, under houses the nearest cell's. -> function (x, z) -> y, or None without either"""
     from scipy.ndimage import distance_transform_edt
-    env = [Path(os.environ["SF_PARTS"])] if os.environ.get("SF_PARTS") else []
-    h = None
-    for base in dict.fromkeys(env + [SF / "engine/parts"]):
-        f = base / f"ground@{i}_{j}" / "ground.bin"
-        if f.exists():
-            h = np.fromfile(f, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
-            break
-    if h is None:
-        for base in dict.fromkeys(env + [SF / "engine/parts_plain"]):
-            f = base / f"ground@{i}_{j}" / "ground.pak"
-            if f.exists():
-                import gzip
-                raw = gzip.decompress(f.read_bytes())
-                if raw[:4] != b"SFG1":
-                    continue
-                n = int(np.frombuffer(raw, np.uint32, 1, 4)[0])
-                base_, step = (float(v) for v in np.frombuffer(raw, np.float32, 2, 20))
-                N = n * n
-                k = np.frombuffer(raw, np.uint8, N, 32).reshape(n, n)
-                z = np.frombuffer(raw, np.uint8, N, 32 + N).astype(np.int64) | (np.frombuffer(raw, np.uint8, N, 32 + 2 * N).astype(np.int64) << 8)
-                q = np.cumsum(np.cumsum(np.where(z & 1, -((z + 1) >> 1), z >> 1).reshape(n, n), 0), 1) & 0xFFFF
-                h = (base_ + step * q).astype(np.float32)
-                h[k == 255] = np.nan
-                break
+    got = ground_cells(i, j)
+    h = None if got is None else got[0]
     if h is None or np.isnan(h).all():
         return None
     h = h[tuple(distance_transform_edt(np.isnan(h), return_distances=False, return_indices=True))]
@@ -786,7 +939,7 @@ def make_tile(i, j, finish, bark):
         if p not in tris:
             P = grown_look(p, finish)
             lr = sum(len(d["idx"]) for m, d in P.items() if m.endswith("leaves")) if finish == "fine" else 0
-            tris[p] = sum(len(d["idx"]) for d in P.values()) + lr * (T.as_template(p[2]) - 1)
+            tris[p] = sum(len(d["idx"]) for d in P.values()) + lr * ((1.0 if is_cluster(p) else T.as_template(p[2])) - 1)
         return tris[p]
     budget = PLAIN_TILE if finish == "plain" else T.TILE_TRIS
     use = {}
@@ -804,10 +957,11 @@ def make_tile(i, j, finish, bark):
             r["look"] = q
             use[q].append(r)
             gone += 1
-    if finish == "plain":                                     # the cluster variants the leaf materials name
-        for p in use:
-            if not TG.SPECIES[p[2]].palm:
-                plain_species(p[2])
+    for p in use:                                             # the cluster variants the leaf materials name
+        if finish == "plain" and not TG.SPECIES[p[2]].palm:
+            plain_species(p[2])
+        elif finish == "fine" and is_cluster(p):
+            cluster_species(p[2])
     st = Stage(out)
     st.tex = TEX
     st.bark = bark
@@ -819,7 +973,8 @@ def make_tile(i, j, finish, bark):
         if not (TEX / f"{TG.SPECIES[s].bark}_h.png").exists():
             with locked(f"bark_{TG.SPECIES[s].bark}"):
                 TT.bark_height(TG.SPECIES[s].bark, TEX)
-        m = st.mesh(f"{key} {v}{' plain' if finish == 'plain' else ''} ({s} {h:.1f} m)", pieces, TG.SPECIES[s])
+        tag = f" plain {PVERSION}" if finish == "plain" else f" {fine_tag(p)}" if fine_tag(p) else ""
+        m = st.mesh(f"{key} {v}{tag} ({s} {h:.1f} m)", pieces, TG.SPECIES[s])
         mesh_of[p] = m
         B = np.vstack([d["pos"] for mt, d in pieces.items() if mt.endswith(" bark")])
         rr = np.hypot(B[:, 0], B[:, 2])[(np.abs(B[:, 1] - 1.0) < .2)]
