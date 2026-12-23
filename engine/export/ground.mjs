@@ -5,7 +5,8 @@
  *   SF_FINISH=plain SF_TILES="0,0 1,-3" node engine/export/ground.mjs     plain: the round's near tiles as they are, cut at the tile's border
  *                                                                          (engine/export/ground_plain.py, run from here) -> parts_plain/ground@i_j
  *   SF_TILE=0,-1 node engine/export/ground.mjs                             fine: what fine/build.py rebuilt and fine/split.py cut ($SF_GROUND_REGION)
- *                                                                          -> parts/ground@i_j
+ *                                                                          -> parts/ground@i_j; any tile alone: fine/tile.py <out> "i,j ..." first,
+ *                                                                          then SF_GROUND_REGION=<out>
  *   SF_TILE=far node engine/export/ground.mjs                              everything beyond the map's tiles -> parts/ground@far
  *
  * A tile's part holds its ground, cut exactly at its border with a skirt 40 cm deep, its ground map (polish, oil, grime, hollows: fine/map.py)
@@ -256,8 +257,9 @@ function tilePart(ci, cj) {
     if (part.json.ground) part.json.groundRaw = raw; else part.json.ground = raw;
   }
   // what the others need from the ground (fine/build.py's places.json), of this tile: wells and lids by their middle, kerbs' feet by the
-  // stations in the tile (one more at each end, so that the pieces of a line meet), flights and walks that reach into it
-  const pl = join(src, 'places.json');
+  // stations in the tile (one more at each end, so that the pieces of a line meet), flights and walks that reach into it. A tile built
+  // alone (fine/tile.py) has its own in places/i_j.json; a region built whole has one for all
+  const own = join(src, 'places', `${ci}_${cj}.json`), pl = existsSync(own) ? own : join(src, 'places.json');
   if (FINISH === 'fine' && existsSync(pl)) {
     const P = JSON.parse(readFileSync(pl, 'utf8'));
     const inT = (x, z) => x >= x0 && x < x0 + CITY && z >= z0 && z < z0 + CITY;

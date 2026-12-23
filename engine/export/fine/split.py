@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from tiles import TILE, sfm
+import decks
 
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 GRID = 256.0
@@ -171,6 +172,8 @@ def main(region, cells):
     (region / "rest").mkdir(exist_ok=True)
     for c, ms in tiles_out.items():
         ms = merge_names(ms)
+        # the landmarks' share (fine/decks.py): their own ground a hole, the decks a slab of ours, the rest of them theirs
+        ms, _ = decks.landmarks_ground(ms, (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1)))
         # the ground closes at the tile's border with a skirt (in the scene's frame, where the cuts lie exactly on the border too)
         box = tuple(np.float32(v) for v in (G0[0] + GRID * c[0] - ORIGIN[0], G0[1] + GRID * c[1] - ORIGIN[2], G0[0] + GRID * (c[0] + 1) - ORIGIN[0], G0[1] + GRID * (c[1] + 1) - ORIGIN[2]))
         ms = [skirt(m, box)[0] if m["name"] in SKIRTED else m for m in ms]

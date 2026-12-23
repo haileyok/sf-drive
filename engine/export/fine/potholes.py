@@ -15,6 +15,8 @@ import numpy as np
 import shapely
 from scipy.spatial import ConvexHull
 
+from geo import rng_at
+
 PER_M2 = 1 / 1400
 NA = 64                 # points round an outline
 
@@ -75,36 +77,50 @@ class Lanes:
         return off, age, ang
 
 
+CELL, PER_CELL = 4.0, 6        # candidates: so many in every square of the world's 4 m grid, each square drawing its own
+W_MEAN = 0.06                  # weight of a candidate that makes PER_M2 holes on average (the mean was 0.093 and 0.120 over tiles -8, -9 and -9, -9)
+
+
 def place(road_plan, avoid, wear, rng, box):
-    """Holes in the road within box, off everything in `avoid` (a geometry), most in old asphalt in the wheel paths."""
+    """Holes in the road within box, off everything in `avoid` (a geometry), most in old asphalt in the wheel paths, about PER_M2 of them.
+    Every candidate comes from its square of the world's grid and keeps a hole with a chance of its own, the lower draw winning where two
+    are within 3 m: a hole is where it is whatever box is built (rng is not used)."""
     area = shapely.intersection(road_plan, shapely.box(*box))
-    n = max(1, int(round(area.area * PER_M2)))
     ok = shapely.difference(area.buffer(-0.9), avoid)
     shapely.prepare(ok)
     x0, z0, x1, z1 = area.bounds
-    P = np.column_stack([rng.uniform(x0, x1, 40000), rng.uniform(z0, z1, 40000)])
-    P = P[shapely.contains_xy(ok, P[:, 0], P[:, 1])]
+    P, U, K = [], [], []
+    for gx in range(int(np.floor(x0 / CELL)), int(np.ceil(x1 / CELL))):
+        for gz in range(int(np.floor(z0 / CELL)), int(np.ceil(z1 / CELL))):
+            rr = rng_at(21, gx * CELL, gz * CELL)
+            P.append(rr.uniform(0, CELL, (PER_CELL, 2)) + [gx * CELL, gz * CELL])
+            U.append(rr.random(PER_CELL))
+            K.append(rr.random(PER_CELL))
+    if not P:
+        return []
+    P, U, K = np.concatenate(P), np.concatenate(U), np.concatenate(K)
+    inside = shapely.contains_xy(ok, P[:, 0], P[:, 1])
+    P, U, K = P[inside], U[inside], K[inside]
     off, age, ang = Lanes(wear).at(P)
     good = np.isfinite(off)
-    P, off, age, ang = P[good], off[good], age[good], ang[good]
+    P, U, K, off, age, ang = P[good], U[good], K[good], off[good], age[good], ang[good]
     drive = off < 12
     lat = np.abs(np.where(drive, off, off - 16))
     w = (0.15 + age) ** 2 * np.where(drive, 0.25 + np.exp(-((lat - 0.78) / 0.25) ** 2), 0.3)
+    keep = U < PER_M2 * CELL * CELL / PER_CELL * w / W_MEAN
     holes, taken = [], []
-    order = rng.choice(len(P), size=min(len(P), 4000), replace=False, p=w / w.sum()) if len(P) else []
-    for k in order:
-        if len(holes) >= n:
-            break
+    for k in np.flatnonzero(keep)[np.argsort(K[keep], kind="stable")]:
         c = P[k]
         if any(np.hypot(*(c - q)) < 3.0 for q in taken):
             continue
-        r = 0.08 + 0.3 * rng.random() ** 1.6
-        aspect = rng.uniform(1.0, 1.7)
+        rr = rng_at(22, c)
+        r = 0.08 + 0.3 * rr.random() ** 1.6
+        aspect = rr.uniform(1.0, 1.7)
         if not ok.contains(shapely.Point(c).buffer(r * aspect + 0.08)):
             continue
-        filled = rng.random() < 0.4
-        holes.append(Hole(c, float(ang[k] + rng.uniform(-0.4, 0.4)), r, aspect, rng.uniform(0.02, 0.055), filled,
-                          "concrete" if rng.random() < 0.6 else "asphalt", int(rng.integers(1 << 30))))
+        filled = rr.random() < 0.4
+        holes.append(Hole(c, float(ang[k] + rr.uniform(-0.4, 0.4)), r, aspect, rr.uniform(0.02, 0.055), filled,
+                          "concrete" if rr.random() < 0.6 else "asphalt", int(rr.integers(1 << 30))))
         taken.append(c)
     return holes
 

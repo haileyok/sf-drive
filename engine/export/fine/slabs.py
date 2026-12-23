@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from geo import polys, triangulate
+from geo import polys, rng_at, triangulate
 
 S = 0.9144          # 3 ft
 W = 0.009           # width of a joint
@@ -47,8 +47,9 @@ def regions(comp, R):
     if not pts:
         return {}
     P = np.concatenate(pts)
+    P, first = np.unique(np.round(P, 6), axis=0, return_index=True)     # (a run that two rings share gives its points twice)
+    lab = np.array(lab)[first]
     cells = np.array(shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(P), extend_to=comp.envelope.buffer(20), ordered=True)))
-    lab = np.array(lab)
     out = {}
     for k in np.unique(lab):
         g = shapely.intersection(shapely.union_all(cells[lab == k]), comp)
@@ -186,6 +187,7 @@ def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
     trees, lift, _ = reach(trees)
     for p in pieces:
         c = np.asarray(p.centroid.coords[0])
+        rng = rng_at(11, c)
         d, k = tk.query(c) if tk is not None else (np.inf, 0)
         if p.area < 0.25 or rng.random() > (near if d < lift[k] else far):
             out.append(p)
@@ -243,6 +245,7 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
             if not len(F):
                 continue
             y = surface(V2)
+            rng = rng_at(12, p.centroid.coords[0])
             dirt = rng.uniform(0.05, 0.4)
             if tk is not None:
                 d, k = tk.query(V2)

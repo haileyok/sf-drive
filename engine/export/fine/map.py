@@ -19,6 +19,7 @@ the highest flat ground in the cell's middle, bridges' decks and walls' tops lef
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -368,10 +369,23 @@ u32 0), then n * n u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk, 4 water
 x0 + (c + 0.5) cell from the west. A cell without ground (kind 255) holds the predicted height, which has no meaning."""
 
 
+def pak_from_bin(bin_in, out, i, j):
+    """The packed heights again from a bin that someone changed (floor.py lays a landmark's floor into it)."""
+    n = 1024
+    raw = Path(bin_in).read_bytes()
+    hm = np.frombuffer(raw, np.float32, n * n).reshape(n, n)
+    kind = np.frombuffer(raw, np.uint8, n * n, 4 * n * n).reshape(n, n)
+    return _pak(out, hm, kind, i, j, 0.25)
+
+
 def write_pak(out, H, hcov, i, j, cell=0.25):
     """The heights packed for the line (PAK); returns what it holds."""
-    import gzip
     hm, kind = cells(H, hcov, cell)
+    return _pak(out, hm, kind, i, j, cell)
+
+
+def _pak(out, hm, kind, i, j, cell):
+    import gzip
     n = len(hm)
     have = ~np.isnan(hm)
     if have.any():
@@ -400,5 +414,5 @@ if __name__ == "__main__":
     if "--pak" in a:
         k = a.index("--pak"); pak_out = a[k + 1]; del a[k:k + 2]
     if tile:
-        use_tile(*tile)
+        use_tile(*tile, px=float(os.environ.get("SF_MAP_PX", CITY / 4096)))
     main(a[0], a[1] if len(a) > 1 else str(Path.home() / "scratch-ref/sf-drive/engine/cache/fine"), bin_out, pak_out if tile else None, tile)
