@@ -21,8 +21,11 @@ No baked occlusion: the fourth byte of `itint` is dropped. Lamps become lights w
 import argparse
 import json
 import math
+import os
 import re
+import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -33,18 +36,21 @@ from scipy.cluster.hierarchy import fcluster, linkage
 HOME = Path.home()
 SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
+LIB = SF / "work/items/lib"                 # what every tile shares, made once: the labels cut out of their sheets
 BLOCK = (700.0, 960.0, 2010.0, 2260.0)
 RINGS = (25.0, 120.0, 400.0)
 TILE = 256.0
 AREA = (446.0, 1214.0, 1751.0, 2519.0)      # the 3 x 3 tiles: x0, x1, z0, z1
 ON_ROOFS = {"roof", "aerial"}               # groups of the catalogue that stand on roofs: lod 1 in a tile
-TILE_TRIS = 4_000_000                       # unique triangles a tile may have
+TILE_TRIS = 4_000_000                       # unique triangles a tile may have (fine)
+PLAIN_TRIS = 400_000                        # and plain (engine/CONTRACT.md, "The whole map"): each mesh counted once
 HIGH = 4.5                                  # in a tile: what stands so many metres above the ground nearest it (roofs, upper floors) gets lod 1
 WORDS = {"house number", "sign"}             # groups whose looks say different things
 SAME_SIZE = .08                             # a look left out of a tile is drawn as another of its kind only if their boxes differ by less (metres, each way)
 GROUND_OWNS = set()      # what GROUND would build itself in ring A: nothing now (it gives the ground a dip and a collar round the lids instead)
 # lids set into the ground: in ring A lowered by their own thickness less 1 mm, so that their tops stand 1 mm proud and the ground hides their sides (agreed with GROUND)
 SET_IN = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights"}
+MADE_BYTES = 3_000_000_000   # meshes kept made in one process (a list of tiles) before they are made again
 FAR_SMALL = 0.5          # ring C: what is smaller than this (and does not shine) is not seen from 120 m on
 
 # Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
@@ -133,7 +139,17 @@ def in_area(x, z):
     return AREA[0] <= x < AREA[1] and AREA[2] <= z < AREA[3]
 
 
-TREES = SF / "work/items/trees/stage"                       # trees@i_j/rows.json: where the trees stand, their trunks (radius at 1 m)
+TREES = {"fine": SF / "work/items/trees/stage", "plain": SF / "work/items/trees/plain"}   # trees@i_j/rows.json: where the trees stand, their trunks
+PARTS = {"fine": Path(os.environ.get("SF_PARTS") or SF / "engine/parts"), "plain": Path(os.environ.get("SF_PARTS") or SF / "engine/parts_plain")}
+
+
+def ground_part(tile, what):
+    """a file of GROUND's part of tile (i, j): of the fine part if there is one, else of the plain one; None if neither has it"""
+    for fin in ("fine", "plain"):
+        f = PARTS[fin] / f"ground@{tile[0]}_{tile[1]}" / what
+        if f.exists():
+            return f
+    return None
 
 
 def fronts(rows, tile, cat):
@@ -179,29 +195,86 @@ def fronts(rows, tile, cat):
     return keep, gone
 
 
-def grates(rows, tile):
-    """The iron grates round the street trees lie on GROUND's wells (places.json of its tiles): the placement's grates near a well go (they were
-    laid round round7's trunks, before there were wells), and the trees' rows say which well has one (trees.py grate(): which look, which
-    way, and the tree let down so far that its roots stay under it). -> (rows, [what was laid])"""
+def grates(rows, tile, finish="fine"):
+    """The iron grates round the street trees: where GROUND made wells (places.json of the tile) they lie on those, and the placement's grates
+    near a well go (laid round round7's trunks before there were wells); where the trees' rows give a grate without a well (plain: a grate
+    on the walk round a disc of soil, trees.py) it lies there and the placement's grate within 1.3 m of that tree goes. The trees' rows say
+    which look, which way, and how far the tree is let down (trees.py grate()). -> (rows, [what was laid])"""
     from scipy.spatial import cKDTree
-    W = {}
-    for f in sorted((SF / "engine/parts").glob("ground@*/places.json")):
-        if re.fullmatch(r"ground@-?\d+_-?\d+", f.parent.name):
-            for w in json.loads(f.read_text())["wells"]:
-                W[(round(w["x"], 2), round(w["z"], 2))] = w
-    if W:
-        kw = cKDTree(np.array([[w["x"], w["z"]] for w in W.values()]))
+    W = []
+    f = ground_part(tile, "places.json")
+    if f is not None:
+        W = json.loads(f.read_text()).get("wells", [])
+    T = []
+    f = TREES[finish] / f"trees@{tile[0]}_{tile[1]}/rows.json"
+    if f.exists():
+        T = [r for r in json.loads(f.read_text()) if r.get("grate") and tile_of(r["x"], r["z"]) == tile]
+    at = [[w["x"], w["z"]] for w in W] + [[r["x"], r["z"]] for r in T]
+    if at:
+        kw = cKDTree(np.array(at))
         rows = [q for q in rows if q[0] != "tree_grate" or kw.query([q[1], q[3]])[0] > 1.3]
     laid = []
-    for f in sorted(TREES.glob("trees@*_*/rows.json")):
-        for r in json.loads(f.read_text()):
-            g = r.get("grate")
-            if not g or tile_of(r["x"], r["z"]) != tile:
-                continue
-            X, Z, Y = float(r["x"]), float(r["z"]), float(g["y"])
-            laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"]))
-            rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, 0.0, 0.0, 0]))
+    for r in T:
+        g = r["grate"]
+        X, Z, Y = float(r["x"]), float(r["z"]), float(g["y"])
+        laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"],
+                         on=g.get("on", "well")))
+        # the row's 11th word: on a well (set into the ground as the lids are) or on the walk (lies on it)
+        rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, 0.0, 0.0, 0, g.get("on", "well")]))
     return rows, laid
+
+
+DOOR_FREE = 1.0          # metres before a door that stay clear (more where steps come out onto the walk)
+DOOR_OK = {"doormat", "door_sign", "door_wreath", "doorbell", "mail_slot", "house_number", "door_delivery"}   # what belongs at a door
+
+
+def doors(rows, tile, cat):
+    """Nothing stands within DOOR_FREE before a door (BUILDINGS' work/houses/doors@i_j.json: every street, shop and garage door of the tile;
+    where there is none yet, the shops' doors of rooms_for_items@i_j.json). What hangs on the wall or above head height stays, and what
+    belongs at a door (DOOR_OK). -> (rows, number gone, number of doors)"""
+    from scipy.spatial import cKDTree
+    D = []
+    f = SF / f"work/houses/doors@{tile[0]}_{tile[1]}.json"
+    if f.exists():
+        for d in json.loads(f.read_text())["doors"]:
+            D.append((np.array(d["from"], float), np.array(d["to"], float), np.array(d["n"], float), float(d.get("y", -1e9)), float(d.get("out") or 0)))
+    else:
+        g = SF / f"work/houses/rooms_for_items@{tile[0]}_{tile[1]}.json"
+        if g.exists():
+            for q in json.loads(g.read_text())["shops"]:
+                d = q.get("door")
+                if d:
+                    D.append((np.array(d["from"], float), np.array(d["to"], float), np.array(q["normal"], float), float(q.get("floor", -1e9)), 0.0))
+    if not D:
+        return rows, 0, 0
+    mid = np.array([(a + b) / 2 + ORIGIN[[0, 2]] for a, b, *_ in D])
+    kd = cKDTree(mid)
+    keep, gone = [], 0
+    for q in rows:
+        kind, X, Y, Z = q[:4]
+        if kind in DOOR_OK:
+            keep.append(q)
+            continue
+        sz = cat.get(kind, {}).get("size", [.3, .3, .3])
+        half, hit = max(sz[0], sz[2]) / 2, False
+        for i in kd.query_ball_point([X, Z], 4.0):
+            a, b, n, y, out = D[i]
+            u = b - a
+            L = float(np.linalg.norm(u))
+            if L < 1e-6:
+                continue
+            u /= L
+            n = n / max(float(np.linalg.norm(n)), 1e-9)
+            p = np.array([X, Z]) - ORIGIN[[0, 2]] - (a + b) / 2
+            along, o = abs(float(p @ u)), float(p @ n)
+            if along < L / 2 + half + .1 and -.3 < o < DOOR_FREE + out + half and Y < max(y, -1e8) + .6:
+                hit = True
+                break
+        if hit:
+            gone += 1
+        else:
+            keep.append(q)
+    return keep, gone, len(D)
 
 
 def lin(c):
@@ -239,18 +312,27 @@ class Stage:
 
 
 class Labels:
-    """The labels of the library, each cut out of its sheet once, at full size (4096 sheets: up to 0.3 mm a pixel)."""
+    """The labels of the library, each cut out of its sheet once, at full size (4096 sheets: up to 0.3 mm a pixel), into LIB/lab: the same
+    picture for every tile (the city keeps pictures by their content)."""
 
-    def __init__(self, lib, stage):
+    def __init__(self, lib):
         j = json.loads((lib / "labels.json").read_text())
-        self.lib, self.stage = lib, stage
+        self.lib = lib
+        (LIB / "lab").mkdir(parents=True, exist_ok=True)
         self.names = list(j["labels"])
         L = [j["labels"][n] for n in self.names]
         self.rect = np.array([l["uv"] for l in L], float)          # in the models' uv (v up); the picture is read at (u, 1 - v)
         self.sheet = np.array([l["sheet"] for l in L])
         self.metres = np.array([l.get("m", [.3, .3]) for l in L], float)
         self.alpha = np.array([bool(l.get("alpha")) for l in L])
-        self.sheets, self.cut = {}, {}
+        self.sheets, self.cut, self.sizes = {}, {}, {}
+
+    def size_of(self, s):
+        """width and height of sheet s (read from its header: the sheet itself is opened only to cut what isn't cut yet)"""
+        if s not in self.sizes:
+            with Image.open(self.lib / ("labels.webp" if s == 0 else f"labels_{s}.webp")) as im:
+                self.sizes[s] = im.size
+        return self.sizes[s]
 
     def find(self, sheet, uv):
         """label number for each centre (u, v) of a triangle on that sheet"""
@@ -275,18 +357,20 @@ class Labels:
         """cuts label n out of its sheet with a margin of 2 pixels; -> (file, crop in picture uv: x0, y0, x1, y1 with y down)"""
         if n not in self.cut:
             s = int(self.sheet[n])
-            if s not in self.sheets:
+            name = f"{n}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", self.names[n]) + ".png"
+            f = LIB / "lab" / name
+            if s not in self.sheets and not f.exists():
                 self.sheets[s] = Image.open(self.lib / ("labels.webp" if s == 0 else f"labels_{s}.webp"))
                 self.sheets[s].load()
-            im = self.sheets[s]
-            W, H = im.size
+            W, H = self.size_of(s)
             u0, v0, u1, v1 = self.rect[n]
             x0, x1 = max(0, math.floor(u0 * W) - 2), min(W, math.ceil(u1 * W) + 2)
             y0, y1 = max(0, math.floor((1 - v1) * H) - 2), min(H, math.ceil((1 - v0) * H) + 2)
-            crop = im.crop((x0, y0, x1, y1)).convert("RGBA" if self.alpha[n] else "RGB")
-            name = f"{n}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", self.names[n]) + ".png"
-            crop.save(self.stage.out / "tex/lab" / name, compress_level=3)
-            self.cut[n] = (str(self.stage.out / "tex/lab" / name), (x0 / W, y0 / H, x1 / W, y1 / H))
+            if not f.exists():
+                crop = self.sheets[s].crop((x0, y0, x1, y1)).convert("RGBA" if self.alpha[n] else "RGB")
+                crop.save(f.with_suffix(".tmp.png"), compress_level=3)
+                f.with_suffix(".tmp.png").replace(f)               # whole or not at all: other processes cut too
+            self.cut[n] = (str(f), (x0 / W, y0 / H, x1 / W, y1 / H))
         return self.cut[n]
 
 
@@ -336,6 +420,20 @@ def kmeans(P, w, k, seed=1):
     return a
 
 
+class Collector:
+    """the materials of one mesh as it is made: keys and how to make each, numbered in the mesh's own order (Export.mesh puts them into a stage)"""
+
+    def __init__(self):
+        self.keys, self.makes, self.at = [], [], {}
+
+    def material(self, key, make):
+        if key not in self.at:
+            self.at[key] = len(self.keys)
+            self.keys.append(key)
+            self.makes.append(make)
+        return self.at[key]
+
+
 class Export:
     def __init__(self, args):
         self.args = args
@@ -345,9 +443,15 @@ class Export:
         self.surf_dir = Path(args.surf)
         self.layers = json.loads((self.surf_dir / "layers.json").read_text())["layers"]
         self.metres = np.array([L["metres"] for L in self.layers])
-        self.st = Stage(Path(args.out))
-        self.labels = Labels(self.lib, self.st)
-        self.mesh_of, self.lamps_of, self.npz = {}, {}, {}
+        self.labels = Labels(self.lib)
+        self.npz, self.made, self.made_bytes, self.placed = {}, {}, 0, {}
+        self.finish = "plain" if os.environ.get("SF_FINISH") == "plain" else "fine"
+        self.begin(Path(args.out))
+
+    def begin(self, out):
+        """a new stage (one part); what was made of the forms stays for the next"""
+        self.st = Stage(out)
+        self.mesh_of, self.lamps_of = {}, {}
         self.n = Counter()
 
     # ------------------------------------------------------------ materials
@@ -361,11 +465,11 @@ class Export:
             return dict(name=nm + (" sheet" if through and sheet else ""), family="items", flags=["thin"] if through else [],
                         color=str(self.surf_dir / f"{l}_c.webp"), detail=str(self.surf_dir / f"{l}_d.webp"), height=str(self.surf_dir / f"{l}_h.webp"),
                         base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
-        return self.st.material(("L", l, through), make)
+        return self.col.material(("L", l, through), make)
 
     def glass_material(self):
         """drinking glasses, carafes, salt cellars: film that is smooth (rough under 0.1 in the recipe) is a real pane, one sheet"""
-        return self.st.material(("G",), lambda: dict(name="glass items", family="pbr", flags=["glass"], base=[.94, .96, .95], rough=.03, metal=0, emit=[0, 0, 0]))
+        return self.col.material(("G",), lambda: dict(name="glass items", family="pbr", flags=["glass"], base=[.94, .96, .95], rough=.03, metal=0, emit=[0, 0, 0]))
 
     def label_material(self, n, sheet):
         file, _ = self.labels.picture(n)
@@ -377,7 +481,7 @@ class Export:
             p = [through, mx, my, 1, .6, .57, .52, 0, .95, .09, .078, .062]
             return dict(name=f"label {self.labels.names[n]}", family="items", flags=(["cutout"] if holes else []) + (["thin"] if through else []),
                         color=file, base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
-        return self.st.material(("B", n, through), make)
+        return self.col.material(("B", n, through), make)
 
     def glow_material(self, label, n, kind, emit, when, lit):
         """a lens: of layer n or label n; emit in cd/m², at the hours `when` (as in the contract)"""
@@ -400,7 +504,7 @@ class Export:
                 p = [0, mx, my, 5, .6, .57, .52, 0, .95, .09, .078, .062]
             m["p"] = [round(float(v), 4) for v in p]
             return m
-        return self.st.material(("G", label, n, kind, emit, str(when), lit), make)
+        return self.col.material(("G", label, n, kind, emit, str(when), lit), make)
 
     # ------------------------------------------------------------ forms
     def form(self, kind):
@@ -431,14 +535,14 @@ class Export:
         P = np.concatenate(ps).astype(np.float64)
         return T, P.max(0) - P.min(0)
 
-    def budget(self, uses):
+    def budget(self, uses, most=TILE_TRIS):
         """uses: {(kind, look, lod): instances} of a tile. Keeps the most used look of each kind and lod, then more looks as long as the tile stays under
         TILE_TRIS, the most used first (by sqrt(uses) / rank / triangles). A look left out is drawn as a kept look of its kind that fits in its box
         (each way no more than SAME_SIZE larger, and not under 60 % of it along the ground), the nearest in size; a look that none fits stays, and the
         choice is made again with it. -> ({(kind, look, lod): look}, triangles with all looks, triangles kept)"""
         info = {k: self.size_of(*k) for k in uses}
         total = sum(info[k][0] for k in uses)
-        if total <= TILE_TRIS:
+        if total <= most:
             return {}, total, total
         by = {}
         for (kind, look, lod), n in uses.items():
@@ -464,7 +568,7 @@ class Export:
                 extra.sort(key=lambda e: (-e[0], e[1], e[2]))
                 for sc, kind, look, lod in extra:
                     t = info[(kind, look, lod)][0]
-                    if tot + t <= TILE_TRIS:
+                    if tot + t <= most:
                         keep.add((kind, look, lod))
                         tot += t
                 remap, stuck = {}, set()
@@ -481,14 +585,36 @@ class Export:
                 must |= stuck
             for k in stuck:
                 tot += info[k][0]
-            if tot <= TILE_TRIS:
+            if tot <= most:
                 break
         return remap, total, tot
 
     def mesh(self, kind, look, lod):
+        """the mesh of a look in the stage: made once a process (made()), its materials numbered in the stage that takes it"""
         key = (kind, look, lod)
         if key in self.mesh_of:
             return self.mesh_of[key]
+        m = self.make(kind, look, lod)
+        if m is None:
+            self.mesh_of[key] = None
+            return None
+        st = self.st
+        at = np.array([st.material(k, mk) for k, mk in zip(m["keys"], m["makes"])] or [0], np.uint16)
+        e = dict(name=f"{kind} {look} l{lod}", verts=len(m["P"]), tris=len(m["IDX"]), pos=st.put(m["P"]), nrm=st.put(m["N"]), uv=st.put(m["UV"]),
+                 col=st.put(m["COL"]), x=st.put(m["X"]), idx=st.put(m["IDX"]), mats=st.put(at[m["MATS"]]))
+        self.mesh_of[key] = len(st.meshes)
+        st.meshes.append(e)
+        self.lamps_of[key] = m["lamps"]
+        return self.mesh_of[key]
+
+    def make(self, kind, look, lod):
+        key = (kind, look, lod)
+        if key in self.made:
+            return self.made[key]
+        if self.made_bytes > MADE_BYTES:                  # a long list of tiles: forget what was made, all at once
+            self.made.clear()
+            self.made_bytes = 0
+        self.col = Collector()
         z = self.form(kind)
         lamp = LAMP.get(kind, LAMP_DEFAULT)
         P, N, UV, COL, X, IDX, MATS, glowT = [], [], [], [], [], [], [], []
@@ -560,7 +686,7 @@ class Export:
             MATS.append(mats)
             o += len(V)
         if not P:
-            self.mesh_of[key] = None
+            self.made[key] = None
             return None
         P, N, UV, COL, X, IDX, MATS = (np.concatenate(a) for a in (P, N, UV, COL, X, IDX, MATS))
         used = np.zeros(len(P), bool)          # the corners that labels left behind
@@ -569,14 +695,13 @@ class Export:
         P, N, UV, COL, X = P[used], N[used], UV[used], COL[used], X[used]
         IDX = re_[IDX]
         glowT = [re_[g] for g in glowT]
-        st = self.st
-        m = dict(name=f"{kind} {look} l{lod}", verts=len(P), tris=len(IDX),
-                 pos=st.put(P.astype(np.float32)), nrm=st.put(N.astype(np.float32)), uv=st.put(UV), col=st.put(COL),
-                 x=st.put(X.astype(np.uint32)), idx=st.put(IDX.astype(np.uint32)), mats=st.put(MATS.astype(np.uint16)))
-        self.mesh_of[key] = len(st.meshes)
-        st.meshes.append(m)
-        self.lamps_of[key] = self.lamps(P, N, COL, np.concatenate(glowT) if glowT else None, lamp)
-        return self.mesh_of[key]
+        m = dict(P=np.ascontiguousarray(P, np.float32), N=np.ascontiguousarray(N, np.float32), UV=np.ascontiguousarray(UV, np.float32),
+                 COL=np.ascontiguousarray(COL, np.uint8), X=np.ascontiguousarray(X, np.uint32), IDX=np.ascontiguousarray(IDX, np.uint32),
+                 MATS=np.ascontiguousarray(MATS, np.uint16), keys=self.col.keys, makes=self.col.makes,
+                 lamps=self.lamps(P, N, COL, np.concatenate(glowT) if glowT else None, lamp))
+        self.made[key] = m
+        self.made_bytes += sum(m[k].nbytes for k in ("P", "N", "UV", "COL", "X", "IDX", "MATS"))
+        return m
 
     def lamps(self, P, N, COL, T, lamp):
         """the lights that stand for an item's lenses, in its own frame: [(pos, dir, radius, lumens, colour)]"""
@@ -637,7 +762,11 @@ class Export:
                 f = placed / f"{i}_{j}.json"
                 R = self.args.dressed_r
                 if f.exists():
-                    D = json.loads(f.read_text())
+                    if f not in self.placed:                     # round7's tiles are 256 m from the world's 0: each serves up to four of ours
+                        if len(self.placed) > 64:
+                            self.placed.clear()
+                        self.placed[f] = json.loads(f.read_text())
+                    D = self.placed[f]
                     mine = [(D["kinds"][r[0]], i * 256 + r[2], r[3], j * 256 + r[4], r) for r in D["rows"]]
                     if dressed and (dressed / f.name).exists():
                         # the block dressed by hand (pipeline/items_dress.py): within R of the middle what the run --near placed, beyond it the city's
@@ -652,12 +781,15 @@ class Export:
             rg = ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]))
         elif tile == "far":                      # outside the tiles: ring B and C round them
             rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
-        else:                                    # in the tile: ring A, whose origin is in it
+        else:                                    # in the tile: what has its origin in it
+            rows = [q for q in rows if tile_of(q[1], q[3]) == (ti, tj)]
             rows, gone = fronts(rows, (ti, tj), self.cat)
             for k, v in gone.items():
                 self.n[f"gone for BUILDINGS' fronts: {k}"] = v
+            rows, gone, nd = doors(rows, (ti, tj), self.cat)
+            self.n["doors kept clear"], self.n["gone from before doors"] = nd, gone
             before = sum(1 for q in rows if q[0] == "tree_grate")
-            rows, laid = grates(rows, (ti, tj))
+            rows, laid = grates(rows, (ti, tj), self.finish)
             self.n["grates of the placement gone for GROUND's wells"] = before - sum(1 for q in rows if q[0] == "tree_grate") + len(laid)
             self.n["grates laid on GROUND's wells"] = len(laid)
             (self.st.out / "grates.json").write_text(json.dumps(laid))
@@ -668,9 +800,9 @@ class Export:
         G0 = None
         if tile not in (None, "far"):
             # the ground of the tile (GROUND's ground.bin: 1024 x 1024 cells of 25 cm from the tile's corner, rows along z; none under houses)
-            gb = SF / f"engine/parts/ground@{ti}_{tj}/ground.bin"
+            gb = ground_part((ti, tj), "ground.bin")
             G = G0 = None
-            if gb.exists():
+            if gb is not None:
                 from scipy.ndimage import distance_transform_edt
                 G0 = np.fromfile(gb, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
                 ii = distance_transform_edt(np.isnan(G0), return_distances=False, return_indices=True)
@@ -692,10 +824,10 @@ class Export:
                 if g > 2 or kind not in self.cat:
                     continue
                 high = G is not None and Y - G[min(1023, max(0, int((Z - box[2]) * 4))), min(1023, max(0, int((X - box[0]) * 4)))] > HIGH
-                lods[n_] = 1 if self.cat[kind]["group"] in ON_ROOFS or high else 0
-                self.n["lod 1: on roofs or high up"] += lods[n_]
+                lods[n_] = (1 if self.cat[kind]["group"] in ON_ROOFS or high else 0) + (self.finish == "plain")
+                self.n["a form coarser: on roofs or high up"] += int(bool(self.cat[kind]["group"] in ON_ROOFS or high))
                 uses[(kind, int(r[1]), lods[n_])] += 1
-            remap, before_, after_ = self.budget(uses)
+            remap, before_, after_ = self.budget(uses, PLAIN_TRIS if self.finish == "plain" else TILE_TRIS)
             self.n["looks drawn as another of their kind"] = len(remap)
             print(f"tile {ti},{tj}: {before_ / 1e6:.2f} M unique triangles with all looks, {after_ / 1e6:.2f} M kept; {len(remap)} looks drawn as another of the same size")
         for n_, ((kind, X, Y, Z, r), g) in enumerate(zip(rows, rg)):
@@ -728,7 +860,7 @@ class Export:
                     self.n["on GROUND's ground"] += 1
                     Y = gy
             t = np.array([X, Y, Z]) - ORIGIN
-            if g == 0 and kind in SET_IN:
+            if g == 0 and kind in SET_IN and not (len(r) > 10 and r[10] == "walk"):
                 t[1] -= max(0.0, self.thick(kind, look) - .001) * k
                 self.n["set into the ground, in ring A"] += 1
             M = np.array([[c * k, 0, s * k, t[0]],                                  # as itemBuild.ts: turned, scaled, and the foot follows the slope
@@ -759,10 +891,11 @@ class Export:
         tris = sum(m["tris"] for m in st.meshes)
         drawn = sum(st.meshes[i["mesh"]]["tris"] for i in st.instances)
         name = "items" if tile is None else f"items@{'far' if tile == 'far' else f'{ti}_{tj}'}"
-        if tile not in (None, "far") and tris > TILE_TRIS:
-            print(f"over the budget of a tile: {tris / 1e6:.2f} M unique triangles of {TILE_TRIS / 1e6:.1f} M")
-        info = dict(part=name, placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
-                    materials=len(st.materials), labels=len(self.labels.cut), bin_mb=round(st.at / 1e6),
+        most = PLAIN_TRIS if self.finish == "plain" else TILE_TRIS
+        if tile not in (None, "far") and tris > most:
+            print(f"over the budget of a tile: {tris / 1e6:.2f} M unique triangles of {most / 1e6:.1f} M")
+        info = dict(part=name, finish=self.finish, placed=str(placed), dressed=f"{dressed}: {took} tiles" if dressed else None, counts=dict(self.n), meshes=len(st.meshes), tris=tris, drawn=drawn, lights=len(st.lights),
+                    materials=len(st.materials), labels=sum(1 for m in st.materials if "/lab/" in str(m.get("color", ""))), bin_mb=round(st.at / 1e6),
                     kinds={R: sorted({k for (g, k) in seen if "ABC"[g] == R}) for R in "ABC"})
         (st.out / "stage.json").write_text(json.dumps(dict(part=name, bin="stage.bin", meshes=st.meshes, instances=st.instances, materials=st.materials,
                                                            textures=[dict(file=str(self.surf_dir / "0_h.webp"), use="height")], lights=st.lights, info=info)))
@@ -771,6 +904,12 @@ class Export:
 
 
 def main():
+    """one part, or with SF_TILES="i,j i,j ..." (or SF_TILE) one part for each tile in one process, in the finish SF_FINISH (plain or fine):
+    the stage in work/items/engine/[plain/]stage@i_j, the part written by items.mjs into parts/ or parts_plain/ (SF_PARTS stays in force)"""
+    words = (os.environ.get("SF_TILES") or os.environ.get("SF_TILE") or "").split()
+    tiles = [w for w in words if re.fullmatch(r"-?\d+,-?\d+", w)]
+    if tiles and "--tile" not in sys.argv:
+        return many(tiles)
     a = argparse.ArgumentParser()
     a.add_argument("--placed", default=str(SF / "round7/data/items"))
     a.add_argument("--dressed", help="placement of the part of the map round the block with DRESS set: its tiles take the place of the city's")
@@ -782,6 +921,44 @@ def main():
     a.add_argument("--out", default=str(SF / "work/items/engine/stage"))
     a.add_argument("--tile", help="i,j: part items@i_j, what has its origin in that tile, all as ring A; far: part items@far, what lies outside the 3 x 3 tiles")
     Export(a.parse_args()).run()
+
+
+def many(tiles):
+    """the tiles one after the other in one process: what was loaded and made stays for the next; a tile that fails is said and skipped"""
+    fin = "plain" if os.environ.get("SF_FINISH") == "plain" else "fine"
+    work = SF / "work/items/engine" / ("plain" if fin == "plain" else "")
+    args = argparse.Namespace(placed=str(SF / "round7/data/items"), dressed=None, dressed_r=225.0, dressed_at=[ORIGIN[0], ORIGIN[2]], built=str(SF / "work/items/built"),
+                              lib=str(SF / "work/items/stage18"), surf=str(SF / "work/items/engine/surf2k"), out=str(work / f"stage@{tiles[0].replace(',', '_')}"), tile=tiles[0])
+    if fin == "fine" and os.environ.get("SF_DRESSED", "1") != "0":   # the hand-dressed run round Columbus (pipeline/items_dress.py), as the nine tiles had it
+        args.dressed, args.dressed_at, args.dressed_r = str(SF / "work/items/tl3"), [830.0, 2135.0], 560.0
+    E, bad = None, []
+    here = Path(__file__).resolve().parent
+    for t in tiles:
+        t0 = time.time()
+        n = t.replace(",", "_")
+        out = work / f"stage@{n}"
+        args.out, args.tile = str(out), t
+        try:
+            if E is None:
+                E = Export(args)
+            else:
+                E.args = args
+                E.begin(out)
+            E.run()
+            t1 = time.time()
+            r = subprocess.run(["node", str(here / "items.mjs"), str(out)], cwd=here.parent.parent, capture_output=True, text=True)
+            if r.returncode:
+                raise RuntimeError(f"items.mjs: {r.stderr[-800:]}")
+            if fin == "plain":
+                (out / "stage.bin").unlink(missing_ok=True)       # the part holds it now
+            print(f"items@{n} ({fin}): {t1 - t0:.1f} s stage, {time.time() - t1:.1f} s part; {r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ''}", flush=True)
+        except Exception as e:            # noqa: BLE001
+            bad.append(t)
+            print(f"items@{n} ({fin}) failed: {type(e).__name__}: {e}", flush=True)
+    if bad:
+        print("failed:", " ".join(bad))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
