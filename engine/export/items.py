@@ -64,7 +64,18 @@ SCRUB_BODY = (.8, .8)
 # Forms built anew since the library (blender/items/build.py with ITEMS_BUILT): taken from here before --built, their meshes named with " e1"
 # so that no tile made before mixes them up. cable_coil: every cable clipped to the wall or into it (no loose ends that read as legs).
 NEW_FORMS = SF / "work/items/built_e1"
-LIB_NOW = SF / "work/items/stage_e1"     # the catalogue: stage18's and the kinds made since (built_e1); stage18 stays as the running jobs read it
+E2 = (SF / "work/items/built_e2/READY").exists()   # the second rework counts only once it is finished (its forms change while it is made)
+FORMS_SINCE = [(SF / "work/items/built_e2", " e2")] * E2 + [(NEW_FORMS, " e1")]   # kinds made anew since stage18, newest first, and the tag their meshes' names carry
+LIB_NOW = SF / ("work/items/stage_e2" if E2 else "work/items/stage_e1")   # the catalogue: stage18's and the kinds made since; stage18 stays as the running jobs read it
+LIB_OLD = SF / "work/items/stage18"      # what the placement (round7) chose its looks from: looks added since are spread over it by place
+
+
+def form_file(kind):
+    """(npz of a kind made since stage18, its tag) or (None, '')"""
+    for d, tag in FORMS_SINCE:
+        if (d / f"{kind}.npz").exists():
+            return d / f"{kind}.npz", tag
+    return None, ""
 MORE = os.environ.get("SF_MORE", "1") != "0"   # more.py: plants on the fronts, litter by district and street, the sites (SF_MORE=0: as before)
 BOXES_OF = {}            # (kind, look): the box of its finest form, for more.py
 
@@ -309,6 +320,30 @@ def square_well(W, kw, X, Z):
     c = np.asarray(m.exterior.coords)[:4]
     e = np.hypot(*(np.roll(c, -1, 0) - c).T)
     return bool(e.max() - e.min() <= .08 and g.area / m.area >= .97)
+
+
+_OLD_LOOKS = {}
+
+
+def added_looks(rows, cat):
+    """kinds that have more looks now than when the placement chose its looks (LIB_OLD): a row takes one of the new ones with the share
+    they have of all, chosen by the place (the same whichever tiles are made); kinds whose looks pair up (base) keep theirs -> rows, n"""
+    if not _OLD_LOOKS:
+        _OLD_LOOKS.update({k: v["looks"] for k, v in json.loads((LIB_OLD / "catalogue.json").read_text()).items()})
+    out, n = [], 0
+    for q in rows:
+        kind, X, Y, Z, r = q
+        old, new = _OLD_LOOKS.get(kind), cat.get(kind, {}).get("looks")
+        if old and new and new > old and "base" not in cat[kind] and not (len(r) > 10 and r[10] == "more") and isinstance(r[1], int):
+            u = hashed_place("looks added", kind, float(X), float(Z))
+            share = (new - old) / new
+            if u < share:
+                r = list(r)
+                r[1] = old + min(new - old - 1, int(u / share * (new - old)))
+                q = (kind, X, Y, Z, r)
+                n += 1
+        out.append(q)
+    return out, n
 
 
 def hashed_place(*k):
@@ -808,7 +843,8 @@ class Export:
         if kind not in self.npz:
             if len(self.npz) > 40:
                 self.npz.clear()
-            z = np.load(NEW_FORMS / f"{kind}.npz" if (NEW_FORMS / f"{kind}.npz").exists() else self.built / f"{kind}.npz", allow_pickle=True)
+            f, _ = form_file(kind)
+            z = np.load(f if f is not None else self.built / f"{kind}.npz", allow_pickle=True)
             self.npz[kind] = {k: z[k] for k in z.files}
         return self.npz[kind]
 
@@ -908,7 +944,7 @@ class Export:
             return None
         st = self.st
         at = np.array([st.material(k, mk) for k, mk in zip(m["keys"], m["makes"])] or [0], np.uint16)
-        tag = (" e1" if (NEW_FORMS / f"{kind}.npz").exists() else "") + (" b1" if lod == 0 and self.cat[kind]["group"] == "scrub" else "")
+        tag = form_file(kind)[1] + (" b1" if lod == 0 and self.cat[kind]["group"] == "scrub" else "")
         e = dict(name=f"{kind} {look} l{lod}{tag}" + (f" {art}" if art else ""), verts=len(m["P"]), tris=len(m["IDX"]), pos=st.put(m["P"]), nrm=st.put(m["N"]), uv=st.put(m["UV"]),
                  col=st.put(m["COL"]), x=st.put(m["X"]), idx=st.put(m["IDX"]), mats=st.put(at[m["MATS"]]))
         self.mesh_of[key] = len(st.meshes)
@@ -1096,6 +1132,7 @@ class Export:
             rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
         else:                                    # in the tile: what has its origin in it
             rows = [q for q in rows if tile_of(q[1], q[3]) == (ti, tj)]
+            rows, self.n["looks added since the placement, taken by place"] = added_looks(rows, self.cat)
             G0 = ground_cells((ti, tj))
             mo = None
             if MORE:
