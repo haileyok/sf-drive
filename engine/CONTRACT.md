@@ -199,3 +199,4 @@ the traced pixels round it found; these begin at what was drawn, too (`wgsl/draw
 
 - Triangles that lie side by side in a part should lie side by side in space: a block whose triangles are strewn about is never hidden.
 - No ray looks at more than 4,000 nodes, and one with numbers that are none ends at once (`wgsl/rays.wgsl`). A sliver without a normal once held up the whole card.
+- Never let two threads write parts of one vector (`list[i >> 2u][i & 3u] = x`): Apple's cards write the whole of it, and neighbours wipe each other out. A list of single numbers is an `array<u32>`.

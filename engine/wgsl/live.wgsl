@@ -10,6 +10,9 @@
 @group(2) @binding(3) var vis: texture_2d<u32>;                             // what was drawn (wgsl/draw.wgsl), and the nearest pane of glass before it; 0: nothing
 @group(2) @binding(4) var pane_: texture_2d<u32>;
 @group(2) @binding(5) var<storage, read> lists: array<vec2u>;
+// Which pixels send rays. A list of single numbers of its own: as parts of `noisy`'s fours they got lost on Apple's cards, which write all four where one is meant, so that neighbours who write at the same time
+// wipe each other out (mirrors came in stripes). So never let two threads write parts of one vector.
+@group(2) @binding(6) var<storage, read_write> turns: array<u32>;
 
 /** Where in `seen` a pixel lies: in this frame, and in the last. */
 fn seen_at(px: vec2u) -> u32 { return (px.y * env.size.x + px.x) * 3u + u32(env.more.z); }
@@ -87,12 +90,12 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 fn note() { let at = (u32(env.live.w) + 1u) * 8u; for (var i = 0u; i < tolds; i++) { atomicMax(&cells[at + told[i].x], told[i].y); } tolds = 0u; }
 /** Notes a ray for what a pane or lacquer mirrors, the `k`th of this pixel (at most two): how far off it begins, the surface there, its direction, what it counts and whether it begins in a room. */
 fn mirror_at(px: vec2u, k: u32) -> u32 { let n = env.size.x * env.size.y; return n * (5u + k) + px.y * env.size.x + px.x; }
-// Lists of rays to be sent, so that the card works through them without gaps: how many groups of 64 and how many in all stand behind the pictures' sizes in `cells`, the entries behind everything else in `noisy`. List 0: mirrors (pixel * 2 + which), list 1: pixels that want a ray of their own or send one for four.
+// Lists of rays to be sent, so that the card works through them without gaps: how many groups of 64 and how many in all stand behind the pictures' sizes in `cells`, the entries in `turns`. List 0: mirrors (pixel * 2 + which), list 1: pixels that want a ray of their own or send one for four.
 fn enlist(list: u32, what: u32) {
-  let c = (u32(env.live.w) + 1u) * 8u + 14336u + list * 4u; let i = atomicAdd(&cells[c + 1u], 1u); atomicMax(&cells[c], (i >> 6u) + 1u); let at = list_at(list, i); noisy[at >> 2u][at & 3u] = bitcast<f32>(what);
+  let c = (u32(env.live.w) + 1u) * 8u + 14336u + list * 4u; let i = atomicAdd(&cells[c + 1u], 1u); atomicMax(&cells[c], (i >> 6u) + 1u); let at = list_at(list, i); turns[at] = what;
 }
-fn list_at(list: u32, i: u32) -> u32 { let n = env.size.x * env.size.y; return n * 28u + select(0u, n * 2u, list == 1u) + i; }
-fn listed(list: u32, i: u32) -> u32 { if (i >= atomicLoad(&cells[(u32(env.live.w) + 1u) * 8u + 14336u + list * 4u + 1u])) { return NONE; } let at = list_at(list, i); return bitcast<u32>(noisy[at >> 2u][at & 3u]); }
+fn list_at(list: u32, i: u32) -> u32 { let n = env.size.x * env.size.y; return select(0u, n * 2u, list == 1u) + i; }
+fn listed(list: u32, i: u32) -> u32 { if (i >= atomicLoad(&cells[(u32(env.live.w) + 1u) * 8u + 14336u + list * 4u + 1u])) { return NONE; } let at = list_at(list, i); return turns[at]; }
 fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside: bool) { enlist(0u, (px.y * env.size.x + px.x) * 2u + k); noisy[mirror_at(px, k)] = bitcast<vec4f>(vec4u(bitcast<u32>(t), to_oct(ng), to_oct(l), pack4x8unorm(vec4f(sqrt(clamp(w, vec3f(0.0), vec3f(1.0))), select(0.0, 1.0, inside))))); }
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = seen_at(g.xy); sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
@@ -116,7 +119,7 @@ fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside:
     break;
   }
   through_ = false; if (tolds > 0u) { note(); }
-  if (bad(add) || bad(known)) { add = vec3f(0.0); known = add; } noisy[env.size.x * env.size.y * 8u + g.y * env.size.x + g.x] = vec4f(known, select(1.0, 2.0, pane)); seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
+  if (bad(add) || bad(known)) { add = vec3f(0.0); known = add; } noisy[env.size.x * env.size.y * 7u + g.y * env.size.x + g.x] = vec4f(known, select(1.0, 2.0, pane)); seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
 }
 
 struct Parts { matt: f32, mirror: vec3f }                                 // both with the cosine; matt without the surface's colour

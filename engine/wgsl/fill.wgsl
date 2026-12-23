@@ -3,7 +3,7 @@
 @group(2) @binding(1) var pane: texture_2d<u32>;                                // the nearest pane of glass before it; 0: none
 @group(2) @binding(2) var<storage, read> lists: array<vec2u>;
 @group(2) @binding(3) var<storage, read> seen: array<vec4u>;                    // the traced pixels, as in live.wgsl
-@group(2) @binding(4) var<storage, read> noisy: array<vec4f>;                   // from 8 places a pixel on: what of `add` anybody can work out by himself (the air's own light, the surface's), and whether a pane stands before it (2) or not (1)
+@group(2) @binding(4) var<storage, read> noisy: array<vec4f>;                   // from 7 places a pixel on: what of `add` anybody can work out by himself (the air's own light, the surface's), and whether a pane stands before it (2) or not (1)
 @group(2) @binding(5) var matt_: texture_2d<f32>;
 @group(2) @binding(6) var mirrored: texture_2d<f32>;
 @group(2) @binding(8) var full: texture_storage_2d<rgba16float, write>;         // light; 1: something moves here or in its light, + 2: much of its light comes from traced pixels as it is (mirrors, hair, people)
@@ -30,7 +30,7 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   var add = vec3f(0.0); var ws = 0.0;
   if (v0 == 0u) {
     var c = select(sky_seen(d), vec3f(0.0), glass); if (!glass && dot(d, env.sun.xyz) > env.sun.w) { c += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); }
-    for (var k = 0; k < 9; k++) { let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let b = noisy[env.size.x * env.size.y * 8u + i]; if ((b.w > 1.5) != glass || bitcast<f32>(seen[mine(i)].x) < 9e5) { continue; } let e = e0 + o; let x = exp(-1.2 * dot(e, e)); add += max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - select(b.rgb, vec3f(0.0), glass), vec3f(0.0)) * x; ws += x; }
+    for (var k = 0; k < 9; k++) { let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let b = noisy[env.size.x * env.size.y * 7u + i]; if ((b.w > 1.5) != glass || bitcast<f32>(seen[mine(i)].x) < 9e5) { continue; } let e = e0 + o; let x = exp(-1.2 * dot(e, e)); add += max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - select(b.rgb, vec3f(0.0), glass), vec3f(0.0)) * x; ws += x; }
     if (ws > 0.0) { c += add / ws; } let b = before(d, true); textureStore(full, g.xy, vec4f(min(c, vec3f(65000.0)), select(0.0, 2.0, glass))); textureStore(way, g.xy, vec4f((b.xy - u) * N, 60000.0, 60000.0)); return;
   }
   // the triangle, and where in it this pixel's ray meets it
@@ -40,7 +40,7 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   // light: from the nine traced pixels round it, as far as they lie on the same surface; if none does, from the one that lies nearest to it
   let who = who_moves(f.inst, h.x); var D = vec4f(0.0); var M = vec4f(0.0); var near = 1e9; var nd = vec4f(0.0); var nm = vec4f(0.0); var na = vec3f(0.0); var wa = 0.0; var T = vec3f(0.0); var nT = vec3f(0.85); var stirred = who != 0u; var someHair = false; let one = 1.0 / dim.ex.x;
   for (var k = 0; k < 9; k++) {
-    let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let z = seen[mine(i)]; let tq = bitcast<f32>(z.x); if (tq > 9e5) { continue; } let z1 = seen[mine(i) + 1u]; let b = noisy[env.size.x * env.size.y * 8u + i];
+    let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let z = seen[mine(i)]; let tq = bitcast<f32>(z.x); if (tq > 9e5) { continue; } let z1 = seen[mine(i) + 1u]; let b = noisy[env.size.x * env.size.y * 7u + i];
     let pq = eye + way_of(looks(vec2f(q))) * tq; let off = abs(dot(pq - p, h.ng)); let same = max(0.0, dot(from_oct(z.z), h.ng)); let strands = hair && (z1.z & 2u) != 0u; someHair = someHair || strands; let like = select(select(0.05, 1.0, (z1.w != 0u) == (who != 0u)), select(0.01, 1.0, strands), hair) * select(0.02, 1.0, (b.w > 1.5) == glass); let tt = unpack4x8unorm(z1.y).rgb; let through = select(vec3f(1.0), min(tt * tt / exp(-tq * env.haze.w), vec3f(1.0)), glass && b.w > 1.5); let e = e0 + o; let far = length(pq - p) / own + (1.0 - same) * 6.0 + (1.0 - like) * 30.0;
     let x = exp(-1.6 * dot(e, e)) * select(exp(-off / (own * 1.2 + 0.003)) * pow(same, 6.0), 1.0, strands) * like; let l = textureLoad(matt_, q, 0); let r = textureLoad(mirrored, q, 0); let a = max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - b.rgb, vec3f(0.0));
     if (far < near) { near = far; nd = l; nm = r; na = a; nT = through; } D += l * x; M += r * x; ws += x; let y = exp(-2.2 * dot(e, e)) * select(0.0, 1.0, (b.w > 1.5) == glass) * select(x + 1e-4, 1.0, glass); add += a * y; T += through * y; wa += y; stirred = stirred || (z1.z & 8u) != 0u;
