@@ -86,7 +86,7 @@ def tower(B, s):
         obox(B, s - 22.0, s + 22.0, -22.0, 22.0, -6.0, PIER, CONC(), "xXyYZ")
     with B.paint((1, 1, 1), 0):
         for t in (-LEG, LEG):
-            obox(B, s - .4, s + .4, t - .4, t + .4, TOP + 2.4, TOP + 3.2, RED(), "xXyYZ")
+            obox(B, s - .18, s + .18, t - .18, t + .18, TOP + 2.4, TOP + 2.8, RED(), "xXyYZ")
 
 
 def cable(B):
@@ -133,7 +133,7 @@ def deck(B):
                 obox(B, s - .12, s + .12, t - .12, t + .12, z, z + 8.0, STEEL(), "xXyY")
                 obox(B, s - .1, s + .1, t, t + sg * 1.6, z + 7.9, z + 8.1, STEEL(), "xXzZ")
                 with B.paint((1, 1, 1), 0):
-                    obox(B, s - .3, s + .3, t + sg * 1.3, t + sg * 1.9, z + 7.75, z + 7.9, LAMP(), "zZ")
+                    obox(B, s - .3, s + .3, t + sg * 1.3, t + sg * 1.9, z + 7.75, z + 7.9, LAMP(), "z")
 
 
 def anchorages(B):
