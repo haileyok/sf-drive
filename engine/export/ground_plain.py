@@ -246,7 +246,8 @@ def tile(out, i, j, paint):
         (out / "tile" / f"{i}_{j}.sfm").unlink()
     t2 = time.time()
     # the ground map and the heights for whoever walks, from the round's own near tiles (what this tile draws, less paint and structures)
-    stat = gm.plain_tile(out / "map" / f"{i}_{j}.png", out / "map" / f"{i}_{j}.pak", i, j) if res else {}
+    land = [(m["position"][np.asarray(m["index"], np.int64).reshape(-1, 3)], 4.0 if m["material"] == "water" else 0.0) for m in ms if m["name"] in ("terrain", "sea")]
+    stat = gm.plain_tile(out / "map" / f"{i}_{j}.png", out / "map" / f"{i}_{j}.pak", i, j, extra=land) if res else {}
     dp = out / "map" / f"{i}_{j}.deck.pak"
     if tops:
         stat["deck"] = gm.deck_pak(dp, [(T, 1.0 if fw else 3.0) for _, T, fw in tops], i, j)

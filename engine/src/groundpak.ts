@@ -10,7 +10,7 @@ export interface TileGround {
   cell: number;         // metres
   x0: number; z0: number;   // the south-west corner, scene coordinates
   h: Float32Array;      // world y of the highest flat ground in the middle of each cell, NaN where there is none (in a building)
-  k: Uint8Array;        // 0 other ground, 1 road, 2 kerb top, 3 walk, 255 none
+  k: Uint8Array;        // 0 other ground, 1 road, 2 kerb top, 3 walk, 4 water (nobody stands there; the shore is where land, pier or quay ends), 255 none
 }
 
 /** The cells of a `ground.pak` file's bytes (still gzipped). */
