@@ -262,10 +262,13 @@ def grates(rows, tile, finish="fine"):
             keep.append(q)
         rows = keep
     laid = []
+    kw = cKDTree(np.array([[w["x"], w["z"]] for w in W])) if W else None
     for r in T:
         X, Z = float(r["x"]), float(r["z"])
         if r.get("grate"):
             g = r["grate"]
+            if g.get("on", "well") == "well" and kw is not None and not square_well(W, kw, X, Z):
+                g = dict(g, on="walk")                       # the well GROUND made is not the square the grate was chosen for: it lies on the walk
             Y = float(g["y"])
             laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"],
                              on=g.get("on", "well")))
@@ -278,6 +281,19 @@ def grates(rows, tile, finish="fine"):
             laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=look, heading=b["heading"], tree=r["species"], border=b["scale"]))
             rows.append(("tree_border", X, Y, Z, [None, look, X % 256, Y, Z % 256, b["heading"], b["scale"], 0.0, 0.0, 0, "walk"]))
     return rows, laid
+
+
+def square_well(W, kw, X, Z):
+    """GROUND's well at x, z (its middle within 5 cm) is a square (trees.py grate(): sides within 8 cm, 97 % of its rectangle)"""
+    import shapely
+    d, k = kw.query([X, Z])
+    if d > .05:
+        return False
+    g = shapely.Polygon(W[k]["ring"])
+    m = g.minimum_rotated_rectangle
+    c = np.asarray(m.exterior.coords)[:4]
+    e = np.hypot(*(np.roll(c, -1, 0) - c).T)
+    return bool(e.max() - e.min() <= .08 and g.area / m.area >= .97)
 
 
 def hashed_place(*k):
