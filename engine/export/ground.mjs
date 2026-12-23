@@ -105,6 +105,10 @@ const KINDS = {
   tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
   water: { plain: [0.02, 0.025, 0.025], rough: 0.05 },
   terrain: { kind: 0, scan: 'park_dirt', refl: 0.10, tint: [0.8, 0.9, 0.6], vary: 0.15, soak: 0.3 },
+  // the freeways' decks: the ground map is of the streets below them, so their asphalt and lane lines (fine/decklines.py) read none
+  deck_asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  deck_paint_white: { kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
+  deck_paint_yellow: { kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
   paint_white: { map: true, kind: 3, paint: [0.65, 0.65, 0.63], rough: 0.5 },
   paint_yellow: { map: true, kind: 3, paint: [0.62, 0.45, 0.08], rough: 0.5 },
   paint_red: { map: true, kind: 3, paint: [0.45, 0.06, 0.05], rough: 0.5 },
@@ -117,14 +121,14 @@ const BY_NAME = {
   brick: 'brick', path: 'paving', pitch: 'paving', grass: 'grass', meadow: 'grass', ivy: 'wild', weeds: 'wild', dirt: 'dirt', mulch: 'dirt',
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
-  rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
+  rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water', 'deck road': 'deck_asphalt',
   slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', seam: 'tar', patch: 'patch', 'patch new': 'patch_new', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
   paver: 'paver', 'paver joint': 'joint', flag: 'flag', 'flag joint': 'joint', step: 'walk', 'step riser': 'walk', 'step side': 'walk',
   bed: 'soil',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 // (paint goes by its material: roadwear's parking bays are `bays` of paint_white and paint_yellow; lots, yards and stairs by theirs)
-const kindOf = (m) => (m.material.startsWith('paint_') ? m.material
+const kindOf = (m) => (m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
   : m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
 
 /** col.a of a mesh that brings none, by kind (a missing col reads as white with a = 1): a walk some dirt, a kerb no paint, paint little wear. */

@@ -64,7 +64,7 @@ def tile(out, i, j):
         run("floor.py", work, PARTS / "landmarks@1_-1", HERE / "cutout_pyramid.json")
         gm.pak_from_bin(f"{m}.bin", f"{m}.pak", i, j)
     t["map"] = time.time()
-    _, tops = decks.slabs((x0, z0, x0 + 256, z0 + 256))
+    _, tops = decks.slabs((x0, z0, x0 + 256, z0 + 256), paint=False)
     if tops:
         gm.use_tile(i, j, px=0.25)
         gm.deck_pak(f"{m}.deck.pak", [(T, 1.0 if fw else 3.0) for _, T, fw in tops], i, j, f"{m}.deck2.pak")

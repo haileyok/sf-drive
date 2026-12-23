@@ -62,7 +62,8 @@ def landmarks_ground(ms, box):
     more, tops_ = slabs(box)
     for m in more:
         ms.append(dict(name=m["name"], material=m["material"], position=(m["position"] - ORIGIN).astype(np.float32),
-                       normal=m["normal"].astype(np.float32), index=np.asarray(m["index"], np.uint32).reshape(-1)))
+                       normal=m["normal"].astype(np.float32), index=np.asarray(m["index"], np.uint32).reshape(-1),
+                       **({"color": np.asarray(m["color"], np.uint8)} if "color" in m else {})))
     return ms, tops_
 
 
@@ -679,15 +680,20 @@ def _triangulate(p):
     return W, F
 
 
-def slabs(box):
+def slabs(box, paint=True):
     """The decks' slabs in the box (x0, z0, x1, z1, world): [mesh dict] in world coordinates (float64), and [(k, top triangles (m, 3, 3),
     freeway)] for the heights (a deck may come in pieces, pieces(): k is the deck's). The top and underside are cut at the box; edges only where
-    the outline runs, not along the box nor where a deck's pieces meet the rest of it."""
+    the outline runs, not along the box nor where a deck's pieces meet the rest of it. paint: the freeways' lane lines on their tops too
+    (decklines.py), as `deck lines` of paint_white and paint_yellow with colours."""
     B = shapely.box(*box)
-    meshes, tops_ = {}, []
+    meshes, tops_, lines = {}, [], []
     kin = {}
     for d in pieces():
         kin.setdefault(d["k"], []).append(d)
+    marks = {}
+    if paint and any(d["freeway"] and d["poly"].intersects(B) for d in pieces()):
+        import decklines
+        marks = decklines.lines(box)
     for d in pieces():
         if d["poly"].is_empty or not d["poly"].intersects(B):
             continue
@@ -706,6 +712,9 @@ def slabs(box):
             meshes.setdefault((name, mat), []).append((top, N, F))
             meshes.setdefault(("deck under", "structure"), []).append((top - [0, THICK, 0], np.tile([0.0, -1.0, 0.0], (len(top), 1)), F[:, [0, 2, 1]]))
             tops_.append((d["k"], T, d["freeway"]))
+            own = [q for q in marks.get(d["key"], []) if q[0].intersects(p)]
+            if own:
+                lines += decklines.meshes(top, F, own)
             # the edge: every piece of the outline that is not the box's border, a quad from the top down THICK, looking out
             for r in [p.exterior] + list(p.interiors):
                 c = np.asarray(shapely.segmentize(r, SEG).coords)
@@ -755,6 +764,12 @@ def slabs(box):
             Fs.append(F + base); base += len(P)
         out.append(dict(name=name, material=mat, position=np.concatenate([q[0] for q in parts]), normal=np.concatenate([q[1] for q in parts]),
                         index=np.concatenate(Fs)))
+    for mat in sorted({m["material"] for m in lines}):
+        ms, base, Fs = [m for m in lines if m["material"] == mat], 0, []
+        for m in ms:
+            Fs.append(m["index"] + base); base += len(m["position"])
+        out.append(dict(name="deck lines", material=mat, position=np.concatenate([m["position"] for m in ms]),
+                        normal=np.concatenate([m["normal"] for m in ms]), index=np.concatenate(Fs), color=np.concatenate([m["color"] for m in ms])))
     return out, tops_
 
 
