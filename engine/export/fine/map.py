@@ -135,16 +135,31 @@ def plain_tile(png, pak, i, j, size=512, extra=()):
     return write_pak(pak, H, hcov, i, j)
 
 
-def deck_pak(pak, tops, i, j):
+LEVEL = 2.0                   # m: a deck this far below the top one in a cell is another level (deck2.pak)
+
+
+def deck_pak(pak, tops, i, j, pak2=None):
     """The decks' tops in the tile packed as the heights are (write_pak): tops [(world triangles (m, 3, 3), kind)], over the grid of the last
-    use_tile."""
+    use_tile. pak2: where one deck runs under another (more than LEVEL lower), the lowest of them, packed the same (255 elsewhere); written
+    only where there is one (an older one removed). Returns what pak holds, and pak2's under "under"."""
     T = np.concatenate([t[:, :, [0, 2]] for t, _ in tops])
     A = np.concatenate([np.concatenate([t[:, :, 1:2], np.full((len(t), 3, 1), k)], 2) for t, k in tops])
     H, hcov = raster(T, A, mode=1)
+    L, lcov = raster(T, A * np.array([-1.0, 1.0]), mode=1)          # the lowest: the highest of the heights turned over
+    L[..., 0] *= -1
     if CORE:
         c = slice(MARGIN, MARGIN + CORE)
-        H, hcov = H[c, c], hcov[c, c]
-    return write_pak(pak, H, hcov, i, j)
+        H, hcov, L, lcov = H[c, c], hcov[c, c], L[c, c], lcov[c, c]
+    res = write_pak(pak, H, hcov, i, j)
+    if pak2 is not None:
+        hm, kind = cells(H, hcov)
+        lm, lkind = cells(L, lcov)
+        two = ~np.isnan(hm) & ~np.isnan(lm) & (lm < hm - LEVEL)
+        if two.any():
+            res["under"] = _pak(pak2, np.where(two, lm, np.nan).astype(np.float32), np.where(two, lkind, 255).astype(np.uint8), i, j, 0.25)
+        else:
+            Path(pak2).unlink(missing_ok=True)
+    return res
 
 
 def compute(fine, quiet=False, extra=()):
