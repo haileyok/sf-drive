@@ -52,6 +52,8 @@ export class Coarser {
   /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones; `paint`: it has its colours in its
    *  corners (painted); `most`: no more triangles than that, however coarse it gets. */
   async make(lump: Lump, level: number, o: { scale?: number; lock?: number; off?: [number, number]; bends?: boolean; paint?: number; most?: number } = {}): Promise<Lump> {
+    // lit windows are as coarse as can be from the start
+    if (o.paint) { const [win, rest] = parted(lump, (m) => LIT.test(this.k.m.materials[m])); if (win.mats.length && rest.mats.length) { const w = level >= TOP ? fewer(win) : win; return joined([w, await this.make(rest, level, { ...o, most: o.most && Math.round(Math.max(o.most * 0.5, o.most - w.mats.length)) })].filter((q) => q.mats.length)); } }
     // what shines at night (lit floors, crowns, signs) is little, and would be the first to go where the rest has to get very coarse: by itself, only as coarse as one can't see
     if (o.paint && o.most) {
       const plain = this.k.m.materials.indexOf('far/plain'), [lit, rest] = parted(lump, (m) => m !== plain); if (lit.mats.length && rest.mats.length) { const { most, ...open } = o; let a = await this.once(lit, level, 1, open); if (a.mats.length > most * 0.4) a = await this.make(lit, level, { ...open, most: Math.round(most * 0.4) }); const b = await this.make(rest, level, { ...o, most: most - a.mats.length }); return joined([a, b].filter((q) => q.mats.length)); }
@@ -66,6 +68,15 @@ export class Coarser {
     });
   }
   end() { for (const f of this.pool) void f.w.terminate(); }
+}
+
+const LIT = /^houses\/room back lit/, AHEAD = 0.5;
+/** Lit windows (Painter.windows: two triangles each) for the farthest level, where one is less than a pixel: every other one, by its place, twice as large and further before its front. */
+function fewer(l: Lump): Lump {
+  const v = l.v.slice(), f = new Float32Array(v.buffer), idx: number[] = [], mats: number[] = [];
+  for (let k = 0; k + 1 < l.mats.length; k += 2) { const c = [0, 1, 2].map((q) => l.idx[k * 3 + q]).concat(l.idx[k * 3 + 5]), m = [0, 1, 2].map((e) => (f[c[0] * 8 + e] + f[c[2] * 8 + e]) / 2); if (((Math.imul(Math.floor(m[0] * 3), 73856093) ^ Math.imul(Math.floor(m[1] * 3), 19349663) ^ Math.imul(Math.floor(m[2] * 3), 83492791)) >>> 9) & 1) continue;
+    const n = oct(v[c[0] * 8 + 3] | 0); for (const q of c) for (let e = 0; e < 3; e++) f[q * 8 + e] = m[e] + (f[q * 8 + e] - m[e]) * Math.SQRT2 + n[e] * 0.8; idx.push(...l.idx.subarray(k * 3, k * 3 + 6)); mats.push(l.mats[k], l.mats[k + 1]); }
+  return { v, idx: Uint32Array.from(idx), mats: Uint32Array.from(mats) };
 }
 
 /** A lump in two: the triangles whose material is asked for, and the others. */
@@ -107,8 +118,38 @@ export class Painter {
   private colour(m: number): number[] { let w = this.mean[m]; if (!w) { if (!this.named) { this.named = new Map(); this.names.forEach((q, i) => { if (this.mean[i]) this.named!.set(q, this.mean[i]); }); } w = this.named.get(this.names[m]) ?? 0; }      // newer than the last look at all of them (matmeans.mjs): what others of its name have
      if (this.Q[m * 32 + 1] & 4) return [0.13, 0.17, 0.21];      // glass: a dark room behind it, with some of the sky
      if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
-  paint(l: Lump): Lump {
-    const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
+  /** From afar a lit room is its window: one square as large as the panes before it (houses.ts: glassLit) and where they are, with its back wall's light and hours; panes and back wall go. Kept behind its
+   *  house, the wall would come through the front once that gets coarse, four times as big as the window (measured on 298 fine tiles: 65 times the light of the plain ones). */
+  private windows(l: Lump): Lump {
+    const back = (m: number) => LIT.test(this.names[m]), pane = (m: number) => /^houses\/glass (dusty |grimy )?lit/.test(this.names[m]), kind = new Map<number, number>(); for (const m of l.mats) if (!kind.has(m)) kind.set(m, back(m) ? 1 : pane(m) ? 2 : 0);
+    const backs: number[] = [], panes: number[] = []; for (let k = 0; k < l.mats.length; k++) { const q = kind.get(l.mats[k]); if (q === 1) backs.push(k); else if (q === 2) panes.push(k); } if (!backs.length && !panes.length) return l;
+    const f = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), G = 8, grid = new Map<string, number[]>(), P = (k: number, c: number, e: number) => f[l.idx[k * 3 + c] * 8 + e];
+    // rooms: back walls' triangles that share a corner
+    const room = new Map<number, number>(), root = (i: number): number => { while (room.get(i) !== i) i = room.get(i)!; return i; }; for (const k of backs) { const c = [0, 1, 2].map((q) => l.idx[k * 3 + q]); for (const q of c) if (!room.has(q)) room.set(q, q); const r = root(c[0]); room.set(root(c[1]), r); room.set(root(c[2]), r); }
+    const box = backs.map((k) => { const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (let c = 0; c < 3; c++) for (let e = 0; e < 3; e++) { b[e] = Math.min(b[e], P(k, c, e)); b[e + 3] = Math.max(b[e + 3], P(k, c, e)); } return b; });
+    box.forEach((b, i) => { for (let x = Math.floor(b[0] / G); x <= Math.floor(b[3] / G); x++) for (let z = Math.floor(b[2] / G); z <= Math.floor(b[5] / G); z++) { const key = `${x},${z}`, g = grid.get(key); if (g) g.push(i); else grid.set(key, [i]); } });
+    // what one room shows to one side
+    const shown = new Map<string, { k: number; n: number[]; at: number[]; area: number; lo: number; hi: number }>(), mats = l.mats.slice(), dark = this.names.indexOf('houses/glass');
+    for (const k of panes) {
+      const u = [0, 1, 2].map((e) => P(k, 1, e) - P(k, 0, e)), w = [0, 1, 2].map((e) => P(k, 2, e) - P(k, 0, e)), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], area = Math.hypot(n[0], n[1], n[2]) / 2; if (area < 1e-6) continue;
+      const p = [0, 1, 2].map((e) => (P(k, 0, e) + P(k, 1, e) + P(k, 2, e)) / 3); let best = 100, who = -1;      // no room within 10 m: a dark pane
+      for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) for (const i of grid.get(`${Math.floor(p[0] / G) + x},${Math.floor(p[2] / G) + z}`) ?? []) { const b = box[i], d = [0, 1, 2].reduce((s, e) => { const q = Math.max(0, b[e] - p[e], p[e] - b[e + 3]) * (e === 1 ? 3 : 1); return s + q * q; }, 0); if (d < best) { best = d; who = i; } }
+      if (who < 0) { mats[k] = dark < 0 ? this.plain : dark; kind.set(-k - 1, 0); continue; }
+      const key = `${root(l.idx[backs[who] * 3])},${Math.round((Math.atan2(n[2], n[0]) / Math.PI) * 4 + 8) % 8}`; let s = shown.get(key); if (!s) shown.set(key, (s = { k: backs[who], n: [0, 0, 0], at: [0, 0, 0], area: 0, lo: 1e9, hi: -1e9 }));
+      s.area += area; for (let e = 0; e < 3; e++) { s.n[e] += n[e]; s.at[e] += p[e] * area; } for (let c = 0; c < 3; c++) { s.lo = Math.min(s.lo, P(k, c, 1)); s.hi = Math.max(s.hi, P(k, c, 1)); }
+    }
+    const on: number[] = [], to: number[] = [], base = l.v.length / 8, more = new Uint32Array(shown.size * 32), g = new Float32Array(more.buffer); let i = 0;
+    for (let k = 0; k < mats.length; k++) if (!kind.get(l.mats[k]) || kind.has(-k - 1)) { on.push(mats[k]); to.push(l.idx[k * 3], l.idx[k * 3 + 1], l.idx[k * 3 + 2]); }
+    for (const s of shown.values()) {
+      const d = Math.hypot(s.n[0], s.n[2]); if (d < 1e-6) continue; const nx = s.n[0] / d, nz = s.n[2] / d, h = Math.min(Math.max(0.4, s.hi - s.lo), Math.max(1, Math.sqrt(s.area) * 1.3)), w = s.area / h, from = l.idx[s.k * 3] * 8, word = unoct(nx, 0, nz);
+      // corners against the clock seen from outside, a hand's width before the front, that a coarser front stays behind it
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b], c) => { const o = (i * 4 + c) * 8; g[o] = s.at[0] / s.area + nx * AHEAD + nz * a * w / 2; g[o + 1] = s.at[1] / s.area + b * h / 2; g[o + 2] = s.at[2] / s.area + nz * AHEAD - nx * a * w / 2; more[o + 3] = word; more[o + 6] = l.v[from + 6]; more[o + 7] = l.v[from + 7]; });
+      const q = base + i * 4; on.push(l.mats[s.k], l.mats[s.k]); to.push(q, q + 1, q + 2, q, q + 2, q + 3); i++;
+    }
+    const v = new Uint32Array(l.v.length + i * 32); v.set(l.v); v.set(more.subarray(0, i * 32), l.v.length); return welded({ v, idx: Uint32Array.from(to), mats: Uint32Array.from(on) });
+  }
+  paint(lump: Lump): Lump {
+    const l = this.windows(lump); const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
     for (let k = 0; k < l.mats.length; k++) { const m = l.mats[k], keep = m === this.plain || shines(m); mats[k] = keep ? m : this.plain; for (let c = 0; c < 3; c++) { const v = l.idx[k * 3 + c], key = v * most + (keep ? most - 1 : m); let n = num.get(key); if (n === undefined) { num.set(key, (n = from.length)); from.push(v); ms.push(keep ? -1 : m); } idx[k * 3 + c] = n; } }
     const f = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), v = new Uint32Array(from.length * 8), cache = new Map<number, number[]>(); from.forEach((q, i) => { v.set(l.v.subarray(q * 8, q * 8 + 8), i * 8); const m = ms[i]; if (m < 0) return; let c = cache.get(m); if (!c) cache.set(m, (c = this.colour(m))); if (this.grass[m]) { const h = f[q * 8 + 1], n = oct(l.v[q * 8 + 3] | 0), up = n[1] / (Math.hypot(n[0], n[1], n[2]) || 1), y = this.grass[m] === 2 ? 1 : Math.min(1, Math.max(0, (h - 95) / 40, (0.95 - up) / 0.08)); c = c.map((k, e) => k + (DRY[e] - k) * y); } const w = l.v[q * 8 + 6]; let o = 0xff000000; for (let e = 0; e < 3; e++) o |= Math.max(0, Math.min(255, Math.round((s8(lin[(w >>> (e * 8)) & 255] * c[e])) / 6) * 6)) << (e * 8); v[i * 8 + 4] = v[i * 8 + 5] = v[i * 8 + 7] = 0; v[i * 8 + 6] = o >>> 0; }); return { v, idx, mats };
   }
