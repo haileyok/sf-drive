@@ -900,7 +900,10 @@ def sat_dish(k):
 
 @kind("cable_coil", 5, {"wall_high": 6, "alley": 1}, "wires", mount=(2.6, 5))
 def cable_coil(k):
+    """spare cable coiled on a hook high on a wall, where a line comes to a house. Nothing hangs loose: the line comes down the wall clipped to it and
+    into the coil, and leaves it either straight into the wall or into a splice case (looks 0, 2, 3), from which its branches go down together into the wall"""
     bl = Mat("rubber", "#1b1b1c", .55, wear=.1, dirt=.5)
+    clip = Mat("plastic", "#222222", .5)
     n = k.each([7, 5, 10, 4, 6])
     R = k.each([.14, .11, .17, .19, .13])
     t = np.linspace(0, TAU, 30, endpoint=False)
@@ -912,16 +915,45 @@ def cable_coil(k):
     k.tube([(0, 0, .002), (0, -.055, .004), (0, -.06, .02)], .004, Mat("galv", "#8d8f8e", .5), 7)
     for a in (.0, .9, -.8):
         k.box((R * .92 * math.sin(a + .1), -.024, R * .95 * math.cos(a + .1) - R), (.03, .036, .006), Mat("plastic", "#d8d4c6" if k.n % 2 else "#222222", .5), .001)
+
+    def run(pts, r):
+        """a cable flat along the wall, a clip across it every 30 cm"""
+        P = spline(pts, 6)
+        k.tube(P, r, bl, 6)
+        L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        for s in np.arange(.12, L[-1] - .1, .3):
+            i = min(int(np.searchsorted(L, s)), len(P) - 2)
+            p, d = P[i], P[i + 1] - P[i]
+            if p[1] > -.02:
+                k.box((p[0], -.009, p[2]), (.024, .018, .012) if abs(d[2]) > abs(d[0]) else (.012, .018, .024), clip, .002)
+
+    def entry(x, z):
+        """where cable goes through the wall: a grey bushing"""
+        disc(k, [(.017, 0), (.017, .012), (.01, .022), (0, .022)], Mat("plastic", "#7a7c78", .6, dirt=.5), 12, x=x, z=z)
+
+    up = k.each([.6, .5, .7, .55, .65])            # the line comes down the wall from above (where it comes in from the pole), clipped
+    xl = -R - .3
+    run([(xl, .012, up + .03), (xl, -.008, up), (xl, -.008, up * .5), (xl, -.008, .12), (xl + .06, -.008, .05), (-R - .05, -.02, .03), (-R * .3, -.02, -.02)], .0045)
+    entry(xl, up + .02)
     if k.n in (0, 2, 3):  # the splice case or tap it feeds
         x = R + .12
         g = Mat("plastic", "#6d7271", .55, dirt=.6, fade=.3) if k.n != 2 else Mat("galv", "#9da09e", .45, dirt=.6)
         slab(k, .13, .18, .06, g, x, -.08, bev=.006), slab(k, .11, .16, .006, g, x, -.08, -.06, .003)
-        for i in range(4):
+        k.tube(spline([(.02, -.02, -.0), (R + .02, -.025, .03), (x - .04, -.03, -.0), (x - .05, -.03, .0)], 5), .0045, bl, 6)
+        zin = -.62 - .05 * (k.n == 2)
+        for i in range(4):  # the branches go down together, side by side, into the wall below
             q = x - .045 + .03 * i
             k.tube([(q, -.03, -.17), (q, -.03, -.185)], .006, Mat("steel", "#a8823f", .4), 6, detail=True)
-            k.tube(spline([(q, -.03, -.18), (q + k.u(-.02, .02), -.05, -.28), (q + (.2 - .12 * i), -.012, -.36), (q + (.33 - .24 * i), -.006, -.48 - .1 * i), (q + (.35 - .25 * i), .012, -.5 - .1 * i)], 5), .0035, bl, 6)
-    k.tube(spline([(-R * .3, -.02, -.02), (-R - .05, -.02, .03), (-R - .35, -.008, .02), (-R - .76, -.006, .045), (-R - .8, .012, .05)], 6), .004, bl, 6)
-    k.tube(spline([(.02, -.02, -.0), (R + .02, -.025, .06), (R + .3, -.008, .05), (R + .71, -.006, .025), (R + .75, .012, .02)], 6), .0045, bl, 6)
+            e = x - .012 + .008 * i
+            k.tube(spline([(q, -.03, -.18), (q + (e - q) * .5, -.022, -.27), (e, -.012, -.38), (e, -.008, zin + .06), (e, .01, zin)], 5), .0035, bl, 6)
+        for z in (-.3, -.47):
+            k.box((x, -.011, z), (.05, .014, .012), clip, .002)
+        entry(x, zin)
+    else:  # straight into the wall below, clipped
+        xr = R + .16
+        dn = k.each([0, -.55, 0, 0, -.7])
+        run([(.02, -.02, -.0), (R + .02, -.025, .03), (xr - .04, -.008, -.02), (xr, -.008, -.1), (xr, -.008, dn * .5), (xr, -.008, dn + .04), (xr, .012, dn)], .0045)
+        entry(xr, dn)
 
 
 @kind("flag_pole", 5, {"wall_high": 4, "wall_door": 1}, "flag", mount=(2.7, 4.2))
