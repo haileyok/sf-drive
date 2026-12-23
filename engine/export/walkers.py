@@ -17,7 +17,7 @@ A body's corner word `x`: bone a | b << 6 | c << 12 | weight of a << 18 | weight
 
 The bodies and clips here come from the crowd (people.py's sources): the looks as baked in their resting pose with their 24 bones, and the clips of
 build_6 (motion capture of CMU and 100STYLE laid on the crowd's bodies; docs/CREDITS.md), turned into this skeleton's terms."""
-import json, math, sys
+import json, math, os, sys
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parents[2] / "blender/people"))
 import people as crowd  # noqa: E402
 
-STAGE = Path.home() / "scratch-ref/sf-drive/work/walkers/stage"
+STAGE = Path(os.environ.get("SF_STAGE") or Path.home() / "scratch-ref/sf-drive/work/walkers/stage")      # SF_STAGE: another folder
 GROUND = Path.home() / "scratch-ref/sf-drive/engine/parts"
 FPS = 30
 FPS_STAND = 15
