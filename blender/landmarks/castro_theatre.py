@@ -987,6 +987,57 @@ def blade(B):
 
 # ------------------------------------------------------------------ the house behind
 
+def weathered(B, w, u0, u1, z0, z1, tint, seed, pipes=(), ghost=None, skip=()):
+    """a bare side wall as it is after a hundred years: the pour lines of its concrete, patches of newer stucco in other creams, downpipes with
+    their rainheads and the streaks under them, an old painted sign painted over (`ghost`: (u, z, letter height), its letters still show)"""
+    if not B.fine:
+        return
+    r = random.Random(seed)
+    L = u1 - u0
+    free = lambda a, b: all(b < s0 or a > s1 for s0, s1 in skip)
+    with B.paint(tint, 0):
+        z = z0 + 1.35
+        while z < z1 - 1.2:                                      # the lifts of the pour, a hair proud where the forms met
+            w.slab(u0, u1, z - .012, z + .012, 0.0, .008, M.stucco, "FTB")
+            z += 1.35
+    for _ in range(int(L * (z1 - z0) / 14)):                     # patches of newer stucco
+        a, h = r.uniform(.6, 2.8), r.uniform(.4, 1.9)
+        u, zz = r.uniform(u0, u1 - a), r.uniform(z0 + 1.0, z1 - h - .4)
+        if not free(u, u + a):
+            continue
+        k = r.choice((.9, .94, 1.05, 1.08))
+        with B.paint(tuple(c * k * r.uniform(.98, 1.02) for c in tint), 0):
+            w.rect(u, u + a, zz, zz + h, M.stucco, r.uniform(.004, .009))
+    if ghost:                                                    # the old sign under a coat of paint, a little whiter than the wall
+        gu, gz, H = ghost
+        n, st = 6, H * .16
+        Wl = H * .78
+        gw = n * Wl + (n - 1) * H * .3
+        with B.paint(tuple(c * 1.06 for c in tint), 0):
+            w.rect(gu - .6, gu + gw + .6, gz - .5, gz + H + .5, M.stucco, .003)
+        g = unary_union([LineString([(gu + i * (Wl + H * .3) + st / 2 + x, gz + st / 2 + y) for x, y in q]).buffer(st / 2, cap_style="flat", join_style="round", quad_segs=2)
+                         for i, ch in enumerate("CASTRO") for q in glyph(ch, Wl - st, H - st)])
+        with B.paint(tuple(c * .955 for c in tint), 0):
+            solid(B, w, g, .003, .0045, M.stucco, M.stucco)
+    for u in pipes:                                              # downpipes: a rainhead under the parapet, brackets every two metres
+        top = z1 - .7
+        with B.paint(raw("#8d897f"), .04):
+            w.slab(u - .22, u + .22, top - .5, top, .02, .3, M.metal, "FLRTB")
+            w.slab(u - .055, u + .055, z0, top - .5, .1, .21, M.metal, "FLR")
+            for zz in np.arange(z0 + 1.0, top - .6, 2.0):
+                w.slab(u - .09, u + .09, zz, zz + .05, 0.0, .23, M.metal, "FTB")
+        hh = r.uniform(3.0, 6.5)                                 # what the overflow has left on the wall under it
+        with B.paint(tint, 0):
+            w.rect(u - .45, u + .45, top - hh, top, M.stucco_rain, .002, [(u - .45, 0.0), (u + .45, 0.0), (u + .45, 3.2), (u - .45, 3.2)])
+    with B.paint(tint, 0):                                       # streaks from the parapet's cap, here and there
+        for _ in range(int(L / 5)):
+            a = r.uniform(.4, 1.2)
+            u = r.uniform(u0, u1 - a)
+            hh = r.uniform(1.6, 4.5)
+            if free(u, u + a):
+                w.rect(u, u + a, z1 - hh, z1 - .05, M.stucco_rain, .0015, [(u, 0.0), (u + a, 0.0), (u + a, 3.2), (u, 3.2)])
+
+
 def house(B, F=None):
     """side walls, the hall with its low arched roof; F: the hull's material"""
     st = F or M.stucco
@@ -1002,6 +1053,7 @@ def house(B, F=None):
                 w.rect(0, w.L, -.3, 19.8, st)
             else:
                 painted(B, w, 0, w.L, .8, 19.8, SIDE)
+                weathered(B, w, 0, w.L, .8, 19.5, SIDE, 31 + e, pipes=(w.L - .5,) if e else (.5,))
         w = Wall(B, (b, y(7.2)), (a, y(7.2)))
         w.rect(0, w.L, -.3, 19.8, st)
     if not F:
@@ -1025,6 +1077,10 @@ def house(B, F=None):
                 continue
             painted(B, q, 0, q.L, .4, 17.2, SIDE)
             n = round(q.L / 4.8)
+            side = q.n.x > .5 and abs(q.a.x - b) < .01            # the long wall to the south, seen over the lower house next door
+            pil = [(q.L * i / n - .35, q.L * i / n + .35) for i in range(n + 1)]
+            weathered(B, q, 0, q.L, .4, 16.9, SIDE, 37 + int(q.L), pipes=(q.L * 2 / n + .55, q.L * 5 / n + .55) if q.L > 20 else (),
+                      ghost=(q.L * .5 - 7.4, 10.6, 2.4) if side else None, skip=pil)
             for i in range(n + 1):
                 u = min(q.L - .3, max(.3, q.L * i / n))
                 q.slab(u - .3, u + .3, .4, 16.6, 0, .25, st, "FLRT")
