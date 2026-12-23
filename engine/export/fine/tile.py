@@ -3,7 +3,7 @@ landmarks' sites, decks.py), the Broadway portal opened in tile -2, 0 (tunnel.py
 after), map.py's picture and heights, the decks' heights. Every build draws each thing from where it lies (geo.rng_at, corners), so two
 tiles built apart meet at their border as if built together.
 
-  python tile.py <out dir> "i,j i,j ..."        -> <out>/tile/<i>_<j>.sfm, <out>/map/<i>_<j>.{png,bin,pak,deck.pak}, <out>/places/<i>_<j>.json,
+  python tile.py <out dir> "i,j i,j ..."        -> <out>/tile/<i>_<j>.sfm, <out>/map/<i>_<j>.{png,bin,pak,deck.pak,deck2.pak}, <out>/places/<i>_<j>.json,
                                                   <out>/kerb_letters.png; then SF_GROUND_REGION=<out> node engine/export/ground.mjs
 Its work goes to <out>/build/<i>_<j>, removed when the tile is done. SF_FINE_PX: metres a pixel of the map (default 0.0625, 4096 a tile).
 """
@@ -67,11 +67,12 @@ def tile(out, i, j):
     _, tops = decks.slabs((x0, z0, x0 + 256, z0 + 256))
     if tops:
         gm.use_tile(i, j, px=0.25)
-        gm.deck_pak(f"{m}.deck.pak", [(T, 1.0 if fw else 3.0) for _, T, fw in tops], i, j)
+        gm.deck_pak(f"{m}.deck.pak", [(T, 1.0 if fw else 3.0) for _, T, fw in tops], i, j, f"{m}.deck2.pak")
     for d in ("tile", "map", "places"):
         (out / d).mkdir(parents=True, exist_ok=True)
     shutil.move(str(f), out / "tile" / f.name)
-    (out / "map" / f"{i}_{j}.deck.pak").unlink(missing_ok=True)          # (one from an earlier run, should the decks have changed)
+    for g in ("deck.pak", "deck2.pak"):                                   # (one from an earlier run, should the decks have changed)
+        (out / "map" / f"{i}_{j}.{g}").unlink(missing_ok=True)
     for g in (work / "map").glob(f"{i}_{j}.*"):
         shutil.move(str(g), out / "map" / g.name)
     shutil.move(str(work / "places.json"), out / "places" / f"{i}_{j}.json")

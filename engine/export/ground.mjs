@@ -11,7 +11,8 @@
  *
  * A tile's part holds its ground, cut exactly at its border with a skirt 40 cm deep, its ground map (polish, oil, grime, hollows: fine/map.py)
  * and the heights for whoever walks: `ground.pak` (packed, fine/map.py write_pak) and, where fine/map.py made it, `ground.bin` as it was;
- * where a deck of LANDMARKS' plan runs over the tile, ground.pak has the street below it and `deck.pak` the deck's top (fine/decks.py).
+ * where a deck of LANDMARKS' plan runs over the tile, ground.pak has the street below it and `deck.pak` the deck's top (fine/decks.py), and where
+ * one deck runs under another, `deck2.pak` the lower one.
  * SF_PARTS still says where parts go; plain ones go to parts_plain unless it does. SF_GROUND_PREPPED=1: ground_plain.py has run already.
  */
 import { readFileSync, readdirSync, existsSync, copyFileSync, writeFileSync, linkSync } from 'node:fs';
@@ -44,6 +45,7 @@ const PAK = 'gzip of a header of 32 bytes (SFG1, u32 n, f32 cell, f32 x0, f32 z0
   + 'd = q - p mod 2^16 as a signed number, p = left + below - below-left mod 2^16 (the first row from the left only, the first column from below only, the first cell from 0), '
   + 'zigzagged (z = 2 d for d >= 0, -2 d - 1 below); first all n * n low bytes of z, then all high bytes. Row k at z0 + (k + 0.5) cell from the south, column c at '
   + 'x0 + (c + 0.5) cell from the west. A cell of kind 255 holds the predicted height, which means nothing. Decoder: engine/src/groundpak.ts';
+const DECKS = PAK.replace('(0 other ground, 1 road, 2 kerb top, 3 walk, 4 water: the bay, lakes and ponds, where nobody stands, its shore where the land, a pier or a quay ends, 255 none: in a building)', '(1 road: a freeway\'s deck, 3 walk: any other deck, 255 none: no deck)');
 
 /** SFM1: [{name, material, attrs: {position, normal, uv, ...}: {data, size}, index}] */
 function readSfm(file) {
@@ -245,7 +247,13 @@ function tilePart(ci, cj) {
   const deck = join(src, 'map', `${ci}_${cj}.deck.pak`);
   if (existsSync(deck)) {
     copyFileSync(deck, join(part.dir, 'deck.pak'));
-    part.json.deck = { file: 'deck.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK.replace('(0 other ground, 1 road, 2 kerb top, 3 walk, 4 water: the bay, lakes and ponds, where nobody stands, its shore where the land, a pier or a quay ends, 255 none: in a building)', '(1 road: a freeway\'s deck, 3 walk: any other deck, 255 none: no deck)') };
+    part.json.deck = { file: 'deck.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: DECKS };
+  }
+  // where one deck runs under another (a freeway's branch under the next, more than 2 m lower): the lower one, deck.pak having the upper
+  const deck2 = join(src, 'map', `${ci}_${cj}.deck2.pak`);
+  if (existsSync(deck) && existsSync(deck2)) {
+    copyFileSync(deck2, join(part.dir, 'deck2.pak'));
+    part.json.deck2 = { file: 'deck2.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: DECKS + '; only where a deck runs under the one in deck.pak (255 elsewhere)' };
   }
   if (existsSync(bin)) {
     copyFileSync(bin, join(part.dir, 'ground.bin'));
