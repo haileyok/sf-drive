@@ -176,8 +176,23 @@ const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', 
 // the round's public stairs: their flights poured as the walks are (worn, stained, gum on the treads), their landings and the rest by material
 const STAIRS = { ...BY_MATERIAL, structure: 'stair' };
 // (paint goes by its material: roadwear's parking bays are `bays` of paint_white and paint_yellow; lots, yards and stairs by theirs)
-const kindOf = (m) => (m.material.startsWith('marker_') ? m.material : m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
+const kindOf = (m) => m.bank ? 'wild' : (m.material.startsWith('marker_') ? m.material : m.material.startsWith('paint_') ? (m.name === 'deck lines' ? `deck_${m.material}` : m.material)
   : m.name === 'stairs' ? STAIRS[m.material] : m.name === 'lot' || m.name === 'yard' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
+
+/** Nobody pours concrete on a bank: what of a lot or yard is steeper than STEEP (metres a metre, by its corners' normals) is wild ground, dry
+ *  grass on the hills (surfaces/ground.wgsl). -> the mesh, or its flat and its steep part with only their own corners */
+const STEEP = 0.3;
+function banks(m) {
+  const N = m.attrs.normal?.data, ns = m.attrs.normal?.size ?? 0; if (!N || !['lot', 'dirt'].includes(BY_MATERIAL[m.material]) || !['lot', 'yard'].includes(m.name)) return [m];
+  const nq = N instanceof Float32Array ? 1 : 127, up = Math.cos(Math.atan(STEEP)), is = [[], []];
+  for (let t = 0; t < m.index.length; t += 3) { let y = 0; for (let c = 0; c < 3; c++) { const o = m.index[t + c] * ns, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; y += N[o + 1] / l; } is[y / 3 < up && y > 0.6 ? 1 : 0].push(m.index[t], m.index[t + 1], m.index[t + 2]); }
+  if (!is[1].length) return [m];
+  return is.map((l, bank) => {
+    const to = new Map(), from = []; const index = Uint32Array.from(l, (v) => { let n = to.get(v); if (n === undefined) { to.set(v, (n = from.length)); from.push(v); } return n; });
+    const attrs = Object.fromEntries(Object.entries(m.attrs).filter(([k]) => !bank || (k !== 'uv' && k !== 'color')).map(([k, a]) => { const data = new a.data.constructor(from.length * a.size); from.forEach((v, i) => { for (let c = 0; c < a.size; c++) data[i * a.size + c] = a.data[v * a.size + c]; }); return [k, { ...a, data }]; }));
+    return { ...m, index, verts: from.length, attrs, ...(bank ? { bank: true } : {}) };
+  }).filter((q) => q.index.length);
+}
 
 /** col.a of a mesh that brings none, by kind (a missing col reads as white with a = 1): a walk some dirt, a kerb no paint, paint little wear. */
 const NO_COL_A = { 2: 64, 3: 26, 4: 0, 10: 64 };
@@ -278,7 +293,7 @@ function begin(name, map, cell, letters) {
   /** One mesh per name of a list of sfm meshes (in the scene's frame, as split.py and ground_plain.py write them). */
   function byName(prefix, list) {
     const by = new Map();
-    for (const m of list) { if (!by.has(m.name)) by.set(m.name, []); by.get(m.name).push(m); }
+    for (const m of list.flatMap(banks)) { if (!by.has(m.name)) by.set(m.name, []); by.get(m.name).push(m); }
     let n = 0;
     for (const [nm, ms] of [...by].sort((p, q) => (p[0] < q[0] ? -1 : 1))) { const k = merge(`${prefix} ${nm}`, ms, ORIGIN); if (k !== null) { part.instance(k); n++; } }
     return n;
