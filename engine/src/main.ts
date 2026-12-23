@@ -62,6 +62,7 @@ async function main() {
       her.step(dt, walk); her.put(put, MOST - 1); S.carCount = k; R.x = her.x; R.z = her.z; R.hx = Math.sin(her.yaw); R.hz = Math.cos(her.yaw); R.v = her.speed; R.vx = R.hx * her.speed; R.vz = R.hz * her.speed;
     };
   }
+  if (tiles && (Math.abs(v.x) > 500 || Math.abs(v.z) > 500)) await where.settle(v.x, v.z);      // elsewhere than round the first view nobody knows how high the ground is before its tile has come
   let eye = num("eye", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const stream = scene.stream;
