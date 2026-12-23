@@ -26,7 +26,7 @@ if (old) {
   if (old.k.lists.length) for (const v of old.b.texrefs) texrefs.push(v); for (const [k, v] of old.k.lists) lists.set(k, v); if (old.k.nrec) recs.push(old.b.recs.subarray(0, old.k.nrec * 4)); nrec = old.k.nrec; for (const [k, v] of old.k.recs) recAt.set(k, v); Object.assign(map, old.w.map);
 } const had = [matNames.length, pics.size];
 function picture(dir: string, n: string, from: string | object | undefined, use: string): number {
-  if (!from) return NONE; const files = typeof from === 'string' ? [from] : Object.values(from).filter((v) => v && typeof v !== 'boolean').map((v) => (Array.isArray(v) ? v[0] : v) as string), at = (f: string) => `${n}/${f}`;
+  if (!from) return NONE; const files = typeof from === 'string' ? [from] : Object.values(from).filter((v) => v && typeof v !== 'boolean').map((v) => (Array.isArray(v) ? v[0] : v) as string), /* by what is in it: a part made again has other pictures under the same names */ at = (f: string) => `${content(join(dir, f))}/${f.split('/').pop()}`;
   const key = `${use}|${typeof from === 'string' ? content(join(dir, from)) : JSON.stringify(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' ? content(join(dir, v)) : Array.isArray(v) ? [content(join(dir, v[0] as string)), v[1]] : v]))}`; let t = pics.get(key);
   if (!t) {
     const size = Math.max(...files.map((f) => sizeOf(join(dir, f)))); let c = CLASSES.length - 1; while (c > 0 && CLASSES[c] < size * 0.76) c--;
