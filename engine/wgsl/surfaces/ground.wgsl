@@ -74,8 +74,8 @@ fn ground_world(h: Hit) -> vec3f { return h.p + ORIGIN; }
 fn ground_noise(p: vec2f, scale: f32) -> f32 { return noise2(p / scale); }
 fn ground_fbm(p: vec2f, scale: f32) -> f32 { return 0.55 * noise2(p / scale) + 0.3 * noise2(p / (scale * 0.43) + 17.3) + 0.15 * noise2(p / (scale * 0.19) + 41.7); }
 
-// r tyre polish, g oil, b grime, a hollow in units of 25.5 mm, from the ground map where there is one
-fn ground_map(h: Hit, m: Material) -> vec4f {
+// r tyre polish, g oil, b grime, a hollow in units of 25.5 mm, from the ground map where there is one, at `w` (world plan) seen `px` metres wide
+fn ground_map_at(m: Material, w: vec2f, px0: f32) -> vec4f {
   if (m.p[10] < 0.0) { return vec4f(0.0); }
   let code = u32(m.p[10] + 0.5);
   var o = GROUND_MAP0;
@@ -85,13 +85,13 @@ fn ground_map(h: Hit, m: Material) -> vec4f {
     o = GROUND_CITY0 + GROUND_CITY * (vec2f(f32(t / 128u), f32(t % 128u)) - 64.0);
     size = GROUND_CITY;
   }
-  let w = ground_world(h);
-  let uv = (w.xz - o) / size;
+  let uv = (w - o) / size;
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
-  let px = vec2f(h.px / size, 0.0);
+  let px = vec2f(px0 / size, 0.0);
   if (m.height != NONE) { return tex_detail(m.height, uv, px, px.yx); }
   return tex_part_detail(m, code % 512u, uv, px, px.yx);
 }
+fn ground_map(h: Hit, m: Material) -> vec4f { return ground_map_at(m, ground_world(h).xz, h.px); }
 
 // small things lying about on a walk: chewing gum pressed flat, bits of leaves. A cell of 30 cm holds at most one.
 struct GroundSpot { k: f32, c: vec3f, r: f32 }
@@ -127,6 +127,39 @@ fn ground_wet(s0: Surface, h: Hit, soak: f32, depth: f32) -> Surface {
   return s;
 }
 
+// The asphalt's chippings close up, where the scans hold too little (from some 4 m in): stones of 8 to 12 mm in black binder and sand, some
+// still coated, some rubbed bare by tyres (`bare` of them), lighter, a few warm or white, each tipped its own way, the bare ones smoother, a
+// few with a face that catches the sun. f colours (its mean 1, so that the road's tone is the same near and far), n slope in uv, r roughness
+// (a factor, mean 1), h height (0 in the gaps), v how much of it the pixel sees (fp: its footprint, metres)
+struct GroundGrit { f: vec3f, n: vec2f, r: f32, h: f32, v: f32 }
+fn ground_grit(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
+  let vis = 1.0 - smoothstep(0.003, 0.009, fp);
+  if (vis <= 0.0) { return GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, 0.0); }
+  let C = 0.0115; let P = 4096.0 * C;                       // a cell per stone; the pattern repeats after 47 m, in whole cells
+  let q = (uv - P * floor(uv / P)) / C; let i = floor(q);
+  var d1 = 9.0; var d2 = 9.0; var o1 = vec2f(0.0); var c1 = vec2f(0.0);
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let c = i + vec2f(f32(x), f32(y)); let cw = c - 4096.0 * floor(c / 4096.0);
+      let o = c + 0.1 + 0.8 * hash2(vec3f(cw, 21.0)); let d = length(q - o);
+      if (d < d1) { d2 = d1; d1 = d; o1 = o; c1 = cw; } else if (d < d2) { d2 = d; }
+    }
+  }
+  let e = 0.5 * (d2 - d1);                                  // how far in from the stone's edge, in cells
+  let r = hash3(vec3f(c1, 23.0)); let t = hash2(vec3f(c1, 29.0)) - 0.5;
+  let gap = 0.03 + 0.04 * r.y; let px = max(fp / C, 0.02);
+  let stone = smoothstep(gap - px, gap + px, e);
+  let rim = smoothstep(gap, gap + 0.18, e);
+  let b = select(0.0, 1.0, r.x < bare);
+  var tint = vec3f(0.98, 1.0, 1.03);
+  if (r.z < 0.16) { tint = vec3f(1.14, 0.96, 0.8); } else if (r.z > 0.9) { tint = vec3f(1.35); }
+  let fs = mix(vec3f(0.82 + 0.12 * r.y), tint * (1.1 + 0.8 * r.y * r.y), b) * (0.82 + 0.18 * rim);
+  let f = mix(vec3f(0.42 * (0.8 + 0.4 * noise2(q * 3.7))), fs, stone) / (0.727 + 0.377 * bare);     // (means from a count over many stones)
+  let n = (normalize(q - o1 + vec2f(1e-4)) * (1.0 - rim) * mix(0.35, 0.55, b) + t * 0.7 * b * rim) * stone;
+  let rr = mix(0.95, mix(0.8, select(0.45 + 0.3 * t.x, 0.22, r.z > 0.85), b), stone) / (0.833 - 0.298 * bare);
+  return GroundGrit(mix(vec3f(1.0), f, vis), n * vis, mix(1.0, rr, vis), stone * (0.4 + 0.6 * rim), vis);
+}
+
 // the asphalt before water: its surface and the height of its stones (0..1), for paint and for where water stands
 struct GroundDry { s: Surface, h: f32 }
 fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
@@ -135,9 +168,11 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   // asphalt is darker, but it comes in patches with straight edges: those are geometry); under the road's own 30 m scan
   let a = GL[0]; let b = GL[1];
   var l = ground_mix(a, b, ground_fbm(w + vec2f(13.0, 7.0), 2.6), 0.08);
+  var fresh = 0.0;
   if (m.p[3] >= 0.0) {
     let c = GL[2];
-    l = ground_mix(l, c, smoothstep(0.4, 0.8, ground_fbm(w + vec2f(71.0, 3.0), 7.0)), 0.1);
+    fresh = smoothstep(0.4, 0.8, ground_fbm(w + vec2f(71.0, 3.0), 7.0));
+    l = ground_mix(l, c, fresh, 0.1);
   }
   var col = l.c;
   if (m.p[6] >= 0.0) {
@@ -150,18 +185,57 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   col *= 1.0 + m.p[9] * (age - 0.5) * 2.0;
   col = mix(col, vec3f(lum(col)), 0.25 * age);
   var rough = l.r * m.rough;
-  // tyre polish: lighter, smoother; oil: darker, a little smoother; grime: browner, darker, rougher
+  // close up the stones themselves: more of them bare where the road is old and in the wheel paths, fewer in fresh patches
+  let fp = sqrt(length(h.ddx) * length(h.ddy));
+  let g = ground_grit(h.uv, fp, clamp(0.25 + 0.4 * age + 0.6 * mp.r - 0.2 * fresh, 0.1, 0.9));
+  col *= g.f; l.n = l.n * (1.0 - 0.5 * g.v) + g.n; rough *= g.r; l.h = mix(l.h, g.h, 0.25 * g.v);
+  // tyre polish: lighter, smoother; grime: browner, darker, rougher
   col *= 1.0 + 0.18 * mp.r;
   rough = mix(rough, rough * 0.72, mp.r);
-  let oil = mp.g * (0.6 + 0.4 * noise2(w * 3.1));
-  col *= 1.0 - 0.45 * oil;
-  rough = mix(rough, rough * 0.8, oil);
+  var oil = mp.g;
+  if (h.px < 0.04) {
+    // the map round about, 2 and 8 m wide: lanes near a stop line (their drip line is heavier) and parking lanes (oil but no wheel paths)
+    let b1 = ground_map_at(m, w, 2.0); let b2 = ground_map_at(m, w, 8.0);
+    // tyres that brake and pull away leave rubber in the wheel paths before the line, in dark smeared bands
+    let stop = smoothstep(0.045, 0.1, b1.g) * smoothstep(0.12, 0.5, mp.r);
+    let smear = smoothstep(0.3, 0.75, noise2(w * 1.7 + 4.1) * 0.7 + noise2(w * 6.3) * 0.3);
+    col = mix(col, vec3f(0.03, 0.029, 0.028), stop * smear * 0.35);
+    rough = mix(rough, rough * 0.85, stop * smear);
+    // down a parking lane (beside a kerb) oil has dripped between the bays too: a faint run of stains
+    let park = smoothstep(0.015, 0.05, b2.g) * (1.0 - smoothstep(0.01, 0.04, b1.r)) * smoothstep(0.01, 0.03, b1.b);
+    oil = max(oil, park * 0.25 * smoothstep(0.4, 0.75, ground_fbm(w + 21.0, 0.5)));
+  }
+  // oil: drips that run together into stains with an edge, darker and smoother than the road round them, and single drops beside them
+  var stain = smoothstep(0.3, 0.36, oil * (0.45 + noise2(w * 4.1 + 3.7) * 0.7 + select(0.175, noise2(w * 13.0) * 0.35, h.px < 0.05)));
+  if (h.px < 0.02 && oil > 0.02) {
+    let gd = w / 0.07; let cd = floor(gd); let rd = hash3(vec3f(cd, 31.0));
+    if (rd.x < oil * 0.7) {
+      let rad = (0.006 + 0.016 * rd.y) / 0.07;
+      stain = max(stain, (1.0 - smoothstep(rad * 0.8, rad, length(gd - cd - 0.2 - 0.6 * hash2(vec3f(cd, 37.0))))) * (0.5 + 0.4 * rd.z));
+    }
+  }
+  col *= (1.0 - 0.38 * stain) * (1.0 - 0.2 * oil);
+  rough = mix(rough, rough * 0.6, stain);
   col = mix(col, col * vec3f(0.78, 0.72, 0.64), mp.b);
   rough = min(1.0, rough + 0.1 * mp.b);
+  // old asphalt cracks into blocks a metre or so across: hairlines with a crisp edge, open a few mm, ravelled darker along their rims; water
+  // stands in them
+  let old = smoothstep(0.55, 0.75, age) * (1.0 - fresh);
+  if (old > 0.01 && h.px < 0.05) {
+    let qc = w / 0.95 + vec2f(noise2(w * 0.6), noise2(w * 0.6 + 7.7)) * 0.6 + vec2f(noise2(w * 4.0), noise2(w * 4.0 + 3.1)) * 0.05;
+    let bc = ground_cells(qc); let dc = bc.x * 0.95;
+    let open = old * smoothstep(0.42, 0.58, noise2(w * 0.9 + 11.3)) * step(0.25, bc.y);
+    let hw = 0.0007 + 0.0025 * smoothstep(0.3, 0.8, noise2(w * 2.7 + 5.1));
+    let k = ground_cover(dc, hw, max(fp, 0.0005)) * open;
+    let rimc = (1.0 - smoothstep(hw, hw + 0.012, dc)) * open * 0.35;
+    col = mix(col * (1.0 - rimc), vec3f(0.011, 0.0105, 0.01), k * 0.92);
+    rough = mix(rough, 0.95, k);
+    l.h = mix(l.h, 0.0, k);
+  }
   var s = default_surface(h);
   s.base = clamp(col * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
   s.n = normal_from(h, l.n, m.bump);
-  s.rough = clamp(rough, 0.2, 1.0);
+  s.rough = clamp(rough, 0.18, 1.0);
   return GroundDry(s, l.h);
 }
 // how deep water could stand on asphalt here (mm): the map's hollows (sags, ruts, gutters' dips), a little more in the wheel paths, less on
@@ -284,13 +358,15 @@ fn ground_units(h: Hit, code: vec2f) -> GroundUnit {
 }
 
 // What a material is made of, as far as its colour goes, from what every part already holds (kind, the scan's size p[1] and gain p[2]):
-// 1 concrete and stone, 2 grass (Grass004 at a lawn's reflectance), 3 the open hills' wild grass (Grass004 at 0.06), 4 ivy, 0 the rest
+// 1 concrete and stone, 2 grass (Grass004 at a lawn's reflectance), 3 the open hills' wild grass (Grass004 at 0.06), 4 ivy, 5 earth, 0 the rest
 fn ground_what(m: Material) -> u32 {
   let kind = u32(m.p[0] + 0.5);
   if (kind == 2u || kind == 4u || kind == 5u || kind == 9u || kind == 10u || kind == 11u || kind == 12u || kind == 13u) { return 1u; }
   if (kind != 0u) { return 0u; }
   let me = m.p[1]; let g = m.p[2];
-  if (abs(me - 2.71) < 0.01 || abs(me - 2.4) < 0.01) { return 1u; }          // concrete_wall_008, granular_concrete
+  if (abs(me - 2.71) < 0.01 || abs(me - 2.4) < 0.01 || abs(me - 2.12) < 0.01) { return 1u; }      // concrete_wall_008, granular_ and gravel_concrete
+  // park_dirt: earth (0.83) and the beds' soil (0.55) on their own, weeds (0.69) over grass; not the far land (0.69 alone)
+  if (abs(me - 3.0) < 0.01 && ((m.p[3] < 0.0 && (abs(g - 0.827) < 0.01 || abs(g - 0.551) < 0.01)) || (m.p[3] >= 0.0 && abs(g - 0.689) < 0.01))) { return 5u; }
   if (abs(me - 2.0) < 0.01) {
     if (abs(g - 1.318) < 0.015) { return 1u; }                                 // floor_pavement as plain paving
     if (g < 0.35) { return 4u; }                                               // ivy
@@ -307,6 +383,9 @@ fn ground_grey(c: vec3f) -> vec3f {
 }
 // mid September: lawns that are watered stay green, a little duller than the scan (0.06, 0.075, 0.025 on average)
 fn ground_lawn(c: vec3f) -> vec3f { return c * vec3f(0.862, 0.838, 1.37); }
+// park_dirt is a red earth (its colour (1.41, 0.95, 0.35) times its lightness): the parks' paths and beds here are a grey-brown loam and
+// weathered rock, tan to brown. Two fifths of how far each pixel strays stays, so its clods, pebbles and leaves still show
+fn ground_earth(c: vec3f) -> vec3f { let y = lum(c); return max(y * vec3f(1.27, 0.97, 0.62) + 0.4 * (c - y * vec3f(1.41, 0.95, 0.35)), vec3f(0.0)); }
 // the open hills' grass, dry: straw to light brown (0.32, 0.26, 0.15), the scan only for its blades' light and dark; green left in hollows
 // and on slopes that face north, where the fog keeps it damp, and in patches
 fn ground_dry(h: Hit, c: vec3f) -> vec3f {
@@ -473,7 +552,7 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   var s = default_surface(h);
   let what = ground_what(m);
   var c = l.c * (1.0 + m.p[9] * (ground_fbm(w, 15.0) - 0.5) * 2.0);
-  if (what == 1u) { c = ground_grey(c); } else if (what == 2u || what == 4u) { c = ground_lawn(c); }
+  if (what == 1u) { c = ground_grey(c); } else if (what == 2u || what == 4u) { c = ground_lawn(c); } else if (what == 5u) { c = ground_earth(c); }
   s.base = clamp(c * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
   // the open hills are dry; so is grass (the round's meadows share the lawns' material) on a steep bank or high up, where nobody waters it
   var dry = select(0.0, 1.0, what == 3u);
@@ -482,7 +561,7 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   s.n = normal_from(h, l.n, m.bump);
   s.rough = clamp(l.r * m.rough, 0.05, 1.0);
   // Grass004's roughness is a blade's own (0.26 on average): a lawn's blades stand every way, so it is three times as rough (else it glints)
-  if (what >= 2u) { s.rough = clamp(l.r * 3.2, 0.6, 1.0); }
+  if (what >= 2u && what <= 4u) { s.rough = clamp(l.r * 3.2, 0.6, 1.0); }
   if (m.p[0] > 4.5 && m.p[0] < 5.5) {                       // a joint: grit and dirt fill it
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;
