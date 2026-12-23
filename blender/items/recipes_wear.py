@@ -35,10 +35,10 @@ def gum_spots(k):
         x, y = float(np.clip(x, -W / 2, W / 2)), float(np.clip(y, -D / 2, D / 2))
         r = g.uniform(.0055, .012) * (1 + 1.2 * g.random() ** 5)
         col = GUM[g.choice(len(GUM), p=GUM_W / GUM_W.sum())]
-        pts = blob(g, r, 6 if k.lod else int(g.integers(7, 10)), .25) * [1, g.uniform(.75, 1)]
+        pts = blob(g, r, 5 if k.lod else int(g.integers(6, 8)), .25) * [1, g.uniform(.75, 1)]
         c, s = math.cos(g.uniform(0, TAU)), math.sin(g.uniform(0, TAU))
         pts = pts @ np.array([[c, s], [-s, c]]) + [x, y]
-        k.prism(pts, 0, g.uniform(.0007, .0016), Mat("rubber", col, g.uniform(.5, .7), wear=.05, dirt=.4, var=.08), bev=.0004)
+        k.prism(pts, 0, g.uniform(.0007, .0016), Mat("rubber", col, g.uniform(.5, .7), wear=.05, dirt=.4, var=.08))      # 1 mm high: a bevel would not show
 
 
 @kind("puddle", 8, {}, "litter", far=False, scale=(1, 1), budget=1800, coarse=300)
