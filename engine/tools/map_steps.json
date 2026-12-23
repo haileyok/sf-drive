@@ -1,12 +1,14 @@
 {
   "plain": [
     {"name": "trees", "version": 1, "threads": 1, "minutes": 5, "cmd": "$HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/trees_city.py"},
-    {"name": "ground", "version": 1, "threads": 2, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/ground.mjs"},
-    {"name": "landmarks", "version": 1, "threads": 1, "minutes": 5, "cmd": "node engine/export/landmarks.mjs"},
-    {"name": "houses", "version": 1, "threads": 1, "minutes": 6, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=8000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs"},
+    {"name": "ground", "version": 2, "threads": 2, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/ground.mjs"},
+    {"name": "landmarks", "version": 2, "threads": 1, "minutes": 5, "cmd": "node engine/export/landmarks.mjs"},
+    {"name": "houses", "version": 2, "threads": 1, "minutes": 6, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=8000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs"},
     {"name": "items", "version": 1, "threads": 1, "minutes": 6, "cmd": "$HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/items.py"},
     {"name": "props", "version": 3, "threads": 1, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
-    {"name": "walk", "version": 1, "threads": 1, "minutes": 4, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"}
+    {"name": "wires", "version": 1, "threads": 1, "minutes": 4, "cmd": "node engine/export/wires.mjs"},
+    {"name": "walk", "version": 2, "threads": 1, "minutes": 4, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
+    {"name": "tile", "version": 1, "single": true, "threads": 3, "minutes": 12, "cmd": "sh engine/tools/onetile.sh {city} {tile}"}
   ],
   "fine": [
 
