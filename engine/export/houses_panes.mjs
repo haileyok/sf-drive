@@ -54,20 +54,31 @@ for (const tile of tiles) {
   const read = (off, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, off); return new T(b.buffer, b.byteOffset, n); };
   const glassMat = j.materials.map((m) => !!m.flags?.includes('glass'));
   const inner = j.materials.map((m) => /^(room (floor|wall|ceiling)|ceiling panel|in_)/.test(m.name));
-  for (const ins of j.instances) if (ins.m.some((v, i) => v !== [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0][i])) throw new Error(`instance of mesh ${ins.mesh} is not where its mesh is`);
+  // ornament placed as things (houses.ts lift): each place is a copy of its mesh, moved by the instance's matrix (rows of 3x4), and counts as the house it stands at
+  const orn = (m) => m.name.startsWith('ornament');
+  const places = j.meshes.map(() => []);
+  for (const ins of j.instances) {
+    const id = !ins.m.some((v, i) => v !== [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0][i]);
+    if (!id && !orn(j.meshes[ins.mesh])) throw new Error(`instance of mesh ${ins.mesh} is not where its mesh is`);
+    places[ins.mesh].push(id ? null : ins.m);
+  }
   let nt = 0;
-  for (const m of j.meshes) nt += m.tris;
+  j.meshes.forEach((m, k) => { nt += m.tris * (orn(m) ? places[k].length : 1); });
   // every triangle: its corners (world), glass or not, whose
   const T = new Float32Array(nt * 9), glass = new Uint8Array(nt), owner = new Uint16Array(nt), N = new Float32Array(nt * 3), mats = new Uint16Array(nt);
   let at = 0;
   j.meshes.forEach((m, mi) => {
     const pos = read(m.pos, m.verts * 3, Float32Array), nrm = read(m.nrm, m.verts * 3, Float32Array), idx = read(m.idx, m.tris * 3, Uint32Array);
     const mt = m.mats !== undefined ? read(m.mats, m.tris, Uint16Array) : null;
-    for (let t = 0; t < m.tris; t++, at++) {
-      for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; T[at * 9 + c * 3] = pos[v * 3] + ORIGIN[0]; T[at * 9 + c * 3 + 1] = pos[v * 3 + 1]; T[at * 9 + c * 3 + 2] = pos[v * 3 + 2] + ORIGIN[2]; }
-      const v = idx[t * 3];
-      N[at * 3] = nrm[v * 3]; N[at * 3 + 1] = nrm[v * 3 + 1]; N[at * 3 + 2] = nrm[v * 3 + 2];
-      glass[at] = glassMat[mt ? mt[t] : m.mat] ? 1 : 0; owner[at] = mi; mats[at] = mt ? mt[t] : m.mat;
+    for (const M of orn(m) ? places[mi] : [null]) {
+      const P = (v) => (M ? [0, 1, 2].map((r) => M[r * 4] * pos[v * 3] + M[r * 4 + 1] * pos[v * 3 + 1] + M[r * 4 + 2] * pos[v * 3 + 2] + M[r * 4 + 3]) : [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]);
+      for (let t = 0; t < m.tris; t++, at++) {
+        for (let c = 0; c < 3; c++) { const q = P(idx[t * 3 + c]); T[at * 9 + c * 3] = q[0] + ORIGIN[0]; T[at * 9 + c * 3 + 1] = q[1]; T[at * 9 + c * 3 + 2] = q[2] + ORIGIN[2]; }
+        const v = idx[t * 3], n = [nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]];
+        const r = M ? [0, 1, 2].map((k) => M[k * 4] * n[0] + M[k * 4 + 1] * n[1] + M[k * 4 + 2] * n[2]) : n;
+        N[at * 3] = r[0]; N[at * 3 + 1] = r[1]; N[at * 3 + 2] = r[2];
+        glass[at] = glassMat[mt ? mt[t] : m.mat] ? 1 : 0; owner[at] = mi; mats[at] = mt ? mt[t] : m.mat;
+      }
     }
   });
   closeSync(fd);

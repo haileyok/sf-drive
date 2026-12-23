@@ -27,7 +27,24 @@ const meshes = j.meshes.map((m) => {
   tris += m.tris; verts += m.verts;
   return { m, pos, nrm, idx, col, mats };
 });
-console.log(`${j.meshes.length} meshes, ${verts} vertices, ${tris} triangles, ${j.materials.length} materials; problems: ${bad}; box`, box.map((v) => v.toFixed(0)).join(' '));
+// what is placed (ornament as things, houses.ts lift): each place its own copy, turned, moved and tinted
+const ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], placed = [];
+const lin = (c) => (c / 255) ** 2.2, srgb = (l) => Math.round(255 * Math.min(1, l) ** (1 / 2.2));
+for (const ins of j.instances) {
+  const g = meshes[ins.mesh];
+  if (ins.m.every((v, i) => v === ID[i]) && !ins.tint) { placed.push(g); continue; }
+  const M = ins.m, n = g.m.verts, pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), col = new Uint8Array(n * 4), t = ins.tint ?? [1, 1, 1];
+  for (let v = 0; v < n; v++) {
+    for (let r = 0; r < 3; r++) {
+      pos[v * 3 + r] = M[r * 4] * g.pos[v * 3] + M[r * 4 + 1] * g.pos[v * 3 + 1] + M[r * 4 + 2] * g.pos[v * 3 + 2] + M[r * 4 + 3];
+      nrm[v * 3 + r] = M[r * 4] * g.nrm[v * 3] + M[r * 4 + 1] * g.nrm[v * 3 + 1] + M[r * 4 + 2] * g.nrm[v * 3 + 2];
+    }
+    for (let k = 0; k < 3; k++) col[v * 4 + k] = srgb(lin(g.col ? g.col[v * 4 + k] : 255) * t[k]);
+    col[v * 4 + 3] = g.col ? g.col[v * 4 + 3] : 255;
+  }
+  placed.push({ ...g, pos, nrm, col });
+}
+console.log(`${placed.filter((g) => !meshes.includes(g)).length} placed copies;`, `${j.meshes.length} meshes, ${verts} vertices, ${tris} triangles, ${j.materials.length} materials; problems: ${bad}; box`, box.map((v) => v.toFixed(0)).join(' '));
 // (a wall's base multiplies its picture, and the surface program keeps the product in range; glass may be clearer than 0.85)
 for (const m of j.materials) if (m.family !== 'wall' && !m.flags?.includes('glass') && m.base.some((v) => v > 0.85 || v < 0.02)) console.log('base out of range:', m.name, m.base);
 
@@ -44,7 +61,7 @@ for (let i = 0; i < W * H; i++) { const v = i / W / H; img[i * 3] = 150 + 60 * v
 const sun = (() => { const a = 135 * Math.PI / 180, e = 40 * Math.PI / 180; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; })();
 const glass = new Set(j.materials.flatMap((m, i) => (m.flags?.includes('glass') ? [i] : [])));
 const proj = (p) => { const d = [p[0] - E[0], p[1] - E[1], p[2] - E[2]], z = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2], x = d[0] * rt[0] + d[2] * rt[2], y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2]; return [W / 2 + (x / z) * f, H / 2 - (y / z) * f, z]; };
-for (const { m, pos, nrm, idx, col, mats } of meshes) {
+for (const { m, pos, nrm, idx, col, mats } of placed) {
   for (let t = 0; t < m.tris; t++) {
     const mi = mats ? mats[t] : m.mat;
     if (glass.has(mi)) continue;

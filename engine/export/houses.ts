@@ -26,12 +26,13 @@ import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
 import { bare, plates, rears, type Anchor, type BareWall, type RearWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs";
-import { TRADES, nameStats, shopTitle } from "./houses_names";
+import { TRADES, nameStats, shopTitle, denied } from "./houses_names";
 import { kelvin as kelvinRgb } from "../src/lamp";
 import earcut from "earcut";
 import LANDMARKS_PLAN from "./landmarks_plan.json";
 import { spawnSync } from "node:child_process";
 import { crc32, deflateSync, gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 
 /**
  * SF_TILES="i,j i,j ...": the tiles one after the other, each in a process of its own (loading takes a second or two; what one tile leaves in memory is gone before the next).
@@ -63,6 +64,22 @@ if (process.env.NO_SLIM) SLIM.on = false;
 const PLAIN_EARLY = process.env.SF_FINISH === "plain";
 PLAIN_LOOK.on = PLAIN_EARLY && !process.env.NO_PLAIN_LOOK;
 if (PLAIN_EARLY && !process.env.NO_SLIM) { SLIM.tol = Number(process.env.SLIM_TOL ?? 0.015); SLIM.tolMid = Number(process.env.SLIM_TOL_MID ?? 0.006); }
+/**
+ * Each call of the generator that makes something by itself (a box, a lathe, a bracket) marks its vertices with a number of its own (1 to 255, round and round), in the
+ * byte of the vertex colour that the engine does not take (ftint's a): pieces of ornament are then told apart where they touch another (lift, below).
+ */
+let opNow = 0, tagNow = 0;
+if (!process.env.NO_REPEAT) {
+  const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+  let depth = 0;
+  for (const nm of ["front", "stain", "frontSlant", "decal", "flat", "cross", "box", "quad", "tri", "cap", "sweep", "shaft", "lathe", "bevel", "pull", "bar", "window", "plate", "wedge", "bracket", "side"]) {
+    const f = P[nm];
+    if (typeof f !== "function") continue;
+    P[nm] = function (this: unknown, ...a: unknown[]) { if (!depth) opNow = (opNow % 255) + 1; depth++; try { return f.apply(this, a); } finally { depth--; } };
+  }
+  const put = P.put;
+  P.put = function (this: unknown, ...a: unknown[]) { const r = put.apply(this, a), B = a[0] as { n: number; tint: Uint8Array }; B.tint[(B.n - 1) * 4 + 3] = opNow; return r; };
+}
 if (process.env.SINK_PROFILE) {
   const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   type B = { m: number; sorts: number[] };
@@ -259,6 +276,8 @@ class Grow<T extends Float32Array | Uint32Array | Uint8Array | Uint16Array> {
 class Mesh {
   pos = new Grow((n) => new Float32Array(n)); nrm = new Grow((n) => new Float32Array(n)); uv = new Grow((n) => new Float32Array(n));
   col = new Grow((n) => new Uint8Array(n)); x = new Grow((n) => new Uint32Array(n)); idx = new Grow((n) => new Uint32Array(n)); mats = new Grow((n) => new Uint16Array(n));
+  /** the generator's call that made each vertex (opNow), 0 for what is made here; not written */
+  tag = new Grow((n) => new Uint8Array(n));
   get verts() { return this.pos.n / 3; }
   vert(p: ArrayLike<number>, n: ArrayLike<number>, u: number, v: number, c: ArrayLike<number>, x: number) {
     this.pos.room(3); this.nrm.room(3); this.uv.room(2); this.col.room(4); this.x.room(1);
@@ -266,6 +285,7 @@ class Mesh {
     this.uv.a[this.uv.n++] = u; this.uv.a[this.uv.n++] = v;
     for (let k = 0; k < 4; k++) this.col.a[this.col.n++] = c[k];
     this.x.a[this.x.n++] = x >>> 0;
+    this.tag.push1(tagNow);
   }
   tri(a: number, b: number, c: number, mat: number) { this.idx.room(3); this.idx.a[this.idx.n++] = a; this.idx.a[this.idx.n++] = b; this.idx.a[this.idx.n++] = c; this.mats.push1(mat); }
   /** Four corners in order round the edge, all facing n; uv in the order of the corners. */
@@ -578,12 +598,14 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
         const nx = N[v * 4] / 127, ny = N[v * 4 + 1] / 127, nz = N[v * 4 + 2] / 127, nl = Math.hypot(nx, ny, nz) || 1;
         n[0] = nx / nl; n[1] = ny / nl; n[2] = nz / nl;
         c[0] = T[v * 4]; c[1] = T[v * 4 + 1]; c[2] = T[v * 4 + 2]; c[3] = D[v * 4 + 3];
+        tagNow = T[v * 4 + 3];
         out.vert(p, n, size > 0 ? U[v * 2] / size : U[v * 2], size > 0 ? U[v * 2 + 1] / size : U[v * 2 + 1], c, D[v * 4] | (D[v * 4 + 1] << 8) | (D[v * 4 + 2] << 16) | ((D[v * 4 + 3] >> 1) << 24));
       }
       vs[k] = map[v];
     }
     out.tri(vs[0], vs[1], vs[2], m);
   }
+  tagNow = 0;
 }
 
 /**
@@ -595,7 +617,9 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
 const LAP = LAYERS.findIndex((l) => l.name === "lap"), DROP = LAYERS.findIndex((l) => l.name === "drop");
 const SIDING: Record<number, { n: number; T: number; t0: number }> = { [LAP]: { n: 14, T: 0.019, t0: 0.005 }, [DROP]: { n: 9, T: 0.019, t0: 0.012 } };
 let sidingNow: number[] | null = null;
-const sidingStats = { walls: 0, tris: 0, kept: 0, back: 0, why: { upright: 0, plane: 0, flat: 0, aslant: 0, uv: 0 } };
+/** How high over the house's foot walls of siding are boards (m; SLIM's height, out of reach of every eye in the street, BOARDS_HIGH) */
+const BOARDS_HIGH = Number(process.env.BOARDS_HIGH ?? SLIM.high);
+const sidingStats = { walls: 0, tris: 0, kept: 0, back: 0, high: 0, why: { upright: 0, plane: 0, flat: 0, aslant: 0, uv: 0 } };
 function boardUp(out: Mesh, f0: number, list: number[], foot: Foot) {
   if (!list.length) return;
   const P = out.pos.a, I = out.idx.a, Mt = out.mats.a, UV = out.uv.a, C = out.col.a, X = out.x.a, N = out.nrm.a, f1 = out.idx.n / 3;
@@ -653,6 +677,10 @@ function boardUp(out: Mesh, f0: number, list: number[], foot: Foot) {
     const ys = sy.map((a) => a[1]), ymin = Math.min(...ys), ymax = Math.max(...ys);
     const vA = av[0] * smid + av[1] * ymin + av[2], vB = av[0] * smid + av[1] * ymax + av[2];
     const k0 = Math.floor(Math.min(vA, vB) * S.n), k1 = Math.ceil(Math.max(vA, vB) * S.n);
+    // above BOARDS_HIGH over the house's foot the wall stays flat, its picture showing the boards: from the first joint over that height, the same on every wall of the house
+    const cut = (foot.b?.base ?? -Infinity) + BOARDS_HIGH;
+    if (Math.min(yOfV(k0 / S.n), yOfV(k1 / S.n)) >= cut) { sidingStats.high++; continue; }
+    let flatFrom = Infinity;
     const col = [C[vi[0] * 4], C[vi[0] * 4 + 1], C[vi[0] * 4 + 2], C[vi[0] * 4 + 3]], x = X[vi[0]];
     const world = (s: number, y: number, w: number) => [O[0] + t[0] * s + n[0] * w, y, O[2] + t[2] * s + n[2] * w];
     const vert = (s: number, y: number, w: number, nn: number[]) => { out.vert(world(s, y, w), nn, au[0] * s + au[1] * y + au[2], av[0] * s + av[1] * y + av[2], col, x); return out.verts - 1; };
@@ -695,6 +723,7 @@ function boardUp(out: Mesh, f0: number, list: number[], foot: Foot) {
       const ya = yOfV(k / S.n), yb = yOfV((k + 1) / S.n), bLo = Math.min(ya, yb), bHi = Math.max(ya, yb);
       const ca = Math.max(bLo, ymin), cb = Math.min(bHi, ymax);
       if (cb - ca < 1e-5) continue;
+      if (bLo >= cut) { flatFrom = Math.min(flatFrom, bLo); continue; }
       // the face: proud T at the board's foot, t0 at its head
       const w = (y: number) => S.T + (S.t0 - S.T) * (y - bLo) / (bHi - bLo), slope = (S.T - S.t0) / (bHi - bLo);
       const nn = [n[0], slope, n[2]], l = Math.hypot(nn[0], nn[1], nn[2]);
@@ -723,6 +752,18 @@ function boardUp(out: Mesh, f0: number, list: number[], foot: Foot) {
         if (seg.length >= 2) {
           const s0 = Math.min(...seg.map((a) => a[0])), s1 = Math.max(...seg.map((a) => a[0]));
           if (s1 - s0 > 1e-4) quad4([[s0, bLo, S.t0], [s1, bLo, S.t0], [s1, bLo, S.T], [s0, bLo, S.T]], [0, -1, 0]);
+        }
+      }
+    }
+    if (flatFrom < ymax - 1e-5) {
+      const face = clip(Math.max(flatFrom, ymin), ymax);
+      if (face.length >= 3) fan(face, () => 0, n);
+      // the head of the last board, closed upwards to the flat wall
+      if (flatFrom > ymin + 1e-4) {
+        const seg = clip(flatFrom - 1e-6, flatFrom + 1e-6);
+        if (seg.length >= 2) {
+          const s0 = Math.min(...seg.map((a) => a[0])), s1 = Math.max(...seg.map((a) => a[0]));
+          if (s1 - s0 > 1e-4) quad4([[s0, flatFrom, 0], [s1, flatFrom, 0], [s1, flatFrom, S.t0], [s0, flatFrom, S.t0]], [0, 1, 0]);
         }
       }
     }
@@ -2227,6 +2268,16 @@ function litByItems(P: (a: number, y: number, w: number) => number[], a0: number
  */
 function officeLight(fl: number, side: number): { kelvin: number; when: [number, number]; late: boolean; dim: boolean } {
   const H = houseKeyNow, L = 0.15 + 0.2 * fh(H * 0.917 + 0.3), f = fh(H * 1.31 + fl * 7.77 + 0.11), s = fh(H * 2.07 + fl * 3.91 + side * 1.73 + 0.57), g = fh(H * 0.53 + fl * 5.13 + 0.91);
+  // a hospital: wards and corridors burn all night on most floors, in a cool white, one in four of them dimmed to the corridor's; its clinics and offices close in the evening
+  if (houseUseNow === "hospital") {
+    const all = f < 0.7, kelvin = Math.round((3800 + 1000 * fh(H * 1.7 + fl * 2.9 + 0.6)) / 100) * 100;
+    return { kelvin, when: all ? [0, 24] : [7 + g, 19 + 3 * s], late: true, dim: all && s < 0.25 };
+  }
+  // a school: classes from the morning to the middle of the afternoon; one floor in eight has an evening class or the cleaners
+  if (houseUseNow === "school") {
+    const late = f < 0.12, kelvin = Math.round((3500 + 1000 * fh(H * 1.7 + fl * 2.9 + 0.6)) / 100) * 100;
+    return { kelvin, when: late ? [7, 19.5 + 1.5 * g] : [7 + 0.6 * g, 15.5 + 1.5 * s], late, dim: false };
+  }
   const whole = f < 0.6 * L, team = !whole && s < 0.5 * L, late = whole || team;
   const kelvin = fh(H * 3.3 + fl * 1.9 + 0.4) < 0.1 ? 3000 : Math.round((3500 + 1000 * fh(H * 1.7 + fl * 2.9 + 0.6)) / 100) * 100;
   const when: [number, number] = whole ? [7.5, 22 + 1.5 * g] : team ? [8, 21.4 + 2 * g] : [7 + g, 17.5 + 2 * s];
@@ -2234,6 +2285,8 @@ function officeLight(fl: number, side: number): { kelvin: number; when: [number,
 }
 /** A number of the house being made (from houseNow), for what goes by house. */
 let houseKeyNow = 0;
+/** The use of the house being made (the map's: hospital, school, office...), for its hours (officeLight). */
+let houseUseNow = "";
 /** Whether the lamps of a room burn at all, and when and how warm (lamps; plain windows without a room glow by the same). */
 function roomLight(k: Look): { kelvin: number; when: [number, number] } | null {
   // an office by its floor and side (officeLight); a lobby all day and all evening
@@ -3143,7 +3196,7 @@ const EM = {
   alu: () => mat("aluminium ladder", { family: "pbr", base: [0.74, 0.75, 0.76], rough: 0.4, metal: 1 }),
   board: () => mat("sign board", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.4, metal: 0 }),
 };
-const BROKERS = ["HARROW & FINCH", "BAYLINE COMMERCIAL", "CORWIN REALTY", "MARLOWE PROPERTIES", "TIDEMARK LEASING", "PELLUCID REAL ESTATE", "ALDER & STONE", "QUILLON GROUP"];
+const BROKERS = ["HARROW & FINCH", "BAYLINE COMMERCIAL", "VELLACOURT REALTY", "ORMANDINE PROPERTIES", "BRISWAY LEASING", "PELLUCID REAL ESTATE", "ALDER & STONE", "QUILLON GROUP"];
 /** Boards: the board, the big words, the small words. */
 const BROKER_LOOKS = [[[0.5, 0.04, 0.03], [0.82, 0.8, 0.76], [0.82, 0.8, 0.76]], [[0.8, 0.79, 0.75], [0.5, 0.04, 0.03], [0.04, 0.05, 0.12]], [[0.04, 0.12, 0.35], [0.82, 0.8, 0.76], [0.75, 0.62, 0.2]], [[0.8, 0.79, 0.75], [0.04, 0.12, 0.35], [0.04, 0.04, 0.04]], [[0.75, 0.6, 0.06], [0.03, 0.03, 0.03], [0.03, 0.03, 0.03]], [[0.06, 0.22, 0.12], [0.82, 0.8, 0.76], [0.82, 0.8, 0.76]]];
 const emptyStats = { shops: 0, paper: 0, wash: 0, clear: 0, sheets: 0, torn: 0, gaps: 0, signs: 0, ladders: 0, tris: 0 };
@@ -3385,7 +3438,7 @@ function pickField(st: string, hall: boolean, shop: boolean, q: number): string 
   for (const [f, w] of T) { if (at < w) return f; at -= w; }
   return T[0][0];
 }
-const entStats = { marquees: 0, doors: 0, halls: 0, shops: 0, floors: 0, bands: 0, names: 0, steps: 0, thresholds: 0, mats: 0, curled: 0, gold: 0, figures: 0, shopNumbers: 0, unnumbered: 0, buttons: 0, plates: 0, callboxes: 0, slots: 0, mailboxes: 0, gates: 0, locks: 0, tris: 0 };
+const entStats = { marquees: 0, doors: 0, halls: 0, shops: 0, floors: 0, bands: 0, names: 0, steps: 0, thresholds: 0, mats: 0, curled: 0, gold: 0, figures: 0, numberPlates: 0, numbersDown: 0, shopNumbers: 0, unnumbered: 0, buttons: 0, plates: 0, callboxes: 0, slots: 0, mailboxes: 0, gates: 0, locks: 0, tris: 0 };
 /** Front doors of the house being made (facade.ts `doorways`). */
 let doorsNow: { o: Doorway; ox: number; oz: number }[] = [];
 /** Roofs over the doors of the house being made (hall.ts `marquees`). */
@@ -3739,13 +3792,35 @@ function doorway(out: Mesh, f0: number, o: Doorway, ox: number, oz: number, fine
     const str = o.hall ? nums[0] : pairOf(nums[0], nums[1] ?? null), h = o.hall ? 0.16 : 0.1 + 0.03 * r(22), tw = Math.min(0.75, h * 0.62 * str.length), uc = (o.u0 + o.u1) / 2;
     const font = glyphs()[(old ? OLD_FONTS : NEW_FONTS)[Math.floor(r(23) * (old ? OLD_FONTS.length : NEW_FONTS.length))]];
     const pr = probeFront(out, f0, F, ox, oz, o.u0 - 1.6, o.u1 + 1.6, 0, o.y + 0.6, o.head + 0.9);
-    const above = [uc, o.head + 0.13 + h / 2], right = [o.u1 + 0.3 + tw / 2, o.y + 1.6], left = [o.u0 - 0.3 - tw / 2, o.y + 1.6];
-    for (const [u, y] of o.hall || r(24) < 0.4 ? [above, right, left] : [right, left, above]) {
-      const d = flatAt(pr, u - (o.u0 - 1.6), y, tw / 2 + 0.03, h / 2 + 0.03, -0.12, 0.45, ok, 0.008);
+    // the kind: figures on the wall; on a plate (0 white enamel with a blue edge and blue figures, 1 a glazed tile, 2 a painted board with gilt figures: old houses' and the
+    // Marina's and the fifties' tiles); or one under the other down the casing beside an old door
+    const kq = r(29), plate = o.hall ? -1 : o.style === "marina" || modern ? (kq < 0.4 ? 1 : -1) : old ? (kq < 0.12 ? 0 : kq < 0.22 ? 2 : -1) : kq < 0.1 ? 0 : -1;
+    const down = plate < 0 && !o.hall && old && str.length <= 4 && kq > 0.86, step = h * 1.08, cw = h * 0.7, sh = str.length * step;
+    const pw = plate === 1 ? Math.max(tw + 0.05, h * 1.5) : tw + 0.09, ph = h + (plate === 1 ? 0.05 : 0.065), th = plate === 2 ? 0.016 : 0.008;
+    const hu = down ? cw / 2 + 0.03 : plate >= 0 ? pw / 2 + 0.02 : tw / 2 + 0.03, hv = down ? sh / 2 + 0.03 : plate >= 0 ? ph / 2 + 0.02 : h / 2 + 0.03;
+    const above = [uc, o.head + 0.1 + hv], right = [o.u1 + 0.27 + hu, o.y + (down ? 1.5 : 1.6)], left = [o.u0 - 0.27 - hu, o.y + (down ? 1.5 : 1.6)];
+    for (const [u, y] of down ? [right, left] : o.hall || r(24) < 0.4 ? [above, right, left] : [right, left, above]) {
+      // over the door out to 1.2 m: figures there behind the front of a canopy over it would not be seen
+      const d = flatAt(pr, u - (o.u0 - 1.6), y, hu, hv, -0.12, u === above[0] && y === above[1] ? 1.2 : 0.45, ok, 0.008);
       if (d === null) continue;
       const tone = r(25), brass = old ? tone < 0.5 : tone < 0.2, steel = !old && tone > 0.6 && tone < 0.8, m = brass ? IM.brass() : steel ? ENT.chrome() : ENT.enamel();
       const col = brass ? col8([0.62 + 0.2 * r(26), 0.6 + 0.2 * r(26), 0.55 + 0.2 * r(26)]) : steel ? [255, 255, 255, 255] : col8(tone > 0.85 ? [0.8, 0.8, 0.78] : [0.025, 0.025, 0.025]);
-      lettering(out, font, str, tw, h, P(u, y, d + 0.0015), T, up, N, fine ? 0.006 : 0, col, m, 0, fine ? 0.0008 : 0.002);
+      if (plate >= 0) {
+        const navy = col8([0.035, 0.07, 0.2]), q = r(30);
+        const face = plate === 0 ? navy : plate === 1 ? col8([0.92, 0.89, 0.8]) : col8(q < 0.4 ? [0.06, 0.13, 0.09] : q < 0.75 ? [0.03, 0.03, 0.035] : [0.28, 0.06, 0.05]);
+        const ink = plate === 0 ? navy : plate === 1 ? col8(q < 0.6 ? [0.05, 0.12, 0.42] : [0.46, 0.16, 0.07]) : col8([0.85, 0.85, 0.85]);
+        const pm = plate === 2 ? SM.paint() : ENT.enamel();
+        fbox(out, P(u, y, d + th / 2), T, up, N, pw / 2, ph / 2, th / 2, face, pm, BACK);
+        // the enamel's white field inside its blue edge
+        if (plate === 0) fbox(out, P(u, y, d + th + 0.0005), T, up, N, pw / 2 - 0.009, ph / 2 - 0.009, 0.0005, col8([0.9, 0.9, 0.88]), pm, BACK);
+        lettering(out, font, str, tw, h, P(u, y, d + th + 0.0025), T, up, N, 0, ink, plate === 2 ? SM.gold() : pm, 0, fine ? 0.0008 : 0.002);
+        entStats.numberPlates++;
+        feat.push(`plate:${plate}`);
+      } else if (down) {
+        for (let k = 0; k < str.length; k++) lettering(out, font, str[k], cw, h, P(u, y + sh / 2 - (k + 0.5) * step, d + 0.0015), T, up, N, fine ? 0.006 : 0, col, m, 0, fine ? 0.0008 : 0.002);
+        entStats.numbersDown++;
+        feat.push("figures down");
+      } else lettering(out, font, str, tw, h, P(u, y, d + 0.0015), T, up, N, fine ? 0.006 : 0, col, m, 0, fine ? 0.0008 : 0.002);
       placed = true;
       entStats.figures++;
       feat.push(u === above[0] && y === above[1] ? "figures above" : "figures beside");
@@ -4414,7 +4489,7 @@ function wiring(out: Mesh, f0: number, foot: Foot, hid: number) {
 
 /** Invented names, short enough to stand letter over letter: clubs and bars on Broadway, cafés and trattorias on Columbus. */
 const BLADE_NAMES: Record<string, string[]> = {
-  Broadway: ["MOONGLOW", "CABARET", "PELICAN", "FLAMINGO", "STARLITE", "NITE OWL", "CASBAH", "JAZZ", "LUCKY STAR", "TROPIC", "VELVET", "LANTERN", "PARADISO", "TOPAZ", "ZANZIBAR", "SHOWBOAT", "COMEDY", "BURLESQUE", "DANCING", "COCKTAILS", "LIQUORS", "HOTEL", "LOUNGE", "SAPPHIRE", "GIRLS GIRLS"],
+  Broadway: ["MOONGLOW", "CABARET", "PELICAN", "FLAMINGO", "STARGLOW", "NITE OWL", "CASBAH", "JAZZ", "LUCKY STAR", "TROPIC", "VELVET", "LANTERN", "PARADISO", "TOPAZ", "ZANZIBAR", "SHOWBOAT", "COMEDY", "BURLESQUE", "DANCING", "COCKTAILS", "LIQUORS", "HOTEL", "LOUNGE", "GARNET", "GIRLS GIRLS"],
   "Columbus Avenue": ["CAFFE", "TRATTORIA", "PIZZA", "GELATO", "VOLPE", "AURORA", "OSTERIA", "BAR", "LIQUORS", "HOTEL", "DELI", "SALUMERIA", "BUONASERA", "ESPRESSO", "VINO", "AMALFI", "CINZIA", "BELLAVISTA", "COCKTAILS", "RAVIOLI"],
 };
 // ------------------------------------------------------------------------------------------------ bare walls
@@ -4448,8 +4523,8 @@ const LI = (name: string) => LAYERS.findIndex((l) => l.name === name);
 const TAR = LI("tar"), MEMBRANE = LI("membrane"), CONCRETE = LI("concrete"), STUCCO = LI("stucco"), BRICKS_L = ["brickred", "brickdark", "brickbuff", "brickpaint"].map(LI), WOOD_L = ["lap", "drop", "shake"].map(LI);
 const FLATS = new Set(["apartment_old", "edwardian", "victorian", "marina", "midcentury", "commercial_old"]);
 const GHOST_SIGNS: [string, string][] = [
-  ["FERRANTE BROS.", "MACARONI"], ["BAYSIDE", "STEAM LAUNDRY"], ["PACIFIC", "FIREPROOF STORAGE"], ["HOTEL CALABRIA", "ROOMS BY THE WEEK"], ["DRINK", "TIDEWATER SODA"],
-  ["CASTELLANO", "OLIVE OIL"], ["UNION", "COAL & WOOD"], ["MONTEFIORE", "FURNITURE CO."], ["ROSSETTI & CO.", "WINES & LIQUORS"], ["FAIRWIND", "CIGARS 5 CENTS"],
+  ["FERRANTE BROS.", "MACARONI"], ["BAYSIDE", "STEAM LAUNDRY"], ["BAYWARD", "FIREPROOF STORAGE"], ["HOTEL CALABRIA", "ROOMS BY THE WEEK"], ["DRINK", "SEAWIND SODA"],
+  ["CASTELLANO", "OLIVE OIL"], ["HOLLIS", "COAL & WOOD"], ["MONTEFIORE", "FURNITURE CO."], ["ROSSETTI & CO.", "WINES & LIQUORS"], ["FAIRWIND", "CIGARS 5 CENTS"],
   ["NORTH STAR", "PAINTS"], ["HARBORVIEW", "TRANSFER & STORAGE"], ["SEAFOAM", "FLOUR"], ["DR. ALBANO'S", "STOMACH BITTERS"], ["VALENTI", "SHOES"], ["GOLDEN FOG", "COFFEE"],
 ];
 const GHOST_FONTS = ["AlfaSlabOne-Regular.ttf", "Anton-Regular.ttf", "BebasNeue-Regular.ttf", "AbrilFatface-Regular.ttf", "Rye-Regular.ttf", "Staatliches-Regular.ttf"];
@@ -5466,14 +5541,14 @@ function chinatown(out: Mesh, f0: number, foot: Foot, hk: number, w0: number, fi
 let CJK_FONTS: Record<string, Font> | null = null;
 const cjk = () => (CJK_FONTS ??= JSON.parse(readFileSync(join(TEX, "glyphs_cjk.json"), "utf8")) as Record<string, Font>);
 /** Invented names of Chinatown's shops: a lucky beginning and a trade, in Chinese and as the English on the sign has it. */
-const CHINA_HEAD: [string, string][] = [["金龍", "GOLDEN DRAGON"], ["鳳凰", "PHOENIX"], ["福星", "FOOK SING"], ["永利", "WING LEE"], ["大華", "TAI WAH"], ["新亞", "NEW ASIA"], ["東方", "ORIENTAL"],
+const CHINA_HEAD: [string, string][] = [["金鳳", "KAM FUNG"], ["鳳凰", "PHOENIX"], ["福星", "FOOK SING"], ["永發", "WING FAT"], ["大華", "TAI WAH"], ["新興", "SUN HING"], ["東方", "ORIENTAL"],
   ["天和", "TIN WO"], ["萬興", "MAN HING"], ["和記", "WO KEE"], ["同昌", "TUNG CHONG"], ["廣合", "KWONG HOP"], ["南美", "NAM MEI"], ["隆遠", "LUNG YUEN"], ["長城", "GREAT WALL"],
-  ["太平", "TAI PING"], ["泰安", "TAI ON"], ["德好", "TAK HO"], ["寶珍", "PO CHUN"], ["彩雲", "CHOI WAN"], ["香港", "HONG KONG"], ["百年", "CENTURY"], ["光明", "KWONG MING"],
-  ["順豐", "SHUN FUNG"], ["榮昇", "WING SING"], ["祥瑞", "CHEUNG SUI"], ["喜樂", "HEI LOK"], ["壽康", "SAU HONG"], ["吉慶", "KAT HING"], ["華僑", "OVERSEAS"], ["茂源", "MAU YUEN"], ["好運", "GOOD LUCK"]];
+  ["太平", "TAI PING"], ["泰安", "TAI ON"], ["德好", "TAK HO"], ["寶珍", "PO CHUN"], ["彩雲", "CHOI WAN"], ["海港", "HOI KONG"], ["百年", "CENTURY"], ["光明", "KWONG MING"],
+  ["順豐", "SHUN FUNG"], ["榮昇", "WING SING"], ["祥瑞", "CHEUNG SUI"], ["喜樂", "HEI LOK"], ["壽康", "SAU HONG"], ["吉慶", "KAT HING"], ["華僑", "OVERSEAS"], ["茂源", "MAU YUEN"], ["好彩", "HO CHOI"]];
 const CHINA_TRADE: [string, string][] = [["茶樓", "TEA HOUSE"], ["酒家", "RESTAURANT"], ["餐廳", "CAFE"], ["麵家", "NOODLES"], ["燒臘", "BBQ"], ["藥材", "HERBS"], ["參茸", "GINSENG"],
   ["珠寶", "JEWELRY"], ["禮品", "GIFTS"], ["餅家", "BAKERY"], ["洗衣", "LAUNDRY"], ["書局", "BOOKS"], ["雜貨", "GROCERY"], ["果菜", "PRODUCE"], ["魚肉", "MEAT & FISH"], ["古玩", "ANTIQUES"],
   ["傢俬", "FURNITURE"], ["旅店", "HOTEL"], ["會館", "ASSOCIATION"], ["理髮", "BARBER"], ["電器", "ELECTRIC"], ["花莊", "FLOWERS"], ["點心", "DIM SUM"], ["冰室", "CAFE"], ["鐘錶", "WATCHES"],
-  ["眼鏡", "OPTICAL"], ["時裝", "FASHION"], ["報館", "NEWS"], ["粥麵", "CONGEE"], ["銀行", "BANK"], ["醫館", "CLINIC"]];
+  ["眼鏡", "OPTICAL"], ["時裝", "FASHION"], ["報館", "NEWS"], ["粥麵", "CONGEE"], ["商行", "TRADING"], ["醫館", "CLINIC"]];
 function chinaName(q1: number, q2: number, q3: number): [string, string] {
   const g = cjk()["NotoSansHK-Bold"].g, has = (s: string) => [...s].every((c) => g[c]?.c.length);
   const heads = CHINA_HEAD.filter((h) => has(h[0])), trades = CHINA_TRADE.filter((t) => has(t[0]));
@@ -6268,10 +6343,10 @@ function backyards(out: Mesh, ox: number, oz: number, hk: number, fine: boolean)
 const NB_KIND = ["CAFFE", "TRATTORIA", "OSTERIA", "PASTICCERIA", "SALUMERIA", "PANIFICIO", "PIZZERIA", "RISTORANTE", "ENOTECA", "GELATERIA", "BAR", "DROGHERIA", "FOCACCERIA", "LIBRERIA"];
 const NB_NAME = ["DEL PORTO", "SAN ROCCO", "BELLAVISTA", "ALBA", "FIUMARA", "DEI NAVIGANTI", "VESPERTINO", "LUCANA", "DA NINO", "DA PAOLA", "GENOVESE", "SORRENTO", "LA SCALA",
   "SANT ELMO", "LUNA", "DELLA NONNA", "DA BRUNO", "ROSSINI", "CAMOGLI", "SAN GIORGIO", "DUE FRATELLI", "LA BARCA", "MONTEROSSO", "VALLEJO"];
-const JS_NAME = ["HARGROVE & WEST", "ASHBY", "THE PERIOD ROOM", "CORLISS", "BRANNAN & FAIRE", "QUINCE HALL", "MERRITT", "OLD CUSTOMS", "HALVERSEN", "LOCKE & DANE", "GRAYSON",
-  "WINTERBOURNE", "THE IRON SHUTTER", "PELL & CROWE", "MONTGOMERY BLOCK", "SUTTER & LANE"];
+const JS_NAME = ["HARGROVE & WEST", "ASHWICK", "THE PERIOD ROOM", "CORLISS", "BRANNAN & FAIRE", "QUINCE HALL", "MERRIDALE", "OLD CUSTOMS", "HALVERSEN", "LOCKE & DANE", "GRAYLOCK & TEMS",
+  "WINTERBOURNE", "THE IRON SHUTTER", "PELL & CROWE", "BRICK & BALUSTER", "SUTTER & LANE"];
 const JS_KIND = ["ANTIQUES", "FINE ART", "GALLERY", "INTERIORS", "RARE BOOKS", "MAPS & PRINTS", "LIGHTING", "TEXTILES", "ATTORNEYS AT LAW", "ARCHITECTS", "DESIGN", "CLOCKS"];
-const FD_NAME = ["PACIFIC", "EMBARCADERO", "BAYSIDE", "MERCHANTS", "GOLDEN GATE", "PORTSMOUTH", "BARBARY", "MONTGOMERY", "SANSOME", "CLAY STREET"];
+const FD_NAME = ["CORVELLE", "MARRABY", "HALLORAN & VOSS", "IVERSHAM", "PRENDLE & COATE", "QUENNELL", "STAITHE", "KELLIGREW & PAIGE", "ALDERWICK", "DUNMORE LISLE"];
 const FD_KIND = ["TRUST", "SAVINGS", "CAPITAL", "SECURITIES", "INSURANCE", "EXCHANGE", "PARTNERS", "BANK"];
 /** A board's name in this part of town, or null for the sheets' own; set in title case for script fonts. */
 function districtName(d: District | undefined, seed: number, F: Font): string | null {
@@ -6283,6 +6358,14 @@ function districtName(d: District | undefined, seed: number, F: Font): string | 
   if (!s) return null;
   const script = F === glyphs()["Lobster-Regular.ttf"] || F === glyphs()["Pacifico-Regular.ttf"];
   return script ? title(s) : s;
+}
+
+// every name this file prints, and what its lists can make, held against the names of real firms (houses_names.ts DENY): a run stops on one
+{
+  const all = [...NB_KIND.flatMap((k) => NB_NAME.flatMap((n) => [`${k} ${n}`, `${n} ${k}`])), ...JS_NAME.flatMap((n) => JS_KIND.map((k) => `${n} ${k}`)), ...FD_NAME.flatMap((n) => FD_KIND.map((k) => `${n} ${k}`)),
+    ...Object.values(BLADE_NAMES).flat(), ...GHOST_SIGNS.map((g) => g.join(" ")), ...BROKERS, ...SIGN_NAMES, ...CHINA_HEAD.flatMap((h) => CHINA_TRADE.map((t) => `${h[1]} ${t[1]}`))];
+  const bad = all.filter(denied);
+  if (bad.length) throw new Error(`names of real firms: ${bad.slice(0, 20).join(", ")}`);
 }
 
 const DM = {
@@ -6606,7 +6689,9 @@ function falseFront(b: Building) {
  * In a tile the walls stand on GROUND's ground: a street front gets its heights along it from ground.bin (0.6 m out, about every metre), and a side or back wall that one can
  * walk along (road, kerb or walk before it for most of its length, as GROUND has it: an alley, a lane, a place) becomes a street front, made as one.
  */
-const regroundStats = { fronts: 0, alleys: 0, samples: 0, moved: 0, most: 0 };
+const regroundStats = { fronts: 0, alleys: 0, party: 0, partyM: 0, partyAt: [] as [number, string][], samples: 0, moved: 0, most: 0 };
+/** PARTY_FRONTS=0: a party wall with the walk before it (a neighbour the map has that is not there, or a wall that the data calls shared on a street) stays blank. */
+const PARTY_FRONTS = process.env.PARTY_FRONTS !== "0";
 function reground(b: Building, ox: number, oz: number) {
   for (const p of b.parts) {
     const r = p.ring, n = r.length / 2;
@@ -6615,7 +6700,7 @@ function reground(b: Building, ox: number, oz: number) {
     for (let k = 0; k < n; k++) { const k2 = (k + 1) % n; area += r[k * 2] * r[k2 * 2 + 1] - r[k2 * 2] * r[k * 2 + 1]; }
     for (let k = 0; k < n; k++) {
       const e = (p.edges[k] ??= { k: "rear" });
-      if (e.k === "party") continue;
+      if (e.k === "party" && !PARTY_FRONTS) continue;
       const k2 = (k + 1) % n, ax = r[k * 2] + ox, az = r[k * 2 + 1] + oz, bx = r[k2 * 2] + ox, bz = r[k2 * 2 + 1] + oz, L = Math.hypot(bx - ax, bz - az);
       if (L < (e.k === "street" ? 0.5 : 3)) continue;
       const tx = (bx - ax) / L, tz = (bz - az) / L, nx = area > 0 ? tz : -tz, nz = area > 0 ? -tx : tx;
@@ -6624,11 +6709,13 @@ function reground(b: Building, ox: number, oz: number) {
       for (let q = 0; q <= m; q++) {
         const u = Math.min(L - 0.15, Math.max(0.15, (L * q) / m)), at = (w: number) => groundBin(ax + tx * u + nx * w, az + tz * u + nz * w);
         const g = at(0.6), g2 = e.k === "street" ? null : at(1.5);
-        if ((g && g.kind >= 1 && g.kind <= 3) || (g2 && g2.kind >= 1 && g2.kind <= 3)) walk++;
+        // a party wall has to have the walk right before it (0.6 m): one 1.5 m out may be the next house's stoop
+        if ((g && g.kind >= 1 && g.kind <= 3) || (e.k !== "party" && g2 && g2.kind >= 1 && g2.kind <= 3)) walk++;
         if (g) { us.push(u); ys.push(g.y); }
       }
       if (e.k !== "street") {
-        if (walk < 0.6 * (m + 1) || ys.length < 0.6 * (m + 1)) continue;
+        if (walk < (e.k === "party" ? 0.75 : 0.6) * (m + 1) || ys.length < 0.6 * (m + 1)) continue;
+        if (e.k === "party") { regroundStats.party++; regroundStats.partyM += L; regroundStats.partyAt.push([L, `${b.id} ${((ax + bx) / 2).toFixed(1)},${((az + bz) / 2).toFixed(1)} facing ${(Math.atan2(nx, nz) * 180 / Math.PI).toFixed(0)} ${L.toFixed(1)} m`]); }
         // how far to the road, for the generator's choice of the main front
         let d = 1.5;
         for (let w = 0.5; w < 8; w += 0.25) { const g = groundBin(ax + tx * L * 0.5 + nx * w, az + tz * L * 0.5 + nz * w); if (g?.kind === 1) { d = w; break; } }
@@ -6783,6 +6870,322 @@ const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, n
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
 let made = 0;
 const byFar: Record<string, number> = {};
+// ------------------------------------------------------------------------------------------------ repeated ornament as things
+
+/**
+ * What a house has many of (brackets, balusters, dentils, consoles, bosses, colonettes, newels, finials, the stiles of a rail) leaves its mesh and stands as things: one
+ * mesh for each shape and a place for each (CONTRACT.md: repeated things are one mesh with many instances), so that a tile of Victorians carries each shape once. Found
+ * when a house is done, as the pieces of it that hang together by their corners (welded at half a millimetre, among what one call of the generator made: opNow). Each
+ * piece is put in a frame of its own: its first corner at the origin, turned about the upright so that the first corner more than 2 cm away from it (across) lies along
+ * x. Two pieces are the same shape when they are made the same way (the same triangles of the same corners and materials) and in their frames no corner is more than
+ * REP_TOL mm (2) from the other's, no normal more than 0.04 off, and their words and heights match as below: then the second is drawn with the first's mesh. So a
+ * baluster of a stair is the same as the next one up, though the generator's numbers for it differ in the last digits. Where a piece is one colour that colour goes to
+ * the place (tint) and the mesh is white. uv is taken from the first corner of each face, for the pictures tile, and is not compared (it is the grain of paint). The
+ * wall family's word loses what differs from house to house and does not show on a piece: the seed, byte 2 (unless under a sill or sprayed) and the wear's last bits
+ * (to a quarter). col.a, the height over the pavement, only shows below 2.6 m (wall.wgsl): pieces wholly higher than 2.8 m all get 4 m (what lies under a sill keeps
+ * its distance to it); lower ones are given it anew from their first corner's, upwards by their shape, in steps of 0.3 m from 0.6 m on. A shape that stands once in the
+ * tile goes back into a mesh of the tile's own (REP_MIN_USES: fewer than 2). Glass, lamps and what is lit by the hour stay where they are. REP_MIN_TRIS: the fewest
+ * triangles a piece must have (8); NO_REPEAT=1: off.
+ */
+const REPEAT = !process.env.NO_REPEAT && !!CELL && !!part;
+const REP_MIN_TRIS = Number(process.env.REP_MIN_TRIS ?? 8), REP_MIN_USES = Number(process.env.REP_MIN_USES ?? 2), REP_MAX = 3, REP_TOL = Number(process.env.REP_TOL ?? 2) / 1000, REP_TOLN = 0.04;
+type Shape = { pos: Float32Array; nrm: Float32Array; uv: Float32Array; col: Uint8Array; x: Uint32Array; idx: Uint32Array; mats: Uint16Array; tris: number; one: boolean; places: number[][]; tints: (number[] | null)[] };
+/** Shapes by how they are made and how large they are (to the centimetre) */
+const shapeBins = new Map<string, Shape[]>(), shapesAll: Shape[] = [];
+const repStats = { rows: 0, rowPlaces: 0, rowsBack: 0, pieces: 0, lifted: 0, small: 0, large: 0, kinds: 0, shared: 0, places: 0, once: 0, onceTris: 0, sharedTris: 0, drawnTris: 0, compared: 0 };
+const repMatOk = new Map<number, boolean>();
+const repOk = (m: number) => {
+  let o = repMatOk.get(m);
+  if (o === undefined) { const q = mats[m].m as { flags?: string[]; emit?: number[] }; const nm = mats[m].name;
+    // rooms and the dark behind windows stay in the house (the pane checks and rooms want them there)
+    o = !(q.flags ?? []).some((f) => f === "glass" || f === "lit" || f === "timed") && !(q.emit ?? []).some((e) => e > 0) && !(nm.startsWith("room") || nm.startsWith("in_") || nm === "ceiling panel" || nm === "behind");
+    repMatOk.set(m, o);
+  }
+  return o;
+};
+const REP_DEBUG = !!process.env.REP_DEBUG, repLarge = new Map<string, (number | string)[]>(), repWhat = new Map<Shape, string>();
+const toLinear = (c: number) => { const v = c / 255; return +(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).toFixed(6); };
+const HIGH = hagByte(2.8), HIGH_AT = hagByte(4), LOW_FINE = hagByte(0.6);
+/** Takes the repeated pieces out of a finished house's mesh (lift: they go up into the list of shapes) and returns what is left of it. */
+function lift(out: Mesh): Mesh {
+  const P = out.pos.a, N = out.nrm.a, U = out.uv.a, C = out.col.a, X = out.x.a, I = out.idx.a, Mt = out.mats.a, T = out.idx.n / 3, V = out.verts, G = out.tag.a;
+  const par = new Int32Array(V).fill(-1);
+  const find = (a: number) => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+  const unite = (a: number, b: number) => { a = find(a); b = find(b); if (a !== b) { if (a < b) par[b] = a; else par[a] = b; } };
+  /** The pieces of these triangles: corners at one place are one (and, `byCall`, made by the same call of the generator). */
+  const weld = (list: number[], byCall: boolean) => {
+    const at = new Map<string, number>(), touched: number[] = [];
+    for (const t of list) {
+      for (let k = 0; k < 3; k++) {
+        const v = I[t * 3 + k];
+        if (par[v] >= 0) continue;
+        par[v] = v; touched.push(v);
+        const key = `${byCall ? G[v] : 0} ${Math.round(P[v * 3] * 2000)},${Math.round(P[v * 3 + 1] * 2000)},${Math.round(P[v * 3 + 2] * 2000)}`, w = at.get(key);
+        if (w === undefined) at.set(key, v); else unite(v, w);
+      }
+      unite(I[t * 3], I[t * 3 + 1]); unite(I[t * 3], I[t * 3 + 2]);
+    }
+    const out2 = new Map<number, number[]>();
+    for (const t of list) { const r = find(I[t * 3]); let l = out2.get(r); if (!l) out2.set(r, (l = [])); l.push(t); }
+    for (const v of touched) par[v] = -1;
+    return [...out2.values()];
+  };
+  const all: number[] = [];
+  for (let t = 0; t < T; t++) if (repOk(Mt[t])) all.push(t);
+  // what hangs together over more than REP_MAX is taken apart by the generator's calls: the brackets and dentils of a cornice from the cornice
+  const pieces: number[][] = [];
+  for (const tris of weld(all, false)) {
+    let lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity, lo3 = Infinity, hi3 = -Infinity;
+    for (const t of tris) for (let k = 0; k < 3; k++) { const v = I[t * 3 + k], x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]; if (x < lo) lo = x; if (x > hi) hi = x; if (y < lo2) lo2 = y; if (y > hi2) hi2 = y; if (z < lo3) lo3 = z; if (z > hi3) hi3 = z; }
+    if (Math.hypot(hi - lo, hi2 - lo2, hi3 - lo3) > REP_MAX) pieces.push(...weld(tris, true)); else pieces.push(tris);
+  }
+  const gone = new Uint8Array(T), got: Got[] = [];
+  let any = false;
+  for (const tris of pieces) {
+    repStats.pieces++;
+    if (tris.length < REP_MIN_TRIS) { repStats.small += tris.length; continue; }
+    const vs: number[] = [], loc = new Map<number, number>(), vm: number[] = [];
+    for (const t of tris) for (let k = 0; k < 3; k++) { const v = I[t * 3 + k]; if (!loc.has(v)) { loc.set(v, vs.length); vs.push(v); vm.push(Mt[t]); } }
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const v of vs) for (let k = 0; k < 3; k++) { const c = P[v * 3 + k]; if (c < lo[k]) lo[k] = c; if (c > hi[k]) hi[k] = c; }
+    if (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) > REP_MAX) {
+      repStats.large += tris.length;
+      if (REP_DEBUG) { const byM = new Map<string, number>(); for (const t of tris) byM.set(mats[Mt[t]].name, (byM.get(mats[Mt[t]].name) ?? 0) + 1); for (const [m, n] of byM) { const g = `${m} ${tris.length < 100 ? "<100" : tris.length < 1000 ? "<1000" : tris.length < 10000 ? "<10000" : "more"}`; const e = repLarge.get(g) ?? [0, 0, ""]; e[0] = (e[0] as number) + n; e[1] = (e[1] as number) + 1; if (!e[2]) e[2] = `${(hi[0] - lo[0]).toFixed(1)}x${(hi[1] - lo[1]).toFixed(1)}x${(hi[2] - lo[2]).toFixed(1)} at ${(lo[0] + ORIGIN[0]).toFixed(1)},${lo[1].toFixed(1)},${(lo[2] + ORIGIN[2]).toFixed(1)}`; repLarge.set(g, e); } }
+      continue;
+    }
+    const v0 = vs[0], o = [P[v0 * 3], P[v0 * 3 + 1], P[v0 * 3 + 2]], nv = vs.length, nt = tris.length;
+    let ang = 0;
+    for (const v of vs) { const dx = P[v * 3] - o[0], dz = P[v * 3 + 2] - o[2]; if (dx * dx + dz * dz > 4e-4) { ang = Math.atan2(dz, dx); break; } }
+    const cs = Math.cos(ang), sn = Math.sin(ang);
+    // one colour?
+    const r0 = C[v0 * 4], g0 = C[v0 * 4 + 1], b0 = C[v0 * 4 + 2];
+    let one = true;
+    for (const v of vs) if (C[v * 4] !== r0 || C[v * 4 + 1] !== g0 || C[v * 4 + 2] !== b0) { one = false; break; }
+    // wall family: high or low over the pavement, and the corner its heights are counted from
+    const wallV = vm.map((m) => wallMats.has(m) && !paintMats.has(m));
+    let aLo = 255, iw = -1;
+    vs.forEach((v, i) => { if (wallV[i]) { aLo = Math.min(aLo, C[v * 4 + 3]); if (iw < 0) iw = i; } });
+    const high = aLo >= HIGH;
+    let aw = iw >= 0 ? C[vs[iw] * 4 + 3] : 0;
+    if (aw > LOW_FINE) aw = Math.round(aw / 2) * 2;
+    const idx = new Uint32Array(nt * 3), mt = new Uint16Array(nt);
+    tris.forEach((t, i) => { for (let k = 0; k < 3; k++) idx[i * 3 + k] = loc.get(I[t * 3 + k])!; mt[i] = Mt[t]; });
+    // uv from the first corner of each face (corners shared by index): each face of a piece is mapped its own way (a box's sides by w, its front by u)
+    const ch = Int32Array.from({ length: nv }, (_, i) => i), cf = (a2: number) => { while (ch[a2] !== a2) { ch[a2] = ch[ch[a2]]; a2 = ch[a2]; } return a2; };
+    for (let t = 0; t < nt; t++) { const a2 = cf(idx[t * 3]), b2 = cf(idx[t * 3 + 1]), c2 = cf(idx[t * 3 + 2]), m2 = Math.min(a2, b2, c2); ch[a2] = ch[b2] = ch[c2] = m2; }
+    const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Uint8Array(nv * 4), xw = new Uint32Array(nv);
+    vs.forEach((v, i) => {
+      const dx = P[v * 3] - o[0], dy = P[v * 3 + 1] - o[1], dz = P[v * 3 + 2] - o[2], f = vs[cf(i)];
+      pos[i * 3] = cs * dx + sn * dz; pos[i * 3 + 1] = dy; pos[i * 3 + 2] = -sn * dx + cs * dz;
+      nrm[i * 3] = cs * N[v * 3] + sn * N[v * 3 + 2]; nrm[i * 3 + 1] = N[v * 3 + 1]; nrm[i * 3 + 2] = -sn * N[v * 3] + cs * N[v * 3 + 2];
+      uv[i * 2] = U[v * 2] - U[f * 2]; uv[i * 2 + 1] = U[v * 2 + 1] - U[f * 2 + 1];
+      let a = C[v * 4 + 3], xv = X[v];
+      if (wallV[i]) {
+        const layer = xv & 255, spray = layer & 128, sill = xv >>> 31, wear = (xv >>> 24) & 127, wq = Math.min(127, Math.round(wear / 32) * 32);
+        const a2 = high ? HIGH_AT : Math.max(0, Math.min(255, aw + Math.round((P[v * 3 + 1] - P[vs[iw] * 3 + 1]) / 0.15)));
+        let b2 = (xv >>> 16) & 255;
+        if (sill) b2 = Math.max(0, Math.min(255, b2 - a + a2));
+        else if (!spray) b2 = 0;
+        a = a2;
+        xv = (layer | ((spray ? (xv >>> 8) & 255 : 0) << 8) | (b2 << 16) | (wq << 24) | (sill << 31)) >>> 0;
+      }
+      col[i * 4] = one ? 255 : C[v * 4]; col[i * 4 + 1] = one ? 255 : C[v * 4 + 1]; col[i * 4 + 2] = one ? 255 : C[v * 4 + 2]; col[i * 4 + 3] = a;
+      xw[i] = xv;
+    });
+    // how it is made, and how large in its frame
+    const bl = [Infinity, Infinity, Infinity], bh = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < nv; i++) for (let k = 0; k < 3; k++) { const c = pos[i * 3 + k]; if (c < bl[k]) bl[k] = c; if (c > bh[k]) bh[k] = c; }
+    const made = createHash("sha1").update(new Uint8Array(idx.buffer)).update(new Uint8Array(mt.buffer)).update(one ? "1" : "0").digest("hex").slice(0, 16);
+    const dim = [0, 1, 2].map((k) => Math.round((bh[k] - bl[k]) * 100));
+    const same = (s: Shape) => {
+      repStats.compared++;
+      if (s.one !== one) return false;
+      const sp = s.pos, sn2 = s.nrm, sc = s.col, sx = s.x;
+      for (let i = 0; i < nv * 3; i++) if (Math.abs(sp[i] - pos[i]) > REP_TOL) return false;
+      for (let i = 0; i < nv * 3; i++) if (Math.abs(sn2[i] - nrm[i]) > REP_TOLN) return false;
+      for (let i = 0; i < nv; i++) {
+        if (Math.abs(sc[i * 4 + 3] - col[i * 4 + 3]) > 1) return false;
+        if (!one && (sc[i * 4] !== col[i * 4] || sc[i * 4 + 1] !== col[i * 4 + 1] || sc[i * 4 + 2] !== col[i * 4 + 2])) return false;
+        if ((sx[i] & 0xff00ffff) !== (xw[i] & 0xff00ffff) || Math.abs(((sx[i] >>> 16) & 255) - ((xw[i] >>> 16) & 255)) > 2) return false;
+      }
+      return true;
+    };
+    let sh: Shape | undefined;
+    for (let a2 = -1; a2 <= 1 && !sh; a2++) for (let b2 = -1; b2 <= 1 && !sh; b2++) for (let c2 = -1; c2 <= 1 && !sh; c2++) {
+      const bin = shapeBins.get(`${made} ${dim[0] + a2} ${dim[1] + b2} ${dim[2] + c2}`);
+      if (bin) sh = bin.find(same);
+    }
+    if (!sh) {
+      sh = { pos, nrm, uv, col, x: xw, idx, mats: mt, tris: nt, one, places: [], tints: [] };
+      const k = `${made} ${dim[0]} ${dim[1]} ${dim[2]}`, bin = shapeBins.get(k);
+      if (bin) bin.push(sh); else shapeBins.set(k, [sh]);
+      shapesAll.push(sh);
+      if (REP_DEBUG) repWhat.set(sh, `${mats[mt[0]].name} nt ${nt} size ${(bh[0] - bl[0]).toFixed(2)}x${(bh[1] - bl[1]).toFixed(2)}x${(bh[2] - bl[2]).toFixed(2)} at ${(o[0] + ORIGIN[0]).toFixed(1)},${o[1].toFixed(1)},${(o[2] + ORIGIN[2]).toFixed(1)}`);
+    }
+    got.push({ sh, m: [cs, 0, -sn, o[0], 0, 1, 0, o[1], sn, 0, cs, o[2]], tint: one ? [toLinear(r0), toLinear(g0), toLinear(b0)] : null, ang });
+    for (const t of tris) gone[t] = 1;
+    repStats.lifted += nt;
+    any = true;
+  }
+  if (!any) return out;
+  rows(got);
+  // what is left, with only the vertices it uses
+  const rest = new Mesh(), map = new Int32Array(V).fill(-1);
+  for (let t = 0; t < T; t++) {
+    if (gone[t]) continue;
+    const vv = [0, 0, 0];
+    for (let k = 0; k < 3; k++) {
+      const v = I[t * 3 + k];
+      if (map[v] < 0) { map[v] = rest.verts; rest.vert(P.subarray(v * 3, v * 3 + 3), N.subarray(v * 3, v * 3 + 3), U[v * 2], U[v * 2 + 1], C.subarray(v * 4, v * 4 + 4), X[v]); }
+      vv[k] = map[v];
+    }
+    rest.tri(vv[0], vv[1], vv[2], Mt[t]);
+  }
+  return rest;
+}
+/** A piece lifted out of the house being made: its shape, place, tint, turn. */
+type Got = { sh: Shape; m: number[]; tint: number[] | null; ang: number };
+/**
+ * Pieces of one shape in a row at even steps (dentils, balusters, brackets under a cornice): with REP_ROW=n (8, say) up to n of them become one thing, a mesh of so many (a
+ * row), where the tile has that row twice or more. Off by default: on a Mission tile it takes a sixth of the places and adds a twelfth to the triangles.
+ */
+type Row = { sh: Shape; k: number; step: number[]; m: number[]; tint: number[] | null; each: number[][] };
+const rowsAll: Row[] = [], REP_ROW = Number(process.env.REP_ROW ?? 1);
+/**
+ * Finds the rows among a house's pieces: of one shape, turn and tint, the step between two that is most common (up to 1.5 m, to the millimetre), then chains of pieces each
+ * that step from the one before it (to 0.2 mm); then the next most common step among the pieces left, three times.
+ */
+function rows(got: Got[]) {
+  const by = new Map<string, Got[]>(), id = new Map<Shape, number>();
+  for (const g of got) {
+    if (!id.has(g.sh)) id.set(g.sh, id.size);
+    const k = `${id.get(g.sh)} ${Math.round(g.ang * 1800 / Math.PI)} ${g.tint ? g.tint.join(",") : "-"}`, l = by.get(k);
+    if (l) l.push(g); else by.set(k, [g]);
+  }
+  const single = (g: Got) => { g.sh.places.push(g.m); g.sh.tints.push(g.tint); };
+  const cell = (x: number, y: number, z: number) => `${Math.round(x * 500)},${Math.round(y * 500)},${Math.round(z * 500)}`;
+  for (const all of by.values()) {
+    let left = all;
+    for (let round = 0; round < 3 && left.length >= 2 && REP_ROW >= 2 && left.length <= 600; round++) {
+      const count = new Map<string, { d: number[]; n: number }>();
+      for (let i = 0; i < left.length; i++) for (let j = i + 1; j < left.length; j++) {
+        let d = [3, 7, 11].map((c) => left[j].m[c] - left[i].m[c]);
+        const l = Math.hypot(d[0], d[1], d[2]);
+        if (l < 0.01 || l > 1.5) continue;
+        if (d[0] < -1e-4 || (Math.abs(d[0]) <= 1e-4 && (d[1] < -1e-4 || (Math.abs(d[1]) <= 1e-4 && d[2] < 0)))) d = d.map((v) => -v);
+        const k = d.map((v) => Math.round(v * 1000)).join(","), e = count.get(k);
+        if (e) e.n++; else count.set(k, { d, n: 1 });
+      }
+      let best: { d: number[]; n: number } | null = null;
+      for (const e of count.values()) if (!best || e.n > best.n) best = e;
+      if (!best) break;
+      const d = best.d, at = new Map<string, Got[]>();
+      for (const g of left) { const k = cell(g.m[3], g.m[7], g.m[11]), l = at.get(k); if (l) l.push(g); else at.set(k, [g]); }
+      const near = (x: number, y: number, z: number) => {
+        const cx = Math.round(x * 500), cy = Math.round(y * 500), cz = Math.round(z * 500);
+        for (let a2 = -1; a2 <= 1; a2++) for (let b2 = -1; b2 <= 1; b2++) for (let c2 = -1; c2 <= 1; c2++) for (const g of at.get(`${cx + a2},${cy + b2},${cz + c2}`) ?? []) if (Math.abs(g.m[3] - x) <= 2e-4 && Math.abs(g.m[7] - y) <= 2e-4 && Math.abs(g.m[11] - z) <= 2e-4) return g;
+        return null;
+      };
+      const next = new Map<Got, Got>(), hasPrev = new Set<Got>();
+      for (const g of left) { const q = near(g.m[3] + d[0], g.m[7] + d[1], g.m[11] + d[2]); if (q && q !== g) { next.set(g, q); hasPrev.add(q); } }
+      const used = new Set<Got>();
+      for (const g of left) {
+        if (hasPrev.has(g) || !next.has(g)) continue;
+        const run: Got[] = [g];
+        for (let q = next.get(g); q && !used.has(q) && run.length < 4096; q = next.get(q)) run.push(q);
+        if (run.length < 2) continue;
+        run.forEach((q) => used.add(q));
+        let i = 0;
+        while (i < run.length) {
+          const n = run.length - i, k = n >= REP_ROW ? REP_ROW : n >= 4 ? 4 : n >= 2 ? 2 : 1;
+          if (k === 1) single(run[i]);
+          else {
+            const h = run[i], c = h.m[0], sn = h.m[8];
+            rowsAll.push({ sh: h.sh, k, step: [c * d[0] + sn * d[2], d[1], -sn * d[0] + c * d[2]], m: h.m, tint: h.tint, each: run.slice(i, i + k).map((q) => q.m) });
+          }
+          i += k;
+        }
+      }
+      left = left.filter((g) => !used.has(g));
+    }
+    left.forEach(single);
+  }
+}
+let liftMs = 0;
+const tmLift = (o: Mesh) => { const t = Date.now(), r = lift(o); liftMs += Date.now() - t; return r; };
+/**
+ * The meshes of the shapes the tile has more than once, with their places; those it has once in a mesh of its own. Returns the meshes that are placed. A shape's mesh is
+ * named by what is in it, so that two tiles that have the same give it the same name (CONTRACT.md).
+ */
+function placeShapes(): Set<number> {
+  const placed = new Set<number>();
+  if (!part) return placed;
+  const once = new Mesh();
+  if (REP_DEBUG) {
+    // the pieces that stand once, by material and number of triangles
+    const by = new Map<string, { n: number; tris: number; ex: string[] }>();
+    for (const sh of shapesAll) if (sh.places.length === 1) { const w = repWhat.get(sh) ?? "", g = w.replace(/ size .*/, ""); const e = by.get(g) ?? { n: 0, tris: 0, ex: [] }; e.n++; e.tris += sh.tris; if (e.ex.length < 4) e.ex.push(w.replace(/^.* size /, "")); by.set(g, e); }
+    for (const [g, e] of [...by].sort((a, b) => b[1].tris - a[1].tris).slice(0, 30)) console.log("ornament once:", g, "pieces", e.n, "triangles", e.tris, "e.g.", e.ex.join(" | "));
+    for (const [g, e] of [...repLarge].sort((a, b) => (b[1][0] as number) - (a[1][0] as number)).slice(0, 30)) console.log("ornament large:", g, "triangles", e[0], "pieces", e[1], "e.g.", e[2]);
+  }
+  // rows that the tile has at least twice (the same shape, as many, the same step to 0.2 mm) are made meshes of their own; the others go back to their pieces
+  const rowBins = new Map<string, { sh: Shape; k: number; step: number[]; rows: Row[] }[]>(), rowShapes: Shape[] = [];
+  for (const r of rowsAll) {
+    const key = `${shapesAll.indexOf(r.sh)} ${r.k} ${r.step.map((v) => Math.round(v * 1000)).join(" ")}`;
+    let bin = rowBins.get(key);
+    if (!bin) rowBins.set(key, (bin = []));
+    let e = bin.find((q) => q.step.every((v, c) => Math.abs(v - r.step[c]) <= 2e-4));
+    if (!e) bin.push((e = { sh: r.sh, k: r.k, step: r.step, rows: [] }));
+    e.rows.push(r);
+  }
+  for (const bin of rowBins.values()) for (const e of bin) {
+    if (e.rows.length < 2) { for (const r of e.rows) r.each.forEach((m) => { r.sh.places.push(m); r.sh.tints.push(r.tint); }); repStats.rowsBack += e.rows.length; continue; }
+    const b = e.sh, nv = b.pos.length / 3, k = e.k;
+    const sh: Shape = { pos: new Float32Array(nv * 3 * k), nrm: new Float32Array(nv * 3 * k), uv: new Float32Array(nv * 2 * k), col: new Uint8Array(nv * 4 * k), x: new Uint32Array(nv * k), idx: new Uint32Array(b.idx.length * k), mats: new Uint16Array(b.tris * k), tris: b.tris * k, one: b.one, places: [], tints: [] };
+    for (let q = 0; q < k; q++) {
+      for (let v = 0; v < nv; v++) for (let c = 0; c < 3; c++) sh.pos[(q * nv + v) * 3 + c] = b.pos[v * 3 + c] + e.step[c] * q;
+      sh.nrm.set(b.nrm, q * nv * 3); sh.uv.set(b.uv, q * nv * 2); sh.col.set(b.col, q * nv * 4); sh.x.set(b.x, q * nv); sh.mats.set(b.mats, q * b.tris);
+      for (let i = 0; i < b.idx.length; i++) sh.idx[q * b.idx.length + i] = b.idx[i] + q * nv;
+    }
+    for (const r of e.rows) { sh.places.push(r.m); sh.tints.push(r.tint); }
+    rowShapes.push(sh); repStats.rows++; repStats.rowPlaces += e.rows.length;
+  }
+  shapesAll.push(...rowShapes);
+  const named = shapesAll.filter((sh) => sh.places.length >= REP_MIN_USES).map((sh) => {
+    const h = createHash("sha1");
+    for (const a of [sh.pos, sh.nrm, sh.uv, sh.col, sh.x, sh.idx]) h.update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+    h.update([...sh.mats].map((m) => mats[m].name).join("|"));
+    return { sh, name: `ornament ${h.digest("hex").slice(0, 16)}` };
+  }).sort((a, b) => (a.name < b.name ? -1 : 1));
+  for (const { sh, name } of named) {
+    const k = part.mesh({ name, pos: sh.pos, nrm: sh.nrm, uv: sh.uv, col: sh.col, x: sh.x, idx: sh.idx, mats: sh.mats });
+    placed.add(k);
+    sh.places.forEach((m, i) => part.instance(k, m, sh.tints[i] ? { tint: sh.tints[i] } : {}));
+    repStats.shared++; repStats.places += sh.places.length; repStats.sharedTris += sh.tris; repStats.drawnTris += sh.tris * sh.places.length;
+  }
+  const back = (l: number) => Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
+  for (const sh of shapesAll) {
+    repStats.kinds++;
+    if (!sh.places.length || sh.places.length >= REP_MIN_USES) continue;
+    sh.places.forEach((m, pi) => {
+    const tint = sh.tints[pi], base = once.verts, p = [0, 0, 0], n = [0, 0, 0], c = [0, 0, 0, 0];
+    for (let v = 0; v < sh.pos.length / 3; v++) {
+      const x = sh.pos[v * 3], y = sh.pos[v * 3 + 1], z = sh.pos[v * 3 + 2], nx = sh.nrm[v * 3], ny = sh.nrm[v * 3 + 1], nz = sh.nrm[v * 3 + 2];
+      p[0] = m[0] * x + m[2] * z + m[3]; p[1] = y + m[7]; p[2] = m[8] * x + m[10] * z + m[11];
+      n[0] = m[0] * nx + m[2] * nz; n[1] = ny; n[2] = m[8] * nx + m[10] * nz;
+      for (let k = 0; k < 3; k++) c[k] = tint ? back(tint[k]) : sh.col[v * 4 + k];
+      c[3] = sh.col[v * 4 + 3];
+      once.vert(p, n, sh.uv[v * 2], sh.uv[v * 2 + 1], c, sh.x[v]);
+    }
+    for (let t = 0; t < sh.tris; t++) once.tri(base + sh.idx[t * 3], base + sh.idx[t * 3 + 1], base + sh.idx[t * 3 + 2], sh.mats[t]);
+    repStats.once++; repStats.onceTris += sh.tris;
+    });
+  }
+  once.write(part, "ornament once");
+  shapeBins.clear(); shapesAll.length = 0; rowsAll.length = 0;
+  return placed;
+}
+
 if (ROOMS_TILES) want.sort((a, b) => ITEM_TILES.indexOf(a.it) - ITEM_TILES.indexOf(b.it));
 /** Writes what items gets of one tile and starts the next empty: a house's records are in the tile of its middle. */
 let tileNow: string | null = null;
@@ -6819,7 +7222,7 @@ for (const w of want) {
   ringTrueNow = w.ring;
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
-  houseNow = String(json.buildings![i].id); houseKeyNow = [...houseNow].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7) + 0.5; shopRoomsNow = [];
+  houseNow = String(json.buildings![i].id); houseKeyNow = [...houseNow].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7) + 0.5; houseUseNow = json.buildings![i].use ?? ""; shopRoomsNow = [];
   { const b = json.buildings![i], top = Math.max(...b.parts.map((p) => p.y1)); towerNow = { top, crown: b.use === "office" && top - b.base > 50 && fh(houseKeyNow * 5.3 + 0.1) < 0.67 }; } spotsNow = []; frontsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
@@ -6916,7 +7319,7 @@ for (const w of want) {
   if (north) { northTally[0] += out.verts - v0; northTally[1] += out.idx.n / 3 - f0; }
   if (FAR_MODE && w.ring === "C") { const l = farMiddle ? farLevels.middle : farLevels.full; l[0]++; l[1] += out.idx.n / 3 - f0; }
   if (ring === "D") { const band = d < 600 ? "<600" : d < 800 ? "<800" : d < 1200 ? "<1200" : d < 2000 ? "<2000" : "more"; byFar[band] = (byFar[band] ?? 0) + out.idx.n / 3 - f0; }
-  if (near && part) out.write(part, key);
+  if (near && part) (REPEAT ? tmLift(out) : out).write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
 }
 flushTile();
@@ -6954,7 +7357,7 @@ if (CELL && !DRY && DATA && want.length) {
 console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("houses new, middling, run down:", yearStats.houses.join(", "), "pieces of wall under a sill, cornice, belt or bay found here:", yearStats.drips, "of", yearStats.pieces);
 console.log("empty shops:", JSON.stringify(emptyStats));
-if (CELL) console.log("tile", PART_NAME, "fronts on GROUND's ground:", regroundStats.fronts, "of them side or back walls along an alley or lane, now fronts:", regroundStats.alleys, "mean move at their start", (regroundStats.moved / Math.max(1, regroundStats.fronts)).toFixed(3), "m, most", regroundStats.most.toFixed(2), "m");
+if (CELL) console.log("tile", PART_NAME, "fronts on GROUND's ground:", regroundStats.fronts, "of them side or back walls along an alley or lane, now fronts:", regroundStats.alleys, "of those party walls with the walk before them:", regroundStats.party, regroundStats.partyM.toFixed(0), "m, longest", regroundStats.partyAt.sort((a, c) => c[0] - a[0]).slice(0, 5).map((v) => v[1]).join("; "), "mean move at their start", (regroundStats.moved / Math.max(1, regroundStats.fronts)).toFixed(3), "m, most", regroundStats.most.toFixed(2), "m");
 console.log("front doors:", JSON.stringify(entStats), "room depths given up for a door's recess:", roomsByDoors, "houses with the city's numbers:", Object.keys(ADDR).length);
 console.log("window panes:", JSON.stringify(paneStats), "dressed in other cuts:", JSON.stringify(dressCuts), "cats:", JSON.stringify(catStats), "floor lamps:", floorLamps);
 console.log("tags at the street:", JSON.stringify(tagStats), "rust under tie-rod plates:", JSON.stringify(rustStats), "cracks from window corners:", JSON.stringify(crackStats));
@@ -6975,7 +7378,7 @@ console.log("plain homes' windows: plants", plainStats.plants, "lamps", plainSta
 console.log("shop fronts closed down to their panes:", closedFronts, "panes partly beside their room, dark behind that part:", closedBeside, "room ends walled between glass and front:", closedJambs, "bay sides walled:", baySides);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
-console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
+console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, "wholly higher than", BOARDS_HIGH, "m", sidingStats.high, JSON.stringify(sidingStats.why));
 console.log("plain windows (in full near a street, a street's upper floors, unseen or over 40 m):", plainCount.join(", "), "rooms whose back wall shines when lit:", roomGlow.rooms, "lumens taken from their lamps:", Math.round(roomGlow.lumens), "offices over the ground floor lit by their panels and back wall alone:", officeLampless);
 if (process.env.TRI_PROFILE) console.log("triangles by what made them:", JSON.stringify(Object.entries(triBy).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, Math.round(v)])));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
@@ -6993,7 +7396,9 @@ if (part && !part.json.meshes.length) {
   console.log(`${PART_NAME}: no houses, no part`);
 } else if (part) {
   for (const { m } of mats) part.material(m);
-  part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));
+  const placed = REPEAT ? placeShapes() : new Set<number>();
+  if (REPEAT) console.log("ornament as things: triangles taken out of the houses", repStats.lifted, "pieces looked at", repStats.pieces, "left in: triangles of small pieces", repStats.small, "of large ones", repStats.large, "shapes", repStats.kinds, "of them placed", repStats.shared, "times", repStats.places, "with triangles", repStats.sharedTris, "drawn", repStats.drawnTris, "once (back in a mesh of the tile)", repStats.once, "triangles", repStats.onceTris, "pieces compared", repStats.compared, "rows made meshes", repStats.rows, "placed", repStats.rowPlaces, "rows back to their pieces", repStats.rowsBack, `${(liftMs / 1000).toFixed(1)} s`);
+  part.json.meshes.forEach((_m: unknown, k: number) => { if (!placed.has(k)) part.instance(k); });
   if (CELL) writeFileSync(join(part.dir, "yards.json"), JSON.stringify({ about: "yards behind houses of flats (houses.ts backyards): world x, z of the rear wall's ends, outward normal, depth free of houses and streets (m), ground height, and what stands in it (fence, shed, stairs); for ITEMS' trees", yards: yardsOut }));
   part.done();
 }
