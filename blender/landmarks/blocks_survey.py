@@ -29,7 +29,8 @@ BLOCKS = {
     "post_powell_store": ["w32863589"],
     "main_library": ["San Francisco Public Library - Main Library"],
     "moscone_north": ["Moscone Convention Center North"],
-    "moscone_south": ["Moscone Convention Center South", "George R Moscone Convention Center", "Moscone Convention Center Ballroom"],
+    "moscone_south": ["Moscone Convention Center South", "George R Moscone Convention Center"],
+    "moscone_ballroom": ["Moscone Convention Center Ballroom"],
 }
 
 
