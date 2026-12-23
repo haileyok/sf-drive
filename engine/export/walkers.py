@@ -8,7 +8,7 @@ ONE skeleton for everybody (SKELETON: parents before children, at most 64). At r
 (x to the person's right, y up, z where they look), so a bone at rest is only a place: the offset from its parent. A person differs only by those
 offsets and the height of the hips; every clip fits everybody.
 
-A clip, 30 frames a second: per bone its turn against its parent as a quaternion, and the place of the hips divided by the height of the hips (a
+A clip, 30 frames a second (standing ones 15, FPS_STAND: they move slowly, and the card goes between frames): per bone its turn against its parent as a quaternion, and the place of the hips divided by the height of the hips (a
 looped clip walks on the spot: the way it covers is `metres`, per cycle and divided by the height of the hips, so that no foot slides).
 moves.bin: Int16 little endian, per frame: hips x, y, z (/8192) and one unused, then per bone x, y, z, w (/32767).
 
@@ -29,6 +29,7 @@ import people as crowd  # noqa: E402
 STAGE = Path.home() / "scratch-ref/sf-drive/work/walkers/stage"
 GROUND = Path.home() / "scratch-ref/sf-drive/engine/parts"
 FPS = 30
+FPS_STAND = 15
 
 SKELETON = [("hips", None), ("spine", "hips"), ("spine2", "spine"), ("chest", "spine2"), ("neck", "chest"), ("head", "neck")]
 for _s in "LR":
@@ -132,7 +133,7 @@ class Source:
     def clip(self, body, name, J):
         """a crowd clip for body `body` in this skeleton's terms (from_matrices); every one of them is closed: walks are cycles, standing ends as it began"""
         c = self.c.clips[name]
-        return from_matrices(self.c.moves[body, c["first"]:c["first"] + c["moments"]], J, c["stride"], c["seconds"], True)
+        return from_matrices(self.c.moves[body, c["first"]:c["first"] + c["moments"]], J, c["stride"], c["seconds"], True, fps=FPS_STAND if name.startswith("stand") else FPS)
 
 
 def closing():
@@ -150,9 +151,9 @@ def about(axis, deg):
     return np.array([*(np.asarray(axis) * math.sin(t)), math.cos(t)])
 
 
-def from_matrices(M, J, stride, seconds, loop, close=0.):
+def from_matrices(M, J, stride, seconds, loop, close=0., fps=FPS):
     """a clip as the crowd's are kept (moments, 24 bones, 3, 4: each bone placed * inverse(rest), blender/people/moves.py lay) in this skeleton's
-    terms, for joints at rest J: local turns (frames, bones, 4), hips (frames, 3) in metres, seconds and metres a cycle; resampled to FPS, a looped
+    terms, for joints at rest J: local turns (frames, bones, 4), hips (frames, 3) in metres, seconds and metres a cycle; resampled to fps, a looped
     clip without its last frame doubled. The hand's own bones close by `close` (CLOSE); spine2 takes half of the chest's turn"""
     n = len(M); G = quat(M[..., :3])                                                                   # turns against rest, per crowd bone
     Wt = np.zeros((n, len(NAMES), 4))
@@ -168,7 +169,7 @@ def from_matrices(M, J, stride, seconds, loop, close=0.):
     for t in range(1, n):                                                                               # one sign along time
         Wt[t] *= np.sign((Wt[t] * Wt[t - 1]).sum(-1, keepdims=True) + 1e-12)
     hips = np.einsum("tij,j->ti", M[:, CB["hips"], :, :3], J[0]) + M[:, CB["hips"], :, 3]
-    frames = max(2, round(seconds * FPS))
+    frames = max(2, round(seconds * fps))
     # resample: frame f at moment f * n / frames (looped: wrapping round)
     t_ = np.arange(frames) * n / frames if loop else np.arange(frames) * (n - 1) / max(frames - 1, 1)
     i0 = np.floor(t_).astype(int); u = (t_ - i0)[:, None]; i1 = (i0 + 1) % n if loop else np.minimum(i0 + 1, n - 1)
@@ -185,7 +186,7 @@ def from_matrices(M, J, stride, seconds, loop, close=0.):
     local /= np.linalg.norm(local, axis=-1, keepdims=True)
     for t in range(frames):
         local[t] *= np.where(local[t, :, 3:] < 0, -1, 1)                                                # w >= 0: the card turns signs to match anyway
-    return dict(local=local, hips=Hr, seconds=frames / FPS, metres=stride, loop=loop, world=Wr)
+    return dict(local=local, hips=Hr, seconds=frames / fps, metres=stride, loop=loop, world=Wr)
 
 
 def chain(local, hips, J):
