@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from skyline import *  # noqa
 
 D = block("345_california")
+entry(D, (0, 1), "345 CALIFORNIA")
 S = D.site
 _spires = D.levels[-1][1]                              # the two tops as the lidar has them, each under its point
 D.levels = D.levels[:-1]

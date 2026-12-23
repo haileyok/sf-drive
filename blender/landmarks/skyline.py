@@ -22,10 +22,86 @@ def is_plant(z0, z1):
     return z1 - z0 < 12.0
 
 
+ENTRY = {}                                     # the tower's main door: model point and outward normal of its side, the number over it
+DOORGLASS = lambda: plain("skyline_door_glass", "#ffffff", .05, 0, double=True)
+STEEL = lambda: plain("skyline_steel", "#c2c5c6", .28, 1.0)
+SHRUB = lambda: plain("skyline_shrub", "#4a5f3b", .95, 0)
+SOIL = lambda: plain("skyline_soil", "#3b3027", 1.0, 0)
+
+
+def entry(D, facing, text):
+    """the main door in the middle of the side of the outline that looks most nearly `facing` (world x east, z north), longer sides preferred;
+    `text` goes over it in steel letters (the building's number and street, never a firm's name)"""
+    r = D.ring
+    best = None
+    for i in range(len(r)):
+        a, b = r[i], r[(i + 1) % len(r)]
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L < 9:
+            continue
+        t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        n = (t[1], -t[0])
+        sc = (-n[0] * facing[0] - n[1] * facing[1]) * (1 + min(L, 40) / 40)
+        if best is None or sc > best[0]:
+            best = (sc, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), n)
+    ENTRY.update(p=best[1], n=best[2], text=text)
+
+
+def door(B, w, u, z0, text):
+    """a revolving door in a glass drum standing out from the front, a steel canopy over it with the number on its edge"""
+    c = w.P(u, z0, 1.55)
+    r, seg = 1.4, 20 if B.fine else 10
+    with B.paint((1, 1, 1), 0):
+        B.cyl((c[0], c[1], z0 + .03), (c[0], c[1], z0 + 2.55), r, None, DOORGLASS(), seg)
+        with B.put(c[0], c[1], angle=math.degrees(math.atan2(w.t.y, w.t.x)) + 20):
+            for k in range(4):
+                with B.put(angle=90 * k):
+                    B.box((r / 2, 0, z0 + 1.3), (r - .12, .025, 2.45), DOORGLASS(), 0)
+    with B.paint(col("#b9bcbd"), .02):
+        B.cyl((c[0], c[1], z0 + 1.0), (c[0], c[1], z0 + 2.55), .05, None, STEEL(), 8)
+        B.cyl((c[0], c[1], z0), (c[0], c[1], z0 + .04), r + .08, None, STEEL(), seg, cap1=True)
+        B.cyl((c[0], c[1], z0 + 2.55), (c[0], c[1], z0 + 2.85), r + .08, None, STEEL(), seg, cap0=True, cap1=True)
+        w.slab(u - 3.4, u + 3.4, z0 + 3.9, z0 + 4.25, 0.0, 3.3, STEEL(), "FTBLR")              # canopy
+        for e in (-3.2, 3.2):
+            B.cyl(w.P(u + e, z0 + 4.25, 3.15), w.P(u + e * .6, z0 + 6.0, .1), .03, None, STEEL(), 6)   # its tie rods
+    if text:
+        h = .32
+        wd = min(6.2, len(text) * h * .78)
+        with B.paint(col("#d6d8d8"), 0):
+            letters(B, w, text, u - wd / 2, z0 + 3.96, h, 3.3, 3.34, STEEL(), STEEL(), width=wd, stroke=.16)
+
+
+def planters(B, w, z0, skip=()):
+    """granite planters with clipped shrubs along a long street side, clear of the door"""
+    n = int((w.L - 4) // 9)
+    for k in range(n):
+        u = 2 + (w.L - 4) * (k + .5) / n
+        if any(abs(u - q) < 4.5 for q in skip):
+            continue
+        with B.paint(col("#9c968e"), .04):
+            w.slab(u - 1.2, u + 1.2, z0, z0 + .62, 1.0, 2.2, M.granite, "FTLR")
+        with B.paint((1, 1, 1), .05):
+            w.slab(u - 1.08, u + 1.08, z0 + .5, z0 + .58, 1.12, 2.08, SOIL(), "T")
+        with B.paint((1, 1, 1), .12):
+            for j, e in enumerate((-.6, 0, .6)):
+                q = w.P(u + e, z0 + .9, 1.6)
+                B.sphere(q, .48 - .06 * (j % 2), SHRUB(), 8 if B.fine else 5, 5 if B.fine else 3, sz=.8)
+
+
 def lobby(B, w, z0, z1, street, shop, tint, bay=7.5):
-    """the lobby floor on the street; returns where the tower's front begins"""
+    """the lobby floor on the street, with the main door on its side, planters along the long sides; returns where the tower's front begins"""
     if street and z1 - z0 > shop + 6 and w.L > 4:
         store(B, w, 0, w.L, z0, z0 + .25 + shop, bay=bay, tint=tint)
+        doors = []
+        if ENTRY:
+            p, n = ENTRY["p"], ENTRY["n"]
+            if w.n.x * n[0] + w.n.y * n[1] > .95 and abs((p[0] - w.a.x) * w.n.x + (p[1] - w.a.y) * w.n.y) < 2.5:
+                u = (p[0] - w.a.x) * w.t.x + (p[1] - w.a.y) * w.t.y
+                if 4 < u < w.L - 4:
+                    door(B, w, u, z0 + .25, ENTRY["text"])
+                    doors.append(u)
+        if w.L > 14:
+            planters(B, w, z0 + .25, doors)
         return z0 + .25 + shop
     return z0
 
@@ -204,4 +280,6 @@ def street_eyes(D, far=60.0, high=None):
     return [((n[0] * far + t[0] * 25, n[1] * far + t[1] * 25, 1.7), (0.0, 0.0, 30.0), 70, 0),
             ((-n[0] * far - t[0] * 30, -n[1] * far - t[1] * 30, 1.7), (0.0, 0.0, 30.0), 70, 0),
             ((n[0] * hi * 1.6 - t[0] * hi * .8, n[1] * hi * 1.6 - t[1] * hi * .8, hi * .9), (0.0, 0.0, hi * .75), 40, 0),
-            ((mx + n[0] * 16 - t[0] * 12, my + n[1] * 16 - t[1] * 12, 1.7), (mx, my, 14.0), 76, 0)]
+            ((mx + n[0] * 16 - t[0] * 12, my + n[1] * 16 - t[1] * 12, 1.7), (mx, my, 14.0), 76, 0)] + \
+        ([((ENTRY["p"][0] + ENTRY["n"][0] * 13 + ENTRY["n"][1] * 7, ENTRY["p"][1] + ENTRY["n"][1] * 13 - ENTRY["n"][0] * 7, 1.7),
+           (ENTRY["p"][0], ENTRY["p"][1], 3.5), 70, 0)] if ENTRY else [])

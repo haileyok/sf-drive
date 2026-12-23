@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from skyline import *  # noqa
 
 D = block("marriott_marquis")
+entry(D, (-0.7, 0.7), "780 MISSION")
 S = D.site
 D.levels = [D.levels[i] for i in (0, 3, 9, 10, 12, 13, 14)]      # the base's ten small steps taken as three
 PARTS = layered(D, least=80.0, names=["base", "base", "base", "tower", "step", "step", "crown"])

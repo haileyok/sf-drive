@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from skyline import *  # noqa
 
 D = block("1550_mission")
+entry(D, (-0.7, 0.7), "1550 MISSION")
 S = D.site
 PARTS = layered(D, least=60.0, names=["podium", "podium", "podium", "podium", "tower", "tower", "tower", "top"])
 
