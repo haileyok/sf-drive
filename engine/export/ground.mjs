@@ -9,7 +9,8 @@
  *   SF_TILE=far node engine/export/ground.mjs                              everything beyond the map's tiles -> parts/ground@far
  *
  * A tile's part holds its ground, cut exactly at its border with a skirt 40 cm deep, its ground map (polish, oil, grime, hollows: fine/map.py)
- * and the heights for whoever walks: `ground.pak` (packed, fine/map.py write_pak) and, where fine/map.py made it, `ground.bin` as it was.
+ * and the heights for whoever walks: `ground.pak` (packed, fine/map.py write_pak) and, where fine/map.py made it, `ground.bin` as it was;
+ * where a deck of LANDMARKS' plan runs over the tile, ground.pak has the street below it and `deck.pak` the deck's top (fine/decks.py).
  * SF_PARTS still says where parts go; plain ones go to parts_plain unless it does. SF_GROUND_PREPPED=1: ground_plain.py has run already.
  */
 import { readFileSync, readdirSync, existsSync, copyFileSync, writeFileSync, linkSync } from 'node:fs';
@@ -231,6 +232,12 @@ function tilePart(ci, cj) {
   if (existsSync(pak)) {
     copyFileSync(pak, join(part.dir, 'ground.pak'));
     part.json.ground = { file: 'ground.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK };
+  }
+  // the decks' tops (fine/decks.py), where a deck runs over the tile: ground.pak has the street below them
+  const deck = join(src, 'map', `${ci}_${cj}.deck.pak`);
+  if (existsSync(deck)) {
+    copyFileSync(deck, join(part.dir, 'deck.pak'));
+    part.json.deck = { file: 'deck.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK.replace('(0 other ground, 1 road, 2 kerb top, 3 walk, 255 none: in a building)', '(1 road: a freeway\'s deck, 3 walk: any other deck, 255 none: no deck)') };
   }
   if (existsSync(bin)) {
     copyFileSync(bin, join(part.dir, 'ground.bin'));

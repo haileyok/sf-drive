@@ -237,7 +237,7 @@ def fix_normals(V, F, N):
     bad = l < 1e-3
     N = N / np.maximum(l, 1e-12)[:, None]
     if bad.any():
-        fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+        fn = np.cross(V[F[:, 2]] - V[F[:, 0]], V[F[:, 1]] - V[F[:, 0]])      # the ground's faces are wound so that this one looks out
         acc = np.zeros_like(V)
         for q in range(3):
             np.add.at(acc, F[:, q], fn)

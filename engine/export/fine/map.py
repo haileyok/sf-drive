@@ -133,6 +133,18 @@ def plain_tile(png, pak, i, j, size=512):
     return write_pak(pak, H, hcov, i, j)
 
 
+def deck_pak(pak, tops, i, j):
+    """The decks' tops in the tile packed as the heights are (write_pak): tops [(world triangles (m, 3, 3), kind)], over the grid of the last
+    use_tile."""
+    T = np.concatenate([t[:, :, [0, 2]] for t, _ in tops])
+    A = np.concatenate([np.concatenate([t[:, :, 1:2], np.full((len(t), 3, 1), k)], 2) for t, k in tops])
+    H, hcov = raster(T, A, mode=1)
+    if CORE:
+        c = slice(MARGIN, MARGIN + CORE)
+        H, hcov = H[c, c], hcov[c, c]
+    return write_pak(pak, H, hcov, i, j)
+
+
 def compute(fine, quiet=False):
     """The map (N x N x 4, 0..255, of the core) and the rastered ground (heights and kinds, and where there is any)."""
     t0 = time.time()
