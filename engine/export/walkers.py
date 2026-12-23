@@ -561,7 +561,7 @@ def walk_line(x0, z0, length=24.0):
 
 # ---------------------------------------------------------------- writing
 
-def write(people, clips, walks, out):
+def write(people, clips, walks, out, extra=None):
     out.mkdir(parents=True, exist_ok=True)
     blob = open(out / "walkers.bin", "wb"); at = 0
 
@@ -597,10 +597,10 @@ def write(people, clips, walks, out):
     allf.tofile(out / "moves.bin")
     data = dict(bones=[dict(name=n, parent=p, **({"bend": BEND[n]} if n in BEND else {})) for n, p in zip(NAMES, PARENT)], head=HEAD, tail=[HEAD, BI["tail1"], BI["tail2"]],
                 people=[dict(name=q["name"], hip=round(q["hip"], 4), offsets=np.round([q["J"][b] - (q["J"][p] if p >= 0 else 0) for b, p in enumerate(PARENT)], 4).ravel().tolist(),
-                             **({k: q[k] for k in ("clips", "tall", "pace", "share", "kind") if k in q}),
+                             **({k: q[k] for k in ("clips", "tall", "pace", "share", "kind", "bike", "helmet") if k in q}),
                              **({"sets": q["sets"].ravel().tolist(), "height": round(q["height"], 3)} if "sets" in q else {}))
                         for q in people],
-                clips=cl, walks=walks, frame_bytes=allf.shape[1] * 2)
+                clips=cl, walks=walks, frame_bytes=allf.shape[1] * 2, **(extra or {}))
     json.dump(data, open(out / "moves.json", "w"))
     return data
 
@@ -620,6 +620,10 @@ CROWD = dict(m01=0, w01=3, w02=0, m07=2, w04=0, m05=2, w03=0, m08=0, m10=2, w11=
 
 #: who of the crowd jogs too: those dressed nearest to it (leggings, a fleece, canvas shoes)
 JOG = {"w02", "w19", "w03", "m07", "m24"}
+#: who of the crowd rides a bicycle (walkers_ride.py): all but those in skirts (and who has something in hand)
+RIDE = {"m01", "w02", "m07", "w04", "m05", "m08", "m10", "w11", "m09", "m15", "w19", "m24"}
+#: and which of them has a helmet to put on (another head: walkers_ride.helmet()), in which of its colours: those with nothing on their heads
+HELMET = dict(m01=0, w02=2, w04=4, m05=1, m09=3, w19=5)
 
 
 def holds(q, far=.22):
@@ -631,7 +635,7 @@ def holds(q, far=.22):
 
 
 def main():
-    import walkers_life                                                   # it takes the skeleton from here
+    import walkers_life, walkers_ride                                     # they take the skeleton from here
     names = [a.rstrip("!") for a in sys.argv[1:]] or ["m01"]
     names = [n for a in names for n in (CROWD if a == "crowd" else [a])]
     src = Source(); out = STAGE
@@ -693,10 +697,18 @@ def main():
             if key not in clips:
                 c = src.clip(q["body"], "jog", q["J0"]); c["hips"][:, 1] += q["lift"]; c["hip"] = q["hip"]; c["made_for"] = name
                 check(key, c, q["J"], q["meshes"][0]); clips[key] = c
-        q["clips"] = dict(walk=own["walk"][0], stands=own["stands"], talk=own["talk"], rests=own.get("rests", []), jog=own.get("jog"))
+        # on a bicycle (the traffic's cyclists): one clip for each, fitted to their own legs and arms, and the size of bicycle it is for
+        if name in RIDE and not holds(q):
+            key = f"ride@{name}"; own["ride"] = key
+            c = walkers_ride.ride_clip(q["J"], clips[own["stands"][0]], q["hip"], q["meshes"][0], log=lambda t: print(f"  {key}: {t}", flush=True))
+            c["hip"] = q["hip"]; c["made_for"] = name; c["feet"] = []; clips[key] = c; q["bike"] = round(c["bike"], 4)
+            if name in HELMET:
+                hm, info = walkers_ride.helmet(q, walkers_ride.HELMET_COLOURS[HELMET[name]]); q["meshes"].append(hm); q["helmet"] = True
+                print(f"  {hm['name']}: {info['tris']} triangles more, {info['size']:.2f} times the skull's size, {info['pressed']} corners of hair and scalp pressed in", flush=True)
+        q["clips"] = dict(walk=own["walk"][0], stands=own["stands"], talk=own["talk"], rests=own.get("rests", []), jog=own.get("jog"), ride=own.get("ride"))
     walks = [walk_line(797.0, 2193.0)]
     print("walk:", walks[0]["on_walk"], "of it on the pavement", flush=True)
-    write(people, clips, walks, out)
+    write(people, clips, walks, out, dict(bike=walkers_ride.bike()))
     print("stage:", out, flush=True)
 
 

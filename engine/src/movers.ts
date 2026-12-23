@@ -5,7 +5,7 @@ import { pipeline, type Renderer } from "./renderer";
 import { MOST_LIGHTS, MOVING_LIGHTS } from "./scene";
 import { BONES, Figures, MOST, type Body, type People, type Pose } from "./figures";
 
-export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void; /** somebody whose body bends; `slot` counts figures by themselves, below figures.ts MOST */ figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose): void }
+export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void; /** somebody whose body bends; `slot` counts figures by themselves, below figures.ts MOST */ figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose, /** another head of theirs (a mesh's name; a helmet on) */ head?: string): void }
 export interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number]; /** nearer than so many metres the light lies evenly over the cone */ near?: number }) => void): void }
 /** data: moves_<name>.json; files: where further files of it lie, that name without ".json" */
 type Start = (data: unknown, clock: () => number, files: string) => Mover;
@@ -58,8 +58,8 @@ export class Movers {
     const { eye, data, u } = this, { m, first, meshes } = this.of, n = meshes.get(mesh); if (n === undefined || slot >= m.slots) return; const l = this.level(n, Math.hypot(a[3] - eye[0], a[7] - eye[1], a[11] - eye[2])); if (l < 0) return; const o = (first + slot) * 16;
     for (let k = 0; k < 12; k++) data[o + k] = a[k]; u[o + 12] = n * LEVELS + l + 1; u[o + 13] = x; u[o + 14] = tint;
   }) as Put;
-  private figure = (slot: number, person: string, a: ArrayLike<number>, tint: number, pose: Pose) => {
-    const F = this.figures, eye = this.eye; if (!F || slot >= MOST) return; let k = this.kin.get(person); if (!k) { const { meshes } = this.of; k = [F.names.get(person) ?? -1, meshes.get(`${person} body`) ?? -1, meshes.get(`${person} head`) ?? -1, F.json.tail ? meshes.get(`${person} tail`) ?? -1 : -1]; this.kin.set(person, k); } if (k[0] < 0 || k[1] < 0) return;
+  private figure = (slot: number, person: string, a: ArrayLike<number>, tint: number, pose: Pose, head?: string) => {
+    const F = this.figures, eye = this.eye; if (!F || slot >= MOST) return; const key = head ?? person; let k = this.kin.get(key); if (!k) { const { meshes } = this.of; k = [F.names.get(person) ?? -1, meshes.get(`${person} body`) ?? -1, meshes.get(head ?? `${person} head`) ?? -1, F.json.tail ? meshes.get(`${person} tail`) ?? -1 : -1]; this.kin.set(key, k); } if (k[0] < 0 || k[1] < 0) return;
     const far = Math.hypot(a[3] - eye[0], a[7] - eye[1], a[11] - eye[2]); let l = this.level(k[1], far); if (l < 0) return; while (l < LEVELS && !(this.ready[k[1] * LEVELS + l] && F.fits(this.bodies[k[1] * LEVELS + l]))) l++; if (l >= LEVELS) return;
     const h = k[2] < 0 ? -1 : this.level(k[2], far); const mine = F.add(slot, k[0], a, tint, pose, this.bodies[k[1] * LEVELS + l], FIGURES + slot * 2, h < 0 ? 0 : k[2] * LEVELS + h + 1);
     if (k[3] >= 0 && this.tails < TAILS) { const t = this.level(k[3], far), b = this.bodies[k[3] * LEVELS + t]; if (t >= 0 && b && F.fits(b)) F.add(slot, k[0], a, 0xffffffff, pose, b, SLOTS - TAILS + this.tails++, 0, mine); }
