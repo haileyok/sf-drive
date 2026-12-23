@@ -7,7 +7,7 @@ import type { Scene } from "./scene";
 export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
 export interface Clip { name: string; first: number; frames: number; loop: boolean; metres?: number; feet?: number[][] }
 /** moves_<name>.json of a mover with figures */
-export interface People { bones: { name: string; parent: number; /** share of the leaning (below 1) or, from 1 on, 1 + share of the looking */ bend?: number }[]; head: number; /** three bones on which long hair hangs */ tail?: number[]; people: { name: string; hip: number; offsets: number[] }[]; clips: Clip[] }
+export interface People { bones: { name: string; parent: number; /** share of the leaning (below 1) or, from 1 on, 1 + share of the looking */ bend?: number }[]; head: number; /** three bones on which long hair hangs */ tail?: number[]; people: { name: string; hip: number; offsets: number[]; /** colour sets: per set four garments' colours (rgb, sRGB as a corner's colour), multiplying theirs (wgsl/figure.wgsl skin) */ sets?: number[] }[]; clips: Clip[] }
 /** A unit on the card: its first corner, triangle and node, how many it has, and the first node of each tier of its tree. */
 export interface Body { at: [number, number, number]; n: [number, number, number]; tiers: number[] }
 
@@ -26,7 +26,7 @@ export class Figures {
   static async open(d: GPUDevice, s: Scene, json: People, clips: ArrayBuffer, buffers: { back: GPUBuffer; meshes: GPUBuffer; now: GPUBuffer }, slots: number, mesh: number): Promise<Figures | null> {
     const at = s.stream?.reserve(ROOM); if (!at || json.bones.length > BONES) { console.warn("no room for people who move"); return null; } const f = new Figures(d, json, slots, mesh); f.first = at;
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, buf = (label: string, size: number, usage: number = S) => d.createBuffer({ label, size, usage }), people = new Float32Array(json.people.length * BONES * 2 * 4);
-    json.people.forEach((p, i) => { const rest = [[0, p.hip, 0]]; json.bones.forEach((b, k) => { const o = (i * 2 * BONES + k) * 4, q = o + BONES * 4, own = [p.offsets[k * 3], p.offsets[k * 3 + 1], p.offsets[k * 3 + 2]], up = rest[b.parent]; if (k) rest[k] = [up[0] + own[0], up[1] + own[1], up[2] + own[2]]; people.set([...own, Math.max(0, b.parent)], o); people.set([...rest[k], k ? b.bend ?? 0 : p.hip], q); }); });
+    json.people.forEach((p, i) => { const rest = [[0, p.hip, 0]]; json.bones.forEach((b, k) => { const o = (i * 2 * BONES + k) * 4, q = o + BONES * 4, own = [p.offsets[k * 3], p.offsets[k * 3 + 1], p.offsets[k * 3 + 2]], up = rest[b.parent]; if (k) rest[k] = [up[0] + own[0], up[1] + own[1], up[2] + own[2]]; people.set([...own, Math.max(0, b.parent)], o); people.set([...rest[k], k ? b.bend ?? 0 : p.hip], q); }); const sets = p.sets ?? [], B0 = json.bones.length; for (let r = 0; r * 3 + 2 < sets.length && B0 + r < BONES; r++) people.set([sets[r * 3], sets[r * 3 + 1], sets[r * 3 + 2], 1], (i * 2 * BONES + B0 + r) * 4); });
     const table = buf("people", people.byteLength, S | D), motion = buf("clips", clips.byteLength & ~3, S | D); d.queue.writeBuffer(table, 0, people); d.queue.writeBuffer(motion, 0, clips, 0, clips.byteLength & ~3);
     const C = GPUShaderStage.COMPUTE, ro = [1, 2, 3], layout = d.createBindGroupLayout({ entries: Array.from({ length: 14 }, (_, binding) => ({ binding, visibility: C, buffer: { type: (binding ? (ro.includes(binding) ? "read-only-storage" : "storage") : "uniform") as GPUBufferBindingType, hasDynamicOffset: !binding } })) }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
     f.pipes = await Promise.all(["pose", "skin", "faces", "fit", "stand"].map((e) => pipeline(d, e, code, e, pl)));
@@ -36,7 +36,7 @@ export class Figures {
   begin() { this.n = 0; this.used[0] = this.used[1] = this.used[2] = 0; this.groups.fill(0); }
   /** Is there still room for a copy of this body? */
   fits(b: Body): boolean { return this.n < MOST && this.used[0] + b.n[0] <= ROOM[0] && this.used[1] + b.n[1] <= ROOM[1] && this.used[2] + b.n[2] <= ROOM[2]; }
-  /** One figure of this frame. `slot`: its number, the same from frame to frame; `places`: of body and head among what moves; `head`: the head's mesh + 1, 0: none. */
+  /** One figure of this frame (`tint`: its colour set, a number below 16; the person's sets beyond theirs leave its colours as they are). `slot`: its number, the same from frame to frame; `places`: of body and head among what moves; `head`: the head's mesh + 1, 0: none. */
   add(slot: number, person: number, m: ArrayLike<number>, tint: number, p: Pose, b: Body, places: number, head: number, /** entry of the figure whose tail this is */ of = -1): number {
     const i = this.n++, o = i * WORDS, { data, u, clip, groups, used, first } = this; for (let k = 0; k < 12; k++) data[o + k] = m[k]; let round = 0;
     for (let k = 0; k < 3; k++) { const c = (p.clip[k] ?? 0) * 3, s = p.share[k] ?? 0; u[o + 12 + k] = clip[c]; u[o + 16 + k] = clip[c + 1]; if (clip[c + 2]) round |= 1 << k; data[o + 20 + k] = p.at[k] ?? 0; data[o + 24 + k] = s; } u[o + 15] = round; u[o + 19] = person; data[o + 28] = p.lean[0]; data[o + 29] = p.lean[1]; data[o + 30] = p.look[0]; data[o + 31] = p.look[1];

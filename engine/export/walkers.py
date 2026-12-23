@@ -214,6 +214,34 @@ def contacts(loc, hips, J, seconds):
     return out
 
 
+def meets(c, walk, J):
+    """for each frame of a clip that goes somewhere (its corners as they are against its root), the point of the walk's cycle (0 .. 1) where the
+    foot planted then stands as far ahead of the body as the walk has the same foot planted; -1 where neither foot is planted. A walk let go of
+    hands over to such a clip there without the planted foot sliding"""
+    def feet(cl):
+        G, P = chain(cl["local"], cl["hips"], J)
+        return {s: (P[:, BI["foot" + s]] + P[:, BI["toe" + s]]) / 2 for s in "LR"}
+    W, S = feet(walk), feet(c); n = len(walk["local"]); out = []
+    low = {s: W[s][:, 1].min() for s in "LR"}
+    r = c["root"]; cs, sn = np.cos(r[:, 2]), np.sin(r[:, 2])
+    on = {s: np.c_[cs * S[s][:, 0] + sn * S[s][:, 2] + r[:, 0], -sn * S[s][:, 0] + cs * S[s][:, 2] + r[:, 1]] for s in "LR"}     # on the ground
+    back = walk["metres"] / n                                                                              # the walk's ground goes back so far a frame
+    for f in range(len(c["local"])):
+        best, at = .03, -1.0
+        for s in "LR":
+            y, z = S[s][f, 1], S[s][f, 2]
+            if y > low[s] + .02 or (f and np.hypot(*(on[s][f] - on[s][f - 1])) > .006):
+                continue
+            for i in range(n):
+                if W[s][i, 1] > low[s] + .02 or abs(W[s][i, 2] - W[s][i - 1, 2] + back) > .006:
+                    continue
+                d = abs(W[s][i, 2] - z)
+                if d < best:
+                    best, at = d, i / n
+        out.append(round(at, 3))
+    return out
+
+
 def slide(loc, hips, J, metres):
     """how far a planted foot slides on the ground, metres a frame at most: its lowest point (heel or ball), wherever it is within 4 mm of the
     ground, in the ground's frame (the clip walks on the spot, the ground goes back by `metres` a cycle)"""
@@ -247,8 +275,36 @@ def soles(m, c, J, low=.0015):
 
 # ---------------------------------------------------------------- a body
 
-def body(src, name, out):
-    """one person of the crowd as a walker: body (bending) and head (rigid), in the resting pose; materials as people.py writes them for a look"""
+# the garments a colour set changes, in the order of a set's four colours (figure.wgsl skin: the corner's colour alpha says which, 1 to 4)
+GARMENTS = ("top", "jacket", "legs", "shoes")
+PART = {v: k for k, v in crowd.TINTED.items()}
+SETS = 3
+
+
+def colour_sets(L, n=SETS):
+    """up to n colour sets of a look, for each garment it has one of the options of its palette (looks.py tint): the first set the look's own (option 0
+    everywhere), each further one for every garment the option least like those of the sets before (lightness counts twice), shoes only every other
+    time. Sets that come out alike are left out"""
+    T = L["tint"]; out = [{g: 0 for g in GARMENTS if g in T}]
+    for k in range(1, n):
+        s = {}
+        for g in out[0]:
+            o = np.array(T[g], float)
+            if len(o) < 2 or (g == "shoes" and k % 2 == 0):
+                s[g] = out[-1][g]; continue
+            ok = np.sqrt(np.maximum(o, 1e-4)); lit = ok.mean(1)
+            far = [min(np.linalg.norm(ok[i] - ok[q[g]]) + abs(lit[i] - lit[q[g]]) for q in out) for i in range(len(o))]
+            s[g] = int(np.argmax(far))
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def body(src, name, out, skin=0):
+    """one person of the crowd as a walker: body (bending) and head (rigid), in the resting pose; materials as people.py writes them for a look.
+    `skin`: the option of the look's palette for skin (and hair). Colour sets (colour_sets): the picture has each garment in the lightest colour any set
+    gives it, channel by channel; a set multiplies that by its own (moves.json people[].sets, sRGB as the card unpacks a corner's colour), on the
+    corners of that garment only (their colour's alpha: 1 + its place in GARMENTS)"""
     look = crowd.Look(name); L = src.c.looks[name]; k = L["body"]
     # the crowd's bodies stand barefoot on y = 0 as their clips were laid; shod they stand higher by the soles of their shoes
     lift = float(-look.v[:, 1].min()); up = np.array([0, lift, 0])
@@ -262,8 +318,24 @@ def body(src, name, out):
     fb, fh = f[~head], f[head]
     edge = np.intersect1d(np.unique(fb), np.unique(fh))
     W[edge] = 0; W[edge, HEAD] = 1
-    pal = {kk: [float(c) for c in L["tint"][kk][0]] for kk in crowd.TINTED.values() if kk in L["tint"]}
+    T = L["tint"]; sets = colour_sets(L)
+    pal = {kk: [float(c) for c in T[kk][min(skin, len(T[kk]) - 1) if kk in ("skin", "hair") else 0]] for kk in crowd.TINTED.values() if kk in T}
+    for g in sets[0]:
+        pal[g] = np.max([T[g][s[g]] for s in sets], 0).tolist()
     c, d = crowd.pictures(look, pal, out, f"walker_{name}")
+    # how much of the palette's colour each garment takes (people.pictures: c * (1 + tint * (2 * colour - 1))), on the whole
+    size = look.pics["colour"].shape[0]; part = crowd.parts_map(look, size); tm = look.pics["tint"]
+    mult = np.ones((len(sets), len(GARMENTS), 3))
+    for j, g in enumerate(GARMENTS):
+        if g not in sets[0]:
+            continue
+        t = float(tm[part == PART[g]].mean()) if (part == PART[g]).any() else 1.0
+        for i, s in enumerate(sets):
+            mult[i, j] = (1 + t * (2 * np.array(T[g][s[g]]) - 1)) / (1 + t * (2 * np.array(pal[g]) - 1))
+    # the garment of each corner, by the triangles it belongs to
+    tp = p[f[:, 0]]; vg = np.full(len(look.v), 255, np.uint8)
+    for j, g in enumerate(GARMENTS):
+        vg[np.unique(f[tp == PART[g]])] = j + 1
     meshes = []
     for which, ff in (("body", fb), ("head", fh)):
         u_, inv = np.unique(ff, return_inverse=True); lf = inv.reshape(-1, 3)
@@ -275,8 +347,12 @@ def body(src, name, out):
             a = np.round(tw[:, 0] * 127).astype(np.int64); b = np.minimum(np.round(tw[:, 1] * 127).astype(np.int64), 127 - a)
             m["x"] = (top[:, 0] | top[:, 1] << 6 | top[:, 2] << 12 | a << 18 | b << 25).astype(np.uint32)
             m["W"] = w
+            m["col"] = np.c_[np.full((len(u_), 3), 255, np.uint8), vg[u_]]
         meshes.append(m)
-    return dict(name=name, body=k, J=J, J0=J0, lift=lift, hip=float(J[0, 1]), meshes=meshes, walk=L["clips"].get("walk", "walk_m"))
+    C = L["clips"]; stands = list(C.get("stand", [])); talk = list(C.get("talk", []))
+    return dict(name=name, body=k, J=J, J0=J0, lift=lift, hip=float(J[0, 1]), meshes=meshes, walk=C.get("walk", "walk_m"), stands=stands, talk=talk,
+                sets=np.round(crowd.srgb(np.clip(mult, 0, 1)), 4), set_choice=sets, tall=L["tall"], pace=L["pace"], share=L["share"], kind=L["kind"],
+                height=float((look.v[:, 1] + lift).max()))
 
 
 def unpack(x):
@@ -334,6 +410,8 @@ def write(people, clips, walks, out):
                      idx=put(m["f"].astype("<u4")), mats=put(m["mats"].astype("<u2")), materials=m["materials"])
             if "x" in m:
                 e["x"] = put(m["x"].astype("<u4"))
+            if "col" in m:
+                e["col"] = put(np.ascontiguousarray(m["col"], np.uint8))
             meshes.append(e)
     blob.close()
     json.dump(dict(bin="walkers.bin", meshes=meshes, moving=[m["name"] for m in meshes]), open(out / "stage.json", "w"), indent=0)
@@ -348,10 +426,14 @@ def write(people, clips, walks, out):
                        feet=c["feet"], made_for=c["made_for"]))
         if c.get("root") is not None:                                         # where the figure goes: per frame across, ahead (by the hips' height) and its turn
             r = c["root"]; cl[-1]["root"] = np.round(np.c_[r[:, :2] / c["hip"], r[:, 2:]], 4).ravel().tolist()
+        if c.get("meets") is not None:
+            cl[-1]["meets"] = c["meets"]
     allf = np.concatenate(frames).astype("<i2")
     allf.tofile(out / "moves.bin")
     data = dict(bones=[dict(name=n, parent=p, **({"bend": BEND[n]} if n in BEND else {})) for n, p in zip(NAMES, PARENT)], head=HEAD, tail=[HEAD, BI["tail1"], BI["tail2"]],
-                people=[dict(name=q["name"], hip=round(q["hip"], 4), offsets=np.round([q["J"][b] - (q["J"][p] if p >= 0 else 0) for b, p in enumerate(PARENT)], 4).ravel().tolist())
+                people=[dict(name=q["name"], hip=round(q["hip"], 4), offsets=np.round([q["J"][b] - (q["J"][p] if p >= 0 else 0) for b, p in enumerate(PARENT)], 4).ravel().tolist(),
+                             **({k: q[k] for k in ("clips", "tall", "pace", "share", "kind") if k in q}),
+                             **({"sets": q["sets"].ravel().tolist(), "height": round(q["height"], 3)} if "sets" in q else {}))
                         for q in people],
                 clips=cl, walks=walks, frame_bytes=allf.shape[1] * 2)
     json.dump(data, open(out / "moves.json", "w"))
@@ -367,8 +449,13 @@ def check(name, c, J, m):
           f"{sl[3] * 1e3:.1f} mm into the ground at most", flush=True)
 
 
+# the crowd: its looks (looks.py) and the option of each one's palette for skin and hair, so that there are as many dark as light
+CROWD = dict(m01=0, w01=3, w02=0, m07=2, w04=0, m05=2, w03=0, m08=0, m10=2, w11=3, m09=0, w20=0, w12=0, m15=0, w19=2, m24=1)
+
+
 def main():
     names = [a.rstrip("!") for a in sys.argv[1:]] or ["m01"]
+    names = [n for a in names for n in (CROWD if a == "crowd" else [a])]
     src = Source(); out = STAGE
     out.mkdir(parents=True, exist_ok=True)
     people, clips = [], {}
@@ -388,21 +475,32 @@ def main():
             back = float(v[band, 2].min())
             for cn, c in walkers_her.clips(q["J"], q["tip"], back).items():
                 c["hip"] = q["hip"]; c["made_for"] = name; check(cn, c, q["J"], q["meshes"][0]); clips[cn] = c
+            for cn in ("her_start", "her_stop", "her_stop_r"):
+                if cn in clips and "her_walk" in clips:
+                    clips[cn]["meets"] = meets(clips[cn], clips["her_walk"], q["J"])
+                    m_ = clips[cn]["meets"]; print(f"  {cn} meets the walk: " + " ".join(f"{f}:{m_[f]:.3f}" for f in range(0, len(m_), 3)), flush=True)
             continue
-        q = body(src, name, out); people.append(q)
+        q = body(src, name, out, CROWD.get(name, 0)); people.append(q)
         tri = {m["name"]: len(m["f"]) for m in q["meshes"]}
-        print(f"{name}: body type {q['body']}, hips at {q['hip']:.3f} m, {tri}", flush=True)
-        cn = q["walk"]
-        if cn not in clips:
-            c = src.clip(q["body"], cn, q["J0"]); c["hips"][:, 1] += q["lift"]; c["hip"] = q["hip"]; c["made_for"] = name
-            check(cn, c, q["J"], q["meshes"][0])
-            # the same as the crowd's own matrices? (the body's corners both ways)
-            M = src.c.moves[q["body"], src.c.clips[cn]["first"]]
-            bm = q["meshes"][0]; mine = skin(bm["v"], unpack(bm["x"]), *chain(c["local"][:1], c["hips"][:1], q["J"]), q["J"])[0]
-            theirs = crowd.Look(name).skin(M)[0][bm["src"]] + [0, q["lift"], 0]; e = np.linalg.norm(mine - theirs, axis=1)[~bm["edge"]]
-            print(f"  frame 0 against the crowd's own matrices (corners off the neck's edge): off by {np.median(e) * 1e3:.1f} mm in the middle, "
-                  f"{np.percentile(e, 99) * 1e3:.1f} mm for 99 in 100, {e.max() * 1e3:.1f} mm at most", flush=True)
-            clips[cn] = c
+        print(f"{name}: body type {q['body']}, hips at {q['hip']:.3f} m, {tri}, colour sets {q['set_choice']}", flush=True)
+        # the clips as the crowd laid them on this body type: one of each for everybody of that type
+        own = {}
+        for role, names_ in (("walk", [q["walk"]]), ("stands", q["stands"]), ("talk", q["talk"])):
+            own[role] = []
+            for cn in names_:
+                key = f"{cn}@{q['body']}"; own[role].append(key)
+                if key in clips:
+                    continue
+                c = src.clip(q["body"], cn, q["J0"]); c["hips"][:, 1] += q["lift"]; c["hip"] = q["hip"]; c["made_for"] = name
+                check(key, c, q["J"], q["meshes"][0])
+                if role == "walk":                                        # the same as the crowd's own matrices? (the body's corners both ways)
+                    M = src.c.moves[q["body"], src.c.clips[cn]["first"]]
+                    bm = q["meshes"][0]; mine = skin(bm["v"], unpack(bm["x"]), *chain(c["local"][:1], c["hips"][:1], q["J"]), q["J"])[0]
+                    theirs = crowd.Look(name).skin(M)[0][bm["src"]] + [0, q["lift"], 0]; e = np.linalg.norm(mine - theirs, axis=1)[~bm["edge"]]
+                    print(f"  frame 0 against the crowd's own matrices (corners off the neck's edge): off by {np.median(e) * 1e3:.1f} mm in the middle, "
+                          f"{np.percentile(e, 99) * 1e3:.1f} mm for 99 in 100, {e.max() * 1e3:.1f} mm at most", flush=True)
+                clips[key] = c
+        q["clips"] = dict(walk=own["walk"][0], stands=own["stands"], talk=own["talk"])
     walks = [walk_line(797.0, 2193.0)]
     print("walk:", walks[0]["on_walk"], "of it on the pavement", flush=True)
     write(people, clips, walks, out)

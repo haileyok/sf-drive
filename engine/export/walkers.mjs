@@ -31,6 +31,7 @@ for (const m of j.meshes) {
     nrm: at(Float32Array, m.nrm, m.verts * 3),
     uv: at(Float32Array, m.uv, m.verts * 2),
     x: m.x !== undefined ? at(Uint32Array, m.x, m.verts) : undefined,
+    col: m.col !== undefined ? at(Uint8Array, m.col, m.verts * 4) : undefined,
     idx: at(Uint32Array, m.idx, m.tris * 3),
     ...(ids.length === 1 ? { mat: ids[0] } : { mats: Uint16Array.from(local, (i) => ids[i]) }),
   });
