@@ -27,7 +27,7 @@ const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from:
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
 const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 /** what moves and bends: bodies, whose corners' words are bones and weights */
-const BENDS = /^walkers\/.* (body|tail)$/, popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
+const BENDS = /^walkers\/.* (body|tail)$/;
 /** where the eye may be, scene coordinates: x, z, x, z */
 const BLOCK = tiles.length ? [Math.min(...tiles.map((t) => t[0])) * 256 - 128, Math.min(...tiles.map((t) => t[1])) * 256 - 128, Math.max(...tiles.map((t) => t[0])) * 256 + 128, Math.max(...tiles.map((t) => t[1])) * 256 + 128] : [-130, -125, 130, 125], farthest = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[0], BLOCK[2] - a[2]), Math.max(0, a[1] - BLOCK[1], BLOCK[3] - a[3])), gap = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[2], BLOCK[0] - a[2]), Math.max(0, a[1] - BLOCK[3], BLOCK[1] - a[3]));
 
@@ -148,23 +148,18 @@ const squeeze = promisify(gzip), run = promisify(execFile), table: number[][] = 
 const lane = new Map<string, number>(), inPack = (lane_: string, n: number, most: number) => { let p = lane.get(lane_); if (p === undefined || fill[p] + n > most) { p = packs.length; packs.push([]); fill.push(0); lane.set(lane_, p); } return p; };
 { const t = units.reduce((a, u) => a + u.lump.mats.length, 0); say(`${units.length} units, ${(t / 1e6).toFixed(2)} M triangles`); }
 const batches: number[][] = [[]]; { let n = 0; units.forEach((u, i) => { if (n + u.lump.mats.length > 24e6 && batches.at(-1)!.length) { batches.push([]); n = 0; } batches.at(-1)!.push(i); n += u.lump.mats.length; }); }
-/** Units that bend on the card (wgsl/figure.wgsl): the nodes of their trees go tier by tier from the root on, so that each tier can be worked out at once. */
+/** Units that bend on the card (wgsl/figure.wgsl): the page has to know where each tier of their trees begins. */
 const bending = new Set<number>(), tiers: Record<string, number[]> = {}; for (const [m, name] of moves) if (BENDS.test(name)) for (const u of lib.get(m)!) if (u >= 0) bending.add(u);
-function inTiers(N: Uint32Array, from: number, to: number): number[] {
-  const old = N.slice(from * 20, to * 20), put = new Uint32Array(old.length), starts = [0]; let tier = [0], at = 0, next = 1;
-  while (tier.length) { const below: number[] = []; for (const k of tier) { put.set(old.subarray(k * 20, k * 20 + 20), at * 20); const n = popcount(old[k * 20 + 3] >>> 24); if (n) { for (let i = 0; i < n; i++) below.push(old[k * 20 + 4] + i); put[at * 20 + 4] = next; next += n; } at++; } tier = below; if (tier.length) starts.push(at); }
-  if (at !== old.length / 20 || starts.length > 12) throw new Error(`a tree of ${old.length / 20} nodes, ${at} in ${starts.length} tiers`); N.set(put, from * 20); return starts;
-}
 /** One batch: its trees by bin/bvh in a folder of its own, then every unit small. */
 async function batch(ids: number[], no: number) {
   const work = join(BASE, 'scene', `${name}.cells${no}`); rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true });
   const bent = ids.flatMap((id, i) => (bending.has(id) ? [i] : [])); let nv = 0, nt = 0; for (const i of ids) { nv += units[i].lump.v.length / 8; nt += units[i].lump.mats.length; } const bigV = new Uint32Array(nv * 8), bigT = new Uint32Array(nt * 4), meshes = new Uint32Array(ids.length * 2); { let a = 0, b = 0; ids.forEach((id, i) => { const { v, idx, mats } = units[id].lump; bigV.set(v, a * 8); meshes[i * 2] = b; meshes[i * 2 + 1] = mats.length; for (let k = 0; k < mats.length; k++) { bigT[(b + k) * 4] = idx[k * 3] + a; bigT[(b + k) * 4 + 1] = idx[k * 3 + 1] + a; bigT[(b + k) * 4 + 2] = idx[k * 3 + 2] + a; bigT[(b + k) * 4 + 3] = mats[k]; } a += v.length / 8; b += mats.length; units[id].lump = { v: new Uint32Array(0), idx: new Uint32Array(0), mats: new Uint32Array(0) }; }); }
   const save = (f: string, a: Uint32Array) => { const h = openSync(join(work, f), 'w'), b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let p = 0; p < b.length;) p += writeSync(h, b, p, Math.min(b.length - p, 1 << 30)); closeSync(h); }, one = new Uint32Array(16); new Float32Array(one.buffer).set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]); one[14] = 0xffffffff;
   save('verts.bin', bigV); save('tris.bin', bigT); save('meshes.bin', meshes); save('place.bin', one); copyFileSync(join(from, 'mats.bin'), join(work, 'mats.bin')); if (bent.length) save('whole.bin', Uint32Array.from(bent)); await run(join(BASE, 'bin/bvh'), [work, '99000000'], { maxBuffer: 1 << 26 });
-  const at = load('meshat.bin', work), atf = new Float32Array(at.buffer), lists = { V: bigV, T: bigT, N: load('nodes.bin', work), B: load('btris.bin', work), at, units: ids.length }; rmSync(work, { recursive: true, force: true }); for (const i of bent) tiers[ids[i]] = inTiers(lists.N, at[i * 8], i + 1 < ids.length ? at[i * 8 + 8] : lists.N.length / 20);
+  const at = load('meshat.bin', work), atf = new Float32Array(at.buffer), lists = { V: bigV, T: bigT, N: load('nodes.bin', work), B: load('btris.bin', work), at, units: ids.length }; rmSync(work, { recursive: true, force: true });
   for (let i = 0; i < ids.length; i += 64) {
     const part = await Promise.all(Array.from({ length: Math.min(64, ids.length - i) }, async (_, k) => { const s = small(lists, i + k, Number(units[ids[i + k]].what.split(' ')[1])); return { ...s, z: await squeeze(s.b, { level: 7 }) }; }));
-    part.forEach((s, k) => { const id = ids[i + k], what = units[id].what, p = inPack(what.startsWith('cell') && s.z.length > 200e3 ? `${id}` : what, s.z.length, 1e6); table[id] = [p, fill[p], s.z.length, s.nc, s.nt, s.nn, ...[2, 3, 4, 5, 6, 7].map((c) => Math.round(atf[(i + k) * 8 + c] * 1000) / 1000)]; packs[p].push(s.z); fill[p] += s.z.length; raw += s.b.length; sent += s.z.length; });
+    part.forEach((s, k) => { const id = ids[i + k], what = units[id].what; if (bending.has(id)) tiers[id] = s.tiers; const p = inPack(what.startsWith('cell') && s.z.length > 200e3 ? `${id}` : what, s.z.length, 1e6); table[id] = [p, fill[p], s.z.length, s.nc, s.nt, s.nn, ...[2, 3, 4, 5, 6, 7].map((c) => Math.round(atf[(i + k) * 8 + c] * 1000) / 1000)]; packs[p].push(s.z); fill[p] += s.z.length; raw += s.b.length; sent += s.z.length; });
   }
   say(`batch ${no + 1} of ${batches.length}`);
 }

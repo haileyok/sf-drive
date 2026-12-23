@@ -1,7 +1,6 @@
 /** Fetches packs of units and opens them (gzip), away from the page's own thread. */
-import { tops } from "./tree";
-export interface Ask { url: string; parts: { unit: number; at: number; bytes: number; /** corners, triangles, nodes */ n: [number, number, number]; whole: number }[]; keep: boolean; /** bytes of the whole pack */ size: number }
-export type Got = { unit: number; data: ArrayBuffer; tops: Float32Array<ArrayBuffer> } | { bytes: number } | { failed: string; units: number[] };
+export interface Ask { url: string; parts: { unit: number; at: number; bytes: number; /** corners, triangles, nodes */ n: [number, number, number] }[]; keep: boolean; /** bytes of the whole pack */ size: number }
+export type Got = { unit: number; data: ArrayBuffer } | { bytes: number } | { failed: string; units: number[] };
 const kept = new Map<string, Promise<{ b: ArrayBuffer; at: number }>>(), say = (g: Got, t: Transferable[] = []) => (postMessage as (m: unknown, t: Transferable[]) => void)(g, t);
 /** `from`, `to`: only these bytes of it (what comes back says from where on it is). */
 async function get(url: string, from = 0, to = 0): Promise<{ b: ArrayBuffer; at: number }> {
@@ -20,8 +19,8 @@ async function open_(url: string, parts: Ask["parts"], p: Promise<{ b: ArrayBuff
   try {
     const pack = await p;
     for (const q of parts) {
-      const out = new Uint8Array(q.whole), read = new Blob([new Uint8Array(pack.b, q.at - pack.at, q.bytes)]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(); let n = 0; for (;;) { const { done, value } = await read.read(); if (done) break; out.set(value, n); n += value.length; }
-      if (n !== q.whole) throw new Error(`${url}: ${n} of ${q.whole} bytes`); const up = tops(out, ...q.n); say({ unit: q.unit, data: out.buffer, tops: up }, [out.buffer, up.buffer]);
+      const small = new Uint8Array(pack.b, q.at - pack.at, q.bytes), out = new Uint8Array(new DataView(pack.b, small.byteOffset + q.bytes - 4, 4).getUint32(0, true)), read = new Blob([small]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(); let n = 0; for (;;) { const { done, value } = await read.read(); if (done) break; out.set(value, n); n += value.length; }
+      if (n !== out.length) throw new Error(`${url}: ${n} of ${out.length} bytes`); say({ unit: q.unit, data: out.buffer }, [out.buffer]);
     }
   } catch (x) { say({ failed: String(x), units: parts.map((q) => q.unit) }); }
 }

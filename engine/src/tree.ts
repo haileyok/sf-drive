@@ -104,17 +104,3 @@ export function wideTree(box: Float32Array, ids?: Uint32Array): { nodes: Uint32A
   return { nodes: u.slice(0, used * 20), table: table.slice(0, Math.max(8, tables)) };
 }
 
-/** The uppermost nodes of a unit's own tree, down to two forks below the first: ten numbers each: its number there, box, first child in this list (0: none, or some child is a leaf), how many, -. So
- *  that the tree over everything can name them instead of the whole unit (src/tree.worker.ts). `b`: the unit as unitpack.ts lays it out. */
-export function tops(b: Uint8Array, nc: number, nt: number, nn: number): Float32Array<ArrayBuffer> {
-  const o2 = (Math.ceil(nc / 256) * 8 + Math.ceil(nt / 256)) * 4 + nc * 28 + nt * 16, node = new Uint32Array(20), f = new Float32Array(node.buffer), n8 = new Uint8Array(node.buffer), out: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], depth = [0];
-  if (!nn) return new Float32Array(0);
-  for (let k = 0; k < out.length / 10; k++) {
-    const i = out[k * 10]; for (let w = 0; w < 20; w++) { const o = o2 + nn * 4 * w + i; node[w] = (b[o] | (b[o + nn] << 8) | (b[o + nn * 2] << 16) | (b[o + nn * 3] << 24)) >>> 0; }
-    let forks = 0, leaves = 0; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], kids: number[][] = [];
-    for (let s = 0; s < 8; s++) { if (!n8[24 + s]) continue; const q = [0, 0, 0, 0, 0, 0]; for (let c = 0; c < 3; c++) { const g = 2 ** (n8[12 + c] - 127); q[c] = f[c] + n8[32 + c * 8 + s] * g; q[3 + c] = f[c] + n8[56 + c * 8 + s] * g; lo[c] = Math.min(lo[c], q[c]); hi[c] = Math.max(hi[c], q[3 + c]); } if ((n8[15] >> s) & 1) { kids.push([node[4] + forks++, ...q]); } else leaves++; }
-    if (k === 0) for (let c = 0; c < 3; c++) { out[1 + c] = lo[c]; out[4 + c] = hi[c]; }
-    if (leaves || !forks || depth[k] >= 2) continue; out[k * 10 + 7] = out.length / 10; out[k * 10 + 8] = forks; for (const q of kids) { out.push(...q, 0, 0, 0); depth.push(depth[k] + 1); }
-  }
-  return Float32Array.from(out);
-}
