@@ -66,7 +66,7 @@ export class Renderer {
   constructor(readonly device: GPUDevice, readonly families: string[]) {
     const d = device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))].map((e) => ({ ...e, visibility: C | V | F })) });
-    const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
+    const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }, { binding: 18, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
     const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2; this.l0b = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4].map((b) => buf(b, "read-only-storage")), buf(5, "storage")] });
   }
 
@@ -109,7 +109,7 @@ export class Renderer {
     const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
     const chance = d.createTexture({ label: "chance", size: [256, 256], format: "rg8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), dice = new Uint8Array(65536), two = new Uint8Array(131072); { let x = 0x9e3779b9; for (let i = 0; i < 65536; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; dice[i] = x >>> 24; } for (let y = 0; y < 256; y++) for (let k = 0; k < 256; k++) { two[(y * 256 + k) * 2] = dice[y * 256 + k]; two[(y * 256 + k) * 2 + 1] = dice[((y + 17) & 255) * 256 + ((k + 37) & 255)]; } }
     d.queue.writeTexture({ texture: chance }, two, { bytesPerRow: 512 }, [256, 256]);
-    this.g1 = d.createBindGroup({ layout: this.l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyMaps!.createView({ dimension: "2d-array" }) }, { binding: 16, resource: round }, { binding: 17, resource: chance.createView() }] });
+    const bound = (afar: GPUTexture) => d.createBindGroup({ layout: this.l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyMaps!.createView({ dimension: "2d-array" }) }, { binding: 16, resource: round }, { binding: 17, resource: chance.createView() }, { binding: 18, resource: afar.createView() }] }); this.g1 = bound(this.afar ?? this.spare); this.lampsAfar = (map) => { this.afar = map; this.envU[95] = 1; this.g1 = bound(map); this.last = ""; };
   }
   /** The slow renderer that shows how good it can look; compiled when somebody asks for it. */
   async reference() { this.path ??= await pipeline(this.device, "paths", shared(this.families) + "\n" + pathCode, "main", this.device.createPipelineLayout({ bindGroupLayouts: [this.l0, this.l1, this.l2] })); }
@@ -155,7 +155,7 @@ export class Renderer {
    * the one shown and from that to the newer's, and the height at which they move the clouds (0: not at all) */
   private skyShown(older: number, newer: number, f: number, back: number, ahead: number) {
     const v = this.view, kind = v.kind ?? -1, k = Math.min(3, Math.max(0, kind)), i = Math.min(2, Math.floor(k)), km = kind < 0 ? 4.5 : SKY_DRIFT_KM[i] + (SKY_DRIFT_KM[i + 1] - SKY_DRIFT_KM[i]) * (k - i);
-    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, this.scene?.stream?.means ?? 0, 0], 92);
+    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, this.scene?.stream?.means ?? 0, this.afar ? 1 : 0], 92);
   }
 
   /** Draws the whole sky anew (the weather map first if cover or kind changed): when the hour, the cloud or the mist are set. */
@@ -220,6 +220,7 @@ export class Renderer {
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
     const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
+  /** the map of the far street lamps' light (src/glow.ts), and how it is brought in */ private afar: GPUTexture | null = null; lampsAfar: (map: GPUTexture) => void = (map) => { this.afar = map; }; /** 0 by day, 1 by night */ get dark() { return this.night; }
   /** seconds that what moves has been moving (movers.ts): the clock of the signals */ clock = 0; /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {

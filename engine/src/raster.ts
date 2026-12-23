@@ -16,7 +16,7 @@ type Pass = (label: string) => GPUComputePassEncoder;
 type Marks = (label: string) => { timestampWrites?: GPURenderPassTimestampWrites };
 export class Raster {
   /** which triangle each pixel shows; whether glass stands before it */ vis!: GPUTexture; pane!: GPUTexture; full!: GPUTexture; way: GPUTexture[] = []; ready = false;
-  private depth!: GPUTexture; private far!: GPUTexture; private farGroups: GPUBindGroup[] = []; private key = ""; private edition = -1; private things = 0;
+  depth!: GPUTexture; private far!: GPUTexture; private farGroups: GPUBindGroup[] = []; private key = ""; private edition = -1; private things = 0;
   private lCull!: GPUBindGroupLayout; private lFar!: GPUBindGroupLayout; private lDraw!: GPUBindGroupLayout; private lFill!: GPUBindGroupLayout; private p: Record<string, GPUComputePipeline> = {}; private r_: Record<string, GPURenderPipeline> = {};
   private how!: GPUBuffer; private pairs!: GPUBuffer; private tally!: GPUBuffer; private jobs!: GPUBuffer; lists!: GPUBuffer; private counts!: GPUBuffer; private which!: GPUBuffer; private dim!: GPUBuffer; private cullGroup: GPUBindGroup | null = null; private blank!: GPUTexture; private drawGroup!: GPUBindGroup;
   constructor(private readonly r: Renderer) {}
@@ -43,7 +43,7 @@ export class Raster {
   private size() {
     const W = this.r.width, H = this.r.height, key = `${W} ${H}`; if (key === this.key) return; this.key = key; this.cullGroup = null; const d = this.r.device, T = GPUTextureUsage; for (const t of [this.vis, this.pane, this.depth, this.far, this.full, ...this.way]) t?.destroy();
     const t = (label: string, format: GPUTextureFormat, usage: number, size = [W, H], mipLevelCount = 1) => d.createTexture({ label, size, format, usage, mipLevelCount }); this.vis = t("which triangle", "r32uint", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING); this.pane = t("panes", "r32uint", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING); this.depth = t("depth", "depth32float", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING);
-    this.full = t("full", "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING); this.way = [0, 1].map((k) => t(`way ${k}`, "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING));
+    this.full = t("full", "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING | T.RENDER_ATTACHMENT); this.way = [0, 1].map((k) => t(`way ${k}`, "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING));
     const two = (n: number) => 2 ** Math.ceil(Math.log2(n / 2)), w = two(W), h = two(H), steps = Math.log2(Math.max(w, h)) + 1; this.far = t("farthest", "r32float", T.STORAGE_BINDING | T.TEXTURE_BINDING, [w, h], steps); const v = (m: number) => this.far.createView({ baseMipLevel: m, mipLevelCount: 1 });
     this.farGroups = Array.from({ length: steps }, (_, m) => d.createBindGroup({ layout: this.lFar, entries: [{ binding: 0, resource: this.depth.createView() }, { binding: 1, resource: m ? v(m - 1) : this.blank.createView() }, { binding: 2, resource: v(m) }] }));
   }

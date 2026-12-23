@@ -35,6 +35,12 @@ fn ggx_normal(v: vec3f, a: f32, u: vec2f) -> vec3f {                     // visi
 }
 fn cosine(u: vec2f) -> vec3f { let r = sqrt(u.x); let p = 2.0 * PI * u.y; return vec3f(r * cos(p), r * sin(p), sqrt(max(0.0, 1.0 - u.x))); }
 
+/** What the lamps beyond some 400 m give there, lux: by a map of the whole city (tools/glow.ts), for each by itself is asked only nearer (src/burning.ts, NEAR and OPEN). Above the lamps it gets dark. */
+fn far_lamps(p: vec3f, n: vec3f) -> vec3f {
+  if (env.skyLayer.w == 0u || env.night < 0.35) { return vec3f(0.0); } let near = smoothstep(370.0, 420.0, distance(p.xz, env.eye.xz)); if (near <= 0.0) { return vec3f(0.0); }
+  let uv = (p.xz - vec2f(-4480.0, -5504.0)) / 5888.0; if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0); } let m = textureSampleLevel(lampMap, skySmp, uv + n.xz * (3.0 / 5888.0), 0.0); if (m.a <= 0.0) { return vec3f(0.0); }
+  let up = max(0.0, p.y - m.a * 306.0 - 7.0); return m.rgb * m.rgb * 64.0 * near * exp(-up / 6.0) * (0.6 + 0.4 * max(n.y, 0.0));
+}
 struct Lamp { p: vec3f, kind: f32, d: vec3f, radius: f32, c: vec3f, cin: f32, r: vec3f, cout: f32, hw: f32, hh: f32 }
 fn lamp(i: u32) -> Lamp { let a = env.at1.y + i * 4u; let x = bitcast<vec4f>(words[a]); let y = bitcast<vec4f>(words[a + 1u]); let z = bitcast<vec4f>(words[a + 2u]); let w = bitcast<vec4f>(words[a + 3u]);
   let hw = length(w.xyz); return Lamp(x.xyz, x.w, y.xyz, y.w, z.xyz, z.w, w.xyz / max(hw, 1e-6), w.w, hw, w.w); }

@@ -26,7 +26,7 @@ struct Env {
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
-  skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere)
+  skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere), w: 1 when `lampMap` is there
   full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
 }
 @group(0) @binding(0) var<uniform> env: Env;
@@ -52,6 +52,7 @@ struct Env {
 @group(1) @binding(14) var plain6: texture_2d_array<f32>;
 @group(1) @binding(15) var skyMap: texture_2d_array<f32>;        // three layers: the two drawn last and the next, drawn in tiles (renderer.ts skyTick)
 @group(1) @binding(16) var skySmp: sampler;
+@group(1) @binding(18) var lampMap: texture_2d<f32>;       // the light of street lamps too far off to be asked one by one (light.wgsl far_lamps)
 @group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
 struct Material {

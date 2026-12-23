@@ -3,6 +3,7 @@ import liveCode from "../wgsl/live.wgsl?raw";
 import drawnCode from "../wgsl/drawn.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
 import smoothCode from "../wgsl/smooth.wgsl?raw";
+import type { Glow } from "./glow";
 import meansCode from "../wgsl/means.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
 import { MOST_PICTURES, SLOTS } from "./pictures";
@@ -23,7 +24,7 @@ export class Live {
   private steps: GPUBuffer[] = []; private anew = 1; private shift = [0, 0]; private was = new Float32Array(16); private smp!: GPUSampler; private key = "";
   private query: GPUQuerySet | null = null; private qBuf!: GPUBuffer; private qRead!: GPUBuffer; private reading = false; private names: string[] = [];
   movers!: Movers;
-  readonly raster: Raster; /** draw every pixel of the finished picture, and trace only for light */ whole = true; /** why it isn't, for the reports */ trouble = "";
+  /** the city's lamps from afar */ glow: Glow | null = null; readonly raster: Raster; /** draw every pixel of the finished picture, and trace only for light */ whole = true; /** why it isn't, for the reports */ trouble = "";
   constructor(private readonly r: Renderer) { this.raster = new Raster(r); }
 
   async start() {
@@ -85,7 +86,7 @@ export class Live {
       const p = pass("smooth"); p.setPipeline(this.round[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.lSmooth, entries: [{ buffer: r.envBuf, size: 400 }, { buffer: b }, { buffer: this.seen, offset: ahead, size: half }, { buffer: A }, { buffer: out ?? N[2] }, v(all ? I[4] : guide), v(from ? from[0] : I[5]), v(from ? from[1] : I[5]), v(all ? I[5] : rough), v(to[0]), v(to[1]), v(all ? rough : I[2]), v(all ? guide : I[3])].map((resource, binding) => ({ binding, resource })) })); p.dispatchWorkgroups(gx, gy); p.end();
     };
     step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); round("tight", 0, null, [m0, s0]); round("first", 0, [m0, s0], [m1, s1], this.hist[cur]); round("next_", 1, [m1, s1], [m0, s0]); round("next_", 2, [m0, s0], [m1, s1]); round("next_", 3, [m1, s1], [m0, s0]); round("next_", 4, [m0, s0], [m1, s1]);
-    if (!drawn) step("compose", "compose", r.part === 7 ? this.noisy : this.hist[cur], N[2], 0, { from: m1, old: s1, to: this.colour }); const R = this.raster; if (drawn) R.fill(pass, cur, { seen: this.seen, noisy: this.noisy, matt: m1, mirrored: s1, back: this.movers.back, dim: ex * 0.12 });
+    if (!drawn) step("compose", "compose", r.part === 7 ? this.noisy : this.hist[cur], N[2], 0, { from: m1, old: s1, to: this.colour }); const R = this.raster; if (drawn) R.fill(pass, cur, { seen: this.seen, noisy: this.noisy, matt: m1, mirrored: s1, back: this.movers.back, dim: ex * 0.12 }); if (drawn) this.glow?.draw(enc, R.full, R.depth, marks("points"));
     step(drawn ? "join" : "gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum, ...(drawn ? { full: [R.full, R.way[cur], R.way[old]] as [GPUTexture, GPUTexture, GPUTexture] } : {}) }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));
     if (time && this.query && !this.reading) { enc.resolveQuerySet(this.query, 0, this.names.length * 2, this.qBuf, 0); enc.copyBufferToBuffer(this.qBuf, 0, this.qRead, 0, 512); }
     d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; timed("pics", () => r.scene.pictures?.update(this.cells, CELLS * 32));

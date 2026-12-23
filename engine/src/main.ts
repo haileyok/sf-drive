@@ -1,4 +1,5 @@
 /** The page of the new engine: loads one scene, lets one walk through it, and gathers light while one stands still. */
+import { Glow } from "./glow";
 import { openCard, Renderer, usual, type View } from "./renderer";
 import { loadScene } from "./scene";
 import { Live } from "./live";
@@ -40,7 +41,7 @@ async function main() {
   const v: View = { ...usual, x: num("x", START.x) - ORIGIN[0], z: num("z", START.z) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", START.yaw), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
   // the ground and walls of the tiles round one, for her and the coupe (where.ts), if the scene has them; `?at=` (places.ts) says where the coupe waits
   const tiles = await where.start(base); if (tiles) where.update(v.x, v.z); const spot = startPlace()?.car; if (spot) coupe.wait(spot[0] - ORIGIN[0], spot[1] - ORIGIN[2], (spot[2] * Math.PI) / 180);
-  const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1); live.whole = !q.has("splat");
+  if (!q.has("noglow")) { live.glow = new Glow(r); setTimeout(() => void live.glow!.start(base).catch((e: Error) => console.error("the far lamps:", e.message)), still ? 0 : 2500); } const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1); live.whole = !q.has("splat");
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
   /** height of the ground, scene coordinates: the tiles' where they are there, else the scene's round the block, else the last found */

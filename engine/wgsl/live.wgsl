@@ -87,7 +87,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
       if (side > 0.0) { E = env.sunLight.rgb * gets * c; } else { B = env.sunLight.rgb * gets * -c; }
     }
     // the rest of the light from memory: this side's, and for what is thin the other's
-    var mine = cell; if (side < 0.0) { mine = find(cell_key(h.p, h.ng, rnd2()), false); } let q = remembered(mine); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
+    E += far_lamps(h.p, h.ng); var mine = cell; if (side < 0.0) { mine = find(cell_key(h.p, h.ng, rnd2()), false); } let q = remembered(mine); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
     if (thin) { var other = cell; if (side > 0.0) { other = find(cell_key(h.p, -h.ng, rnd2()), false); } let p = remembered(other); B += select(E * 0.6 * select(1.0, 0.0, side > 0.0), p.rgb, p.w > 0.0); }
     r.L += T * (col * E + s.through * B) / PI; return r;
   }
