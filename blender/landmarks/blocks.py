@@ -75,6 +75,8 @@ class Block:
                 h = height((m[0], m[1]))
                 if h is None:
                     z0 = min(self.ground(a), self.ground(b), self.ground(w.P(w.L / 2, 0)[:2])) - .25
+                    with B.paint(col("#8d8a84"), .03):
+                        w.rect(0, w.L, z0 - 1.6, z0 + .02, M.smooth, .02)       # a plinth, should the street be lower than the survey's corners say
                 elif h < z - .1:
                     z0 = h
                 else:
@@ -314,3 +316,39 @@ def roof(B, ring, z, parapet=1.1, tint=col("#c9c5bc"), plant=True, seed=3):
                 sx, sy, sz = r.uniform(2, 6), r.uniform(2, 5), r.uniform(1.2, 2.8)
                 B.box((c[0], c[1], z + sz / 2), (sx, sy, sz), M.metal, faces="xXyYZ")
                 got += 1
+
+
+# ------------------------------------------------------------------ parts from the lidar's steps of roof
+def polys(g, least=1.0):
+    """the polygons in a shapely result, whatever it is"""
+    if g.is_empty:
+        return []
+    if g.geom_type == "Polygon":
+        return [g] if g.area > least else []
+    return [p for q in getattr(g, "geoms", []) for p in polys(q, least)]
+
+
+def layered(D, snap=2.5, least=60.0, tol=1.4, names=None):
+    """[(polygon, roof height, name of the level)] from D.levels: the lowest is the whole outline; each higher one, where it comes within `snap` of
+    the outline, goes out to it; slivers narrower than 3 m and pieces under `least` m2 fall to the level below; a part is its level less the ones above"""
+    from shapely.ops import unary_union
+    from shapely.geometry import Polygon as SP
+    out = SP(D.ring)
+    regs = [out]
+    for z, rings in D.levels[1:]:
+        P = unary_union([SP(r).buffer(0) for r in rings]).simplify(tol).buffer(0)
+        P = P.buffer(snap, join_style=2).intersection(out).buffer(-snap + .01, join_style=2).buffer(snap - .01, join_style=2).intersection(regs[-1])
+        P = unary_union([p for g in polys(P, least) for p in polys(g.buffer(-1.5, join_style=2).buffer(1.5, join_style=2), least)]).intersection(regs[-1])
+        regs.append(unary_union(polys(P.buffer(0), least)) if not P.is_empty else P)
+    names = names or [f"level{k}" for k in range(len(regs))]
+    parts = []
+    for k, (z, _) in enumerate(D.levels):
+        P = regs[k] if k + 1 == len(regs) or regs[k + 1].is_empty else regs[k].difference(regs[k + 1])
+        P = P.buffer(-.1, join_style=2).buffer(.1, join_style=2)
+        parts += [(p.simplify(.05), z, names[k]) for p in polys(P, least if k else 1.0)]
+    return parts
+
+
+def facing(w):
+    """the outward normal of a wall in the world (x east, z north) when the site's heading is 0"""
+    return (-w.n.x, -w.n.y)
