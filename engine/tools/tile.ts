@@ -76,7 +76,7 @@ for (let l = 0; l <= TILE; l++) await Promise.all(all.filter((c) => c.level === 
   const own = c.kids.length ? c.kids.flatMap((k) => k.stay) : c.things, built: Lump[] = [];
   // things too small or too plain to stand by themselves from here on are built in; from 400 m on all are
   for (const i of own) { const t = things[i], k = kinds[t.k], nt = l < 2 ? k.made[l].n[1] : k.shapes[l].mats.length; if (!nt) continue; if (l === TILE || (l >= 2 && !(k.wordy && t.x !== 0) && nt <= (k.uses > 2 ? 1200 : 30000))) built.push(placed(k.shapes[l], t.at, t.tint)); else c.stay.push(i); }
-  const base = c.kids.length ? joined(c.kids.map((k) => k.lump)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const thin = l === 0 ? base : await coarser.make(c.kids.length > 1 ? welded(base) : base, l, 1, LEVELS[l].size, l === TILE ? X0 : 0); c.lump = built.length ? joined([thin, ...built]) : thin;
+  const base = c.kids.length ? joined(c.kids.map((k) => k.lump)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const thin = l === 0 ? base : await coarser.make(c.kids.length > 1 ? welded(base) : base, l, 1, LEVELS[l].size, l === TILE ? [X0, Z0] : [0, 0]); c.lump = built.length ? joined([thin, ...built]) : thin;
 }));
 coarser.end(); say(`M triangles by level: ${LEVELS.slice(0, TILE + 1).map((_, l) => (all.filter((c) => c.level === l).reduce((a, c) => a + c.lump.mats.length, 0) / 1e6).toFixed(2)).join(', ')}`);
 saveLump(join(WORK, 'top.lump'), root.lump);

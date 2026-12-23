@@ -9,6 +9,10 @@ const on = (F: Float32Array, o: number, hour: number, night: number) => { const 
 /** How far lamps in rooms and lamps in the open are taken along; the strong ones in the open further. */
 const ROOMS = 150, OPEN = 420;
 
+/** Lamps of a tile of the city with its middle, or without one lamps that count everywhere. */
+export interface Lamps { lamps: Float32Array<ArrayBuffer>; at?: [number, number] }
+/** The lamps of all tiles so near that one of theirs may matter here. */
+export function nearby(all: Lamps[], eye: [number, number]): Float32Array<ArrayBuffer> { const some = all.filter((l) => !l.at || Math.max(Math.abs(l.at[0] - eye[0]), Math.abs(l.at[1] - eye[1])) < 128 + OPEN + 40); if (some.length === 1) return some[0].lamps; const f = new Float32Array(some.reduce((a, l) => a + l.lamps.length, 0)); let o = 0; for (const l of some) { f.set(l.lamps, o); o += l.lamps.length; } return f; }
 /** Which of all lamps `F` burn at this hour round `eye`, and the trees over them. */
 export function burning(F: Float32Array, hour: number, night: number, eye: [number, number]): Burning {
   const all = F.length / LAMP, burn: number[] = [];
