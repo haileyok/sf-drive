@@ -12,7 +12,7 @@ and from the heights of the rebuilt ground. Its noise hangs on the world (a pixe
 
 For a tile also the heights for whoever walks (--bin): 1024 x 1024 cells of 25 cm over the tile, row 0 at the south edge, f32 heights (world y of
 the highest flat ground in the cell's middle, bridges' decks and walls' tops left out, NaN where there is none: in buildings), then u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk,
-255 none).
+4 water: the bay, lakes and ponds, where nobody stands; the shore is where the land, a pier or a quay ends, 255 none).
 
   python map.py <out.png> [fine dir] [--tile i,j [--bin ground.bin] [--pak ground.pak]]
 """
@@ -122,11 +122,12 @@ def main(out, fine, bin_out=None, pak_out=None, tile=None):
         print(f"written {pak_out}: {write_pak(pak_out, H, hcov, *tile)}", flush=True)
 
 
-def plain_tile(png, pak, i, j, size=512):
+def plain_tile(png, pak, i, j, size=512, extra=()):
     """A city tile's map and heights in the plain finish, from the round's near tiles as they are: worked out at 25 cm (a quarter of the time of
-    12.5 cm, most of it the hollows' filling), the map given at `size` (the mean of each block of pixels), the heights packed (write_pak)."""
+    12.5 cm, most of it the hollows' filling), the map given at `size` (the mean of each block of pixels), the heights packed (write_pak).
+    extra: [(world triangles (m, 3, 3), kind)] of ground the round's tiles don't have (the far land west and south of them)."""
     use_tile(i, j, px=0.25)
-    img, H, hcov = compute(R7 / "data/ground", quiet=True)
+    img, H, hcov = compute(R7 / "data/ground", quiet=True, extra=extra)
     s = img.shape[0] // size
     small = img.reshape(size, s, size, s, 4).mean((1, 3))
     Image.fromarray(np.rint(small).astype(np.uint8), "RGBA").save(png, optimize=False, compress_level=6)
@@ -145,8 +146,9 @@ def deck_pak(pak, tops, i, j):
     return write_pak(pak, H, hcov, i, j)
 
 
-def compute(fine, quiet=False):
-    """The map (N x N x 4, 0..255, of the core) and the rastered ground (heights and kinds, and where there is any)."""
+def compute(fine, quiet=False, extra=()):
+    """The map (N x N x 4, 0..255, of the core) and the rastered ground (heights and kinds, and where there is any). extra: [(world triangles
+    (m, 3, 3), kind)] laid in too."""
     t0 = time.time()
     say = (lambda *a, **k: None) if quiet else print
     tiles = [(i, j) for i in range(int(X0 // TILE), int((X0 + SIZE) // TILE) + 1) for j in range(int(Z0 // TILE), int((Z0 + SIZE) // TILE) + 1)]
@@ -178,9 +180,16 @@ def compute(fine, quiet=False):
             T = T[(hi[:, 0] >= X0) & (lo[:, 0] <= X0 + SIZE) & (hi[:, 2] >= Z0) & (lo[:, 2] <= Z0 + SIZE)]
             n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
             up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
-            kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk", "paver", "flag") else 0.0
+            kind = 4.0 if m["material"] == "water" else 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") \
+                else 3.0 if m["material"] in ("walk", "joint", "sidewalk", "paver", "flag") else 0.0
             A = np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)
             tops.append((T[up][:, :, [0, 2]], A))
+    for T, kind in extra:
+        T = np.asarray(T, float)
+        n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+        up = np.abs(n[:, 1]) > 0.5 * np.linalg.norm(n, axis=1)
+        if up.any():
+            tops.append((T[up][:, :, [0, 2]], np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)))
     say(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
     W, wcov = raster(np.concatenate([w[0] for w in wear]), np.concatenate([w[1] for w in wear]))
     H, hcov = raster(np.concatenate([t[0] for t in tops]), np.concatenate([t[1] for t in tops]), mode=1)
@@ -352,7 +361,7 @@ def _residuals(q, none, n):
 
 
 PAK = """ground.pak: gzip of a header of 32 bytes ('SFG1', u32 n, f32 cell, f32 x0, f32 z0 (scene: the tile's south-west corner), f32 base, f32 step,
-u32 0), then n * n u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk, 255 none: in a building), then the heights as n * n u16 steps q
+u32 0), then n * n u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk, 4 water, 255 none: in a building), then the heights as n * n u16 steps q
 (height = base + step q), given as what a predictor leaves: d = q - p mod 2^16 as a signed number, p = left + below - below-left mod 2^16
 (the first row predicts from the left only, the first column from below only, the first cell from 0), zigzagged: z = 2 d for d >= 0,
 -2 d - 1 below; first all n * n low bytes of z, then all high bytes. Row k lies at z0 + (k + 0.5) cell from the south, column c at

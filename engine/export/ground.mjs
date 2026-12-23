@@ -17,6 +17,7 @@ import { readFileSync, readdirSync, existsSync, copyFileSync, writeFileSync, lin
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 
 const FINISH = process.env.SF_FINISH ?? 'fine';
 if (FINISH !== 'fine' && FINISH !== 'plain') throw new Error(`SF_FINISH=${FINISH}: plain or fine`);
@@ -38,7 +39,7 @@ const PYTHON = process.env.SF_PYTHON ?? join(homedir(), 'scratch-ref/sf-drive/ve
 const CITY0 = [702, 2007], CITY = 256;          // city tile (i, j) covers x 702 + 256 i .. + 256, z 2007 + 256 j .. + 256
 const MAP = [-17, 5, -21, 1];                   // the map's tiles: i0, i1, j0, j1
 const PAK = 'gzip of a header of 32 bytes (SFG1, u32 n, f32 cell, f32 x0, f32 z0 (scene: the tile\'s south-west corner), f32 base, f32 step, u32 0), then n * n u8 kinds '
-  + '(0 other ground, 1 road, 2 kerb top, 3 walk, 255 none: in a building), then the heights as n * n u16 steps q (height = base + step q) given as what a predictor leaves: '
+  + '(0 other ground, 1 road, 2 kerb top, 3 walk, 4 water: the bay, lakes and ponds, where nobody stands, its shore where the land, a pier or a quay ends, 255 none: in a building), then the heights as n * n u16 steps q (height = base + step q) given as what a predictor leaves: '
   + 'd = q - p mod 2^16 as a signed number, p = left + below - below-left mod 2^16 (the first row from the left only, the first column from below only, the first cell from 0), '
   + 'zigzagged (z = 2 d for d >= 0, -2 d - 1 below); first all n * n low bytes of z, then all high bytes. Row k at z0 + (k + 0.5) cell from the south, column c at '
   + 'x0 + (c + 0.5) cell from the west. A cell of kind 255 holds the predicted height, which means nothing. Decoder: engine/src/groundpak.ts';
@@ -232,19 +233,25 @@ function tilePart(ci, cj) {
   if (existsSync(pak)) {
     copyFileSync(pak, join(part.dir, 'ground.pak'));
     part.json.ground = { file: 'ground.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK };
+    // water: whether any cell is the bay's, a lake's or a pond's (kind 4), and how much of the tile
+    const kinds = gunzipSync(readFileSync(pak)).subarray(32, 32 + 1024 * 1024);
+    let wet = 0;
+    for (const k of kinds) if (k === 4) wet++;
+    part.json.water = wet > 0;
+    if (wet) part.json.ground.water = Math.round(wet / kinds.length * 1e4) / 1e4;
   }
   // the decks' tops (fine/decks.py), where a deck runs over the tile: ground.pak has the street below them
   const deck = join(src, 'map', `${ci}_${cj}.deck.pak`);
   if (existsSync(deck)) {
     copyFileSync(deck, join(part.dir, 'deck.pak'));
-    part.json.deck = { file: 'deck.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK.replace('(0 other ground, 1 road, 2 kerb top, 3 walk, 255 none: in a building)', '(1 road: a freeway\'s deck, 3 walk: any other deck, 255 none: no deck)') };
+    part.json.deck = { file: 'deck.pak', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024, layout: PAK.replace('(0 other ground, 1 road, 2 kerb top, 3 walk, 4 water: the bay, lakes and ponds, where nobody stands, its shore where the land, a pier or a quay ends, 255 none: in a building)', '(1 road: a freeway\'s deck, 3 walk: any other deck, 255 none: no deck)') };
   }
   if (existsSync(bin)) {
     copyFileSync(bin, join(part.dir, 'ground.bin'));
     const raw = {
       file: 'ground.bin', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024,
       layout: 'n * n f32 heights (world y of the highest flat ground in the middle of each cell, bridges\' decks and walls\' tops left out, NaN where none: buildings), row k at z0 + (k + 0.5) step, '
-        + 'column c at x0 + (c + 0.5) step; then n * n u8 kinds in the same order: 0 other ground, 1 road, 2 kerb top, 3 walk, 255 none',
+        + 'column c at x0 + (c + 0.5) step; then n * n u8 kinds in the same order: 0 other ground, 1 road, 2 kerb top, 3 walk, 4 water, 255 none',
     };
     if (part.json.ground) part.json.groundRaw = raw; else part.json.ground = raw;
   }
