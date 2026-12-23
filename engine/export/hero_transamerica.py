@@ -86,7 +86,21 @@ def build(B):
     B.word = LE.word(NIGHT)
     TA.grounds(B)                                             # the plaza, Redwood Park, the annex (the lanterns' glass keeps the night's hours)
     B.word = 0
+    body(B)
     lights(B)
+
+
+def body(B, deep=4.5):
+    """a closed body behind the offices, `deep` in from the faces, from the fifth floor to the top of the last: near by only seen far back
+    through a window, far off (tools/lumps.ts drops the frames and windows first) what keeps the pyramid whole"""
+    z0, z1 = TA.S0 + 5 * TA.FL - .7, TA.S0 + 48 * TA.FL
+    a, b = hw(z0) - deep, hw(z1) - deep
+    sq = lambda h, z: [(h, h, z), (-h, h, z), (-h, -h, z), (h, -h, z)]
+    V = sq(a, z0) + sq(b, z1)
+    F = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7], [3, 2, 1, 0]]
+    U = [[(V[i][0] + V[i][1], V[i][2]) for i in f] for f in F]
+    with B.paint((.10, .13, .16), 0):
+        B.raw(V, F, U, plain("lm_core", "#ffffff", .85, 0))
 
 
 def tower(B, M):
