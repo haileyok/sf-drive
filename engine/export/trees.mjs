@@ -3,7 +3,7 @@
  * Each tree stands on GROUND's surface at its foot (its bed in ring A) and is turned so that the look's +x, where it is pruned high over the road,
  * points over the kerb: the direction in which the ground steps down by more than 7 cm within 3.5 m of the trunk. In a tile whose ground GROUND
  * has made, trees.py has done both from the tile's ground.bin (rows with ground: 'tile', y and kerb). */
-import { readFileSync } from 'node:fs';
+import { readFileSync, linkSync, copyFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
@@ -17,6 +17,16 @@ if (bin.byteOffset % 16) bin = Buffer.from(bin);
 const view = (T, off, n) => new T(bin.buffer, bin.byteOffset + off, n);
 
 const part = new Part(S.part ?? 'trees');
+// the library's pictures (bark sets, leaf sheets) are the same file in every tile: linked, not copied (the city keeps pictures by content)
+part.picture = function (file, as = basename(file)) {
+  const key = `${file}>${as}`;
+  if (!this.known.has(key)) {
+    const to = join(this.dir, 'tex', as);
+    try { linkSync(file, to); } catch { copyFileSync(file, to); }
+    this.known.set(key, `tex/${as}`);
+  }
+  return this.known.get(key);
+};
 const pic = (file) => part.picture(file, `trees_${basename(file)}`);
 for (const m of S.materials) {
   for (const k of ['color', 'height']) if (typeof m[k] === 'string') m[k] = pic(m[k]);
@@ -33,7 +43,8 @@ for (const m of S.meshes) {
 }
 
 const xs = rows.map((r) => r.x), zs = rows.map((r) => r.z);
-const ground = groundAt([Math.min(...xs) - 10, Math.min(...zs) - 10, Math.max(...xs) + 10, Math.max(...zs) + 10]);    // GROUND's surface (its tiles' heights where it has them)
+// GROUND's surface (its tiles' heights where it has them), only when a row has no height of its own (trees_city.py gives every row one)
+let ground = rows.every((r) => r.ground === 'tile') ? null : groundAt([Math.min(...xs) - 10, Math.min(...zs) - 10, Math.max(...xs) + 10, Math.max(...zs) + 10]);
 /** the way to the kerb: [dx, dz] or null */
 function kerb(x, z, y0) {
   const drops = [];

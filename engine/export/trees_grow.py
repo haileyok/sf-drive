@@ -229,6 +229,9 @@ SPECIES = {
     "palm_queen": Species("palm_queen", 9, bark="palm_tree_bark", bark_tile=.9, bark_tint="#9a958a", relief="rings", leaf="palmlet", leaf_len=.5,
                           leaf_wid=.028, petiole=.004, droop=.7, fold=.25, leaf_top="#3a5a26", leaf_new="#7a9a48", leaf_under="#5f7a48", under_mix=.6,
                           gloss=.35, coat=.3, through=.25, yellow=.03, brown=.04, eaten=.02, twig_tint="#8a8058", palm="queen"),
+    "palm_fan": Species("palm_fan", 14, bark="palm_tree_bark", bark_tile=.9, bark_tint="#857a6a", relief="rings", leaf="palmlet", leaf_len=.95,
+                        leaf_wid=.07, petiole=.004, droop=.55, fold=.3, leaf_top="#3f5c27", leaf_new="#76984a", leaf_under="#5b7546", under_mix=.55,
+                        gloss=.38, coat=.35, through=.2, yellow=.05, brown=.05, eaten=.01, twig_tint="#8c7a52", palm="fan"),
     "palm_canary": Species("palm_canary", 10, bark="palm_bark", bark_tile=1.1, bark_tint="#6f6048", relief="diamonds", leaf="palmlet", leaf_len=.4,
                            leaf_wid=.022, petiole=.004, droop=.2, fold=.5, leaf_top="#3c5226", leaf_new="#768f42", leaf_under="#55693f", under_mix=.6,
                            gloss=.3, coat=.4, through=.15, yellow=.04, brown=.05, eaten=.01, twig_tint="#a08a50", palm="canary"),
@@ -566,6 +569,8 @@ class Mesher:
         self.seed = tree.seed
         self.leaf_k = 1.0
         self.fewer = 1.0
+        self.plain = None            # the plain finish: the species' cluster cards (trees_city.plain_species), and coarse limbs
+        self.card_k = 1.0            # and how much larger its cards are than the sheet's
 
     # -------------------------------------------------- bark
     def relief(self, Q, A, R, y, s, base):
@@ -659,6 +664,8 @@ class Mesher:
         g = self.g
         chains = t.chains()
         twig_r = .0045
+        if self.plain is not None:
+            return self.limbs_plain(chains)
         for ch in chains:
             ch = np.array(ch)
             R = t.R[ch]
@@ -699,6 +706,55 @@ class Mesher:
                 start = end
         self.stubs()
         self.roots()
+
+    def limbs_plain(self, chains, budget=8000):
+        """The plain finish's limbs, the same skeleton as the fine one's: what is thinner than rmin the cards carry (their painted twigs);
+        a ring every 0.4 m on thick limbs, 0.6 and 0.9 m on thinner ones, at most 14 sides (the trunk 12 or more), the foot's flare in 7 rings;
+        no stubs, no roots over the ground, no twigs. A big tree's skeleton has many more limbs: rmin and the steps grow until its bark has at
+        most `budget` triangles"""
+        t, sp = self.t, self.sp
+        rmin = max(.014, t.H * .0016)
+        q = max(1.0, t.H / 12)
+        for _ in range(12):
+            tubes = []
+            for ch in chains:
+                ch = np.array(ch)
+                R = t.R[ch]
+                keep = R >= rmin * .65
+                if R.max() < rmin or keep.sum() < 2:
+                    continue
+                n = int(np.argmin(keep)) if not keep.all() else len(ch)
+                P, R = t.P[ch[:max(n, 2)]].copy(), R[:max(n, 2)]
+                s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                step = (.4 if R.max() > .08 else .6 if R.max() > .025 else .9) * q ** .5
+                idx = np.unique(np.r_[0, np.searchsorted(s, np.arange(step, s[-1], step)), len(P) - 1])
+                P, R = P[idx], R[idx]
+                first = ch[0] == 0
+                if first:                                        # into the bed, the foot in 7 rings for its flare
+                    P = np.vstack([P[0] + [0, -.08, 0], P])
+                    R = np.concatenate([[R[0] * 1.05], R])
+                    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                    ss = np.concatenate([np.linspace(0, min(1.2, s[-1]), 7), s[s > 1.25]])
+                    P = np.column_stack([np.interp(ss, s, P[:, i]) for i in range(3)])
+                    R = np.interp(ss, s, R)
+                sides = np.clip(np.round(TAU * R / (.1 * q)), 3, 14).astype(int)
+                if first:
+                    sides[:] = max(int(sides.max()), 12)
+                tubes.append((P, R, sides, first))
+            tris = sum(2 * int(sd[:-1].sum()) for _, _, sd, _ in tubes)
+            if tris <= budget:
+                break
+            rmin *= 1.25
+            q *= 1.12
+        for P, R, sides, first in tubes:
+            start = 0
+            while start < len(P) - 1:
+                end = start + 1
+                while end < len(P) - 1 and sides[end] >= sides[start] * .6:
+                    end += 1
+                seg = slice(start, end + 1)
+                self.tube(P[seg], R[seg], f"{sp.name} bark", self.bark_tint(P[seg]), sides=int(sides[start]), relief=R[start] > .03, base=first and start == 0)
+                start = end
 
     def stubs(self):
         """old cuts: short stubs with pale wood where the city took limbs off the trunk and the low limbs"""
@@ -778,7 +834,8 @@ class Mesher:
         S = self.shoots()
         own = outlined(sp)
         self.fewer = 1.0 if own is None else min(1.0, len(template(sp)["tris"]) / len(own[1]))     # never more leaves than the template's
-        want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k * self.fewer)
+        cap = (sp.leaves * 1.15, 125000) if self.plain is None else (1e9, 1e9)     # a plain tree's budget holds it by larger cards instead
+        want = int(min(sp.leaves * t.leafiness, *cap) * (.35 if t.young else 1) * self.leaf_k * self.fewer)
         # leaves per shoot so that the tree has about as many as it should
         per = np.array([g.integers(sp.per_shoot[0], sp.per_shoot[1] + 1) for _ in S], float)
         k = want / max(per.sum(), 1)
@@ -791,7 +848,7 @@ class Mesher:
         # twigs
         tw = lin(sp.twig_tint)
         for pts, L in S:
-            if L < (.12 if sp.spray else .07):                  # a spray card has its twiglet painted
+            if L < (.12 if sp.spray else .07) or self.plain is not None:   # a spray card has its twiglet painted, a plain card its twigs
                 continue
             self.tube(pts, np.array([.003, .0014]) if L > .15 else np.array([.002, .0011]), f"{sp.name} twig",
                       srgb8(tw[None] * g.uniform(.8, 1.2))[0], sides=3, tile=.3)
@@ -855,7 +912,8 @@ class Mesher:
         Nl[flip] *= -1
         Sd = np.cross(Bd, Nl)
         self.leaf_mesh(A, Bd, Nl, Sd, Lsz, tipness)
-        self.fruit(S)
+        if self.plain is None:
+            self.fruit(S)
 
     def leaf_mesh(self, A, Bd, Nl, Sd, sz, tipn, cell_is=None):
         sp, g, t = self.sp, self.g, self.t
@@ -876,6 +934,8 @@ class Mesher:
         # the card: the template's, or drawn tight round the blade of its cell (CELLS, trees_tex.leaf_outlines: corners from the lowest round),
         # so that rays meet less of it empty; such a blade sits on the shoot without its stalk, larger, and there are fewer (outlined()). A
         # spray's card is cut into pieces along its twiglet (trees_tex.leaf_strips), its foot where the template's is
+        if self.plain is not None:                          # a plain tree held to its budget by fewer cards: each as much larger
+            lcell, wcell = lcell * self.card_k, wcell * self.card_k
         U0 = np.array(tpl["uv"], float)
         own = outlined(sp)
         if own is not None:
@@ -962,7 +1022,12 @@ class Mesher:
 
     def build(self):
         self.limbs()
-        self.leaves()
+        if self.plain is not None:                          # the plain cards: the variant's sheet, spray template, one or two a shoot
+            own, self.sp = self.sp, self.plain
+            self.leaves()
+            self.sp = own
+        else:
+            self.leaves()
         if self.t.young:
             self.stakes()
         return self.out.done()
@@ -971,19 +1036,22 @@ class Mesher:
 class Palm:
     """a palm: a trunk and a crown of fronds, each a rachis with its leaflets (a little mesh each, material '<palm> leaves')"""
 
-    def __init__(self, sp: Species, height: float, seed: int):
-        self.sp, self.H, self.seed = sp, height, seed
+    def __init__(self, sp: Species, height: float, seed: int, plain=False):
+        self.sp, self.H, self.seed, self.plain = sp, height, seed, plain
         self.g = np.random.default_rng(seed)
 
     def build(self):
         from types import SimpleNamespace
         sp, g, H = self.sp, self.g, self.H
+        if sp.palm == "fan":
+            return self.fan()
         m = Mesher(SimpleNamespace(sp=sp, seed=self.seed, young=False, H=H, leafiness=1.0))
         q = sp.palm == "queen"
+        pl = self.plain                                            # plain: the same palm with fewer, broader leaflets and a coarser trunk
         crown = 3.4 if q else 3.0                                  # how far the fronds stand above the trunk's top
         ht = max(1.5, H - crown)
         # trunk: queen slender and grey with rings, canary thick with its lattice of cut leaf bases and a knob under the crown
-        n = max(12, int(ht / .12))
+        n = max(12, int(ht / (.4 if pl else .12)))
         y = np.linspace(-.25, ht, n)
         lean = g.normal(0, .04, 2) * (ht / 8)
         t = np.clip(y / ht, 0, 1)
@@ -992,11 +1060,13 @@ class Palm:
             R = .16 + .04 * np.exp(-np.maximum(y, 0) / .5) + .025 * np.sin(math.pi * t) * g.uniform(.5, 1.2)
         else:
             R = .38 + .12 * np.exp(-np.maximum(y, 0) / .7) + .14 * np.clip((t - .82) / .18, 0, 1) ** 1.5
-        m.tube(P, R, f"{sp.name} bark", m.bark_tint(P), sides=26 if q else 34, relief=True, base=True)
+        m.tube(P, R, f"{sp.name} bark", m.bark_tint(P), sides=(12 if q else 16) if pl else 26 if q else 34, relief=True, base=True)
         top = P[-1] + np.array([0, .25 if q else .35, 0])
         m.cap(P[-1] + np.array([0, .02, 0]), np.array([0, 1.0, 0]), R[-1] * .9, f"{sp.name} bark", srgb8(lin(sp.twig_tint)[None] * .6)[0], sides=16)
         # fronds
         nf = int(g.integers(14, 19)) if q else int(g.integers(60, 80))
+        if pl and not q:
+            nf = int(nf * .65)
         fl = (3.2, 4.6) if q else (3.6, 5.0)
         A, Bd, Nl, Sd, SZ, dead = [], [], [], [], [], []
         for i in range(nf):
@@ -1009,12 +1079,12 @@ class Palm:
             L = g.uniform(*fl) * (1 - .25 * (age < .12))
             d0 = np.array([math.sin(el) * math.cos(az), math.cos(el), math.sin(el) * math.sin(az)])
             sag = (.35 if q else .18) * math.sin(el) ** 1.5 * L
-            s = np.linspace(0, 1, 12)
+            s = np.linspace(0, 1, 7 if pl else 12)
             base = top + d0 * .15 + np.array([0, -.1 * age, 0])
             C = base[None] + d0[None] * (L * s)[:, None] - np.array([0, 1.0, 0])[None] * (sag * s ** 2)[:, None]
-            m.tube(C, np.linspace(.035 if q else .05, .006, len(C)), f"{sp.name} frond", srgb8(lin(sp.twig_tint)[None] * g.uniform(.8, 1.1))[0], sides=4, tile=.5)
+            m.tube(C, np.linspace(.035 if q else .05, .006, len(C)), f"{sp.name} frond", srgb8(lin(sp.twig_tint)[None] * g.uniform(.8, 1.1))[0], sides=3 if pl else 4, tile=.5)
             # leaflets both sides from 0.12 on, shorter at both ends
-            k = int((150 if q else 95) * L / 4)
+            k = int((150 if q else 95) * L / 4 * ((.8 if q else .5) if pl else 1))
             u = np.linspace(.12, .985, k)
             j = np.minimum((u * (len(C) - 1)).astype(int), len(C) - 2)
             f = u * (len(C) - 1) - j
@@ -1035,6 +1105,68 @@ class Palm:
                 ln = np.sin(math.pi * (u * .88 + .1)) ** .6 * g.uniform(.85, 1.1, k)
                 A.append(pt), Bd.append(b), Nl.append(nn), Sd.append(np.cross(b, nn)), SZ.append(ln), dead.append(np.full(k, is_dead))
         A, Bd, Nl, Sd, SZ, dead = map(np.concatenate, (A, Bd, Nl, Sd, SZ, dead))
+        live = ~dead
+        if pl:                                                     # as many fewer leaflets as broader: the frond as full
+            import dataclasses
+            m.sp = dataclasses.replace(sp, leaf_wid=sp.leaf_wid * (1.2 if q else 1.75))
+        m.leaf_mesh(A[live], Bd[live], Nl[live], Sd[live], SZ[live], np.zeros(live.sum()))
+        if dead.any():
+            m.leaf_mesh(A[dead], Bd[dead], Nl[dead], Sd[dead], SZ[dead], np.zeros(dead.sum()), cell_is=15)
+        return m.out.done()
+
+    def fan(self):
+        """A Mexican fan palm: a slender grey trunk ringed by old leaf scars, a boot of cut leaf bases under the crown, a round crown of
+        fan leaves on long stalks (each fan's segments joined at the stalk's end, their tips hanging) and a short skirt of dead ones"""
+        from types import SimpleNamespace
+        sp, g, H, pl = self.sp, self.g, self.H, self.plain
+        m = Mesher(SimpleNamespace(sp=sp, seed=self.seed, young=False, H=H, leafiness=1.0))
+        crown = 2.4
+        ht = max(2.0, H - crown)
+        n = max(10, int(ht / (.45 if pl else .14)))
+        y = np.linspace(-.25, ht, n)
+        t = np.clip(y / ht, 0, 1)
+        lean = g.normal(0, .05, 2) * (ht / 8)
+        bow = g.normal(0, .03, 2) * (ht / 8)
+        P = np.column_stack([lean[0] * t ** 1.3 + bow[0] * np.sin(math.pi * t), y, lean[1] * t ** 1.3 + bow[1] * np.sin(math.pi * t)])
+        R = .15 + .13 * np.exp(-np.maximum(y, 0) / .7) - .015 * t + .07 * np.clip((y - (ht - 1.6)) / 1.6, 0, 1) ** .7
+        m.tube(P, R, f"{sp.name} bark", m.bark_tint(P), sides=12 if pl else 26, relief=True, base=True)
+        top = P[-1] + np.array([0, .2, 0])
+        m.cap(P[-1] + np.array([0, .02, 0]), np.array([0, 1.0, 0]), R[-1] * .9, f"{sp.name} bark", srgb8(lin(sp.twig_tint)[None] * .6)[0], sides=10)
+        nf = int(g.integers(28, 37))
+        nd = int(g.integers(5, 11))
+        nseg = 30 if pl else 44
+        A, Bd, Nl, Sd, SZ, dead = [], [], [], [], [], []
+        for i in range(nf + nd):
+            is_dead = i >= nf
+            az = i * 2.39996 + g.normal(0, .1)
+            age = (i + .5) / nf if not is_dead else 1.0
+            el = math.radians(12 + 88 * age ** .9 + g.normal(0, 7)) if not is_dead else math.radians(g.uniform(158, 172))
+            d0 = np.array([math.sin(el) * math.cos(az), math.cos(el), math.sin(el) * math.sin(az)])
+            Lp = g.uniform(1.0, 1.45) * (.4 if is_dead else 1)
+            sag = .12 * math.sin(el) ** 1.5 * Lp
+            s = np.linspace(0, 1, 4 if pl else 7)
+            base = top + d0 * .1 + np.array([0, -.25 * age, 0]) - np.array([0, .4 if is_dead else 0, 0])
+            C = base[None] + d0[None] * (Lp * s)[:, None] - np.array([0, 1.0, 0])[None] * (sag * s ** 2)[:, None]
+            m.tube(C, np.linspace(.028, .014, len(C)), f"{sp.name} frond", srgb8(lin(sp.twig_tint)[None] * g.uniform(.8, 1.1) * (.7 if is_dead else 1))[0],
+                   sides=3 if pl else 4, tile=.5)
+            # the fan: segments from the stalk's end over +-105 degrees (a dead one hangs folded, +-25), in a plane that faces up and out
+            h = C[-1]
+            de = norm(C[-1] - C[-2])
+            side = norm(np.cross(de, np.array([0, 1.0, 0])) + 1e-4)
+            nrm = norm(np.cross(side, de))
+            if nrm[1] < 0:
+                nrm = -nrm
+            spread = math.radians(25 if is_dead else 105)
+            phi = np.linspace(-spread, spread, nseg) + g.normal(0, .02, nseg)
+            b = norm(np.cos(phi)[:, None] * de[None] + np.sin(phi)[:, None] * side[None] + nrm[None] * (.12 if not is_dead else -.3))
+            fold = np.where(np.arange(nseg) % 2 == 0, 1, -1) * math.radians(14)
+            nn = norm(nrm[None] * np.cos(fold)[:, None] + np.cross(b, nrm[None]) * np.sin(fold)[:, None])
+            ln = (.62 + .38 * np.cos(phi * .8) ** .7) * g.uniform(.9, 1.08, nseg) * (.7 if is_dead else 1)
+            A.append(h[None] + b * .06), Bd.append(b), Nl.append(nn), Sd.append(np.cross(b, nn)), SZ.append(ln), dead.append(np.full(nseg, is_dead))
+        A, Bd, Nl, Sd, SZ, dead = map(np.concatenate, (A, Bd, Nl, Sd, SZ, dead))
+        if pl:
+            import dataclasses
+            m.sp = dataclasses.replace(sp, leaf_wid=sp.leaf_wid * 1.7)
         live = ~dead
         m.leaf_mesh(A[live], Bd[live], Nl[live], Sd[live], SZ[live], np.zeros(live.sum()))
         if dead.any():
