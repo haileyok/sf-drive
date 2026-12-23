@@ -8,7 +8,8 @@
  * place every half second, and the lines, for a plan from above. --traffic: the cars of part traffic (moves/traffic.ts) drive too, she stands at the eye (so that road.ts
  * has the cars near her, as when one plays), the crowd's people on the road go to the cars (onRoad); how often a car's outline comes over somebody on the road, and how fast.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { Net, SIDEWALK } from "../src/crowd/net.ts";
@@ -32,7 +33,10 @@ for (let e = 0; e < net.count; e++) if (net.kind[e] === SIDEWALK) { const s = ne
 const eye: [number, number, number] = [ex, ey, ez];
 console.log(`eye at ${ex.toFixed(1)}, ${ey.toFixed(1)}, ${ez.toFixed(1)} looking ${road.view.dx.toFixed(2)}, ${road.view.dz.toFixed(2)}`);
 
-const traffic = trafficFile ? (await import("../src/moves/traffic.ts")).default(JSON.parse(readFileSync(trafficFile, "utf8")), () => hour) : null;
+// part traffic over the whole map: its lanes come in files of their own by tile (moves_traffic.<i>_<j>.json beside it, maybe gzipped); those within 700 m of the eye
+const tileOf = (key: string) => { const f = `${trafficFile.replace(/\.json$/, "")}.${key}.json`; return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : existsSync(`${f}.gz`) ? JSON.parse(gunzipSync(readFileSync(`${f}.gz`)).toString()) : null; };
+const trafficMod = trafficFile ? await import("../src/moves/traffic.ts") : null;
+const traffic = trafficMod ? trafficMod.default(trafficMod.inlineNear(JSON.parse(readFileSync(trafficFile, "utf8")), tileOf, [[ex, ez]]), () => hour) : null;
 if (traffic) { road.her.on = true; road.her.x = ex; road.her.z = ez; }
 const noPut = Object.assign((() => {}) as unknown as Put, { figure() {} }) as Put;
 let hits = 0, hitFast = 0, near = 0;

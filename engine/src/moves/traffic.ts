@@ -10,10 +10,13 @@
  * line (moves_traffic.json routes, from Muni's routes): buses, the F line's streetcars on Market and the Embarcadero, cable cars on California, Powell,
  * Hyde and Mason.
  *
- * Time: every car looks around and moves 15 times a second, a quarter of them at a time, so that every frame does about as much. What is drawn lies one such step behind
- * and glides between the last two: the body, the two front wheels (they steer), the rear wheels as one (rolling). The nearest cars within 70 m get a driver from a few places of their own.
+ * Time: every car looks around and moves 15 times a second, a quarter of them at a time, so that every frame does about as much; those beyond 125 m half as often (back
+ * at the full rate nearer than 115 m), half of them in one step and half in the next. What is drawn lies one step behind (two for those at half the rate) and glides
+ * between the poses on either side of that moment: the body, the two front wheels (they steer), the rear wheels as one (rolling). Going from one rate to the other the
+ * picture lags less or more by a tenth of the time that passes, so that nobody sees a car stand or jump. The nearest cars within 70 m get a driver from a few places of their own.
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl).
  * Lenses: the 128 signal heads nearest the eye within 150 m get a place each, its lit lens as its plan says (the heads of part props are dark where a plan rules them).
+ * Where the heads of part props shine by themselves (moves.json without forms: export/signal_lenses.mjs) there are no such places.
  */
 import { road, MOST_CARS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
 import { fetchPacked } from "../packed.ts";
@@ -53,6 +56,19 @@ export function inline(data: unknown, tiles: TileJ[]): unknown {
   const d = data as Data, plans = new Map<string, PlanJ>();
   for (const t of tiles) for (const p of t.plans) plans.set(p.id, p);
   return { ...d, tiles: [], plans: [...plans.values()], paths: tiles.flatMap((t) => t.paths), heads: tiles.flatMap((t) => t.heads ?? []) };
+}
+/**
+ * For tests in node: moves.json with the files of the tiles within `reach` metres of the given places (scene x, z) in it, as one (inline()). `read(key)` gives
+ * a tile's file (moves.<i>_<j>.json beside moves.json), or null. Data that has its lanes in it already comes back as it is.
+ */
+export function inlineNear(data: unknown, read: (key: string) => TileJ | null, places: number[][], reach = 700): unknown {
+  const d = data as Data;
+  if (d.paths) return d;
+  const keys = (d.tiles ?? []).filter((key) => {
+    const [i, j] = key.split('_').map(Number);
+    return places.some(([x, z]) => Math.hypot(Math.max(0, Math.abs(x - i * 256) - 128), Math.max(0, Math.abs(z - j * 256) - 128)) < reach);
+  });
+  return inline(d, keys.map(read).filter((t): t is TileJ => !!t));
 }
 
 // ---------------------------------------------------------------- the network
@@ -120,8 +136,10 @@ interface Car {
   route: Map<number, number> | null; line: number;
   /** paint and dirt; the hour after which its lamps burn; when its blinker flashes */
   word: number; dusk: number; beat: number;
-  /** x, y, z, heading, pitch, roll, steer, spin: at the end of its last step (p1) and of the one before (p0) */
-  p0: Float64Array; p1: Float64Array; t1: number; y: number; pitch: number; roll: number; pv: number;
+  /** x, y, z, heading, pitch, roll, steer, spin: at the end of its last three steps (pc the last), and their times */
+  pa: Float64Array; pb: Float64Array; pc: Float64Array; ta: number; tb: number; tc: number; y: number; pitch: number; roll: number; pv: number;
+  /** how far behind its steps it is drawn (seconds); it is far away (steps at half the rate once it lags two steps: slow); its last step left it where it was */
+  lag: number; far: boolean; slow: boolean; same: boolean;
   m: Float32Array[]; d2: number;
   /** it stood still over its last step; its matrices hold that place; they were made near (wheels that turn) */
   rest: boolean; drawn: boolean; near: boolean;
@@ -148,9 +166,11 @@ const LENSES = 128, LENS_NEAR = 150;
 const CAP: Record<string, number> = { bus: 5, streetcar: 2, cable: 3 };
 /** How often every car looks and moves, seconds. */
 const TICK = 1 / 15;
+/** Beyond FAR metres (squared) a car steps at half the rate, nearer than NEARER at the full one again; how fast the picture's lag goes from the one to the other (seconds a second). */
+const FAR = 125 * 125, NEARER = 115 * 115, CATCH = 0.1;
 const CELL = 32, ROW = 64;
 /** Springs: how fast the body follows the road and the brakes, at one step. */
-const K9 = 1 - Math.exp(-9 * TICK), K22 = 1 - Math.exp(-22 * TICK);
+const K9 = 1 - Math.exp(-9 * TICK), K22 = 1 - Math.exp(-22 * TICK), K9_2 = 1 - Math.exp(-18 * TICK), K22_2 = 1 - Math.exp(-44 * TICK);
 /** Head lamps: so many cars get lights of their own, two each. */
 const LAMPS = 12, LAMP = { lumens: 1100, color: [1, 0.85, 0.74], angle: [14, 38] as [number, number] };
 
@@ -341,7 +361,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   for (let i = 0; i < N; i++) pool.push({
     slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
-    p0: new Float64Array(8), p1: new Float64Array(8), t1: 0, y: 0, pitch: 0, roll: 0, pv: 0, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
+    pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false,
   });
   if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
@@ -420,8 +440,10 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     const l = lane.on;
     l.push(c); l.sort((a, b) => b.s - a.s);
     place(c);
-    pose(c, true);
-    c.p0.set(c.p1); c.t1 = now;
+    pose(c, TICK, true);
+    c.tc = now; c.tb = now - TICK; c.ta = now - 2 * TICK;
+    const far = (c.x - EX) * (c.x - EX) + (c.z - EZ) * (c.z - EZ) > FAR;        // far away it is drawn two steps behind from the start
+    c.far = far; c.slow = far; c.lag = far ? 2 * TICK : TICK;
   };
 
   // ---- may a car drive into the junction now (sim.ts may())
@@ -637,23 +659,27 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     else if (s < 0 && c.prev) return yOn(c.prev, c.prev.len + s, k);
     return yOn(p, s, k);
   };
-  /** Stands on its four wheels; springs even out the road, the nose dips when braking, the body leans out of a bend (traffic.ts pose()). */
-  const pose = (c: Car, born: boolean): void => {
+  /** Stands on its four wheels; springs even out the road, the nose dips when braking, the body leans out of a bend (traffic.ts pose()); after a step of dt seconds. */
+  const pose = (c: Car, dt: number, born: boolean): void => {
     // far away the middle of the road will do (no leaning to the side)
     const b = c.base / 2, near = born || c.d2 < NEAR_WHEELS, fl = ground(c, c.s + b, near ? 0 : 1), fr = near ? ground(c, c.s + b, 2) : fl, rl = ground(c, c.s - b, near ? 0 : 1), rr = near ? ground(c, c.s - b, 2) : rl;
-    const a = born ? 0 : Math.max(-6, Math.min(3, (c.v - c.pv) / TICK));
+    const a = born ? 0 : Math.max(-6, Math.min(3, (c.v - c.pv) / dt)), two = dt > TICK * 1.5, k9 = two ? K9_2 : K9, k22 = two ? K22_2 : K22;
     c.pv = c.v;
     const slope = clamp(Math.atan2((fl + fr - rl - rr) / 2, c.base), 0.42), lean = clamp(Math.atan2((fl + rl - fr - rr) / 2, 1.56), 0.26), sideways = (c.v * c.v * Math.tan(c.steer)) / c.base;
     const pitch = -slope - 0.0065 * a, roll = -lean + 0.006 * clamp(sideways, 6), mean = (fl + fr + rl + rr) / 4;
     if (born) { c.pitch = pitch; c.roll = roll; c.y = mean; }
-    c.pitch += (pitch - c.pitch) * K9; c.roll += (roll - c.roll) * K9; c.y += (mean - c.y) * K22;
-    const P = c.p1, P0 = c.p0;
-    P0.set(P);
-    let spin = P[7] + (c.v * TICK) / c.body.radius;
-    if (spin > 62.83) { spin -= 62.83; P0[7] -= 62.83; }
+    c.pitch += (pitch - c.pitch) * k9; c.roll += (roll - c.roll) * k9; c.y += (mean - c.y) * k22;
+    // the oldest of the three poses becomes the newest
+    const P = c.pa, P0 = c.pc;
+    c.pa = c.pb; c.pb = P0; c.pc = P; c.ta = c.tb; c.tb = c.tc;
+    let spin = P0[7] + (c.v * dt) / c.body.radius;
+    if (spin > 62.83) { spin -= 62.83; P0[7] -= 62.83; c.pa[7] -= 62.83; }
     P[0] = c.x; P[1] = c.y; P[2] = c.z; P[3] = c.heading; P[4] = c.pitch; P[5] = c.roll; P[6] = clamp(c.steer, 0.6); P[7] = born ? 0 : spin;
-    if (born) P0.set(P);
-    const rest = Math.abs(P[0] - P0[0]) + Math.abs(P[1] - P0[1]) + Math.abs(P[2] - P0[2]) + Math.abs(P[3] - P0[3]) + Math.abs(P[4] - P0[4]) + Math.abs(P[5] - P0[5]) + Math.abs(P[6] - P0[6]) + Math.abs(P[7] - P0[7]) < 1e-6;
+    if (born) { P0.set(P); c.pa.set(P); }
+    // it stands still (its matrices kept) once its last three poses are the same
+    const same = Math.abs(P[0] - P0[0]) + Math.abs(P[1] - P0[1]) + Math.abs(P[2] - P0[2]) + Math.abs(P[3] - P0[3]) + Math.abs(P[4] - P0[4]) + Math.abs(P[5] - P0[5]) + Math.abs(P[6] - P0[6]) + Math.abs(P[7] - P0[7]) < 1e-6;
+    const rest = same && (c.same || born);
+    c.same = same;
     if (!rest || !c.rest) c.drawn = false;
     c.rest = rest;
   };
@@ -731,19 +757,21 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }
   };
 
-  // ---- one step of a quarter of the cars
+  // ---- one step of a quarter of the cars (of those far away, half of them: places 0-3, 8-11, ... in one step, 4-7, 12-15, ... in the next)
+  let ticks = 0;
   const quarter = (k: number, ex: number, ez: number): void => {
-    if (k === 0) populate(ex, ez);
+    if (k === 0) { populate(ex, ez); ticks++; }
     sort();
     for (let i = k; i < N; i += 4) {
       const c = pool[i];
-      if (!c.live) continue;
-      think(c, TICK);
-      move(c, TICK);
+      if (!c.live || (c.slow && ((i >> 2) & 1) !== (ticks & 1))) continue;
+      const dt = Math.min(2 * TICK, Math.max(TICK, now - c.tc));
+      think(c, dt);
+      move(c, dt);
       if (!c.live) continue;
       place(c);
-      pose(c, false);
-      c.t1 = now;
+      pose(c, dt, false);
+      c.tc = now;
     }
   };
   /** The first cars, and those after a jump: anywhere round the eye, and some seconds of driving before anybody looks. */
@@ -785,10 +813,10 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }
   };
 
-  const slots = N * 4 + DRIVERS + LENSES;
+  const slots = N * 4 + DRIVERS + (data.forms && Object.keys(data.forms).length ? LENSES : 0);
   /** who sits in which driver's place */
   const seats: (Car | null)[] = new Array(DRIVERS).fill(null), freed = new Int32Array(DRIVERS).fill(-1);
-  let lamps = false, hour = 12, lastHour = -1, next = 0, k = 0, lastX = 0, lastZ = 0, any = false;
+  let lamps = false, hour = 12, lastHour = -1, next = 0, k = 0, lastX = 0, lastZ = 0, any = false, lastT = 0;
   const beams = Array.from({ length: LAMPS * 2 }, () => ({ pos: [0, 0, 0], dir: [0, 0, 1], lumens: LAMP.lumens, color: LAMP.color, angle: LAMP.angle })), best: Car[] = [];
   T = data.start;
 
@@ -817,17 +845,23 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; lamps = hour > 16.9 || hour < 7.2; want = crowd(hour); }
       if (time - lensAt > 0.5 || time < lensAt) { lensAt = time; aim(ex, ez); }
       // cars: one step behind, between their last two
-      const R = t - TICK, flash = (time * 1.6) % 1;
+      const flash = (time * 1.6) % 1, catchUp = CATCH * Math.max(0, Math.min(0.1, t - lastT));
+      lastT = t;
       let shown = 0;
       for (let i = 0; i < N; i++) {
         const c = pool[i];
         if (!c.live) continue;
-        const P0 = c.p0, P1 = c.p1, b = c.body, slot = i * 4, M = c.m[0];
-        // a car that stood still over its last step keeps the matrices it has, unless it came near or went far meanwhile
+        // half the rate far away, once it is drawn two steps behind; the full rate at once when it comes near, its lag shrinking after
+        if (c.d2 > FAR) c.far = true; else if (c.d2 < NEARER) c.far = false;
+        if (c.far) { c.lag = Math.min(2 * TICK, c.lag + catchUp); c.slow = c.lag >= 2 * TICK - 1e-9; }
+        else { c.lag = Math.max(TICK, c.lag - catchUp); c.slow = false; }
+        // drawn at R: between the two poses on either side of it
+        const R = t - c.lag, late = R >= c.tb, P0 = late ? c.pb : c.pa, P1 = late ? c.pc : c.pb, t0 = late ? c.tb : c.ta, t1 = late ? c.tc : c.tb, b = c.body, slot = i * 4, M = c.m[0];
+        // a car that stood still over its last steps keeps the matrices it has, unless it came near or went far meanwhile
         const still = c.rest && c.drawn;
         if (still) c.d2 = (P1[0] - ex) * (P1[0] - ex) + (P1[2] - ez) * (P1[2] - ez);
         if (!still || c.near !== c.d2 < NEAR_WHEELS) {
-          const A = still ? 1 : Math.max(0, Math.min(1, (R - c.t1) / TICK + 1));
+          const A = still ? 1 : Math.max(0, Math.min(1, (R - t0) / (t1 - t0 || TICK)));
           let dh = P1[3] - P0[3];
           if (dh > Math.PI) dh -= 2 * Math.PI; else if (dh < -Math.PI) dh += 2 * Math.PI;
           const x = P0[0] + (P1[0] - P0[0]) * A, y = P0[1] + (P1[1] - P0[1]) * A, z = P0[2] + (P1[2] - P0[2]) * A, h = P0[3] + dh * A, pi = P0[4] + (P1[4] - P0[4]) * A, ro = P0[5] + (P1[5] - P0[5]) * A;
