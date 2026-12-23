@@ -8,6 +8,7 @@ import { Her } from "./her";
 import { START } from "./start";
 import { fetchPacked } from "./packed";
 import { mark } from "./mark";
+import { bench } from "./bench";
 import { opening } from "./opening";
 import { sight } from "./sight";
 import { spent, timed } from "./gauge";
@@ -110,8 +111,8 @@ async function main() {
   const cost = () => live.times.all ?? (live.frame > 20 ? waited / Math.max(1, busy + 1) : 0);
   /** fewer pixels, and with them fewer rays for the light from everywhere */
   const thrifty = () => { if (!q.has("thrift")) live.thrift = live.share > 0.57 ? 1 : live.share > 0.33 ? 2 : 4; }; thrifty();
-  const suit = () => {
-    const t = cost(), g = goal(), now = live.share; if (fixed || reference || !t || ++since < (t > g * 1.6 ? 25 : t > g || settled < 3 ? 70 : 240)) return; since = 0;
+  let benching = false; const suit = () => {
+    const t = cost(), g = goal(), now = live.share; if (benching || fixed || reference || !t || ++since < (t > g * 1.6 ? 25 : t > g || settled < 3 ? 70 : 240)) return; since = 0;
     // some two fifths of what the smallest picture costs doesn't depend on how many pixels it has
     const least = t / (0.4 + 0.6 * (now / FLOOR) ** 2); if (now < FLOOR + 0.01 && t > span() * 0.95 && span() < 32) { slower++; live.times = {}; return; } if (slower && least < (span() - beat) * 0.75) { slower--; live.times = {}; return; }
     if (t < g * 1.1 && t > g * 0.8) { settled++; return; } const next = Math.max(FLOOR, Math.min(0.8, Math.round(FLOOR * Math.sqrt(Math.max(1, (g / least - 0.4) / 0.6)) * 40) / 40)); if (Math.abs(next - now) > 0.02) { live.share = next; live.times = {}; thrifty(); } else settled++;
@@ -145,6 +146,7 @@ async function main() {
   const paces: number[] = [], slow: Record<string, number>[] = []; let lastT = performance.now(), cried = 0;
   const tick = () => { const now = performance.now(), ms = now - lastT; lastT = now; requestAnimationFrame(tick); if (document.hidden) return; paces.push(ms); if (ms > 45) { slow.push({ ms: Math.round(ms), card: Math.round(waited), ...Object.fromEntries(Object.entries(spent).filter(([, t]) => t > 1).map(([k, t]) => [k, Math.round(t)])), left: Math.round(stream ? stream.left().all / 1e6 : 0), pics: scene.pictures?.left ?? 0 }); if (ms > 400 && now - cried > 4000) { cried = now; pace("engine-slow"); } } for (const k in spent) delete spent[k]; }; tick();
   const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }), keepalive: true }).catch(() => undefined); };
+  if (q.has("bench")) void (async () => { const say = (t: string) => { note = t; }; say("waiting until the city is there"); while (stream && (stream.left().all > 1e5 || !stream.drawn.units)) await new Promise((g) => setTimeout(g, 500)); await new Promise((g) => setTimeout(g, 3000)); benching = true; await bench(r, live, say, (w, d) => tell(w, d)).catch((e: Error) => { say(`measuring failed: ${e.message}`); tell("engine-bench", { failed: e.message }); }); benching = false; setTimeout(() => { note = ""; }, 8000); })();
   const L = adapter.limits; tell("engine-start", { loaded: Math.round(performance.now() - t0), card: `${adapter.info.vendor} ${adapter.info.architecture}`, size: [canvas.width, canvas.height], limits: { sampled: L.maxSampledTexturesPerShaderStage, storage: L.maxStorageBuffersPerShaderStage, binding: L.maxStorageBufferBindingSize, buffer: L.maxBufferSize }, features: [...adapter.features].join(" "), trouble: (movers.trouble) || live.trouble, errors });
   // how fast this browser runs plain script: some do without a compiler
   let x = 0; const t1 = performance.now(); for (let i = 0; i < 1e6; i++) x = (x * 31 + i) % 1000003; const script = Math.round((performance.now() - t1) * 10) / 10 + (x < 0 ? 1 : 0);

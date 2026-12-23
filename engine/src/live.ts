@@ -3,6 +3,7 @@ import liveCode from "../wgsl/live.wgsl?raw";
 import drawnCode from "../wgsl/drawn.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
 import smoothCode from "../wgsl/smooth.wgsl?raw";
+import meansCode from "../wgsl/means.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
 import { SLOTS } from "./pictures";
 import { timed } from "./gauge";
@@ -31,6 +32,7 @@ export class Live {
     this.l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage"), buf(2, "storage"), { binding: 3, visibility: C, texture: { sampleType: "uint" } }, { binding: 4, visibility: C, texture: { sampleType: "uint" } }, buf(5, "read-only-storage"), buf(6, "storage")] }); this.todo = d.createBuffer({ size: 12, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint32Array(this.todo.getMappedRange()).set([0, 1, 1]); this.todo.unmap();
     const layout = d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.l2] }), code = shared(this.r.families) + "\n" + drawnCode + liveCode;
     [this.send, this.see, this.lit, this.share_, this.tally] = await Promise.all(["send", "see", "lit", "share", "tally"].map((e) => pipeline(d, e, code, e, layout)));
+    const lm = d.createBindGroupLayout({ entries: [buf(0, "uniform")] }); this.mean = { pipe: await pipeline(d, "means", shared(this.r.families).replace("var<storage, read> words", "var<storage, read_write> words") + "\n" + meansCode, "main", d.createPipelineLayout({ bindGroupLayouts: [this.r.l0b, this.r.l1, lm] })), layout: lm, from: d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), at: 0 };
     this.lClean = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "read-only-storage"), buf(5, "read-only-storage"), buf(6, "storage"), { binding: 7, visibility: C, texture: {} }, { binding: 8, visibility: C, texture: {} }, { binding: 9, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 10, visibility: C, sampler: {} }, buf(11, "storage"), buf(12, "read-only-storage"), ...[13, 14, 15].map((binding) => ({ binding, visibility: C, texture: {} }))] });
     const cl = d.createPipelineLayout({ bindGroupLayouts: [this.lClean] }); for (const e of ["settle", "compose", "gather", "join"]) this.clean[e] = await pipeline(d, e, cleanCode + hairCode, e, cl);
     const tx = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, texture: { sampleType } }), st = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({ binding, visibility: C, storageTexture: { format } });
@@ -39,6 +41,14 @@ export class Live {
     this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4 + 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.none = [0, 1, 2, 3, 4, 5].map(() => d.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE }));
     await drawing; if (d.features.has("timestamp-query")) { this.query = d.createQuerySet({ type: "timestamp", count: 64 }); this.qBuf = d.createBuffer({ size: 512, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); this.qRead = d.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
+  }
+  /** The program that follows rays, with some of its lines changed; for src/bench.ts. */
+  async rays(change: [string, string][]) { let code = shared(this.r.families) + "\n" + drawnCode + liveCode; for (const [a, b] of change) { if (!code.includes(a)) throw new Error(`no line "${a}"`); code = code.replace(a, b); } this.send = await pipeline(this.r.device, "send", code, "send", this.r.device.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.l2] })); }
+  private mean!: { pipe: GPUComputePipeline; layout: GPUBindGroupLayout; from: GPUBuffer; at: number };
+  /** Some hundred materials in every frame: what colour each has on the whole. Begins anew when it has been through, for pictures come in. */
+  private means(enc: GPUCommandEncoder) {
+    const r = this.r, d = r.device, n = r.scene.json.materials?.length ?? 0, M = this.mean, some = Math.min(512, n - M.at); if (some <= 0) { if (this.frame % 600 === 0) M.at = 0; return; } d.queue.writeBuffer(M.from, 0, new Uint32Array([M.at, some, 0, 0])); M.at += some;
+    const p = enc.beginComputePass(); p.setPipeline(M.pipe); p.setBindGroup(0, r.g0b); p.setBindGroup(1, r.g1); p.setBindGroup(2, d.createBindGroup({ layout: M.layout, entries: [{ binding: 0, resource: { buffer: M.from } }] })); p.dispatchWorkgroups(Math.ceil(some / 64)); p.end();
   }
   /** Forgets everything, for a jump to another place or hour. */
   forget() { this.anew = 1; const e = this.r.device.createCommandEncoder(); e.clearBuffer(this.cells); this.r.device.queue.submit([e.finish()]); }
@@ -58,7 +68,7 @@ export class Live {
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;
     const pass = (label: string) => { const i = this.names.length; this.names.push(label); return enc.beginComputePass({ label, ...(time && this.query && i < 32 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}) }); };
     const marks = (label: string) => { const i = this.names.length; this.names.push(label); return time && this.query && i < 32 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}; };
-    if (drawn) this.raster.draw(enc, pass, marks);
+    if (r.g0b) this.means(enc); if (drawn) this.raster.draw(enc, pass, marks);
     const gx = Math.ceil(this.w / 8), gy = Math.ceil(this.h / 8), scene = d.createBindGroup({ layout: this.l2, entries: [...[this.seen, this.cells, this.noisy].map((b, binding) => ({ binding, resource: { buffer: b } })), { binding: 3, resource: (drawn ? this.raster.vis : this.idle[4]).createView() }, { binding: 4, resource: (drawn ? this.raster.pane : this.idle[4]).createView() }, { binding: 5, resource: { buffer: this.raster.lists } }, { binding: 6, resource: { buffer: this.turns } }] });
     enc.clearBuffer(this.cells, LISTS, 48);
     for (const [name, pipe] of [["see", this.see], ["light", this.lit], ["rays", this.send], ["share", this.share_]] as const) {

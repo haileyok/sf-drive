@@ -56,12 +56,20 @@ fn who_moves(inst: u32, x: u32) -> u32 { if (inst < env.moving) { return 0u; } l
 fn stirs(inst: u32) -> bool { return inst >= env.moving && words[env.at0.x + inst * 8u + 7u].x != 0u; }
 struct Far { L: vec3f, t: f32, p: vec3f, n: vec3f, some: bool, base: vec3f }
 /** What comes along a ray, with one ray to the sun where it ends and the cell's memory for the rest. `sharp`: the reflection itself will be seen. */
+/** How far rays look that only gather light: beyond that it is the sky's, or the air's where they go level. */
+const REACH = 80.0;
+const PLAIN = true;                                                              // gathered light takes a material's colour on the whole (wgsl/means.wgsl)
 fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
   var o = o0; var T = vec3f(1.0); var r: Far; var t = 0.0;
   for (var i = 0u; i < 4u; i++) {
-    spread = vec2f(w0 + fan * t, fan); through_ = i > 0u; let f = closest(o, d, 1e30); through_ = false; if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { indoors = !indoors; } }
-    if (f.tri == NONE) { r.L += T * sky(d); r.t = 1e4; return r; } if (stirs(f.inst)) { stirred = true; }
-    t += f.t; let h = hit_of(f, o, d, w0 + fan * t); let m = material(h.mat); let s = surface(h, m);
+    spread = vec2f(w0 + fan * t, fan); through_ = i > 0u; let f = closest(o, d, select(REACH, 1e30, sharp)); through_ = false; if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { indoors = !indoors; } }
+    if (f.tri == NONE) { r.L += T * select(mix(env.haze.rgb * 0.6, sky(d), smoothstep(0.02, 0.35, d.y)), sky(d), sharp); r.t = 1e4; return r; } if (stirs(f.inst)) { stirred = true; }
+    t += f.t; var h: Hit; var m: Material; var s: Surface; let mean = words[env.at0.y + tris[f.tri].w * 8u + 4u].w;
+    if (PLAIN && !sharp && mean != 0u && (words[env.at0.y + tris[f.tri].w * 8u].y & GLASS) == 0u) {
+      let q = tris[f.tri]; let ii = env.at0.x + f.inst * 8u; let v = verts[q.x * 2u + 1u]; let go = cross(bitcast<vec3f>(btris[f.tri * 3u].xyz), bitcast<vec3f>(btris[f.tri * 3u + 1u].xyz)); let g = go * mat3x3f(bitcast<vec3f>(words[ii + 3u].xyz), bitcast<vec3f>(words[ii + 4u].xyz), bitcast<vec3f>(words[ii + 5u].xyz));
+      let n = g / max(max(abs(g.x), max(abs(g.y), abs(g.z))), 1e-37); h.ng = select(-d, normalize(n), dot(n, n) > 1e-6); h.front = dot(h.ng, d) < 0.0; if (!h.front) { h.ng = -h.ng; } h.ns = h.ng; h.v = -d; h.p = o + d * f.t; h.mat = q.w; h.x = v.w; h.ix = words[ii + 6u].z; m = material(q.w);
+      let c = unpack4x8unorm(mean); s = surface_of(c.rgb * c.rgb * to_linear(unpack4x8unorm(v.z).rgb) * to_linear(unpack4x8unorm(words[ii + 6u].w).rgb), h.ng, 0.9); s.through = s.base * c.w; if (any(m.emit > vec3f(0.0)) && burns(m, h.x)) { s.emit = m.emit; }
+    } else { h = hit_of(f, o, d, w0 + fan * t); m = material(h.mat); s = surface(h, m); }
     if ((m.flags & GLASS) != 0u) { if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; } let c = max(dot(h.ng, h.v), 0.0); let q = 0.04 + 0.96 * pow(1.0 - c, 5.0); let R = 2.0 * q / (1.0 + q); if (sharp) { r.L += T * R * sky(reflect(d, h.ng)) * 0.7; } T *= s.through * (1.0 - R); o = away(h.p, -h.ng); indoors = !indoors; continue; }
     r.t = t; r.p = h.p; r.n = h.ng; r.some = true; let col = mix(s.base, s.base * 0.9, s.metal); r.base = col;
     if (sharp || (m.flags & LIT) == 0u) { r.L += T * s.emit; }
@@ -243,6 +251,8 @@ fn sixteenths() -> vec2u { return (env.size.xy + 31u) / 32u; }
  *  slowest rays, and so it waits only once. By their group:
  *  0 what panes and lacquer mirror (up to two a pixel, noted by `see`) | 1 light from everywhere: a ray for each pixel that wants its own, and one for every four of the others |
  *  2 one of every sixteen places those rays met in the last frame looks round itself and tells its cell what falls there */
+/** For src/bench.ts, which leaves out one kind of ray after the other. */
+fn send_(what0: u32) -> bool { return true; }
 @compute @workgroup_size(8, 8) fn send(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
   let c = (u32(env.live.w) + 1u) * 8u + 14336u; var group = wg.x; var what = 0u; let n0 = atomicLoad(&cells[c]); if (group >= n0) { group -= n0; what = 1u; let n1 = atomicLoad(&cells[c + 4u]); if (group >= n1) { group -= n1; what = 2u; } }
   var px: vec2u; var which = 0u; if (what < 2u) { var e = listed(what, group * 64u + li); if (e == NONE) { return; } if (what == 0u) { which = e & 1u; e >>= 1u; } px = vec2u(e % env.size.x, e / env.size.x); }
@@ -259,6 +269,7 @@ fn sixteenths() -> vec2u { return (env.size.xy + 31u) / 32u; }
   } else {
     if (!(noisy[third(b + vec2u(0u, 1u))].z > 0.5)) { return; } let q = noisy[third(b)]; let w = bitcast<u32>(q.w); n = from_oct(w); place = q.xyz; room = (w & 1u) != 0u; sample_ = u32(env.frame) / 4u; seed = hashu(b.x + b.y * 65537u + 99u); dim_ = 0u; o = away(place, n); l = basis(n) * cosine(rnd2());
   }
+  if (!send_(what)) { return; }
   {
     indoors = room; let c = come(o, l, width, fan, what == 0u); var L = c.L; if (bad(L)) { L = vec3f(0.0); }
     if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); if (stirred) { seen[i - 1u].z |= 8u; } return; }      // 8: what one sees mirrored here moves

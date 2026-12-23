@@ -56,7 +56,7 @@ export class Renderer {
   env = new Float32Array(100); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyMaps?: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private skyNoise!: GPUComputePipeline; private skyWeather!: GPUComputePipeline;
   private skyDraw: GPUBindGroup[] = []; private skyWeatherGroup!: GPUBindGroup; private skyNoiseGroup!: GPUBindGroup; private skyU = new Float32Array(28); private skyCur = 0; private skyTile = 0; private skyTimes = [0, 0, 0]; private skyClock = 0; private skyDt = 1 / 60; private skyWeatherKey = ""; private tables!: GPUBuffer; private path!: GPUComputePipeline;
-  g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
+  g0!: GPUBindGroup; /** the same with `words` for writing (wgsl/means.wgsl) */ g0b!: GPUBindGroup; l0b!: GPUBindGroupLayout; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
   /** node at which rays begin, number of the first moving instance, how many lamps move, number of the first of them */ begin: [number, number, number, number] = [0, 0xffffffff, 0, 0];
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
@@ -67,7 +67,7 @@ export class Renderer {
     const d = device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))].map((e) => ({ ...e, visibility: C | V | F })) });
     const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
-    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
+    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2; this.l0b = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4].map((b) => buf(b, "read-only-storage")), buf(5, "storage")] });
   }
 
   async start(say: (s: string) => void) {
@@ -104,6 +104,7 @@ export class Renderer {
     if (s.stream) { for (const [l, at] of s.lampTiles ?? []) this.moreLamps(l, at); s.stream.lamps = (l, at) => this.moreLamps(l, at); }
     const d = this.device, res = (b: GPUBuffer) => ({ buffer: b });
     this.g0 = d.createBindGroup({ layout: this.l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
+    this.g0b = d.createBindGroup({ layout: this.l0b, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
     const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
     const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
     const chance = d.createTexture({ label: "chance", size: [256, 256], format: "rg8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), dice = new Uint8Array(65536), two = new Uint8Array(131072); { let x = 0x9e3779b9; for (let i = 0; i < 65536; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; dice[i] = x >>> 24; } for (let y = 0; y < 256; y++) for (let k = 0; k < 256; k++) { two[(y * 256 + k) * 2] = dice[y * 256 + k]; two[(y * 256 + k) * 2 + 1] = dice[((y + 17) & 255) * 256 + ((k + 37) & 255)]; } }
