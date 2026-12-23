@@ -200,3 +200,22 @@ the traced pixels round it found; these begin at what was drawn, too (`wgsl/draw
 - Triangles that lie side by side in a part should lie side by side in space: a block whose triangles are strewn about is never hidden.
 - No ray looks at more than 4,000 nodes, and one with numbers that are none ends at once (`wgsl/rays.wgsl`). A sliver without a normal once held up the whole card.
 - Never let two threads write parts of one vector (`list[i >> 2u][i & 3u] = x`): Apple's cards write the whole of it, and neighbours wipe each other out. A list of single numbers is an `array<u32>`.
+
+## The whole map
+
+The city grows to the old map's extent: tiles i -17..5, j -21..1 (529 of them; tile (i, j) has its middle at world 830 + 256 i, 2135 + 256 j and reaches 128 m each way). Everything that says "nine tiles", "3 x 3", "ring" or
+"block" in an export is history: an export makes any tile, alone, in any order, and what it makes doesn't depend on which others were made.
+
+**Two finishes.** `fine` is what the first nine tiles have (good enough to stand beside). `plain` is what the whole map gets first: good from 6 m on, about the old game's near form, in the new engine's materials and light.
+
+- `SF_TILE=i,j` one tile, `SF_TILES="i,j i,j ..."` several in one process (where loading takes long, this is the way). `SF_FINISH=plain` or `fine` (the default). Fine parts go to `parts/<part>@<i>_<j>`, plain ones to
+  `parts_plain/<part>@<i>_<j>` (what `SF_PARTS` names stays in force). The build takes a tile's fine part where there is one, else the plain one.
+- A tile where there is nothing of a kind (water, a hill without houses) gets no part, and that is no error.
+- Plain, for one tile, before anything is slimmed: ground 0.5 M triangles, houses 1.5 M, items 0.4 M, props 0.4 M, trees 0.6 M. On average at most 60 seconds of one thread and 100 MB on the disk for a part of a tile, at
+  most 8 GB of memory a process, so that ten can run side by side.
+- What several tiles use is the same mesh in each, by name and content, bit for bit, and materials and pictures too: the city keeps one list of them, by content. Never choose looks "over all tiles made now"; choose by the
+  place (a hash of its world coordinates) from a library that is fixed.
+- Pictures: a tile may bring at most some 30 of its own (signs, numbers), none larger than 512 in plain. All else comes from the library.
+- Borders: neighbours may have different finishes. The ground closes with a skirt 40 cm deep at the tile's border; anything else that crosses it belongs to the tile of its origin and may hang over.
+- Coordinates stay scene coordinates (world minus (830, 0, 2135)), 32-bit floats; keep corners of one thing relative to its own origin where it stands more than once.
+- Data for whoever walks and drives (`ground.bin`, walls, lanes, signals, crossings, the crowd's net) comes per tile too, one small file each, for the page loads what is near and forgets the rest.
