@@ -67,7 +67,7 @@ export class Her {
   /** the camera's turn about her (heading, pitch: radians) */
   camYaw = 0; camPitch = -0.06;
   /** how fast she goes east and north (m/s) */
-  private vx = 0; private vz = 0;
+  vx = 0; vz = 0;
   /** how hard she slows when let go of (m/s per second) */
   private brake = SLOW_WALK;
   /** where the figure is in its cycle (0 .. 1) and in the stand clip (frames); how fast she turns (radians a second), her lean, her head's turn */
