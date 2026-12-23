@@ -6,6 +6,7 @@
  *   SF_TILES="i,j ..." node engine/export/traffic.mjs     the lanes of tiles: one file each, <parts>/traffic_tiles/moves.<i>_<j>.json
  *   node engine/export/traffic.mjs [--part traffic]        the part: bodies, drivers, lenses, transit lines; takes in the tile files there are
  *   node engine/export/traffic.mjs --gather                only takes in the tile files made since (seconds)
+ *   node engine/export/streams.mjs                         the cars from afar by night: moves.streams.bin beside the tile files, taken in with them
  *
  * A tile's file: the lanes and turns of the junctions in it (src/world/traffic/network.ts over round7's roadgraph, built whole in every run so that a
  * path has the same number whichever tile asks), the ground under them every metre (fine ground tiles where there are, else plain ones, else round7's
@@ -124,20 +125,21 @@ if (TILES.length) {
 
 // ---------------------------------------------------------------- the tile files into the part
 
-/** Links the tile files into the part's folder; returns their names. */
+/** Links the tile files into the part's folder, and the streams of the cars from afar (streams.mjs) if there are; returns their names. */
 function gather(dir) {
   const names = existsSync(TILES_DIR) ? readdirSync(TILES_DIR).filter((f) => /^moves\.-?\d+_-?\d+\.json$/.test(f)).sort() : [];
+  if (existsSync(join(TILES_DIR, 'moves.streams.bin'))) names.push('moves.streams.bin');
   for (const f of names) { const to = join(dir, f); rmSync(to, { force: true }); try { linkSync(join(TILES_DIR, f), to); } catch { copyFileSync(join(TILES_DIR, f), to); } }
   return names;
 }
-const tileList = (names) => names.map((f) => f.slice(6, -5));
+const tileList = (names) => names.filter((f) => f.endsWith('.json')).map((f) => f.slice(6, -5));
 if (process.argv.includes('--gather')) {
   const dir = join(FINE_PARTS, NAME), pj = join(dir, 'part.json'), json = JSON.parse(readFileSync(pj, 'utf8')), data = JSON.parse(readFileSync(join(dir, json.data), 'utf8'));
   const names = gather(dir);
   json.files = names; data.tiles = tileList(names);
   writeFileSync(join(dir, `${json.data}.new`), JSON.stringify(data)); renameSync(join(dir, `${json.data}.new`), join(dir, json.data));
   writeFileSync(`${pj}.new`, JSON.stringify(json)); renameSync(`${pj}.new`, pj);
-  console.log(`${NAME}: ${names.length} tile files`);
+  console.log(`${NAME}: ${data.tiles.length} tile files${names.includes('moves.streams.bin') ? ', the streams of the cars from afar' : ''}`);
   process.exit(0);
 }
 
@@ -482,5 +484,5 @@ part.done();
 
 console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}${b.wheelTris ? `+${b.wheelTris}, whole ${b.wholeTris}` : ''}`).join(', ')}`);
 console.log(`thinned: ${thinned.join('; ')}`);
-console.log(`lenses: ${Object.keys(forms).length} forms, ${lensTris} triangles; transit: ${routes.length} ways (${routes.filter((r) => r.kind === 'bus').length} bus, ${routes.filter((r) => r.kind === 'cable').length} cable car, ${routes.filter((r) => r.kind === 'streetcar').length} streetcar); tiles: ${names.length}`);
+console.log(`lenses: ${Object.keys(forms).length} forms, ${lensTris} triangles; transit: ${routes.length} ways (${routes.filter((r) => r.kind === 'bus').length} bus, ${routes.filter((r) => r.kind === 'cable').length} cable car, ${routes.filter((r) => r.kind === 'streetcar').length} streetcar); tiles: ${data.tiles.length}${names.includes('moves.streams.bin') ? ', and the streams of the cars from afar' : ''}`);
 console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB`);
