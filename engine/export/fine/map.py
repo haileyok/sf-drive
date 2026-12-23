@@ -4,10 +4,11 @@ linear. Either over ring A (the block and 25 m round it, 4096 x 4096, about 8 cm
 
   r  tyre polish: the two wheel paths of every lane, where tyres have worn the asphalt smooth and lighter
   g  oil: the drip line down the middle of a lane, darker where cars wait at stop lines, spots in the middle of parking bays
-  b  grime: dirt, leaves and grit that gather along the kerbs and in the corners
+  b  grime: dirt, leaves and grit that gather along the kerbs and in the corners; on the water how far the shore is, sqrt(metres / 16)
   a  hollow: how far the surface lies below the level water stands at when it can't run off, 0.1 mm a step (0..25.5 mm): puddles fill from it
 
-From roadwear.py's wear strips (uv.x = metres from the middle of the lane, + 16 in parking lanes; colour = age, nearness to a stop line, seed, fade)
+From roadwear.py's wear strips (uv.x = metres from the middle of the lane, + 16 in parking lanes; colour = age, nearness to a stop line, seed, fade;
+its `bays` strips over the car parks' bays the same, uv.y 5.7 a bay + 2.85 + 0.55 x metres from its middle towards the head)
 and from the heights of the rebuilt ground. Its noise hangs on the world (a pixel's noise is the same in every picture that holds it).
 
 For a tile also the heights for whoever walks (--bin): 1024 x 1024 cells of 25 cm over the tile, row 0 at the south edge, f32 heights (world y of
@@ -343,10 +344,10 @@ def compute(fine, quiet=False, extra=()):
     for i, j in tiles:
         f = R7 / "data/wear" / f"{i}_{j}.sfm"
         for m in sfm.read(f) if f.exists() else []:
-            if m["name"] == "wear" and m["material"] == "wear":
+            if m["name"] in ("wear", "bays") and m["material"] == "wear":
                 V = np.asarray(m["position"], float)[:, [0, 2]] + [i * TILE, j * TILE]
                 F = np.asarray(m["index"], np.int64).reshape(-1, 3)
-                A = np.column_stack([np.asarray(m["uv"], float), np.asarray(m["color"], float) / 255])
+                A = np.column_stack([np.asarray(m["uv"], float), np.asarray(m["color"], float) / 255, np.full(len(V), float(m["name"] == "bays"))])
                 T = V[F]
                 k = (T[:, :, 0].max(1) >= X0) & (T[:, :, 0].min(1) <= X0 + SIZE) & (T[:, :, 1].max(1) >= Z0) & (T[:, :, 1].min(1) <= Z0 + SIZE)
                 wear.append((T[k], A[F][k]))
@@ -396,8 +397,9 @@ def compute(fine, quiet=False, extra=()):
         hcov = hcov | gap
     say(f"{gap.sum()} pixels of steep walls filled in", flush=True)
     say(f"rastered; {time.time() - t0:.1f} s", flush=True)
-    lane, along, age, stop, seed, fade = (W[..., k] for k in range(6))
+    lane, along, age, stop, seed, fade, inlot = (W[..., k] for k in range(7))
     park = wcov & (lane > 12)
+    inlot = park & (inlot > 0.5)
     drive = wcov & ~park
     x = np.abs(lane)
     # wheel paths: a car's track is 1.55 m, so the paths lie 0.78 m either side of the middle, each some 35 cm wide, fainter at the ends of a strip
@@ -412,7 +414,16 @@ def compute(fine, quiet=False, extra=()):
     q = np.abs(lane - 16.0)
     bay = np.abs(((along + seed * 6) % 6.1) - 3.0)
     spots = np.exp(-(q / 0.55) ** 2 - (bay / 1.1) ** 2) * np.clip(noise(0.15625, 3) * 2 - 0.4, 0, 1)
-    oil = np.maximum(oil, np.where(park, spots, 0))
+    oil = np.maximum(oil, np.where(park & ~inlot, spots, 0))
+    # the bays of the car parks (roadwear's `bays` strips: across + 16; along 5.7 a bay + 2.85 + 0.55 x metres from its middle towards the
+    # head): a band down the middle where years of cars have dripped, and the engine's spot under the nose, its place by the car
+    if inlot.any():
+        d = (np.mod(along, 5.7) - 2.85) / 0.55
+        e0 = 1.2 + (seed - 0.5) * 0.6
+        band = np.exp(-(q / 0.45) ** 2) * np.clip((d + 1.4) / 1.2, 0, 1) * np.clip((2.35 - d) / 0.4, 0, 1)
+        n4 = noise(0.3125, 10)
+        lot = (0.3 * band * (0.4 + 0.6 * n4) + 0.85 * np.exp(-(q / 0.4) ** 2 - ((d - e0) / 0.6) ** 2) * np.clip(n4 * 1.8 - 0.25, 0, 1)) * fade
+        oil = np.where(inlot, np.maximum(oil, lot), oil)
     # grime: within some 50 cm of the kerb on the road, heavier in corners (where the kerb bends round)
     road = hcov & (H[..., 1] > 0.5) & (H[..., 1] < 1.5)
     d = ndimage.distance_transform_edt(road) * PX
@@ -482,6 +493,11 @@ def compute(fine, quiet=False, extra=()):
     ground = (kind == 1) | (kind == 3)
     dist, idx = ndimage.distance_transform_edt(~ground, return_indices=True)
     hollow = np.where(~ground & (dist <= 3), hollow[idx[0], idx[1]], hollow)
+    # on the water b is how far the shore is, sqrt(metres / 16) (wgsl/surfaces/water.wgsl: its colour and its foam); what no triangle covers
+    # (a pier's deck, a hole) is shore as well
+    wet = kind == 4
+    if wet.any():
+        grime = np.where(wet, np.sqrt(np.minimum(ndimage.distance_transform_edt(wet) * PX, 16.0) / 16.0), grime)
     if CORE:
         c = slice(MARGIN, MARGIN + CORE)
         hollow, kind, polish, oil, grime = hollow[c, c], kind[c, c], polish[c, c], oil[c, c], grime[c, c]

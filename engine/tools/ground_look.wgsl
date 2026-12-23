@@ -84,7 +84,7 @@ fn shade(o: vec3f, d: vec3f, width: f32) -> vec3f {
   let h = hit_of(f, o, d, width * f.t);
   let m = material(h.mat);
   var s: Surface;
-  if (m.family == 1u) { s = surface_ground(h, m); } else { s = surface_pbr(h, m); }
+  if (m.family == 1u) { s = surface_ground(h, m); } else if (m.family == 2u) { s = surface_water(h, m); } else { s = surface_pbr(h, m); }
   let l = look.sun.xyz; let n = s.n; let v = h.v;
   let nl = max(dot(n, l), 0.0); let nv = max(dot(n, v), 1e-4);
   var lit = 0.0;

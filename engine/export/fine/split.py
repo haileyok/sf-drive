@@ -24,6 +24,7 @@ import numpy as np
 from tiles import TILE, sfm
 import decks
 import squares
+import lots
 import markers
 
 ORIGIN = np.array([830.0, 0.0, 2135.0])
@@ -177,6 +178,7 @@ def main(region, cells):
     for c, ms in tiles_out.items():
         ms = merge_names(squares.dress(merge_names(ms), ORIGIN))      # squares, paths, beds, lots by what they are made of; lawns' edges (squares.py)
         wb = (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1))
+        ms = lots.dress(ms, ORIGIN, wb)                               # car parks: bays' paint, arrows, wheel stops; forecourts (lots.py)
         ms += markers.street(ms, ORIGIN, box=wb)                      # raised markers: yellow between double yellow lines, blue at hydrants
         # the landmarks' share (fine/decks.py): their own ground a hole, the decks a slab of ours, the rest of them theirs
         ms, _ = decks.landmarks_ground(ms, (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1)))

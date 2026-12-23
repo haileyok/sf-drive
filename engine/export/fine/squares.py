@@ -5,8 +5,9 @@ its paving; and an edge where a lawn meets paving: a concrete mow strip, a grani
 
 The round's meshes say what is what in their uv: a path's uv.x the kind (pipeline/ground_plazas.py: 6 slabs in panels, 7 brick, 8 setts,
 9 a reservoir's lid, 10 rubber, 11 sand; ground_mesh.py's front yards 2 bark mulch, 3 ivy, 4 gravel, 5 soil with weeds; 0 and 1 plain
-paths), its uv.y a direction and variant. A plain path takes what OpenStreetMap says of the way it lies on (surface=*), else what paths
-are made of where it lies: asphalt in the large parks, concrete elsewhere, a third of that exposed aggregate (by the way's number).
+paths; 1 with uv.y of 4 and more a car park or a yard that is mostly one: `lot asphalt`), its uv.y a direction and variant. A plain
+path takes what OpenStreetMap says of the way it lies on (surface=*), else what paths are made of where it lies: asphalt in the large
+parks, concrete elsewhere, a third of that exposed aggregate (by the way's number).
 
 Each kind becomes a mesh of its own name (`plaza granite`, `path dg`, `yard ivy`, `edge steel` ...; ground.mjs gives each its material),
 uv: the kind's pattern for the ground program's units (ground.wgsl ground_units: x the pattern, y direction + 4 * variant) or its fields
@@ -48,7 +49,7 @@ UNITS = {"granite": 13, "pavers": 12, "brick": 14, "setts": 8}
 EDGE = {"granite": ("edge stone", 0.15, 0.06), "brick": ("edge stone", 0.15, 0.06), "setts": ("edge stone", 0.15, 0.06),
         "pavers": ("edge concrete", 0.15, 0.03), "concrete": ("edge concrete", 0.15, 0.02), "aggregate": ("edge concrete", 0.15, 0.02),
         "lot": ("edge concrete", 0.15, 0.03), "dg": ("edge steel", 0.006, 0.015), "earth": ("edge steel", 0.006, 0.012)}
-SKIRTED = {f"plaza {k}" for k in PLAZA.values()} | {f"path {k}" for k in set(SURFACE.values()) | {"aggregate"}} | \
+SKIRTED = {"lot asphalt", "forecourt"} | {f"plaza {k}" for k in PLAZA.values()} | {f"path {k}" for k in set(SURFACE.values()) | {"aggregate"}} | \
           {f"yard {k}" for k in YARD.values()} | {f"play {k}" for k in PLAY.values()}
 
 _osm = None
@@ -123,6 +124,8 @@ def _pieces(P, F):
 
 
 def _material(name, old):
+    if name == "lot asphalt":
+        return "asphalt"
     return name.split(" ")[0] if name.startswith(("path ", "plaza ", "yard ", "play ")) else old
 
 
@@ -208,7 +211,10 @@ def dress(ms, origin=(0.0, 0.0, 0.0)):
                 name[code == cd] = f"yard {kd}"
             for cd, kd in PLAY.items():
                 name[code == cd] = f"play {kd}"
-            k = np.flatnonzero(code <= 1) if nm == "path" else np.array([], np.int64)
+            # the car parks and the yards that are mostly car park (ground_mesh.py: uv (1, direction + 4)): asphalt, whatever lies near
+            lot = (code == 1) & (uv[:, 1] >= 3.9) if nm == "path" else np.zeros(len(F), bool)
+            name[lot] = "lot asphalt"
+            k = np.flatnonzero((code <= 1) & ~lot) if nm == "path" else np.array([], np.int64)
             if len(k) and sq_tree is not None:
                 # a plain path in a square is laid as the square is: within 3 m of its paving, or 12 m inside the square or park
                 (iq, js), dist = sq_tree.query_nearest(shapely.points(c[k]), max_distance=12.0, return_distance=True, all_matches=False)

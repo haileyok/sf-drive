@@ -6,7 +6,7 @@ const { chromium } = createRequire(join(here, '../../package.json'))('playwright
 const [bundle, out] = process.argv.slice(2), meta = JSON.parse(readFileSync(join(bundle, 'meta.json'), 'utf8'));
 const take = (name, src) => { const a = src.indexOf(`fn ${name}(`); let i = src.indexOf('{', a), depth = 0; for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break; } return src.slice(a, i + 1); };
 const post = read('post.wgsl');
-const code = [read('lib.wgsl'), readFileSync(join(here, 'ground_look.wgsl'), 'utf8'), read('hit.wgsl'), read('surfaces/ground.wgsl'), take('film', post), take('shown', post)].join('\n');
+const code = [read('lib.wgsl'), readFileSync(join(here, 'ground_look.wgsl'), 'utf8'), read('hit.wgsl'), read('surfaces/ground.wgsl'), read('surfaces/water.wgsl'), take('film', post), take('shown', post)].join('\n');
 const allowed = [resolve(bundle), ...meta.lists.flatMap((l) => l.files.map((f) => resolve(f)))];
 
 // the sun as lib.wgsl's sun_at_hour has it (day 262)

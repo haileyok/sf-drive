@@ -1,5 +1,5 @@
 """The ground as its program draws it, without the graphics card: the parts' triangles near an eye, traced in Chrome's SwiftShader by
-tools/ground_look.mjs with the real surface programs (wgsl/surfaces/ground.wgsl, pbr for the rest) under a plain sun and sky (no bounce
+tools/ground_look.mjs with the real surface programs (wgsl/surfaces/ground.wgsl and water.wgsl, pbr for the rest) under a plain sun and sky (no bounce
 light, no buildings: only what the parts named hold), through the engine's film. For judging how the ground looks from where people are:
 the size of the stones, repeats, joints, paint, wear.
 
@@ -175,7 +175,7 @@ def main():
             b, e = m.get("base", [1, 1, 1]), m.get("emit", [0, 0, 0])
             when = [-1, -1] if m.get("when") == "night" else (m["when"] if isinstance(m.get("when"), list) else [0, 0])
             metal = m.get("metal", 1 if m.get("detail") else 0)
-            mat_refs.append(dict(fam=1 if m.get("family") == "ground" else 0, fl=fl, color=pic(d, m.get("color")), detail=pic(d, m.get("detail")),
+            mat_refs.append(dict(fam={"ground": 1, "water": 2}.get(m.get("family"), 0), fl=fl, color=pic(d, m.get("color")), detail=pic(d, m.get("detail")),
                                  height=pic(d, m.get("height")), emissive=pic(d, m.get("emissive")), list=lst,
                                  f=[*b[:3], m.get("rough", 1), metal, m.get("bump", 1), *when, *e[:3], 0.0, *q[:12]]))
         for P, N, uv, col, x, F, mats in meshes:
