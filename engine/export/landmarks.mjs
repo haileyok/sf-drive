@@ -37,7 +37,9 @@ function write(name, meshes, lights) {
 const I0 = -17, I1 = 5, J0 = -21, J1 = 1;
 const tileOf = (x, z) => { const i = Math.round(x / 256), k = Math.round(z / 256); return i >= I0 && i <= I1 && k >= J0 && k <= J1 ? `landmarks@${i}_${k}` : 'landmarks@far'; };
 const groups = new Map(), lightsOf = new Map(), put = (g, m, to) => { if (!to.has(g)) to.set(g, []); to.get(g).push(m); };
-for (const m of j.meshes) put(m.at ? tileOf(m.at[0], m.at[1]) : 'landmarks@far', m, groups);
+// the land and the sea round the city are GROUND's (ground@far, cut round the map); here only with SF_LANDMARKS_LAND=1
+const LAND = process.env.SF_LANDMARKS_LAND === '1';
+for (const m of j.meshes) if (LAND || !/^(far land|bay)$/.test(m.name)) put(m.at ? tileOf(m.at[0], m.at[1]) : 'landmarks@far', m, groups);
 const boxes = j.meshes.filter((m) => m.at).map((m) => {
   const p = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), b = [Infinity, Infinity, -Infinity, -Infinity, Infinity, -Infinity];
   for (let v = 0; v < p.length; v += 3) { b[0] = Math.min(b[0], p[v]); b[1] = Math.min(b[1], p[v + 2]); b[2] = Math.max(b[2], p[v]); b[3] = Math.max(b[3], p[v + 2]); b[4] = Math.min(b[4], p[v + 1]); b[5] = Math.max(b[5], p[v + 1]); }
