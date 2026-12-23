@@ -5,9 +5,9 @@
     {"name": "landmarks", "version": 2, "threads": 1, "minutes": 5, "cmd": "node engine/export/landmarks.mjs"},
     {"name": "houses", "version": 2, "threads": 1, "minutes": 6, "cmd": "UV_THREADPOOL_SIZE=1 node --single-threaded-gc --max-old-space-size=8000 $HOME/scratch-ref/sf-drive/engine/scene/{city}.state/houses.cjs"},
     {"name": "items", "version": 2, "threads": 1, "minutes": 6, "cmd": "$HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/items.py"},
-    {"name": "props", "version": 3, "threads": 1, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
-    {"name": "wires", "version": 1, "threads": 1, "minutes": 4, "cmd": "node engine/export/wires.mjs"},
-    {"name": "walk", "version": 3, "threads": 1, "minutes": 4, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
+    {"name": "props", "version": 4, "threads": 1, "minutes": 6, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
+    {"name": "wires", "version": 2, "threads": 1, "minutes": 4, "cmd": "node engine/export/wires.mjs"},
+    {"name": "walk", "version": 4, "threads": 1, "minutes": 4, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
     {"name": "tile", "version": 1, "single": true, "threads": 3, "minutes": 12, "cmd": "sh engine/tools/onetile.sh {city} {tile}"}
   ],
   "fine": [
