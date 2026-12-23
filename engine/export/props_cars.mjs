@@ -94,6 +94,26 @@ export function rackMesh(part, shape, mat, name) {
   return b.mesh(part, name, mat);
 }
 
+/** A wheel clamp (a boot) on the outside of a wheel, in the wheel's frame: its hub at the origin, `side` +1 on the car's right (+x out of the car) or -1 on
+ *  its left, y up, +z the car's front; r the wheel's radius. A plate over the rim with its cap, an arm up the tyre and over its tread, one forward to the
+ *  front of the tyre, the lock under the plate. Some 200 triangles. */
+export function bootMesh(part, mat, name, r, side) {
+  const b = builder(), t = 0.125;                                    // the tyre's outer face, out from the hub
+  b.bar(t, t + 0.03, 0, 0, 0.165, 0.165, 20);                        // the plate
+  b.bar(t + 0.03, t + 0.055, 0, 0, 0.05, 0.05, 10);                  // its cap
+  b.box(t, 0.1, -0.03, t + 0.03, r + 0.065, 0.03);                   // up the tyre's side
+  b.box(-t - 0.03, r + 0.025, -0.03, t + 0.03, r + 0.065, 0.03);     // over the tread
+  b.box(-t - 0.03, 0.1, -0.03, -t, r + 0.065, 0.03);                 // down a little on the inside
+  b.box(t + 0.005, -0.035, 0.1, t + 0.04, 0.035, r * 0.92);          // forward to the front of the tyre
+  b.box(t - 0.12, -0.04, r * 0.88, t + 0.04, 0.04, r * 0.92 + 0.04); // round its front
+  b.box(t + 0.01, -0.2, 0.05, t + 0.11, -0.07, 0.17);                // the lock
+  if (side < 0) {                                                    // the same on the left: mirrored, its triangles turned back round
+    for (let i = 0; i < b.pos.length; i += 3) { b.pos[i] = -b.pos[i]; b.nrm[i] = -b.nrm[i]; }
+    for (let i = 0; i < b.idx.length; i += 3) { const k = b.idx[i + 1]; b.idx[i + 1] = b.idx[i + 2]; b.idx[i + 2] = k; }
+  }
+  return b.mesh(part, name, mat);
+}
+
 /** A sticker of w x h metres with its middle at (x, y) on the back of the car, laid on the surface as a grid of 12 x 4, 1.5 mm off it. */
 export function decalMesh(part, shape, w, h, x, y, mat, name) {
   const NX = 12, NY = 4, fwd = [0, 0, 1], z = shape.lo[2] - 1, pos = [], nrm = [], uv = [], idx = [];

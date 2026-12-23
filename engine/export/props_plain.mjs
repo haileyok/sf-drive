@@ -13,7 +13,9 @@
  *
  * Looks are chosen by a hash of the place, never by what else was made: the same row gives the same thing in every run, and a mesh that several tiles
  * use has the same name and content in each. The library is fixed: of the props manifest every look, but of parked cars one or two looks a body, of
- * scooters and parklets two (a parked car's near form is some 14 000 triangles; all looks of all bodies would be 640 000).
+ * scooters and parklets two (a parked car's near form is some 14 000 triangles; all looks of all bodies would be 640 000). On top of it a tile may have
+ * a few more looks of parked cars and motorcycles, as its part of the city has them ("parked cars by district" below): cabs and company vans downtown,
+ * vans and pick-ups in the Mission and the flats, small cars on the hills, cars under a cover, rows of motorcycles, now and then a boot on a wheel.
  * Parked cars whose middle comes nearer than 2.3 m to a drive lane's line, alongside it, are left out (they would stand where the traffic drives).
  */
 import { readFileSync, existsSync, writeFileSync, rmSync } from 'node:fs';
@@ -25,7 +27,7 @@ import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs
 import { groundAt } from './props_ground.mjs';
 import { utilityPoles, poleFoot } from './wires_poles.mjs';
 import { CARD, lensesOf, lensWord, cardMaterial } from './signal_lenses.mjs';
-import { carShape, rackMesh, decalMesh } from './props_cars.mjs';
+import { carShape, rackMesh, decalMesh, bootMesh } from './props_cars.mjs';
 import { POLE, poleDresser } from './props_poles.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
@@ -85,6 +87,140 @@ function keyOf(kind, variant, x, z) {
   if (key && /^(parked_car|scooter|parklet)\./.test(key) && !Object.values(ONLY).some((l) => l.includes(key))) return pick(`${kind}.v0`, x, z);
   return key;
 }
+
+// ---------------------------------------------------------------- parked cars by district
+
+/**
+ * Which cars park where. The round gives every parked car a body (row n[5]); here some of them take another, by the part of the city they stand in:
+ * vans and pick-ups in the Mission and in the flats of SoMa, Mission Bay, Showplace Square and Dogpatch (company vans among them), cabs and delivery vans
+ * downtown, small cars where the street is steep, now and then one under a cover in the quiet streets of the west. A car takes another body only where it
+ * fits: its box, 15 cm wider all round, may not touch the largest box that any car beside it may have (decided by that car's place alone, in whichever
+ * tile it stands: the same answer in every run and on both sides of a tile's edge). At the end of a row of cars, where nothing stands for some metres,
+ * motorcycles and scooters stand across the kerb in a row instead of a car, on the busier streets; now and then a car has a boot on a wheel on the
+ * street side. Every look named here is one of the manifests' (cars: out8, motorcycles: round7's props), every company on them invented; the looks
+ * beyond the library add at most EXTRA_TRIS triangles of near forms to a tile.
+ */
+const DISTRICTS = {
+  downtown: { at: [[1150, 1150, 750], [950, 750, 500], [1450, 700, 450]], change: 0.5, moto: 0.07,
+    mix: [['parked_car.v0.v4', 0.13], ['parked_car.v2.v4', 0.07], ['parked_car.v10.v3', 0.06], ['parked_car.v7.v3', 0.1], ['parked_car.v7.v6', 0.07], ['parked_car.v7.v8', 0.05],
+      ['parked_car.v0.v0', 0.14], ['parked_car.v4.v0', 0.14], ['parked_car.v2.v0', 0.12], ['parked_car.v1.v0', 0.12]] },
+  mission: { at: [[-420, -1600, 650], [-250, -2500, 750]], change: 0.45, moto: 0.06,
+    mix: [['parked_car.v7.v0', 0.12], ['parked_car.v7.v1', 0.08], ['parked_car.v7.v4', 0.04], ['parked_car.v7.v6', 0.04], ['parked_car.v6.v0', 0.14], ['parked_car.v6.v1', 0.1],
+      ['parked_car.v10.v0', 0.1], ['parked_car.v9.v0', 0.08], ['parked_car.v0.v0', 0.1], ['parked_car.v1.v0', 0.1], ['parked_car.v2.v0', 0.1]] },
+  flats: { at: [[1000, -550, 600], [550, -150, 450], [1550, -1900, 800], [1450, -2850, 700]], change: 0.5, moto: 0.03,
+    mix: [['parked_car.v7.v0', 0.14], ['parked_car.v7.v2', 0.1], ['parked_car.v7.v5', 0.06], ['parked_car.v7.v8', 0.05], ['parked_car.v6.v0', 0.16], ['parked_car.v6.v2', 0.1],
+      ['parked_car.v3.v0', 0.1], ['parked_car.v10.v0', 0.09], ['parked_car.v0.v0', 0.1], ['parked_car.v9.v0', 0.1]] },
+  steep: { change: 0.55, moto: 0,
+    mix: [['parked_car.v8.v0', 0.3], ['parked_car.v8.v1', 0.12], ['parked_car.v1.v0', 0.28], ['parked_car.v4.v0', 0.1], ['parked_car.v2.v0', 0.1], ['parked_car.v0.v0', 0.1]] },
+};
+/** cars under a cover: of every car, so many (more in the west); a boot on a wheel; motorcycles and scooters, of their rows */
+const COVERED = [['parked_car.v8.v2', 0.5], ['parked_car.v9.v2', 0.5]], COVER = 0.012, COVER_WEST = 0.035, BOOT = 0.004, BOOT_DOWNTOWN = 0.009;
+const MOTOS = [['scooter.v1.v0', 0.3], ['scooter.v1.v2', 0.25], ['scooter.v1.v3', 0.15], ['scooter.v0.v0', 0.15], ['scooter.v0.v1', 0.15]];
+const MOTO_PAINT = [0x101010, 0x101010, 0xe8e6e0, 0x8a1c1c, 0x1c2f5a, 0x5c6066, 0x9fd3c7, 0xc9a227, 0x2d4a2b];
+/** how much of a district a place is in, 0..1: its nearest middle, the full weight within half its radius, nothing beyond it */
+function districtOf(name, x, z) {
+  let w = 0;
+  for (const [cx, cz, r] of DISTRICTS[name].at) w = Math.max(w, Math.min(1, Math.max(0, (1 - Math.hypot(x - cx, z - cz) / r) * 2)));
+  return w;
+}
+/** the west's quiet streets: from x -1200 m westwards */
+const westOf = (x) => Math.min(1, Math.max(0, (-1200 - x) / 800));
+const sizeOf = (key) => man.kinds[key]?.size ?? [2.1, 1.5, 4.7];
+/** one of a list of [key, weight] by u in 0..1 */
+const draw = (list, u) => { const sum = list.reduce((a, [, w]) => a + w, 0); let t = u * sum; for (const [k, w] of list) if ((t -= w) < 0) return k; return list[list.length - 1][0]; };
+/** the look a parked car would like by its place alone (null: it keeps the round's), and what else it gets */
+function wish(n, x, z) {
+  const h = mix(placeHash(x, z) ^ 0x2f6b1d), u = (bits) => ((h >>> bits) & 1023) / 1024, h2 = mix(h ^ 0x7a31), v = (bits) => ((h2 >>> bits) & 1023) / 1024;
+  const steep = Math.min(1, Math.max(0, (Math.abs(n[7] ?? 0) - 0.07) / 0.08)), west = westOf(x);
+  const boot = v(0) < BOOT + (BOOT_DOWNTOWN - BOOT) * districtOf('downtown', x, z);
+  if (u(0) < COVER + (COVER_WEST - COVER) * west) return { key: draw(COVERED, u(10)), boot: false, why: 'under a cover' };
+  // the district whose turn it is: each by its weight times how many of its cars change
+  const low = Math.min(1, Math.max(0, (60 - (n[1] ?? 0)) / 30));     // the flats are low: Potrero Hill, in their circles, is not
+  const tries = [['downtown', districtOf('downtown', x, z)], ['mission', districtOf('mission', x, z)], ['flats', districtOf('flats', x, z) * low], ['steep', steep]].map(([d, w]) => [d, w * DISTRICTS[d].change]);
+  let t = u(20) * 1.0;
+  for (const [d, p] of tries) { if (t < p) return { key: draw(DISTRICTS[d].mix, v(10)), boot, why: d }; t -= p; }
+  return { key: null, boot, why: '' };
+}
+/** a car's box on the ground: middle, half length and width, heading */
+const boxOf = (x, z, h, size, grow = 0) => ({ x, z, fx: Math.sin(h), fz: Math.cos(h), l: size[2] / 2 + grow, w: size[0] / 2 + grow });
+function touch(a, b) {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  for (const [nx, nz] of [[a.fx, a.fz], [a.fz, -a.fx], [b.fx, b.fz], [b.fz, -b.fx]]) {
+    const ra = a.l * Math.abs(a.fx * nx + a.fz * nz) + a.w * Math.abs(a.fz * nx - a.fx * nz), rb = b.l * Math.abs(b.fx * nx + b.fz * nz) + b.w * Math.abs(b.fz * nx - b.fx * nz);
+    if (Math.abs(dx * nx + dz * nz) > ra + rb) return false;
+  }
+  return true;
+}
+/**
+ * The plan of a tile's parked cars: row -> { key, boot, why } for those that change or get something, and the rows of motorcycles to add. `around`: the
+ * parked cars of the tile and some metres round it (their rows: n, x, z), `keyOf` the round's look of a row.
+ */
+function parkedPlan(rows, around, keyOf, bump) {
+  const plan = new Map(), extra = [];
+  const near = (r) => around.filter((o) => o !== r && Math.abs(o.x - r.x) < 9 && Math.abs(o.z - r.z) < 9 && Math.hypot(o.x - r.x, o.z - r.z) < 9);
+  // the largest box that a car may have: its own look's or the one it wishes for
+  const most = (o) => { const a = sizeOf(keyOf(o)), w = wish(o.n, o.x, o.z).key, b = w ? sizeOf(w) : a; return [Math.max(a[0], b[0]), 0, Math.max(a[2], b[2])]; };
+  // whether a car would give way to a row of motorcycles, by its place and the cars round it alone: the end of a row (nothing along it within 4 m before or
+  // behind its box), a flat street, nobody parked beside it, and the district's share
+  const wants = new Map();
+  const motoWish = (r) => {
+    if (wants.has(r)) return wants.get(r);
+    const own = sizeOf(keyOf(r)), others = near(r), fx = Math.sin(r.n[3]), fz = Math.cos(r.n[3]);
+    const along = (o) => (o.x - r.x) * fx + (o.z - r.z) * fz, side = (o) => Math.abs((o.x - r.x) * fz - (o.z - r.z) * fx);
+    const inRow = others.filter((o) => side(o) < 1.5), gap = (o) => Math.abs(along(o)) - own[2] / 2 - sizeOf(keyOf(o))[2] / 2;
+    const lone = !inRow.some((o) => along(o) > 0 && gap(o) < 4) || !inRow.some((o) => along(o) < 0 && gap(o) < 4);
+    const busy = Math.max(...['downtown', 'mission', 'flats'].map((d) => districtOf(d, r.x, r.z) * DISTRICTS[d].moto * (d === 'flats' ? Math.min(1, Math.max(0, (60 - r.n[1]) / 30)) : 1))), hm = mix(placeHash(r.x, r.z) ^ 0x6d07a1);
+    const ok = lone && Math.abs(r.n[7] ?? 0) < 0.06 && !others.some((o) => side(o) > 1.5 && side(o) < 3.5 && Math.abs(along(o)) < 3) && (hm & 1023) / 1024 < busy;
+    const out = ok ? { hm, count: 3 + ((hm >>> 10) % 3), fx, fz } : null;
+    wants.set(r, out);
+    return out;
+  };
+  for (const r of rows) {
+    if (r.kind !== 'parked_car') continue;
+    const w = wish(r.n, r.x, r.z), own = sizeOf(keyOf(r)), others = near(r);
+    let key = w.key;
+    if (key) {
+      const size = sizeOf(key), mine = boxOf(r.x, r.z, r.n[3], size, 0.15);
+      if ((size[2] > own[2] + 0.01 || size[0] > own[0] + 0.01) && others.some((o) => touch(mine, boxOf(o.x, o.z, o.n[3], most(o))))) { key = null; bump('parked cars that stay as they were: another would not fit'); }
+    }
+    // the end of a row on a busier street: motorcycles across the kerb instead, if no other car that would have them stands within 8 m with a smaller hash
+    // and their boxes don't touch the largest boxes of the cars beside them
+    const m = motoWish(r);
+    if (m && !others.some((o) => Math.hypot(o.x - r.x, o.z - r.z) < 8 && motoWish(o) && motoWish(o).hm < m.hm)) {
+      const bikes = [];
+      for (let k = 0; k < m.count; k++) {
+        const off = (k - (m.count - 1) / 2) * 1.05, hk = mix(m.hm ^ (k * 0x9e37)), key2 = draw(MOTOS, (hk & 1023) / 1024);
+        bikes.push({ kind: 'scooter', key: key2, moto: true, x: r.x + m.fx * off, z: r.z + m.fz * off, base: r, turn: ((hk >>> 12) & 255) / 255 * 0.16 - 0.08, paint: MOTO_PAINT[(hk >>> 20) % MOTO_PAINT.length] });
+      }
+      // a bike stands across the row, up to 0.2 m further out than the car's middle (makeTile): its box, 10 cm wider, round that middle grown by 0.2
+      const fits = bikes.every((b) => { const sz = sizeOf(b.key), bb = boxOf(b.x, b.z, r.n[3] + Math.PI / 2, [sz[0], 0, sz[2] + 0.4], 0.1); return !others.some((o) => touch(bb, boxOf(o.x, o.z, o.n[3], most(o)))); });
+      if (fits) {
+        extra.push(...bikes);
+        plan.set(r, { key: null, gone: true, why: 'motorcycles' });
+        bump(`rows of motorcycles and scooters instead of a car (${m.count})`);
+        continue;
+      }
+      bump('rows of motorcycles that would not fit');
+    }
+    if (key || w.boot) plan.set(r, { key, boot: w.boot, why: w.why });
+    if (key) bump(`parked cars as their district has them: ${w.why}`);
+  }
+  // the looks beyond the library's, the most wished for first, up to EXTRA_TRIS triangles of forms in the tile: the cars of those over stay as they were,
+  // motorcycles over take the library's motorcycle or scooter
+  const library = (k) => Object.values(ONLY).some((l) => l.includes(k)), extras = new Map();
+  for (const p of [...plan.values(), ...extra]) if (p.key && !library(p.key)) extras.set(p.key, (extras.get(p.key) ?? 0) + 1);
+  const keep = new Set();
+  let tris = 0;
+  for (const [k] of [...extras].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))) { const t = formTris(k); if (tris + t <= EXTRA_TRIS) { keep.add(k); tris += t; } }
+  for (const p of plan.values()) if (p.key && extras.has(p.key) && !keep.has(p.key)) { p.key = null; bump('parked cars that stay as they were: too many looks in the tile'); }
+  for (const m of extra) if (extras.has(m.key) && !keep.has(m.key)) m.key = m.key.startsWith('scooter.v1') ? 'scooter.v1.v0' : 'scooter.v0.v0';
+  return { plan, extra };
+}
+/** Triangles of near forms that the looks beyond the library may add to a tile: a plain tile's own meshes stay under 0.4 M (they are at most 0.31 M
+ *  without them). Counted in near forms in both finishes, so that both choose the same looks; the fine finish's are some six times as many (at most
+ *  some 0.5 M on a fine tile's 1.8 M). */
+const EXTRA_TRIS = 80000;
+const formTris = (key) => { const l = man.kinds[key]?.lods ?? []; return l[Math.min(1, l.length - 1)]?.tris ?? 20000; };
 
 // ---------------------------------------------------------------- forms
 
@@ -270,6 +406,23 @@ function laneBeside(x, z, h) {
   }
   return best;
 }
+/** which side of a parked car at (x, z) heading h the kerb is on, +1 right, -1 left: away from the nearest drive lane beside it (within 8 m), else the
+ *  higher ground 1.6 m out (a kerb beyond a bike lane or a wide gutter, on a crowned street, would fool the ground alone) */
+function kerbOf(ground, x, z, h, y) {
+  const fx = Math.sin(h), fz = Math.cos(h);
+  let best = 8, side = 0;
+  for (const [ax, az, bx, bz] of laneSegs.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16)) ?? []) {
+    const ex = bx - ax, ez = bz - az, l = Math.hypot(ex, ez);
+    if (l < 1e-6 || Math.abs((ex * fx + ez * fz) / l) < 0.87) continue;
+    const t = ((x - ax) * ex + (z - az) * ez) / (l * l);
+    if (t < -0.1 || t > 1.1) continue;
+    const px = ax + ex * t - x, pz = az + ez * t - z, d = Math.hypot(px, pz);
+    if (d < best) { best = d; side = px * fz - pz * fx > 0 ? -1 : 1; }        // the lane to the right (fz, -fx): the kerb on the left
+  }
+  if (side) return side;
+  const g = (d) => ground(x + fz * d, z - fx * d, y) ?? y;
+  return g(1.6) > g(-1.6) ? 1 : -1;
+}
 
 // ---------------------------------------------------------------- street names (props_blades.py, half size: no picture of a tile larger than 512)
 
@@ -286,13 +439,17 @@ const poleOf = () => (poles ??= new Map(utilityPoles().poles.map((p) => [`${p.i}
 async function makeTile(ti, tj) {
   const t0 = Date.now(), box = tileBox(ti, tj), inside = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
   const name = `${BASE_NAME}@${ti}_${tj}`, count = new Map(), fell = new Map(), bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
-  // the round's rows whose origin lies in the tile
-  const rows = [];
-  for (let j = Math.floor(box[1] / TILE7); j <= Math.floor((box[3] - 1e-6) / TILE7); j++)
-    for (let i = Math.floor(box[0] / TILE7); i <= Math.floor((box[2] - 1e-6) / TILE7); i++) {
+  // the round's rows whose origin lies in the tile; the parked cars of it and of some metres round it (parkedPlan)
+  const rows = [], around = [], PAD = 20;
+  for (let j = Math.floor((box[1] - PAD) / TILE7); j <= Math.floor((box[3] + PAD - 1e-6) / TILE7); j++)
+    for (let i = Math.floor((box[0] - PAD) / TILE7); i <= Math.floor((box[2] + PAD - 1e-6) / TILE7); i++) {
       const f = join(R7, 'data/props', `${i}_${j}.json`);
       if (!existsSync(f)) continue;
-      for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) list.forEach((n, row) => { const x = n[0] + i * TILE7, z = n[2] + j * TILE7; if (inside(x, z)) rows.push({ kind, n, x, z, at: `${i}_${j}_${row}` }); });
+      for (const [kind, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) list.forEach((n, row) => {
+        const x = n[0] + i * TILE7, z = n[2] + j * TILE7, r = { kind, n, x, z, at: `${i}_${j}_${row}` };
+        if (inside(x, z)) rows.push(r);
+        if (kind === 'parked_car' && x >= box[0] - PAD && x < box[2] + PAD && z >= box[1] - PAD && z < box[3] + PAD) around.push(r);
+      });
     }
   const heads = headsByTile.get(`${ti},${tj}`) ?? [];
   const todo = rows.filter((r) => !NOT_MINE.test(r.kind));
@@ -300,6 +457,8 @@ async function makeTile(ti, tj) {
   if (!todo.length && !heads.length) { rmSync(join(PARTS, name), { recursive: true, force: true }); return { name, empty: true, ms: Date.now() - t0 }; }
   // a stable order (the files' order is the round's), so that the part comes out the same in every run
   todo.sort((a, b) => a.x - b.x || a.z - b.z || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
+  const { plan, extra } = parkedPlan(todo, around, (r) => keyOf(r.kind, r.n[5] ?? 0, r.x, r.z), (k) => bump(count, k));
+  extra.forEach((m, k) => todo.push({ ...m, n: [m.x, m.base.n[1], m.z, m.base.n[3], 1, 0, m.paint, 0, 0], at: `${m.base.at} moto ${k}` }));
 
   const part = new Part(name), meshes = new Map(), pieces = new Map(), lensMeshes = new Map(), lensMats = new Map();
   const dressCar = FINE ? carDresser(part, (k) => bump(count, k)) : null, dressPole = FINE ? poleDresser(part, (k) => bump(count, k)) : null;
@@ -349,11 +508,25 @@ async function makeTile(ti, tj) {
   if (jobs.size) execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_blades.py')], { input: JSON.stringify([...jobs.values()]) });
 
   let drawn = 0;
-  for (const { kind, n, x, z, at } of todo) {
+  let BOOT_MAT = null, lastTurn = 0;
+  const boots = new Map();
+  for (const row of todo) {
+    const { kind, n, at } = row, planned = plan.get(row);
+    let { x, z } = row;
     if (kind === 'parked_car' && laneBeside(x, z, n[3]) < LANE_ROOM) { bump(count, 'parked cars left out of a drive lane'); continue; }
+    if (planned?.gone) continue;
+    if (row.moto) {                                                 // across the kerb, backed up to it, the front to the street, each a little turned
+      const hd = row.base.n[3], kerb = kerbOf(ground, row.base.x, row.base.z, hd, n[1]);
+      n[3] = hd - kerb * Math.PI / 2 + row.turn;
+      x -= kerb * Math.cos(hd) * 0.2; z += kerb * Math.sin(hd) * 0.2; n[0] = x; n[2] = z;   // a car's middle is nearer the kerb than half a motorcycle
+      // pitched as the ground falls from its back wheel to its front one (a crowned street)
+      const L = sizeOf(row.key)[2] / 2 - 0.15, gx = Math.sin(n[3]), gz = Math.cos(n[3]);
+      const back = ground(x - gx * L, z - gz * L, n[1]), front = ground(x + gx * L, z + gz * L, n[1]);
+      if (back !== null && front !== null) n[7] = Math.max(-0.12, Math.min(0.12, Math.atan2(back - front, 2 * L)));
+    }
     // a wooden pole stands, is turned and is of the model as part wires hangs its lines on it (wires_poles.mjs)
     const pole = kind === 'utility_pole' ? poleOf().get(at) : null;
-    const key = pole ? pole.key : keyOf(kind, n[5] ?? 0, x, z);
+    const key = pole ? pole.key : row.key ?? planned?.key ?? keyOf(kind, n[5] ?? 0, x, z);
     if (!key) { bump(fell, kind); continue; }
     const car = /^(parked_car|scooter|cable_)/.test(kind);
     const [file, node] = await formOf(key);
@@ -371,14 +544,28 @@ async function makeTile(ti, tj) {
       more.x = carWord(n[6] ?? 0xeceae5, 0.15 + ((h >>> 20) & 255) / 255 * 0.8);
       if (wheels) {
         // front wheels as San Francisco wants them on a hill: downhill into the kerb, uphill away from it; on the flat a little either way, or straight
-        const hd = n[3], side = (d) => ground(x + Math.cos(hd) * d, z - Math.sin(hd) * d, n[1]) ?? n[1];
-        const kerb = side(1.6) > side(-1.6) ? 1 : -1, pitch = n[7] ?? 0, d = ((h >>> 4) & 255) / 255;
+        const kerb = kerbOf(ground, x, z, n[3], n[1]), pitch = n[7] ?? 0, d = ((h >>> 4) & 255) / 255;
         const a = Math.abs(pitch) > 0.03 ? kerb * (pitch > 0 ? 1 : -1) * (0.38 + 0.14 * d) : (d < 0.45 ? 0 : (d - 0.72) * 0.5);
         const got = pieces.get(`${file}>${node}>${(lit ?? named)?.tag ?? ''}>cut`);
+        lastTurn = a;
         for (const w of wheels) if (got?.has(`${node} ${w.name}`)) { const wm = got.get(`${node} ${w.name}`); part.instance(wm, turned(M, w.pivot, a), { x: more.x }); drawn += part.json.meshes[wm].tris; }
         bump(count, Math.abs(a) > 0.3 ? 'parked wheels into or away from the kerb' : a ? 'parked wheels turned a little' : 'parked wheels straight');
       }
       if (FINE && kind === 'parked_car') await dressCar(file, node, key, M, more.x, h);
+      // a boot on the front wheel on the street side, turned with it where the wheels are turned
+      const fw = planned?.boot ? frontWheels(key) : null, r = man.kinds[key.replace(/^parked_car(\.v\d+)\..*/, 'car$1')]?.radius;
+      if (fw && r) {
+        const w = fw.find((q) => Math.sign(q.hub[0]) === -kerbOf(ground, x, z, n[3], n[1]));
+        if (w) {
+          BOOT_MAT ??= part.material({ name: 'wheel boot', base: [0.8, 0.56, 0.035], rough: 0.5, metal: 0 });
+          const sd = Math.sign(w.hub[0]), bk = `boot ${sd > 0 ? 'right' : 'left'} ${r.toFixed(3)}`;
+          if (!boots.has(bk)) boots.set(bk, bootMesh(part, BOOT_MAT, `wheel ${bk}`, r, sd));
+          const a = wheels ? lastTurn : 0, W = turned(M, w.pivot, a), c = w.hub;
+          const B = W.slice(); for (let i = 0; i < 3; i++) B[i * 4 + 3] = W[i * 4] * c[0] + W[i * 4 + 1] * c[1] + W[i * 4 + 2] * c[2] + W[i * 4 + 3];
+          part.instance(boots.get(bk), B);
+          bump(count, 'parked cars with a boot');
+        }
+      }
     }
     part.instance(m, M, more);
     if (FINE && POLE.test(kind)) await dressPole(kind, key, file, node, M, placeHash(x, z));
