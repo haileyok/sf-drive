@@ -28,8 +28,8 @@ class Box:
         key = (kind, int(look))
         if key not in self.b:
             if kind not in self.z:
-                f = items.NEW_FORMS / f"{kind}.npz"
-                self.z[kind] = np.load(f if f.exists() else items.SF / f"work/items/built/{kind}.npz", allow_pickle=True)
+                f, _ = items.form_file(kind)
+                self.z[kind] = np.load(f if f is not None else items.SF / f"work/items/built/{kind}.npz", allow_pickle=True)
             z = self.z[kind]
             ps = [z[f"{look}.0.{p}.position"] for p in ("item", "item_cut", "glow") if f"{look}.0.{p}.position" in z.files and len(z[f"{look}.0.{p}.position"])]
             P = np.concatenate(ps).astype(np.float64) if ps else np.zeros((1, 3))
