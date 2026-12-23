@@ -58,6 +58,9 @@ const START_FIRST = 10, START_HAND = 50, START_MEETS = 0.667, STOP_AT = 0.195, S
  * changes her mind */
 const FADE_IN = 0.1, FADE_STOP = 0.18, FADE_OUT = 0.25, FADE_QUICK = 0.1;
 const START = 2, STOP = 3;
+/** her feet on sloping ground (slope()): metres each way the slope is taken over, the slope from which it fades to none, and how far the middle may lie off the
+ * four points round it from which it does (metres) */
+const FEET = 0.25, STEEP = [0.38, 0.5], STEP = [0.012, 0.03];
 
 export class Her {
   /** where she stands (feet), heading, speed */
@@ -74,7 +77,7 @@ export class Her {
   private phase = 0; private still = 0; private spin = 0; private leanF = 0; private leanS = 0; private lastSpeed = 0; private lookNow = 0;
   private readonly clips: number[]; private readonly c: ClipJ[]; private readonly hip: number; private readonly cycle: number[]; private readonly natural: number[];
   private readonly m = new Float64Array(12);
-  readonly pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] };
+  readonly pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
   private readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: FOV };
   private camX = NaN; private camY = 0; private camZ = 0; private camBack = ARM;
   /** the dressings by number in moves (-1: moves has it not): start; stop, stop with the other foot planted */
@@ -107,7 +110,7 @@ export class Her {
 
   /** Stands her at (x, z) facing yaw, the camera behind her. */
   place(x: number, z: number, yaw: number): void {
-    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
+    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.slope(this.y, 1); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
     this.act = -1; this.actK = 0; this.wanted = false; this.going = false;
   }
 
@@ -147,6 +150,7 @@ export class Her {
     this.push();
     const g = this.height(this.x, this.z);
     this.y = Math.abs(g - this.y) > 0.6 ? g : this.y + (g - this.y) * Math.min(1, dt * 14);              // up and down kerbs softly, a jump at once
+    this.slope(g, dt);
     v = this.speed = Math.hypot(this.vx, this.vz);
     const came = Math.hypot(this.x - x0, this.z - z0);
     // let go of at a walk: her last step
@@ -337,6 +341,17 @@ export class Her {
       if (d >= FOLK || d < 1e-4 || (S && S.inside(this.x + (dx / d) * (FOLK - d) * 0.5, this.z + (dz / d) * (FOLK - d) * 0.5, this.y + 0.4))) continue;
       const k = ((FOLK - d) * 0.5) / d; this.x += dx * k; this.z += dz * k;
     }
+  }
+
+  /**
+   * The ground's slope under her for her feet (pose.ground, wgsl/figure.wgsl legs()): over FEET metres each way; it fades out where it is steeper than STEEP or the
+   * four points disagree with the middle by more than STEP (a kerb, stairs: a plane under the feet cannot follow them), softly in time.
+   */
+  private slope(g: number, dt: number): void {
+    const r = FEET, x = this.x, z = this.z, e = this.height(x + r, z), w = this.height(x - r, z), n = this.height(x, z + r), s = this.height(x, z - r);
+    const sx = (e - w) / (2 * r), sz = (n - s) / (2 * r), steep = Math.hypot(sx, sz), off = Math.abs((e + w + n + s) / 4 - g), G = this.pose.ground!, k = Math.min(1, dt * 10);
+    const on = Math.max(0, Math.min(1, (STEEP[1] - steep) / (STEEP[1] - STEEP[0]), (STEP[1] - off) / (STEP[1] - STEP[0])));
+    G[0] += (sx - G[0]) * k; G[1] += (sz - G[1]) * k; G[2] = 0; G[3] += (on - G[3]) * k;
   }
 
   /** the ground's height at (x, z): the first grid round it, else the function beyond (drive.ts) */

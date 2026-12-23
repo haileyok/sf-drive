@@ -1,8 +1,9 @@
 // People whose bodies bend. Script says for each figure where it stands and which clips it is in (src/figures.ts); everything per bone, corner, triangle and node happens here, anew in every frame:
-//   pose   blends the clips, turns the bones, and notes for each bone the way from now to one frame ago (the picture's memory follows every limb by it)
+//   pose   blends the clips, turns the bones, sets the feet on sloping ground (legs()), and notes for each bone the way from now to one frame ago (the picture's memory follows every limb by it)
 //   skin   bends the corners   faces  the triangles as rays want them   fit  the boxes of the search tree, from its lowest nodes to its root   stand  puts body and head among the things that move
 // A bent body is a copy of its unit (stream.ts) at a place of its own in the big lists, which are given out anew in every frame.
-struct How { bones: u32, frame: u32, figures: u32, head: u32, round: u32, firstNode: u32, back: u32, a: u32 }          // round: how many times `fit` has run before; firstNode: where the copies' nodes begin; back: number of the first bone among what moves
+struct How { bones: u32, frame: u32, figures: u32, head: u32, round: u32, firstNode: u32, back: u32, legs: u32 }       // round: how many times `fit` has run before; firstNode: where the copies' nodes begin; back: number of the first bone among what moves;
+                                                                                                                        // legs: the left and right thigh, the cloth between the legs, by eights of bits (shin, foot, toe follow each thigh); 255: none
 struct Fig {
   m: array<vec4f, 3>,           // where it stands: three rows, body to scene
   clip: vec4u,                  // first frames of three clips; w: a bit for each that goes in circles
@@ -17,6 +18,7 @@ struct Fig {
   first: vec4u,                 // first group of 64 corners and of 64 triangles; number of the entry whose bones it hangs on; 1 + three bones by eights of bits: it is a tail (long hair), whose corners say how far down it they are
   tier: array<vec4u, 3>,        // first node of each tier, from the root on
   fit: array<vec4u, 3>,         // first group of 64 nodes in each round
+  ground: vec4f,                // the ground under it in its own space: how it rises along x and along z, its height under the origin, how much the legs follow it (0: as the clips have them)
 }
 struct Slot { m: array<vec4f, 3>, what: vec4u }
 @group(0) @binding(0) var<uniform> H: How;
@@ -38,7 +40,50 @@ const B = 64u; const ROWS = 193u;
 fn times(a: vec4f, b: vec4f) -> vec4f { return vec4f(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
 fn turned(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 fn about(axis: vec3f, a: f32) -> vec4f { return vec4f(axis * sin(a * 0.5), cos(a * 0.5)); }
-var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; var<workgroup> joint: array<vec4f, 64>; var<workgroup> hips: vec3f;
+fn conj(q: vec4f) -> vec4f { return vec4f(-q.xyz, q.w); }
+fn nlerp(a: vec4f, b: vec4f, t: f32) -> vec4f { return normalize(mix(a, select(b, -b, dot(a, b) < 0.0), t)); }
+/** the shortest turn that takes the way a (of length 1) to b */
+fn shortest(a: vec3f, b: vec3f) -> vec4f { let c = dot(a, b); if (c < -0.9999) { return vec4f(normalize(cross(a, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(a.x) > 0.9))), 0.0); } return normalize(vec4f(cross(a, b), 1.0 + c)); }
+var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; var<workgroup> joint: array<vec4f, 64>; var<workgroup> hips: vec3f; var<workgroup> dropped: f32;
+/**
+ * Feet on sloping ground (Fig.ground `g`), on the bones as the clips have them (turn_, joint): where a clip puts a foot over its flat ground, it goes as high over the slope
+ * where it touches it (under the ankle, or under the ball of the foot once the heel is up more than the ball). The body comes down as far as the lower of the planted feet
+ * needs to reach it (the clip's own stretch of the leg or a little short of its whole length; a foot planted as far as heel or ball is near its height at rest): towards
+ * that quickly and back up slowly from the last picture's (`before`, -1: none), so that it does not bob with every step. Each leg reaches with its two bones: the knee bends
+ * in the plane it bent in, the leg swings about the hip, and it stretches no farther than the clip had it but softly towards its whole length, so that it never snaps
+ * straight. A foot keeps its own turn, tilted with the ground as far as it is planted; the toe goes with it; the cloth between the legs takes half of each thigh's
+ * change. On flat ground all stays as it was. Returns how far the body came down.
+ */
+fn legs(g: vec4f, who: u32, n: u32, before: f32) -> f32 {
+  let th = vec2u(H.legs & 255u, (H.legs >> 8u) & 255u); let spare = (H.legs >> 16u) & 255u; var T: array<vec3f, 2>; var plant = vec2f(0.0); var drop = 0.0;
+  for (var s = 0u; s < 2u; s++) {
+    let t = th[s]; let A = joint[t + 2u].xyz; let ball = joint[t + 3u].xyz; let heel = A.y - people[who + B + t + 2u].y; let lift = ball.y - people[who + B + t + 3u].y;
+    let c = mix(A, ball, smoothstep(0.005, 0.03, heel - lift)); T[s] = A + vec3f(0.0, (g.z + g.x * c.x + g.y * c.z) * g.w, 0.0);
+    plant[s] = 1.0 - smoothstep(0.02, 0.1, min(heel, lift));
+    let d = T[s] - joint[t].xyz; let reach = max(0.97 * (length(people[who + t + 1u].xyz) + length(people[who + t + 2u].xyz)), length(A - joint[t].xyz));
+    drop = max(drop, plant[s] * (-d.y - sqrt(max(reach * reach - d.x * d.x - d.z * d.z, 0.0))));
+  }
+  drop = min(drop, 0.3 * people[who + B].w); if (before >= 0.0) { drop = before + (drop - before) * select(0.06, 0.3, drop > before); }
+  for (var i = 0u; i < n; i++) { joint[i].y -= drop; }
+  var thigh: array<vec4f, 2>; let up = normalize(vec3f(-g.x, 1.0, -g.y));
+  for (var s = 0u; s < 2u; s++) {
+    let t = th[s]; let hip = joint[t].xyz; let K = joint[t + 1u].xyz; let A = joint[t + 2u].xyz; let l1 = length(K - hip); let l2 = length(A - K); let L = l1 + l2; thigh[s] = turn_[t];
+    var dl = length(T[s] - hip); let top = 0.999 * L; let a0 = min(max(length(A - hip), 0.97 * L), top);
+    if (dl > a0) { dl = a0 + (top - a0) * (1.0 - exp(-(dl - a0) / max(top - a0, 1e-5))); }
+    dl = max(dl, abs(l1 - l2) + 1e-3);
+    // the knee's axis: the plane it bends in, the way the thigh's hinge goes (a knee bent the wrong way a little comes forward); straight: the hinge
+    let hinge = turned(turn_[t], vec3f(1.0, 0.0, 0.0)); let c = cross(K - hip, A - K); let side = select(-1.0, 1.0, dot(c, hinge) >= 0.0);
+    let axis = select(hinge, normalize(c * side + hinge * 1e-9), dot(c, c) > 1e-6 * l1 * l1 * l2 * l2);
+    let bent = side * (3.14159265 - acos(clamp(dot(hip - K, A - K) / (l1 * l2), -1.0, 1.0))); let want = 3.14159265 - acos(clamp((l1 * l1 + l2 * l2 - dl * dl) / (2.0 * l1 * l2), -1.0, 1.0));
+    let qk = about(axis, want - bent); let A1 = K + turned(qk, A - K); let qh = shortest(normalize(A1 - hip), normalize(T[s] - hip));
+    let foot = turn_[t + 2u]; let toe = turn_[t + 3u]; let qt = nlerp(vec4f(0.0, 0.0, 0.0, 1.0), shortest(vec3f(0.0, 1.0, 0.0), up), plant[s] * g.w);
+    turn_[t] = times(qh, turn_[t]); turn_[t + 1u] = times(qh, times(qk, turn_[t + 1u])); turn_[t + 2u] = times(qt, foot); turn_[t + 3u] = times(qt, toe);
+    let A2 = hip + turned(qh, A1 - hip);
+    joint[t + 1u] = vec4f(hip + turned(qh, K - hip), joint[t + 1u].w); joint[t + 2u] = vec4f(A2, joint[t + 2u].w); joint[t + 3u] = vec4f(A2 + turned(turn_[t + 2u], people[who + t + 3u].xyz), joint[t + 3u].w);
+  }
+  if (spare < n) { turn_[spare] = times(nlerp(times(turn_[th.x], conj(thigh[0])), times(turn_[th.y], conj(thigh[1])), 0.5), turn_[spare]); }
+  return drop;
+}
 @compute @workgroup_size(64) fn pose(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) b: u32) {
   let f = figs[g.x]; let mine = f.first.z == g.x; let n = select(0u, H.bones, mine); let who = f.long.w * 128u;      // a tail takes the bones of its figure
   if (b < n) {
@@ -56,7 +101,12 @@ var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; 
     local[b] = q; joint[b] = vec4f(people[who + b].xyz, own);
   }
   workgroupBarrier();
-  if (b == 0u && mine) { turn_[0] = local[0]; let high = people[who + B].w; joint[0] = vec4f(hips * high, 0.0); for (var i = 1u; i < n; i++) { let p = u32(joint[i].w); turn_[i] = times(turn_[p], local[i]); joint[i] = vec4f(joint[p].xyz + turned(turn_[p], joint[i].xyz), joint[i].w); } }
+  if (b == 0u && mine) {
+    turn_[0] = local[0]; let high = people[who + B].w; joint[0] = vec4f(hips * high, 0.0); for (var i = 1u; i < n; i++) { let p = u32(joint[i].w); turn_[i] = times(turn_[p], local[i]); joint[i] = vec4f(joint[p].xyz + turned(turn_[p], joint[i].xyz), joint[i].w); }
+    // the body's drop in the last picture, kept beside its stamp (below): -1 where it wasn't there, or was somebody else
+    dropped = 0.0; let s = bitcast<vec4u>(was[f.slot.w * ROWS + 192u]); let before = select(-1.0, bitcast<f32>(s.z), s.x + 1u == H.frame && s.y == f.long.w);
+    if (f.ground.w > 0.0 && H.legs != 0xffffffffu) { dropped = legs(f.ground, who, n, before); }
+  }
   workgroupBarrier();
   let p = f.slot.w * ROWS; let old = vec4u(bitcast<vec4u>(was[p + 192u]));
   if (b < n) {
@@ -68,7 +118,7 @@ var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; 
   let X = cross(W[1].xyz, W[2].xyz); let Y = cross(W[2].xyz, W[0].xyz); let Z = cross(W[0].xyz, W[1].xyz); let d = 1.0 / dot(W[0].xyz, X); let T = vec3f(W[0].w, W[1].w, W[2].w); let at = (H.back + f.slot.w * B + b) * 3u;
   for (var r = 0u; r < 3u; r++) { let a = A[r]; let row = (a.x * vec3f(X.x, Y.x, Z.x) + a.y * vec3f(X.y, Y.y, Z.y) + a.z * vec3f(X.z, Y.z, Z.z)) * d; back[at + r] = vec4f(row, a.w - dot(row, T)); was[p + b * 3u + r] = W[r]; }
   }
-  storageBarrier(); workgroupBarrier(); if (b == 0u && mine) { was[p + 192u] = bitcast<vec4f>(vec4u(H.frame, f.long.w, 0u, 0u)); }
+  storageBarrier(); workgroupBarrier(); if (b == 0u && mine) { was[p + 192u] = bitcast<vec4f>(vec4u(H.frame, f.long.w, bitcast<u32>(dropped), 0u)); }
 }
 
 fn unoct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }

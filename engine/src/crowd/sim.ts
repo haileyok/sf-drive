@@ -43,6 +43,8 @@ export interface Person {
   /** what they do; the edge they are on, which way (1 or -1), the place ahead they walk to: distance along the edge, step to the left of it */
   does: number; e: number; dir: number; s: number; off: number;
   next: number; x: number; y: number; z: number; yaw: number; v: number; grade: number;
+  /** how the ground rises under them to x and to z (metres a metre; kept for those near by, for their feet: wgsl/figure.wgsl legs()) */
+  gx: number; gz: number;
   /** a step ago */
   x0: number; y0: number; z0: number; yaw0: number;
   walk: number; walk0: number; stand: number; stand0: number; mix: number; mix0: number; clip: number;
@@ -91,6 +93,9 @@ const BESIDE = 0.64;
  * view, unseen until the last of them is there and each has made a step; then they show at once.
  */
 const FILL_MS = 1.0, NEAR_FILL = 45;
+/** A pavement narrower than NARROW metres (free width) has those who wait for the bus close by the pole or the wall; beyond WALL metres from the line there is no wall to
+ * stand by (a square). */
+const NARROW = 3.2, WALL = 6;
 /** Metres within which nobody should look like somebody else. */
 const ALIKE = 40;
 /** how many of the game's people are out here (its rates are those of a busy day in the busiest streets; the crowd spreads over more ground with fewer) */
@@ -130,6 +135,7 @@ export class Crowd {
   private readonly halting = new Map<number, number[]>();
   private readonly p: Spot = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
   private readonly q: Spot = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
+  private readonly r: Spot = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
   /** populate(): edges looked at in this round (by stamp), and the edges round the eye with their running sum of people wanted */
   private readonly stamp: Uint32Array; private round = 0;
   private readonly edges: Int32Array; private readonly upTo: Float64Array;
@@ -185,7 +191,7 @@ export class Crowd {
 
   private blank(slot: number): Person {
     return {
-      slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0,
+      slot, live: false, veiled: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, gx: 0, gz: 0,
       x0: 0, y0: 0, z0: 0, yaw0: 0, walk: 0, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, clip: 0, aim: 0, since: 0, until: 0, face: NaN, waitAt: 0, friend: null, side: 1,
       mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
     };
@@ -208,7 +214,9 @@ export class Crowd {
         while (t.here < all && this.count < this.most) {
           const k = t.here++, s = Math.min(n.len[t.e] - 0.3, Math.max(0.3, t.s + (k & 1 ? -1 : 1) * (0.55 + 0.42 * k + 0.3 * this.rnd()))), o = n.spot(t.e, s, this.p);
           if ((!first && this.sees(w, o.x, o.z, FAR)) || o.lo + o.hi < 0.2 || Math.hypot(o.x - w.x, o.z - w.z) > this.reach) break;
-          const off = this.things.free(t.e, s, 1, 0, 0, clamp(t.lat + (t.lat < 0 ? 1 : -1) * (0.3 + 1.2 * this.rnd()), -o.lo, o.hi), o.lo, o.hi), x = o.x - o.dz * off, z = o.z + o.dx * off;
+          // beside the pole, a little way in; where the pavement is narrow close by it or back to the wall, out of the way of those who walk past
+          const narrow = o.lo + o.hi < NARROW, back = narrow && this.rnd() < 0.35, from = narrow ? 0.25 + 0.3 * this.rnd() : 0.3 + 1.2 * this.rnd();
+          const off = this.things.free(t.e, s, 1, 0, 0, back ? o.hi - 0.1 * this.rnd() : clamp(t.lat + (t.lat < 0 ? 1 : -1) * from, -o.lo, o.hi), o.lo, o.hi), x = o.x - o.dz * off, z = o.z + o.dx * off;
           if (this.crowded(x, z, 0.4) || this.things.taken(t.e, s, 1, 0, 0, off)) continue;                   // no room beside the others: one fewer
           const p = this.come(t.e, s, h);
           if (!p) return;
@@ -404,7 +412,7 @@ export class Crowd {
     const at = this.net.spot(e, s, this.p), g = this.guise(hour, at.x, at.z), look = g >> 4, l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
     const p = this.pool[slot], o = this.net.spot(e, s, this.p);
     p.live = true; p.veiled = false; p.id = this.ids++; p.look = look; p.tall = tall; p.set = g & 15; p.pace = l.pace * (0.88 + 0.26 * this.rnd()); p.bold = this.rnd(); p.keep = 0.08 + 0.5 * this.rnd();
-    p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
+    p.does = WALKS; p.e = e; p.dir = dir; p.s = s; p.off = 0; p.next = -1; p.v = 0; p.grade = 0; p.gx = 0; p.gz = 0; p.walk = this.rnd() * l.walk.frames; p.stand = 0; p.mix = 1; p.mix0 = 1;
     p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length)); p.since = this.time; p.until = 0; p.face = NaN; p.waitAt = 0; p.friend = null; p.side = 1; p.mate = null; p.behind = 0;
     p.turns = 0; p.stop = -1; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
     p.stand = this.rnd() * l.stands[p.clip].frames;
@@ -438,11 +446,11 @@ export class Crowd {
   private settle(p: Person, secs: number): void {
     const n = this.net, was = p.s;
     let o = n.spot(p.e, was, this.p);
-    p.off = Math.min(o.hi, 3.5);
+    p.off = this.wall(o);
     for (let k = 0; k < 9; k++) {                                          // not where a bin stands already
       const s = was + (k & 1 ? 1 : -1) * ((k + 1) >> 1) * 0.6;
       if (s < 0 || s > n.len[p.e]) continue;
-      o = n.spot(p.e, s, this.p); p.s = s; p.off = Math.min(o.hi, 3.5);
+      o = n.spot(p.e, s, this.p); p.s = s; p.off = this.wall(o);
       if (!this.things.taken(p.e, s, 1, 0, 0, p.off)) break;
     }
     const street = Math.atan2(o.dz, -o.dx);
@@ -450,6 +458,8 @@ export class Crowd {
     p.face = this.rnd() < 0.3 ? street + Math.PI + (this.rnd() - 0.5) * 0.6 : street + (this.rnd() - 0.5) * 1.5;
     this.stand(p, o);
   }
+  /** How far across the way the wall is (as far as one may step to the left), as one stands with one's back to it; where that is farther than WALL (a square), 3.5 m. */
+  private wall(o: Spot): number { return o.hi <= WALL ? o.hi : 3.5; }
   private here(p: Person, k: number, gap: number): boolean { const s = p.s + k * gap; return s >= 0 && s <= this.net.len[p.e] && !this.things.taken(p.e, s, 1, 0, 0, p.off - 0.12); }
   /** `f` stands in front of `p`, and they talk; later they go on together. */
   private chat(p: Person, f: Person): void {
@@ -480,14 +490,17 @@ export class Crowd {
       if (q.friend || q.does === STANDS) { taken[T++] = q.x; taken[T++] = q.z; continue; }                    // stands beside the friend, wherever that is
       n.spot(q.e, q.s, o); taken[T++] = o.x - o.dz * q.off; taken[T++] = o.z + o.dx * q.off;
     }
+    // along the kerb first (beyond the crossing's own width where the paving round the corner goes on), in a row behind only where that is full
     let best = Infinity, at = done, off = p.off;
+    const node = p.dir > 0 ? n.a[p.e] : n.b[p.e];
     for (let row = 0; row < 5; row++) {
       const back = done - row * 0.62 - 0.12 * p.keep;
       if (back < 0 && row) break;
       n.spot(p.e, clamp(p.dir > 0 ? back : len - back, 0, len), o);
-      for (let k = 0; k < 9; k++) {
-        const y = clamp(p.off + (k & 1 ? 1 : -1) * ((k + 1) >> 1) * 0.36, -o.lo, o.hi), x = o.x - o.dz * y, z = o.z + o.dx * y;
-        let v = 0.9 * row + 0.5 * Math.abs(y - p.off);
+      for (let k = 0; k < 13; k++) {
+        const y0 = p.off + (k & 1 ? 1 : -1) * ((k + 1) >> 1) * 0.36, y = (y0 >= -o.lo && y0 <= o.hi) || this.paved(node, o.x - o.dz * y0, o.z + o.dx * y0) ? y0 : clamp(y0, -o.lo, o.hi);
+        const x = o.x - o.dz * y, z = o.z + o.dx * y;
+        let v = 1.4 * row + 0.28 * Math.abs(y - p.off);
         const side = with_ ? with_.side : 0, fx = x + o.dz * p.dir * BESIDE * side, fz = z - o.dx * p.dir * BESIDE * side;
         for (let i = 0; i < T; i += 2) {
           const d = Math.min(Math.hypot(taken[i] - x, taken[i + 1] - z), Math.hypot(taken[i] - fx, taken[i + 1] - fz));
@@ -506,6 +519,19 @@ export class Crowd {
       const t = this.rnd(), says = this.rnd() < 0.5 ? 0 : 1;
       p.clip = a.talk + says; with_.clip = b.talk + 1 - says; p.stand = t * a.stands[p.clip].frames; with_.stand = t * b.stands[with_.clip].frames; p.turned *= 1.6;
     } else p.clip = Math.floor(this.rnd() * (a.talk || a.stands.length));
+  }
+
+  /** Whether a place is on the paving at a node: within the free width of a pavement line that meets there, not past its end, not in what stands on it. */
+  private paved(node: number, x: number, z: number): boolean {
+    const n = this.net, o = this.r;
+    for (let i = n.from[node]; i < n.from[node + 1]; i++) {
+      const e = n.around[i];
+      if (n.kind[e] !== SIDEWALK || !n.present[e]) continue;
+      const s = clamp(n.nearest(e, x, z, n.a[e] === node ? 0 : n.len[e], 8), 0, n.len[e]); n.spot(e, s, o);
+      const along = (x - o.x) * o.dx + (z - o.z) * o.dz, lat = (x - o.x) * -o.dz + (z - o.z) * o.dx;
+      if (Math.abs(along) < 0.25 && lat >= -o.lo && lat <= o.hi && !this.things.taken(e, s, 1, 0, 0, lat)) return true;
+    }
+    return false;
   }
 
   /** Somebody in the square ahead who isn't p or f, or null. */
@@ -793,7 +819,10 @@ export class Crowd {
         else if (n.kind[p.e] === SIDEWALK && this.time > p.behind) {
           // no way through: back, and nobody else goes there; whoever is shut in from both sides stays and waits until nobody looks
           this.shut[p.e] = 1; this.told.closed++; p.behind = this.time + 4;
-          if (++p.turns > 1) { p.does = STANDS; p.until = this.time + 90; p.waitAt = p.s = clamp(p.s - 1.2 * p.dir, 0, n.len[p.e]); p.face = p.yaw + (this.rnd() - 0.5); break; }
+          if (++p.turns > 1) {                                            // aside, by the wall where there is room
+            p.does = STANDS; p.until = this.time + 90; p.waitAt = p.s = clamp(p.s - 1.2 * p.dir, 0, n.len[p.e]); p.face = p.yaw + (this.rnd() - 0.5);
+            const r = n.spot(p.e, p.s, this.r); p.off = this.things.free(p.e, p.s, p.dir, 0.2, 0.2, this.wall(r), r.lo, r.hi); break;
+          }
           p.dir = -p.dir; p.aim += Math.PI; p.s += 1.2 * p.dir;
         }
       }
@@ -883,8 +912,11 @@ export class Crowd {
     p.y += clamp(y - p.y, -0.09 * k, 0.09 * k);
     // how steep their way is (they lean into it) and where they look: not for those far off (steps of three STEP or more), who are a few pixels high
     if (k < 3) {
-      const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
+      const tilt = o.tilt, ox = o.dx, oz = o.dz, s2 = clamp(s + 0.8 * p.dir, 0, n.len[p.e]), o2 = n.spot(p.e, s2, this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (ox * Math.sin(p.yaw) + oz * Math.cos(p.yaw));
       p.grade += (g - p.grade) * GRADE[k];
+      // the ground's slope as a whole: along the edge (rising to its end) and across it (o.tilt, rising to the left)
+      const ds = s2 - s, along = Math.abs(ds) > 0.2 ? clamp((o2.y - o.y) / ds, -0.6, 0.6) : 0;
+      p.gx += (along * ox - tilt * oz - p.gx) * GRADE[k]; p.gz += (along * oz + tilt * ox - p.gz) * GRADE[k];
     }
     // the clips: a stride of the walk as long as the legs and the speed have it (longer a little when faster than the walk was made for), standing by the clock
     const scale = p.tall / l.height, v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0));

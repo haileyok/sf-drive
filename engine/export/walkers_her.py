@@ -81,8 +81,9 @@ if os.environ.get("SF_HAIR") == "coarse":
     HEAD_HAIR.update(every=140, widen=60.0, flat=.8, lie=None, volume=0.); TAIL_HAIR.update(every=40, widen=36.0, full=.7); EDGE.update(on=False); FLY.update(count=0, nape=0)
     CAP.update(on=False)
 # her hair's colour: a natural copper red, a strand's lightness (bits 16..23) from a deep shade of it (base) to strawberry blond (light), the mass
-# of it (the locks' mean, LOCKS, with the layer under them where it shows) some 0.18, 0.055, 0.017; roots darker, the highlight broad and soft
-HAIR_COLOUR = dict(base=[.045, .010, .003], light=[.60, .185, .057], root=.22, rough=.40, tilt=.30)
+# of it (the locks' mean, LOCKS, with the layer under them where it shows) some 0.18, 0.055, 0.017; roots darker, the highlight broad and soft; the
+# ponytail's ends lighter by `tail_ends` of the way to the lightest (sun-bleached)
+HAIR_COLOUR = dict(base=[.045, .010, .003], light=[.60, .185, .057], root=.22, rough=.40, tilt=.30, tail_ends=.22)
 # locks: a strand's lightness is that of its lock, alike for strands that leave the skin near one another and the same all along them, so that
 # from afar, where a pixel holds many strands, light and dark locks 1 to 2 cm wide run from the forehead to the tie (surfaces/hair.wgsl lets
 # each strand be a little lighter or darker than its lock near by): a field of `centres` random values over the scalp, each spread over `wide`
@@ -91,7 +92,7 @@ LOCKS = dict(centres=250, wide=.009, dark=.16, light=.68)
 # darkness where the hair is drawn together (the corners' colour, multiplying the strands'): towards the tie (within `tie` metres, down to
 # `tie_most`), at the nape (`nape` metres up from the lowest roots behind, down to `nape_most`), inside the ponytail (its middle `inner_most`);
 # the layer under the strands `cap` of the hair above it
-SHADE = dict(tie=(.015, .06), tie_most=.45, nape=.05, nape_most=.5, inner_most=.65, cap=.8)
+SHADE = dict(tie=(.015, .06), tie_most=.45, nape=.05, nape_most=.5, inner_most=.8, cap=.8)
 # the ponytail's bones in hers: the head's (and the tie's), the upper half's, the lower half's; where ours stand (joints of hers)
 TAIL = (("head", "tail1"), ("tail2", "tail3"), ("tail4",))
 TAIL_AT = ("tail2", "tail4")
@@ -709,7 +710,8 @@ def body(out, name="her"):
         meshes.append(m)
     # the ponytail: the hair's word in bits 0 to 23, how far down in 24 to 31
     sel = tail[hf[:, 0]]; c, inv = np.unique(hf[sel], return_inverse=True)
-    meshes.append(dict(name=f"{name} tail", v=hv[c], n=hn[c], u=hu[c], f=inv.reshape(-1, 3), mats=np.zeros(int(sel.sum()), int), materials=[colour], col=hcol[c],
+    ends = dict(colour, name=f"{L} hair, ponytail", p=p[:10] + [hc["tail_ends"]] + p[11:])                       # its ends a little lighter (p10)
+    meshes.append(dict(name=f"{name} tail", v=hv[c], n=hn[c], u=hu[c], f=inv.reshape(-1, 3), mats=np.zeros(int(sel.sum()), int), materials=[ends], col=hcol[c],
                        x=(hx[c].astype(np.uint32) & 0xFFFFFF) | (down[c] << 24), down=down[c], edge=np.zeros(len(c), bool)))
     # the ponytail a little further from her back than it was made (the clothes, as she stands): turned back about its upper joint, as far as its
     # bones take it, until it hangs CLEAR from them at the nearest

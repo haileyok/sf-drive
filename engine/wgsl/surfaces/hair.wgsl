@@ -1,7 +1,8 @@
 // Hair as ribbons: uv.y from root (0) to tip (1), uv.x across. x: number of the strand | lightness << 16.  p: melanin, redness, roughness along, roughness across,
 // then (if p4 > 0) the colour of the lightest strand (p4..6; base is the darkest's, the lightness picks between them: that of the strand's lock, each strand
 // near by a little lighter or darker than it, now and then one much so), how much darker the roots are (p7, the tips lighter by 0.4 of it), how far a strand's
-// own tangent tilts (p8; 0: 0.12). The corners' colour multiplies (the shade where hair is drawn together).
+// own tangent tilts (p8; 0: 0.12), how much lighter the last part of each strand is (p10, a share of the way to the lightest: a ponytail's ends).
+// The corners' colour multiplies (the shade where hair is drawn together).
 // p9 = 1: a sheet of hair instead (the crowd's heads, painted with their locks): its colour from the picture (times base and the corner's colour), the way
 // the hairs run from the detail's r,g (along u and v, kept as the cloth's normals are; flat: along v)
 fn surface_hair(h: Hit, m: Material) -> Surface {
@@ -27,7 +28,7 @@ fn surface_hair(h: Hit, m: Material) -> Surface {
   var c = m.base * mix(0.72, 1.35, mix(k0, 0.5, many)) * mix(0.82, 1.18, at);
   if (light.r > 0.0) {
     let odd = hash1(vec3f(id, 5.0, 1.0)); let j = select(select((r0 - 0.5) * 0.26, 0.4, odd > 0.96), -0.75 * k0, odd < 0.04);
-    let k = select(clamp(k0 + j * (1.0 - many), 0.0, 1.0), k0, (h.x & 0xffffu) == 0xfffeu);
+    let k = select(clamp(k0 + j * (1.0 - many) + m.p[10] * smoothstep(0.45, 1.0, at), 0.0, 1.0), k0, (h.x & 0xffffu) == 0xfffeu);
     c = mix(m.base, light, k) * mix(1.0 - m.p[7], 1.0 + 0.4 * m.p[7], at);
   }
   s.base = clamp(c * h.col.rgb, vec3f(0.002), vec3f(0.9)); s.rough = clamp(m.p[2] * mix(0.9, 1.15, r) + 0.14 * many, 0.1, 0.8);
