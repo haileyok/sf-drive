@@ -1,5 +1,7 @@
 // How surfaces answer light, and how lamps and the sun are asked. Shared by the reference and the live picture.
-fn fresnel(f0: vec3f, c: f32) -> vec3f { return f0 + (max(vec3f(1.0), f0) - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0); }
+/** How much is mirrored at a grazing look: all, but not by grass, moss and cloth, whose f0 is given below 0.02 for that: there one looks into the blades. */
+fn edge(f0: vec3f) -> f32 { return clamp(50.0 * max(f0.r, max(f0.g, f0.b)), 0.0, 1.0); }
+fn fresnel(f0: vec3f, c: f32) -> vec3f { let e = edge(f0); return f0 + (max(vec3f(e), f0) - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0); }
 fn ggx_d(a2: f32, nh: f32) -> f32 { let q = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * q * q); }
 fn ggx_v(a2: f32, nl: f32, nv: f32) -> f32 { return 0.5 / max(1e-7, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); }
 /** How much a rough mirror reflects in all, for every direction light comes from (Lazarov's fit); gives back what several bounces inside the relief would. */
@@ -11,7 +13,7 @@ struct Lobes { f0: vec3f, dif: vec3f, a2: f32, ps: f32, pd: f32, pt: f32, pc: f3
 const COAT_A2 = 0.0004;
 fn lobes(s: Surface, nv: f32) -> Lobes {
   var l: Lobes; let a = max(s.rough * s.rough, 0.002); l.a2 = a * a;
-  l.f0 = mix(vec3f(s.f0), s.base, s.metal); let ab = env_ab(s.rough, nv); let all = l.f0 * ab.x + ab.y; l.comp = 1.0 + l.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
+  l.f0 = mix(vec3f(s.f0), s.base, s.metal); let ab = env_ab(s.rough, nv); let all = l.f0 * ab.x + ab.y * edge(l.f0); l.comp = 1.0 + l.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   l.dif = s.base * (1.0 - s.metal) * (1.0 - all); l.sigma = clamp(s.rough, 0.0, 1.0) * 0.5;
   let fc = s.coat * fresnel(vec3f(0.04), nv).x; let ws = lum(all * l.comp) * (1.0 - fc); let wd = lum(l.dif) * (1.0 - fc); let wt = lum(s.through) * (1.0 - fc); let w = max(1e-6, ws + wd + wt + fc);
   l.pc = fc / w; l.ps = max(ws / w, 0.08); l.pd = wd / w; l.pt = wt / w; let k = 1.0 / (l.pc + l.ps + l.pd + l.pt); l.pc *= k; l.ps *= k; l.pd *= k; l.pt *= k; return l;

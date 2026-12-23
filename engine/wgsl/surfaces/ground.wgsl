@@ -354,6 +354,7 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   s.base = clamp(l.c * (1.0 + m.p[9] * (ground_fbm(w, 15.0) - 0.5) * 2.0) * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
   s.n = normal_from(h, l.n, m.bump);
   s.rough = clamp(l.r * m.rough, 0.05, 1.0);
+  s.f0 = mix(0.04, 0.006, smoothstep(0.0, 0.02, s.base.g - max(s.base.r, s.base.b)));      // green ground is grass or moss: the sky doesn't mirror in it, however flat one looks
   if (m.p[0] > 4.5 && m.p[0] < 5.5) {                       // a joint: grit and dirt fill it
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;

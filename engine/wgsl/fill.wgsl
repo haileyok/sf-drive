@@ -21,7 +21,7 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
 /** The sun on a surface, as wgsl/clean.wgsl does it. */
 fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f, v: vec3f, thin: f32, leaf: bool, skin: f32) -> vec3f {
   let L = env.sun.xyz; let nl = dot(n, L); let nv = max(dot(n, v), 1e-3); if (nl <= 0.0) { return base * thin * -nl / PI * select(vec3f(1.0), vec3f(0.97, 1.05, 0.6), leaf); }
-  let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+  let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = fresnel(f0, max(dot(v, h), 0.0));
   let lv = dot(L, v); let sg = rough * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let m = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; return base * (1.0 - all) * m * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl;
 }
 @compute @workgroup_size(8, 8) fn fill(@builtin(global_invocation_id) g: vec3u) {
@@ -36,7 +36,7 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   // the triangle, and where in it this pixel's ray meets it
   let f = drawn(v0, eye, d);
   let t = f.t; let h = hit_of(f, eye, d, env.up.w * env.more.x * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let hair = is_hair(s); let nn = select(s.n, s.hair, hair); let p = eye + d * t; let own = env.up.w * t;
-  let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
+  let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y * edge(f0); let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   // light: from the nine traced pixels round it, as far as they lie on the same surface; if none does, from the one that lies nearest to it
   let who = who_moves(f.inst, h.x); var D = vec4f(0.0); var M = vec4f(0.0); var near = 1e9; var nd = vec4f(0.0); var nm = vec4f(0.0); var na = vec3f(0.0); var wa = 0.0; var T = vec3f(0.0); var nT = vec3f(0.85); var stirred = who != 0u; var someHair = false; let one = 1.0 / dim.ex.x;
   for (var k = 0; k < 9; k++) {
