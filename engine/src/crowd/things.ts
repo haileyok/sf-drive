@@ -20,7 +20,7 @@ export class Things {
   constructor(private readonly net: Net) {}
 
   private find(e: number, s: number, dir: number, back: number, ahead: number, wide: number): void {
-    const n = this.net, w = this.way, T = n.thing, end = n.thingFrom[e + 1];
+    const n = this.net, w = this.way, T = n.thing, end = n.thingTo[e];
     this.ways = 0; this.first = 1e9;
     if (n.thingFrom[e] === end) return;
     const a = (dir > 0 ? s - back : s - ahead) - BODY, b = (dir > 0 ? s + ahead : s + back) + BODY, from = a - n.thingLong[e];
@@ -82,7 +82,7 @@ export class Things {
 
   /** How far a body at this place has to go sideways to be out of what stands there; towards `off` if that is a way out. */
   out(e: number, s: number, lat: number, off: number): number {
-    const n = this.net, T = n.thing, end = n.thingFrom[e + 1];
+    const n = this.net, T = n.thing, end = n.thingTo[e];
     if (n.thingFrom[e] === end) return 0;
     const from = s - SHOULDER - n.thingLong[e];
     let k = n.thingFrom[e], h = end, go = 0;

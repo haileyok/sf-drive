@@ -4,12 +4,18 @@
  * looks. The game's src/world/people/sim.ts, on a fixed pool and without allocating once it runs.
  *
  * Time: everybody thinks and moves ten times a second (STEP), each at a moment of their own, so that every frame does about as much; what is drawn lies between their last two
- * steps (`k`, from `t1`). No page here: it runs in node for tests (tools/crowd_test.ts).
+ * steps (`k`, from `t1`, `span` apart). Who is further from the eye (and has nobody with them) does so less often: five times a second beyond FAR_STEP[0], three beyond
+ * FAR_STEP[1]; there a step's 26 or 40 cm are a pixel or two, and script without a compiler has half or a third of the work for them. No page here: it runs in node for tests
+ * (tools/crowd_test.ts).
  */
 import { SIDEWALK, type Net, type Spot } from "./net.ts";
 import { Things } from "./things.ts";
 
 export const STEP = 0.1;
+/** metres from the eye beyond which people step every 2 and every 3 STEP */
+const FAR_STEP = [18, 50];
+/** per step of 1, 2, 3 STEP: how much of the way to where they want to face they turn (on the spot, walking), and the most a step changes the walk's share */
+const TURN_STILL = [0, 0.16, 1 - 0.84 ** 2, 1 - 0.84 ** 3], TURN_WALK = [0, 0.42, 1 - 0.58 ** 2, 1 - 0.58 ** 3], GRADE = [0, 0.35, 1 - 0.65 ** 2, 1 - 0.65 ** 3];
 /** a clip of moves_walkers.json: its number, frames and seconds; `still`: it looks where it looks itself (at a phone, at whoever they talk to) */
 export interface Clip { id: number; frames: number; seconds: number; still: boolean }
 /** a person of moves_walkers.json as the crowd knows them */
@@ -52,7 +58,7 @@ export interface Person {
   gaze: number; gaze0: number; sees: number; way: number; whom: Person | null; till: number; turned: number;
   lat: number; flee: number; /** seconds they have been held up; below 0: they squeeze past */ held: number;
   /** when they step next, and when they last did */
-  due: number; t1: number;
+  due: number; t1: number; /** seconds between their last two steps */ span: number;
   /** how far from the eye (squared), for the order in which they are drawn */
   d2: number;
 }
@@ -71,7 +77,7 @@ const near = (a: number) => { a %= 6.283185307; return a > Math.PI ? a - 6.28318
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d = Math.min(d, 24 - d) / w; return Math.exp(-d * d); };
 /** Metres around the eye in which there are people, and out of sight of which they come and go. */
-export const FAR = 150, SOON = 70;
+export const FAR = 120, SOON = 70;
 const CELL = 2.5, CELLS = 4096;
 /** Metres that two people keep between their middles at the least, and that each keeps from her and from the camera behind her. */
 const APART = 0.46, FROM_HER = 0.52, FROM_LENS = 0.42;
@@ -122,11 +128,20 @@ export class Crowd {
   private lastFill = -1e9;
 
   constructor(readonly net: Net, readonly looks: Look[], readonly most = 140) {
-    const n = net, o = this.p;
+    const n = net;
     this.things = new Things(net);
     this.live = new Int32Array(most); this.cellNext = new Int32Array(most); this.shut = new Uint8Array(n.count);
     this.stamp = new Uint32Array(n.count); this.edges = new Int32Array(n.count); this.upTo = new Float64Array(n.count);
     for (let i = 0; i < most; i++) this.pool.push(this.blank(i));
+    this.halt(); this.version = n.version;
+  }
+
+  /** the net's version the halts and the people were last fitted to */
+  private version = 0;
+  /** Where people wait for the bus, from the net's stops (again when tiles come or go: those who wait keep waiting where their stop still is). */
+  private halt(): void {
+    const n = this.net, o = this.p, old = this.halts.slice();
+    this.halts.length = 0; this.halting.clear();
     for (const t of n.stops) {
       let best = 36, e = -1, s = 0;
       for (const c of n.near(t.x, t.z)) {
@@ -141,13 +156,25 @@ export class Crowd {
       if (c) c.push(i); else this.halting.set(k, [i]);
       this.halts.push({ e, s, lat: (t.x - o.x) * -o.dz + (t.z - o.z) * o.dx, like: 0.5 + ((t.x * 7.31 + t.z * 3.17) % 1 + 1) % 1, here: 0 });
     }
+    for (let i = 0; i < this.count; i++) {
+      const p = this.pool[this.live[i]]; if (p.stop < 0) continue;
+      const was = old[p.stop], k = was ? this.halts.findIndex((h) => h.e === was.e && Math.abs(h.s - was.s) < 0.5) : -1;
+      p.stop = k; if (k < 0) p.until = this.time + 2 + 20 * this.rnd();                                   // their stop is gone: they go on before long
+    }
+  }
+
+  /** Tiles came or went (net.ts): nobody stays on a line that isn't there, the halts are found again. */
+  private refit(): void {
+    const n = this.net;
+    for (let i = this.count - 1; i >= 0; i--) if (!n.present[this.pool[this.live[i]].e]) this.drop(i);
+    this.halt(); this.version = n.version;
   }
 
   private blank(slot: number): Person {
     return {
       slot, live: false, id: 0, look: 0, tall: 1.7, set: 0, pace: 1.3, bold: 0, keep: 0, does: WALKS, e: 0, dir: 1, s: 0, off: 0, next: -1, x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0,
       x0: 0, y0: 0, z0: 0, yaw0: 0, walk: 0, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, clip: 0, aim: 0, since: 0, until: 0, face: NaN, waitAt: 0, friend: null, side: 1,
-      mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, d2: 0,
+      mate: null, behind: 0, turns: 0, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0, due: 0, t1: 0, span: STEP, d2: 0,
     };
   }
 
@@ -192,7 +219,7 @@ export class Crowd {
   rate(e: number, h: number): number {
     if (this.net.kind[e] !== SIDEWALK) return 0;
     const s = this.net.shops[e] / 255, d = this.net.desks[e] / 255;
-    return 15 * s * s * shopping(h) + 5 * s * shopping(h) + 26 * d * working(h) + 1.1 * living(h);
+    return (15 * s * s * shopping(h) + 5 * s * shopping(h) + 26 * d * working(h) + 1.1 * living(h)) * (this.net.busy[e] || 50) / 50;
   }
 
   private sees(w: World, x: number, z: number, r: number): boolean {
@@ -304,7 +331,7 @@ export class Crowd {
     p.turns = 0; p.stop = -1; p.gaze = 0; p.gaze0 = 0; p.sees = AHEAD; p.way = 0; p.whom = null; p.till = 0; p.turned = 0; p.lat = 0; p.flee = 0; p.held = 0;
     p.stand = this.rnd() * l.stands[p.clip].frames;
     p.off = this.things.free(e, s, dir, 0.4, 0.4, this.wish(p, o), o.lo, o.hi); p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = Math.atan2(o.dx * dir, o.dz * dir); p.aim = p.yaw + (this.rnd() - 0.5) * 1.2; p.v = p.pace;
-    p.due = this.time + this.rnd() * STEP; p.t1 = p.due - STEP;
+    p.due = this.time + this.rnd() * STEP; p.t1 = p.due - STEP; p.span = STEP;
     this.keepStill(p);
     this.live[this.count++] = slot;
     return p;
@@ -459,8 +486,9 @@ export class Crowd {
    * to make for. False if she isn't in the way.
    */
   private round_(p: Person, w: World): boolean {
-    // from where they are (p.s is where they make for, about a metre on)
-    const n = this.net, h = w.other, me = clamp(n.nearest(p.e, p.x, p.z, p.s, 3), 0, n.len[p.e]), s = clamp(n.nearest(p.e, h.x, h.z, me, 4), 0, n.len[p.e]), ahead = (s - me) * p.dir;
+    // from where they are (p.s is where they make for, about a metre on); she must be within reach of what follows (4 m along, the free width and 0.8 m across, at most 13.5 m)
+    const h = w.other; if (Math.abs(h.x - p.x) > 18 || Math.abs(h.z - p.z) > 18) return false;
+    const n = this.net, me = clamp(n.nearest(p.e, p.x, p.z, p.s, 3), 0, n.len[p.e]), s = clamp(n.nearest(p.e, h.x, h.z, me, 4), 0, n.len[p.e]), ahead = (s - me) * p.dir;
     if (ahead < -0.5 || ahead > 3.5) return false;
     const o = n.spot(p.e, s, this.q), across = (h.x - o.x) * -o.dz + (h.z - o.z) * o.dx, along = (h.x - o.x) * o.dx + (h.z - o.z) * o.dz;
     if (Math.abs(along) > 0.6 || across < -o.lo - 0.8 || across > o.hi + 0.8) return false;
@@ -535,6 +563,7 @@ export class Crowd {
    */
   step(dt: number, w: World, first = false): void {
     this.time += dt;
+    if (this.net.version !== this.version) this.refit();
     const P = this.pool, L = this.live;
     if (first || this.time - this.lastFill >= 0.5) { this.lastFill = this.time; this.populate(w, first); }
     // who is where (as last stepped), and who goes beside whom
@@ -544,7 +573,8 @@ export class Crowd {
     for (let i = 0; i < this.count; i++) {
       const p = P[L[i]];
       if (p.due > this.time) continue;
-      p.t1 = this.time; p.due = Math.max(p.due + STEP, this.time + STEP * 0.5);
+      const dx = p.x - w.x, dz = p.z - w.z, d2 = dx * dx + dz * dz, steps = p.friend || p.mate || d2 < FAR_STEP[0] * FAR_STEP[0] ? 1 : d2 < FAR_STEP[1] * FAR_STEP[1] ? 2 : 3, dt = steps * STEP;
+      this.dt = p.span = dt; this.steps = steps; p.t1 = this.time; p.due = Math.max(p.due + dt, this.time + dt * 0.5);
       this.keepStill(p); this.move(p, w); this.told.steps++;
     }
   }
@@ -708,7 +738,7 @@ export class Crowd {
       if (lat + o.lo + 0.1 < FROM_HER + 0.1 && o.hi + 0.1 - lat < FROM_HER + 0.1) { p.dir = -p.dir; p.aim += Math.PI; p.behind = this.time + 4; p.held = 0; this.told.turned++; }
     }
     // a car that comes right at one: away
-    p.flee = Math.max(0, p.flee - STEP);
+    p.flee = Math.max(0, p.flee - this.dt);
     let fx = 0, fz = 0;
     for (let i = 0; i < w.cars.n; i++) {
       const o = i * CAR, D = w.cars.data, vx = D[o + 2], vz = D[o + 3], v = Math.hypot(vx, vz), rx = p.x - D[o], rz = p.z - D[o + 1];
@@ -727,7 +757,7 @@ export class Crowd {
       if (Math.abs(k) < Math.abs(push) * 0.4) slow = Math.min(slow, 0.75);
       const m = Math.hypot(X, Z) || 1; X /= m; Z /= m;
     }
-    p.held = stop || p.v > 0.25 ? (p.held < 0 ? p.held + STEP : 0) : p.held < 0 ? p.held + STEP : p.held > 2.2 ? -1.6 : p.held + STEP;
+    p.held = stop || p.v > 0.25 ? (p.held < 0 ? p.held + this.dt : 0) : p.held < 0 ? p.held + this.dt : p.held > 2.2 ? -1.6 : p.held + this.dt;
     // her they never squeeze past: only each other
     if (p.held < 0 && her.on) { const X = her.x - p.x, Z = her.z - p.z, a = X * this.hs + Z * this.hc; if (a > 0 && a < 1.2 && Math.abs(-X * this.hc + Z * this.hs) < 0.6) p.held = 0; }
     if (p.held < 0) {
@@ -736,12 +766,13 @@ export class Crowd {
       if (o.lo + o.hi < 0.5) { hx = 0.025 * hc; hz = -0.025 * hs; }            // no room to step aside: both turn a shoulder and pass
     }
     const goal = stop ? 0 : want * slow, a = goal > p.v ? 1.5 : p.flee > 0 ? 9 : 2.6;
-    p.v = p.flee > 0 ? Math.max(p.v, Math.min(goal, p.v + 0.8)) : p.v + clamp(goal - p.v, -a * STEP, a * STEP);
+    p.v = p.flee > 0 ? Math.max(p.v, Math.min(goal, p.v + 0.8)) : p.v + clamp(goal - p.v, -a * this.dt, a * this.dt);
     // turn: quickly on the spot, in a curve while walking
     const yaw = stop ? (Number.isNaN(p.face) ? p.yaw : p.face) : Math.atan2(X, Z), turn = near(yaw - p.yaw), rate = stop ? 1.8 : 3.4 + 1.5 * Math.abs(turn);
-    p.yaw += clamp(turn * (stop ? 0.16 : 0.42), -rate * STEP, rate * STEP);
+    const k = this.steps;                                                      // a step of two or three: as far as two or three of one go
+    p.yaw += clamp(turn * (stop ? TURN_STILL[k] : TURN_WALK[k]), -rate * this.dt, rate * this.dt);
     if (!stop && Math.abs(turn) > 1.2) p.v = Math.min(p.v, 0.55);
-    p.x += Math.sin(p.yaw) * p.v * STEP + clamp(hx, -0.05, 0.05); p.z += Math.cos(p.yaw) * p.v * STEP + clamp(hz, -0.05, 0.05);
+    p.x += Math.sin(p.yaw) * p.v * this.dt + clamp(hx, -0.05, 0.05); p.z += Math.cos(p.yaw) * p.v * this.dt + clamp(hz, -0.05, 0.05);
     this.apart(p, w);
     // the ground
     const s = clamp(n.nearest(p.e, p.x, p.z, p.s, 2.5), 0, n.len[p.e]), o = n.spot(p.e, s, this.p);
@@ -749,20 +780,22 @@ export class Crowd {
     if (!stop && Math.abs((p.x - o.x) * o.dx + (p.z - o.z) * o.dz) < 0.3) { const k = clamp(this.things.out(p.e, s, lat, p.off), -0.07, 0.07); if (k) { p.x -= o.dz * k; p.z += o.dx * k; lat += k; } }
     const y = o.y + o.tilt * clamp(lat, -o.lo - 0.5, o.hi + 0.5);
     p.lat = lat;
-    p.y += clamp(y - p.y, -0.09, 0.09);
+    p.y += clamp(y - p.y, -0.09 * k, 0.09 * k);
     const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
-    p.grade += (g - p.grade) * 0.35;
+    p.grade += (g - p.grade) * GRADE[k];
     // the clips: a stride of the walk as long as the legs and the speed have it (longer a little when faster than the walk was made for), standing by the clock
     const scale = p.tall / l.height, v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0));
-    p.walk += (p.v * STEP * l.walk.frames) / stride;
-    const c = l.stands[p.clip], round = Math.floor(p.stand / c.frames); p.stand += (STEP * c.frames) / c.seconds;
+    p.walk += (p.v * this.dt * l.walk.frames) / stride;
+    const c = l.stands[p.clip], round = Math.floor(p.stand / c.frames); p.stand += (this.dt * c.frames) / c.seconds;
     // two who talk take turns: both clips begin and end alike
     if (l.talk && p.clip >= l.talk && Math.floor(p.stand / c.frames) !== round) p.clip = p.clip === l.talk ? l.talk + 1 : l.talk;
-    p.mix += clamp(clamp((p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25, 0.25);
+    p.mix += clamp(clamp((p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25 * k, 0.25 * k);
     if (p.mix > 0.98 && p.does === WALKS && this.rnd() < 0.02) p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length));
     this.look(p);
   }
 
   /** How far between its last two steps somebody is drawn now: 0 .. 1. */
-  k(p: Person): number { return clamp((this.time - p.t1) / STEP, 0, 1); }
+  k(p: Person): number { return clamp((this.time - p.t1) / p.span, 0, 1); }
+  /** the seconds of the step being made (move()), and how many of STEP that is */
+  private dt = STEP; private steps = 1;
 }

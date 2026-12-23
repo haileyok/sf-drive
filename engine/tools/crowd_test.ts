@@ -8,12 +8,12 @@
  * place every half second, and the lines, for a plan from above. --traffic: the cars of part traffic (moves/traffic.ts) drive too, she stands at the eye (so that road.ts
  * has the cars near her, as when one plays), the crowd's people on the road go to the cars (onRoad); how often a car's outline comes over somebody on the road, and how fast.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { Net, SIDEWALK } from "../src/crowd/net.ts";
 import { Crowd } from "../src/crowd/sim.ts";
-import { looksOf, draw, onRoad, Seen, type Data, type Pose, type Put } from "../src/moves/walkers.ts";
+import { looksOf, draw, onRoad, Seen, Tiles, type Data, type Pose, type Put } from "../src/moves/walkers.ts";
 import { road } from "../src/road.ts";
 
 const args = process.argv.slice(2), opt = (k: string, d: string) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1]; };
@@ -22,14 +22,23 @@ const [ax, az] = opt("at", "0,0").split(",").map(Number), hour = Number(opt("hou
 const frameOut = opt("frame", ""), frameAt = Number(opt("frame-at", "60")), trackOut = opt("track", ""), trafficFile = opt("traffic", ""), herOn = process.argv.includes("--her") || !!trafficFile, lensOn = process.argv.includes("--lens");
 
 const data = JSON.parse(readFileSync(join(dir, "moves.json"), "utf8")) as Data, looks = looksOf(data);
-const b = readFileSync(walks), net = new Net(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+// --tiles <folder of walk@i_j parts>: the whole city's net by tiles round the eye (walk@i_j/crowd.bin), as the page has it with crowd/index.json; --move vx,vz: the eye goes so
+const tileDir = opt("tiles", ""), [mvx, mvz] = opt("move", "0,0").split(",").map(Number), buf = (f: string) => { const b = readFileSync(f); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
+let tiles: Tiles | null = null, net: Net, addMs = 0, adds = 0, addMost = 0;
+if (tileDir) {
+  const names = readdirSync(tileDir).filter((f) => /^walk@-?\d+_-?\d+$/.test(f) && existsSync(join(tileDir, f, "crowd.bin"))), one = buf(join(tileDir, names[0], "crowd.bin")), h = JSON.parse(new TextDecoder().decode(new Uint8Array(one, 4, new DataView(one).getUint32(0, true))));
+  net = Net.city({ ...h.all, start: h.start, clear: h.clear });
+  for (const k of ["add", "show"] as const) { const f = net[k].bind(net) as (...a: unknown[]) => void; (net as unknown as Record<string, unknown>)[k] = (...a: unknown[]) => { const t = performance.now(); f(...a); const d = performance.now() - t; addMs += d; adds++; addMost = Math.max(addMost, d); }; }
+  tiles = new Tiles(net, new Set(names.map((f) => f.slice(5))), async (k) => buf(join(tileDir, `walk@${k}`, "crowd.bin")));
+  tiles.follow(ax, az); await new Promise((r) => setImmediate(r));
+} else { const b = readFileSync(walks); net = new Net(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); }
 console.log(`${looks.length} people (${looks.map((l) => `${l.name}:${l.sets}`).join(" ")}); net: ${net.count} edges, ${net.stops.length} stops, lights' clock from ${net.start}`);
 const crowd = new Crowd(net, looks, most), seen = new Seen();
 if (opt("seed", "")) (crowd as unknown as { seed: number }).seed = Number(opt("seed", "7"));
 // the eye: on the pavement nearest to --at, 1.7 m up, looking along it
 let best = 1e9, ex = ax, ez = az, ey = 0;
 const o = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
-for (let e = 0; e < net.count; e++) if (net.kind[e] === SIDEWALK) { const s = net.nearest(e, ax, az, 0, 1e9); net.spot(e, s, o); const d = (o.x - ax) ** 2 + (o.z - az) ** 2; if (d < best) { best = d; ex = o.x; ez = o.z; ey = o.y + 1.7; road.view.dx = o.dx; road.view.dz = o.dz; } }
+for (let e = 0; e < net.count; e++) if (net.kind[e] === SIDEWALK && net.present[e]) { const s = net.nearest(e, ax, az, 0, 1e9); net.spot(e, s, o); const d = (o.x - ax) ** 2 + (o.z - az) ** 2; if (d < best) { best = d; ex = o.x; ez = o.z; ey = o.y + 1.7; road.view.dx = o.dx; road.view.dz = o.dz; } }
 const eye: [number, number, number] = [ex, ey, ez];
 console.log(`eye at ${ex.toFixed(1)}, ${ey.toFixed(1)}, ${ez.toFixed(1)} looking ${road.view.dx.toFixed(2)}, ${road.view.dz.toFixed(2)}`);
 
@@ -50,18 +59,26 @@ const put = Object.assign(((() => {}) as unknown as Put), {
   },
 }) as Put;
 const order = new Int32Array(140), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] };
-const dt = 1 / fps, N = Math.round(secs * fps), times: number[] = [], track: number[][] = [];
+const dt = 1 / fps, N = Math.round(secs * fps), times: number[] = [], track: number[][] = [], stepTimes: number[] = [], drawTimes: number[] = [];
+let cpu = 0, cpuN = 0;
+/** plain script's speed here, as main.ts measures it on the page (ms for a million rounds): what a frame's time is worth elsewhere */
+const bench = () => { let x = 0; const t = performance.now(); for (let i = 0; i < 1e6; i++) x = (x * 31 + i) % 1000003; return performance.now() - t + (x < 0 ? 1 : 0); };
+const bench0 = Math.min(bench(), bench(), bench());
 let first = true, heap0 = 0, closest = 1e9, air = 0, under = 0, samples = 0, crossingRed = 0, tight = 0;
 const counts: number[] = [];
+let farthest = 0, farSum = 0, farN = 0;
 for (let f = 0; f < N; f++) {
+  if (tiles) { eye[0] += mvx * dt; eye[2] += mvz * dt; tiles.follow(eye[0], eye[2]); if (f % 6 === 0) await new Promise((r) => setImmediate(r)); if (mvx || mvz) { ex = eye[0]; ez = eye[2]; if (herOn) { road.her.x = ex; road.her.z = ez; } } }
   const t = f * dt, w = seen.fill(net, t, hour, eye);
   if (f === Math.round(N / 2)) { (globalThis as { gc?: () => void }).gc?.(); heap0 = process.memoryUsage().heapUsed; }
   keep = !!frameOut && f === Math.round(frameAt * fps);
-  const t0 = performance.now();
+  const c0 = f >= fps * 10 ? process.cpuUsage() : null, t0 = performance.now();
   crowd.step(dt, w, first); first = false;
   onRoad(crowd);
+  const t1 = performance.now();
   draw(crowd, eye, put, order, m, pose);
-  times.push(performance.now() - t0);
+  const t2 = performance.now(); times.push(t2 - t0); stepTimes.push(t1 - t0); drawTimes.push(t2 - t1);
+  if (c0) { const c = process.cpuUsage(c0); cpu += (c.user + c.system) / 1000; cpuN++; }
   if (herOn || lensOn) {
     // nobody in her nor in the camera, as drawn (road.folk: the nearest, between their steps)
     const P0 = crowd.pool, L0 = crowd.live, lx = ex - road.view.dx * 2.5, lz = ez - road.view.dz * 2.5; let within = 0;
@@ -97,6 +114,7 @@ for (let f = 0; f < N; f++) {
   }
   if (f % Math.round(fps / 2) === 0) {
     counts.push(crowd.count);
+    if (t >= 10) { let far = 0; for (let i = 0; i < crowd.count; i++) { const p = crowd.pool[crowd.live[i]]; far = Math.max(far, Math.hypot(p.x - eye[0], p.z - eye[2])); } farthest = Math.max(farthest, far); farSum += far; farN++; }
     if (process.env.SLOW_HER && t >= 10) for (let i = 0; i < crowd.count; i++) { const p = crowd.pool[crowd.live[i]], X = ex - p.x, Z = ez - p.z; if (Math.hypot(X, Z) > 2.5 || p.v >= 0.3) continue; const hs = Math.sin(p.yaw), hc = Math.cos(p.yaw); net.spot(p.e, Math.max(0, Math.min(net.len[p.e], p.s)), o); console.log(`  t ${t.toFixed(1)} #${p.slot} yaw ${p.yaw.toFixed(2)} edge ${Math.atan2(o.dx * p.dir, o.dz * p.dir).toFixed(2)} herlat ${((ex - o.x) * -o.dz + (ez - o.z) * o.dx).toFixed(2)} her ahead ${(X * hs + Z * hc).toFixed(2)} left ${(-X * hc + Z * hs).toFixed(2)} v ${p.v.toFixed(2)} held ${p.held.toFixed(1)} dir ${p.dir} off ${p.off.toFixed(2)} lat ${p.lat.toFixed(2)} lo ${o.lo.toFixed(2)} hi ${o.hi.toFixed(2)} friend ${p.friend ? p.friend.slot : -1} mate ${p.mate ? p.mate.slot : -1} e ${p.e}`); }
     if (t >= 10) { aroundN++; for (let i = 0; i < crowd.count; i++) { const p = crowd.pool[crowd.live[i]]; if (Math.hypot(p.x - ex, p.z - ez) < 4) { around++; why[p.does]++; if (p.v < 0.3) why[3]++; if (p.held > 0.3) why[4]++; if (p.friend || p.mate) why[5]++; if (p.v >= 0.3 && p.v < 0.8) why[6]++; } } }
     const P = crowd.pool, L = crowd.live, row: number[] = [t];
@@ -118,6 +136,9 @@ const heap1 = process.memoryUsage().heapUsed, sorted = times.slice(Math.round(N 
 console.log(`out: ${crowd.count} (wanted ${crowd.want.toFixed(0)} within ${crowd.reach.toFixed(0)} m), over the run ${Math.min(...counts)}..${Math.max(...counts)}; ${puts} figures put, ${nan} numbers not finite`);
 console.log(`did: ${JSON.stringify(crowd.told)}; just off the kerb at red (half-second samples): ${crossingRed}`);
 console.log(`closest two (not together): ${closest.toFixed(2)} m, ${tight} times two closer than 35 cm; feet more than 12 cm above the line's ground ${air} and below ${under} of ${samples}`);
+console.log(`farthest out from the eye: on average ${(farSum / Math.max(1, farN)).toFixed(0)} m, at most ${farthest.toFixed(0)} m${tiles ? `; tiles in or shown again ${adds} times, ${(addMs / Math.max(1, adds)).toFixed(2)} ms each, at most ${addMost.toFixed(2)} ms; shown at the end: ${net.shown().filter(([, on]) => on).map(([k]) => k).join(" ")}` : ""}`);
+{ const b = Math.min(bench0, bench(), bench(), bench()); console.log(`processor time a frame from 10 s: ${(cpu / Math.max(1, cpuN)).toFixed(3)} ms; plain script here: ${b.toFixed(1)} ms a million rounds (main.ts's measure), so a frame is worth ${((cpu / Math.max(1, cpuN)) / b).toFixed(4)} of them`); }
+{ const mean = (a: number[]) => a.slice(Math.round(fps * 10)).reduce((x, y) => x + y, 0) / Math.max(1, a.length - Math.round(fps * 10)); console.log(`on average from 10 s: step ${mean(stepTimes).toFixed(3)} ms, draw ${mean(drawTimes).toFixed(3)} ms, both ${mean(times).toFixed(3)} ms`); }
 console.log(`a frame (step and draw): median ${q(0.5)} ms, 99% ${q(0.99)} ms, most ${sorted[sorted.length - 1].toFixed(3)} ms; heap ${(heap0 / 1e6).toFixed(2)} -> ${(heap1 / 1e6).toFixed(2)} MB over the second half`);
 console.log(`within 4 m of the eye's spot on the pavement, on average from 10 s on: ${(around / Math.max(1, aroundN)).toFixed(2)}${herOn ? " (she stands there)" : ""}; of them walk/stand/wait ${why.slice(0, 3).map((k) => (k / Math.max(1, aroundN)).toFixed(2)).join("/")}, slower than 0.3 m/s ${(why[3] / Math.max(1, aroundN)).toFixed(2)}, 0.3-0.8 ${(why[6] / Math.max(1, aroundN)).toFixed(2)}, held ${(why[4] / Math.max(1, aroundN)).toFixed(2)}, in twos ${(why[5] / Math.max(1, aroundN)).toFixed(2)}`);
 if (herOn || lensOn) console.log(`her: frame-people within 45 cm of her ${herIn}, within 35 cm of the camera ${lensIn}; within 4 m of her: ${round4.join(", ")}`);
