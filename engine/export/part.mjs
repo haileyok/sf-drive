@@ -22,9 +22,11 @@ export const tileBox = (i, j) => [830 + 256 * i - 128, 2135 + 256 * j - 128, 830
 const bytes = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
 export class Part {
-  constructor(name) {
+  /** `root`: the folder of parts it goes to (one that is the same in both finishes, as part traffic, takes FINE_PARTS) */
+  constructor(name, root = PARTS) {
     this.name = name;
-    this.dir = join(PARTS, `${name}.new`);
+    this.root = root;
+    this.dir = join(root, `${name}.new`);
     rmSync(this.dir, { recursive: true, force: true });
     mkdirSync(join(this.dir, 'tex'), { recursive: true });
     this.fd = openSync(join(this.dir, 'part.bin'), 'w');
@@ -81,7 +83,7 @@ export class Part {
     if (this.recs.length) this.json.records = { count: this.recs.length / 4, offset: this.put(Uint32Array.from(this.recs)) };
     closeSync(this.fd);
     writeFileSync(join(this.dir, 'part.json'), JSON.stringify(this.json));
-    const to = join(PARTS, this.name), old = join(PARTS, `${this.name}.old`);
+    const to = join(this.root, this.name), old = join(this.root, `${this.name}.old`);
     rmSync(old, { recursive: true, force: true });
     if (existsSync(to)) renameSync(to, old);
     renameSync(this.dir, to);

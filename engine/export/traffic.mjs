@@ -1,38 +1,153 @@
 #!/usr/bin/env node
 /**
- * Part `traffic` (engine/CONTRACT.md, "Things that move"): the cars that drive round the Columbus block and the colours of its signals.
+ * Part `traffic` (engine/CONTRACT.md, "Things that move" and "The whole map"): the cars, buses, streetcars and cable cars that drive over the whole map,
+ * and the lit lenses of its signals. Two kinds of run:
+ *
+ *   SF_TILES="i,j ..." node engine/export/traffic.mjs     the lanes of tiles: one file each, <parts>/traffic_tiles/moves.<i>_<j>.json
+ *   node engine/export/traffic.mjs [--part traffic]        the part: bodies, drivers, lenses, transit lines; takes in the tile files there are
+ *   node engine/export/traffic.mjs --gather                only takes in the tile files made since (seconds)
+ *
+ * A tile's file: the lanes and turns of the junctions in it (src/world/traffic/network.ts over round7's roadgraph, built whole in every run so that a
+ * path has the same number whichever tile asks), the ground under them every metre (fine ground tiles where there are, else plain ones, else round7's
+ * 2 m grid), stop lines, bus stops, the signal plans of their groups, and the signal heads that part props@i_j draws there (its heads.json), whose lenses
+ * this part lights. Who must wait for whom comes from what cars sweep (traffic_net.mjs junctionFix): stop lines pulled back before turns that cross the end
+ * of a lane, a lane's `box` at its start where nobody may stand, a turn's `clear` (metres after it until its car is out of the way), and each turn's
+ * conflicts as [turn, metres along that turn past which its car is out of the way, ...], whatever junction they belong to. The page (engine/src/moves/traffic.ts) loads the tiles near the eye and forgets the far ones. Run the tiles after ground and props.
  * Meshes that stand nowhere by themselves (`moving`): for each body one mesh with all its materials (paint as car_paint, lamps as car_lamp, whose
- * instance word says which burn) at 40 to 60 thousand triangles, one wheel; for each signal group within reach its lit lenses, one mesh per colour,
- * in scene coordinates, a few millimetres in front of the unlit lenses that part props draws. moves.json: what engine/src/moves/traffic.ts needs:
- * lanes and turns over the city's nine tiles (world x 446 to 1214, z 1751 to 2519; src/world/traffic/network.ts, built here once), the ground
- * under them, signal plans, bus stops, bodies. The cars are spawned round the eye as before (traffic.ts), 80 at most.
- *   node engine/export/traffic.mjs [--part traffic]
- * Reads the heads.json of parts props@i_j (the heads as drawn there; part props where there are no tiles) and part ground (heights): run after both.
+ * instance word says which burn), one wheel, the rear wheels, the whole car for far away; for each signal head of the library its lenses lit, one mesh
+ * per colour, in its own coordinates.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, readdirSync, linkSync, copyFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { MeshoptSimplifier } from 'meshoptimizer';
-import { Part, ORIGIN, PARTS } from './part.mjs';
+import { Part, ORIGIN, FINE_PARTS, PLAIN_PARTS, tilesOf, tileBox } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, driverSeat } from './props_cars.mjs';
-import { Network, at } from '../../src/world/traffic/network.ts';
+import { at } from '../../src/world/traffic/network.ts';
+import { loadNetwork, junctionFix, transitLines, tileKey, R7 } from './traffic_net.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 /** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
 const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
+const RAW = process.env.SF_RAW ?? join(homedir(), 'scratch-ref/sf-drive/raw/sfgov');
 const NAME = arg('part', 'traffic');
-/** The block's middle, and the square round it where cars drive: the nine tiles of CONTRACT.md (props.mjs NINE), metres. */
-const CENTRE = [830, 2135], HALF = 384, REACH = HALF;
-const inNine = (x, z) => x >= CENTRE[0] - HALF && x < CENTRE[0] + HALF && z >= CENTRE[1] - HALF && z < CENTRE[1] + HALF;
-/** Bodies: 9 cars, a cab, a van, a bus; how many triangles their near form keeps; how often each is seen (the bus only on its lines). */
+/** One traffic for both finishes: the part lies with the fine parts, the tile files beside it. */
+const TILES_DIR = process.env.SF_TRAFFIC_TILES ?? join(FINE_PARTS, 'traffic_tiles');
+const TILES = tilesOf();
+const scene = ([x, z]) => [+(x - ORIGIN[0]).toFixed(2), +(z - ORIGIN[2]).toFixed(2)];
+const r2 = (v) => Math.round(v * 100) / 100;
+/** Seconds of the green in which the hand flashes (src/world/signals.ts). */
+const CLEAR = 11;
+const PED = 'signal_head_ped';
+
+// ---------------------------------------------------------------- the lanes of tiles
+
+if (TILES.length) {
+  let t0 = performance.now();
+  const N = loadNetwork(), F = junctionFix(N, transitLines(N, RAW));
+  console.log(`network: ${N.net.paths.length} paths over ${N.byTile.size} tiles, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  const grid = JSON.parse(readFileSync(join(R7, 'data/height.json'), 'utf8')), gridBin = readFileSync(join(R7, 'data/height.bin'));
+  /** The 2 m grid of the round where no ground tile has anything. */
+  const coarse = (x, z) => {
+    const { x0, z0, step, nx, nz, base, scale } = grid;
+    const i = Math.max(0, Math.min(nx - 1, Math.round((x - x0) / step))), k = Math.max(0, Math.min(nz - 1, Math.round((z - z0) / step)));
+    return base + gridBin.readUInt16LE((k * nx + i) * 2) * scale;
+  };
+  const spot = { x: 0, z: 0, dx: 0, dz: 0 };
+  /** heights as the file carries them (`yc`): cm, each the difference from the one a metre before on the same side (the first three as they are) */
+  const yc = (y) => y.map((v, i) => Math.round(v * 100) - (i < 3 ? 0 : Math.round(y[i - 3] * 100)));
+  mkdirSync(TILES_DIR, { recursive: true });
+  const rows = [];
+  for (const [i, j] of TILES) {
+    t0 = performance.now();
+    const key = tileKey(i, j), paths = N.byTile.get(key) ?? [];
+    let heads = [], from = 'none';
+    for (const dir of [FINE_PARTS, PLAIN_PARTS]) { const f = join(dir, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) { heads = JSON.parse(readFileSync(f, 'utf8')).heads; from = dir === FINE_PARTS ? 'fine' : 'plain'; break; } }
+    heads = heads.filter((h) => N.groupPlan.has(String(h.group)));
+    if (!paths.length && !heads.length) { console.log(`${key}: no lanes, no signals: no file`); continue; }
+    // the ground under them: the box of all their points
+    const box = tileBox(i, j);
+    for (const p of paths) for (let k = 0; k < p.pts.length; k += 2) { box[0] = Math.min(box[0], p.pts[k] - 3); box[1] = Math.min(box[1], p.pts[k + 1] - 3); box[2] = Math.max(box[2], p.pts[k] + 3); box[3] = Math.max(box[3], p.pts[k + 1] + 3); }
+    const ground = groundAt(box);
+    let fromGrid = 0, samples = 0;
+    const yAt = (x, z, near) => { samples++; const g = ground(x, z, near); if (g !== null) return g; fromGrid++; return coarse(x, z); };
+    /** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. */
+    const under = (p) => {
+      const out = [], n = Math.max(1, Math.ceil(p.len));
+      let last = null;
+      for (let k = 0; k <= n; k++) {
+        at(p, Math.min(p.len, k), spot);
+        const rx = spot.dz, rz = -spot.dx, mid = yAt(spot.x, spot.z, last ?? undefined);
+        last = mid;
+        out.push(r2(yAt(spot.x - rx * 0.78, spot.z - rz * 0.78, mid)), r2(mid), r2(yAt(spot.x + rx * 0.78, spot.z + rz * 0.78, mid)));
+      }
+      return out;
+    };
+    const used = new Set();
+    for (const p of paths) if (p.lane) { if (p.lane.group) used.add(String(p.lane.group)); if (p.lane.left) used.add(String(p.lane.left)); }
+    for (const h of heads) used.add(String(h.group));
+    const plans = [...new Set([...used].map((g) => N.groupPlan.get(g)?.plan).filter(Boolean))].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .map((p) => ({ id: String(p.id), cycle: p.cycle, offset: p.offset, phases: p.phases.map((ph) => ({ green: ph.green, yellow: ph.yellow, allred: ph.allred, approaches: ph.approaches.map(String) })) }));
+    let pulled = 0;
+    const out = paths.map((p) => {
+      const pts = [];
+      for (let k = 0; k < p.pts.length; k += 2) pts.push(...scene([p.pts[k], p.pts[k + 1]]));
+      const o = { id: p.id, pts, speed: r2(p.speed), yc: yc(under(p)) };
+      if (p.bends) o.bends = Array.from(p.bends, r2);
+      if (p.lane) {
+        const l = p.lane, stop = F.stop(p), box = F.box(p);
+        if (stop < l.stop) pulled++;
+        o.lane = { name: l.name, street: l.edge.name ?? '', ctl: l.ctl, group: l.group === null ? null : String(l.group), left: l.left === null ? null : String(l.left), stop: r2(stop), busy: l.busy, turns: l.turns.map((t) => t.id), halts: N.halts[l.name] ?? null };
+        if (box > 0) o.lane.box = r2(box);
+      } else {
+        const t = p.turn, clear = F.clear(p);
+        o.turn = { from: t.from.id, to: t.to.id, way: t.way, skip: r2(t.skip), lead: t.lead ? Array.from(t.lead, r2) : null, trail: t.trail ? Array.from(t.trail, r2) : null, conflicts: F.conflicts(p).flatMap(([c, m]) => [c.id, r2(m)]) };
+        if (clear > 0) o.turn.clear = r2(clear);
+      }
+      return o;
+    });
+    const data = { tile: [i, j], plans, paths: out, heads: heads.map((h) => [h.node, String(h.group), h.kind === PED ? 1 : 0, ...h.m.map((v) => +v.toFixed(5))]) };
+    const text = JSON.stringify(data), file = join(TILES_DIR, `moves.${key}.json`);
+    writeFileSync(`${file}.new`, text);
+    renameSync(`${file}.new`, file);
+    const lanes = paths.filter((p) => p.lane).length, row = { tile: key, s: +((performance.now() - t0) / 1000).toFixed(2), kB: Math.round(text.length / 1000), lanes, turns: paths.length - lanes, heads: heads.length, headsFrom: from, plans: plans.length, pulled, grid: samples ? +(fromGrid / samples).toFixed(3) : 0 };
+    rows.push(row);
+    console.log(JSON.stringify(row));
+  }
+  console.log(`${rows.length} tile files in ${TILES_DIR}; then: node engine/export/traffic.mjs --gather (or the whole part)`);
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- the tile files into the part
+
+/** Links the tile files into the part's folder; returns their names. */
+function gather(dir) {
+  const names = existsSync(TILES_DIR) ? readdirSync(TILES_DIR).filter((f) => /^moves\.-?\d+_-?\d+\.json$/.test(f)).sort() : [];
+  for (const f of names) { const to = join(dir, f); rmSync(to, { force: true }); try { linkSync(join(TILES_DIR, f), to); } catch { copyFileSync(join(TILES_DIR, f), to); } }
+  return names;
+}
+const tileList = (names) => names.map((f) => f.slice(6, -5));
+if (process.argv.includes('--gather')) {
+  const dir = join(FINE_PARTS, NAME), pj = join(dir, 'part.json'), json = JSON.parse(readFileSync(pj, 'utf8')), data = JSON.parse(readFileSync(join(dir, json.data), 'utf8'));
+  const names = gather(dir);
+  json.files = names; data.tiles = tileList(names);
+  writeFileSync(join(dir, `${json.data}.new`), JSON.stringify(data)); renameSync(join(dir, `${json.data}.new`), join(dir, json.data));
+  writeFileSync(`${pj}.new`, JSON.stringify(json)); renameSync(`${pj}.new`, pj);
+  console.log(`${NAME}: ${names.length} tile files`);
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- the part
+
+/** Bodies: 9 cars, a cab, a van; the transit vehicles (a bus, cable cars, a streetcar of our own) only on their lines. How often each ordinary one is seen. */
 const BODIES = [
   ['car.v0', 'car'], ['car.v1', 'car'], ['car.v2', 'car'], ['car.v3', 'car'], ['car.v4', 'car'], ['car.v5', 'car'], ['car.v8', 'car'], ['car.v9', 'car'], ['car.v10', 'car'],
   ['car.v12', 'taxi'], ['car.v16', 'van'], ['car.v19', 'bus'],
 ];
-const KEEP = { car: 1e9, taxi: 1e9, van: 1e9, bus: 1e9 }, SHARE = { car: 1, taxi: 0.45, van: 0.3, bus: 1 };
+const CABLE = ['cable_car.v0', 'cable_car.v1', 'cable_car.v2', 'cable_car.v3'];
+const KEEP = { car: 1e9, taxi: 1e9, van: 1e9, bus: 1e9 }, SHARE = { car: 1, taxi: 0.45, van: 0.3, bus: 0 };
 /** Beyond 100 m (traffic.ts NEAR_WHEELS) a car is one mesh with its four wheels standing in it, thinned to so many triangles. */
 const WHOLE = { car: 16000, taxi: 16000, van: 18000, bus: 22000 };
 /** Lamps: role for car_lamp.wgsl and how bright they burn, cd/m2 by channel (as part props' standing traffic). */
@@ -40,9 +155,11 @@ const LAMPS = {
   head: [0, [24000, 23500, 22000]], tail: [1, [380, 20, 8]], brake: [2, [2600, 140, 50]], blink_l: [3, [3200, 1250, 90]], blink_r: [4, [3200, 1250, 90]],
   reverse: [5, [1800, 1800, 1700]], cab_light: [6, [900, 720, 330]], sign_led: [7, [520, 300, 40]],
 };
-/** Lit lenses of the signal heads (props.mjs LIT), cd/m2 and colour. */
-const LIT = { lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0.02]], lens_green: [8000, [0.08, 1, 0.62]], ped_hand: [3000, [1, 0.38, 0.06]], ped_walk: [3000, [0.86, 0.92, 1]], ped_count: [2600, [1, 0.38, 0.06]] };
-const STATE = { lens_red: 'red', lens_yellow: 'yellow', lens_green: 'green', ped_walk: 'walk', ped_hand: 'hand', ped_count: 'count' };
+/** the cable cars call their lamps so */
+const ALIAS = { head_light: 'head', tail_light: 'tail' };
+/** Lit lenses of the signal heads (props.mjs LIT), cd/m2 and colour; in the order of a form's `lens` list (traffic.ts), the flashing hand with the count last but one. */
+const LIT = { lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0.02]], lens_green: [8000, [0.08, 1, 0.62]], ped_walk: [3000, [0.86, 0.92, 1]], ped_hand: [3000, [1, 0.38, 0.06]], ped_count: [2600, [1, 0.38, 0.06]] };
+const LENS_ORDER = [['lens_red'], ['lens_yellow'], ['lens_green'], ['ped_walk'], ['ped_hand'], ['ped_hand', 'ped_count'], ['ped_count']];
 
 const man = readManifest(join(R7, 'assets/props'));
 if (existsSync(join(CARS, 'manifest.json'))) {
@@ -50,9 +167,8 @@ if (existsSync(join(CARS, 'manifest.json'))) {
   for (const [k, e] of Object.entries(c.kinds)) if (/^car\.v\d+/.test(k)) man.kinds[k] = { ...e, glb: rel(e.glb), near: rel(e.near), mid: rel(e.mid) };
   Object.assign(man.materials, c.materials);
 }
-const part = new Part(NAME);
-const scene = ([x, z]) => [+(x - ORIGIN[0]).toFixed(2), +(z - ORIGIN[2]).toFixed(2)];
-const r2 = (v) => Math.round(v * 100) / 100;
+const N = loadNetwork();
+const part = new Part(NAME, FINE_PARTS);
 
 // ---------------------------------------------------------------- bodies
 
@@ -86,7 +202,7 @@ const simplify = (target, stats) => (name, geo) => {
 function override(slot, m) {
   if (slot === 'paint' || slot.startsWith('paint_'))
     return { ...m, family: 'car_paint', rough: 1, metal: 1, p: [0, 1, 0.55, 0.38, slot === 'paint' ? 0 : 1, 0, 0, 0, 0, 0, 0, 0] };
-  const l = LAMPS[slot];
+  const l = LAMPS[slot] ?? LAMPS[ALIAS[slot]];
   if (!l) return m;
   const { when, ...rest } = m; void when;
   const flags = (m.flags ?? []).filter((f) => f !== 'lit');
@@ -105,6 +221,7 @@ const nodeSets = new Map();
 function openGlbSync(file) { return nodeSets.get(file); }
 for (const [key] of BODIES) for (const k of [key, `${key}.wheel`]) {
   const e = man.kinds[k];
+  if (!e) continue;
   for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const file = join(man.dir, f); if (existsSync(file) && !nodeSets.has(file)) nodeSets.set(file, new Set((await openGlb(file)).json.nodes.map((n) => n.name))); }
 }
 
@@ -210,97 +327,95 @@ for (const [key, kind] of BODIES) {
   bodies.push({
     key, kind, body: `${key} body`, wheel: `${key} wheel`, rear: `${key} rear`, whole: `${key} whole`, length: r2(e.size[2]), width: r2(e.size[0]), height: r2(e.size[1]), base: r2(Math.abs(hubs[0][2] - hubs[2][2])), front: r2(e.max[2]), back: r2(-e.min[2]),
     hubs, radius: e.radius ?? 0.33, share: SHARE[kind], own: e.lods[0].slots.some((s) => s.startsWith('paint_')), seat, lamp: [0, r2(e.size[1] * 0.42), r2(e.max[2] - 0.15)],
-    driver: seat ? seat.wheel.map((v, i) => r2(v - sat[i])) : null,
+    driver: seat ? seat.wheel.map((v, i) => r2(v - sat[i])) : null, kerb: kind === 'bus',
     tris: part.json.meshes[body].tris, wheelTris: part.json.meshes[wheel].tris, wholeTris: part.json.meshes[wholeMesh].tris,
   });
 }
-
-// ---------------------------------------------------------------- the lanes round the block, as the game's traffic has them
-
-const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
-const sig = JSON.parse(readFileSync(join(R7, 'data/signals.json'), 'utf8'));
-const laid = existsSync(join(R7, 'data/turns.json')) ? JSON.parse(readFileSync(join(R7, 'data/turns.json'), 'utf8')) : {};
-const halts = existsSync(join(R7, 'data/halts.json')) ? JSON.parse(readFileSync(join(R7, 'data/halts.json'), 'utf8')) : {};
-const inside = (p) => inNine(p[0], p[1]);
-const edges = graph.edges.filter((e) => e.points.some(inside));
-const ids = new Set(edges.flatMap((e) => [e.a, e.b]));
-const plans = sig.intersections ?? sig.plans ?? [];
-const net = new Network({ nodes: graph.nodes.filter((n) => ids.has(n.id)), edges }, plans.flatMap((p) => p.approaches ?? []), laid);
-for (const p of net.paths) if (p.turn) net.conflicts(p);
-
-const ground = groundAt([CENTRE[0] - REACH - 80, CENTRE[1] - REACH - 80, CENTRE[0] + REACH + 80, CENTRE[1] + REACH + 80]);
-const height = join(R7, 'data/height.json'), grid = JSON.parse(readFileSync(height, 'utf8')), gridBin = readFileSync(join(R7, 'data/height.bin'));
-/** The 2 m grid of the round where part ground has nothing (beyond its tiles). */
-function coarse(x, z) {
-  const { x0, z0, step, nx, nz, base, scale } = grid;
-  const i = Math.max(0, Math.min(nx - 1, Math.round((x - x0) / step))), k = Math.max(0, Math.min(nz - 1, Math.round((z - z0) / step)));
-  return base + gridBin.readUInt16LE((k * nx + i) * 2) * scale;
+// cable cars: one mesh each (their wheels are in it and hardly seen), the near form of the library; slow, on their slots in the middle of the street
+for (const key of CABLE) {
+  const e = man.kinds[key];
+  if (!e) continue;
+  for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const file = join(man.dir, f); if (existsSync(file) && !nodeSets.has(file)) nodeSets.set(file, new Set((await openGlb(file)).json.nodes.map((n) => n.name))); }
+  const [file, node] = formOf(key, 1), r = await addGlb(part, file, { nodes: [node], materials: man.materials, override });
+  const m = r.meshes.get(node);
+  part.json.meshes[m].name = `${key} body`;
+  moving.push(`${key} body`);
+  const max = e.max ?? [e.size[0] / 2, e.size[1], e.size[2] / 2];
+  bodies.push({ key, kind: 'cable', body: `${key} body`, wheel: null, rear: null, whole: null, length: r2(e.size[2]), width: r2(e.size[0]), height: r2(e.size[1]), base: r2(e.size[2] * 0.55), front: r2(max[2]), back: r2(e.size[2] - max[2]),
+    hubs: null, radius: 0.33, share: 0, own: true, seat: null, lamp: [0, 1.2, r2(max[2] - 0.1)], driver: null, vmax: 4.2, kerb: false, tris: part.json.meshes[m].tris });
 }
-let fromGrid = 0, samples = 0;
-const yAt = (x, z, near) => { samples++; const g = ground(x, z, near); if (g !== null) return g; fromGrid++; return coarse(x, z); };
-const spot = { x: 0, z: 0, dx: 0, dz: 0 };
-/** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. */
-/** ...as moves.json carries it (`yc`): cm, each the difference from the one a metre before on the same side (the first three as they are); a third of the size packed */
-const yc = (y) => y.map((v, i) => Math.round(v * 100) - (i < 3 ? 0 : Math.round(y[i - 3] * 100)));
-function under(p) {
-  const out = [], n = Math.max(1, Math.ceil(p.len));
-  let last = null;
-  for (let i = 0; i <= n; i++) {
-    at(p, Math.min(p.len, i), spot);
-    const rx = spot.dz, rz = -spot.dx, mid = yAt(spot.x, spot.z, last ?? undefined);
-    last = mid;
-    out.push(r2(yAt(spot.x - rx * 0.78, spot.z - rz * 0.78, mid)), r2(mid), r2(yAt(spot.x + rx * 0.78, spot.z + rz * 0.78, mid)));
+
+/**
+ * A streetcar of our own for the F line, plain: a body with rounded ends in the paint of the instance (car_paint) under a cream belt, a band of windows,
+ * a grey roof, two trucks, lamps, and the trolley pole up to the wire (5.5 m). Metres; x to the right, y up, z forward, the middle at the origin.
+ */
+function streetcar() {
+  const L = 14.6, H = L / 2, mats = {
+    paint: part.material({ name: 'streetcar paint', family: 'car_paint', base: [1, 1, 1], rough: 1, metal: 1, p: [0, 1, 0.55, 0.38, 0, 0, 0, 0, 0, 0, 0, 0] }),
+    cream: part.material({ name: 'streetcar cream', base: [0.74, 0.69, 0.55], rough: 0.42, metal: 0 }),
+    glass: part.material({ name: 'streetcar glass', base: [0.025, 0.03, 0.035], rough: 0.06, metal: 0 }),
+    roof: part.material({ name: 'streetcar roof', base: [0.32, 0.32, 0.31], rough: 0.7, metal: 0 }),
+    dark: part.material({ name: 'streetcar dark', base: [0.035, 0.035, 0.035], rough: 0.6, metal: 0.3 }),
+    head: part.material({ name: 'streetcar head lamp', family: 'car_lamp', flags: ['lit'], base: [0.9, 0.9, 0.9], rough: 0.2, metal: 0, emit: LAMPS.head[1], p: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+    tail: part.material({ name: 'streetcar tail lamp', family: 'car_lamp', base: [0.5, 0.05, 0.03], rough: 0.2, metal: 0, emit: LAMPS.tail[1], p: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+    brake: part.material({ name: 'streetcar brake lamp', family: 'car_lamp', base: [0.5, 0.05, 0.03], rough: 0.2, metal: 0, emit: LAMPS.brake[1], p: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  };
+  const pos = [], nrm = [], idx = [], mat = [];
+  const quad = (a, b, c, d, m) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const o = pos.length / 3;
+    for (const p of [a, b, c, d]) { pos.push(...p); nrm.push(nx, ny, nz); }
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3); mat.push(m, m);
+  };
+  const box = (x0, y0, z0, x1, y1, z1, m) => {
+    quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], m); quad([x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0], m);
+    quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], m); quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], m);
+    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], m); quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], m);
+  };
+  // the section (right half, from the skirt up to the middle of the roof) and the material above each point
+  const sec = [[1.27, 0.5, 'dark'], [1.35, 0.66, 'paint'], [1.35, 1.78, 'cream'], [1.35, 1.92, 'glass'], [1.31, 2.62, 'cream'], [1.27, 2.86, 'roof'], [1.02, 3.04, 'roof'], [0.55, 3.13, 'roof'], [0, 3.16, null]];
+  // stations along it: z, how wide the section is there (the ends round off), how low the roof comes down
+  const st = [[-H, 0.5], [-H + 0.35, 0.72], [-H + 0.9, 0.88], [-H + 1.7, 0.97], [-H + 2.6, 1], [H - 2.6, 1], [H - 1.7, 0.97], [H - 0.9, 0.88], [H - 0.35, 0.72], [H, 0.5]];
+  const P = (k, s, side) => [side * sec[k][0] * st[s][1], sec[k][1], st[s][0]];
+  for (let s = 0; s + 1 < st.length; s++) for (let k = 0; k + 1 < sec.length; k++) {
+    const m = mats[sec[k][2]];
+    quad(P(k, s, 1), P(k + 1, s, 1), P(k + 1, s + 1, 1), P(k, s + 1, 1), m);                 // the right side, outwards
+    quad(P(k, s + 1, -1), P(k + 1, s + 1, -1), P(k + 1, s, -1), P(k, s, -1), m);             // the left
   }
-  return out;
-}
-const into = new Map();
-for (const p of net.paths) if (p.turn) into.set(p.turn.to, (into.get(p.turn.to) ?? 0) + 1);
-// Stop lines pulled back (4 m at most) where a way through the junction from another lane sweeps within 2.2 m of a car waiting at them (narrow two-way streets).
-const sweeps = net.paths.filter((p) => p.turn);
-const off = (x, z, P) => { let best = 1e9; for (let i = 0; i + 3 < P.length; i += 2) { const ax = P[i], az = P[i + 1], ex = P[i + 2] - ax, ez = P[i + 3] - az, l = ex * ex + ez * ez, u = l > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l)) : 0; best = Math.min(best, Math.hypot(x - ax - ex * u, z - az - ez * u)); } return best; };
-let pulled = 0, pulledBy = 0;
-for (const p of net.paths) {
-  if (!p.lane || !p.lane.turns.length) continue;
-  const l = p.lane, n = p.pts.length, ex = p.pts[n - 2], ez = p.pts[n - 1];
-  const near = sweeps.filter((t) => t.turn.from !== p && t.turn.to !== p && off(ex, ez, t.pts) < 12);
-  const clear = (s1) => { for (let s = s1 - 5.5; s <= s1; s += 0.5) { at(p, Math.max(0, Math.min(p.len, s)), spot); for (const t of near) if (off(spot.x, spot.z, t.pts) < 2.2) return false; } return true; };
-  let s1 = l.stop;
-  while (s1 > l.stop - 4 && s1 > 6 && !clear(s1)) s1 -= 0.25;
-  if (s1 < l.stop && clear(s1)) { pulledBy = Math.max(pulledBy, l.stop - s1); l.stop = s1; pulled++; }
-}
-const paths = net.paths.map((p) => {
-  const pts = [];
-  for (let i = 0; i < p.pts.length; i += 2) pts.push(...scene([p.pts[i], p.pts[i + 1]]));
-  const o = { id: p.id, pts, speed: r2(p.speed), junction: p.junction, yc: yc(under(p)) };
-  if (p.bends) o.bends = Array.from(p.bends, r2);
-  if (p.lane) {
-    const l = p.lane;
-    o.lane = { name: l.name, street: l.edge.name ?? '', ctl: l.ctl, group: l.group, left: l.left, stop: r2(l.stop), busy: l.busy, turns: l.turns.map((t) => t.id), entry: !into.get(p), halts: halts[l.name] ?? null };
-  } else {
-    const t = p.turn;
-    o.turn = { from: t.from.id, to: t.to.id, way: t.way, skip: r2(t.skip), lead: t.lead ? Array.from(t.lead, r2) : null, trail: t.trail ? Array.from(t.trail, r2) : null, conflicts: (t.conflicts ?? []).map((c) => c.id) };
+  // the ends: each band closed flat across
+  for (const [s, f] of [[0, -1], [st.length - 1, 1]]) for (let k = 0; k + 1 < sec.length; k++) {
+    const a = P(k, s, -1), b = P(k, s, 1), c = P(k + 1, s, 1), d = P(k + 1, s, -1), m = mats[sec[k][2]];
+    if (f > 0) quad(a, b, c, d, m); else quad(b, a, d, c, m);
   }
-  return o;
-});
+  quad(P(0, 0, -1), P(0, 0, 1), P(0, st.length - 1, 1), P(0, st.length - 1, -1), mats.dark);   // the floor
+  for (const z of [-4.6, 4.6]) { box(-1.15, 0.12, z - 1.1, 1.15, 0.52, z + 1.1, mats.dark); for (const x of [-1.0, 1.0]) for (const dz of [-0.8, 0.8]) box(x - 0.08, 0, z + dz - 0.34, x + 0.08, 0.68, z + dz + 0.34, mats.dark); }
+  box(-0.17, 1.12, H - 0.02, 0.17, 1.4, H + 0.04, mats.head);                                                   // the head lamp, in the middle of the dash
+  for (const x of [-0.85, 0.85]) { box(x - 0.11, 1.0, -H - 0.04, x + 0.11, 1.18, -H + 0.02, mats.tail); box(x - 0.11, 1.2, -H - 0.04, x + 0.11, 1.34, -H + 0.02, mats.brake); }
+  box(-1.36, 0.58, -H + 1.0, 1.36, 0.66, H - 1.0, mats.cream);                                                  // the bumper line along the skirt
+  // the trolley pole: from its base at the back of the roof forward and up to the wire
+  box(-0.25, 3.16, -4.4, 0.25, 3.32, -3.6, mats.dark);
+  const p0 = [0, 3.3, -4.0], p1 = [0, 5.45, 1.8], seg = 6;
+  for (let k = 0; k < seg; k++) {
+    const a = k / seg, b = (k + 1) / seg, A = p0.map((v, i) => v + (p1[i] - v) * a), B = p0.map((v, i) => v + (p1[i] - v) * b), r = 0.035;
+    quad([A[0] + r, A[1], A[2]], [A[0] + r, A[1] + 2 * r, A[2]], [B[0] + r, B[1] + 2 * r, B[2]], [B[0] + r, B[1], B[2]], mats.dark);
+    quad([B[0] - r, B[1], B[2]], [B[0] - r, B[1] + 2 * r, B[2]], [A[0] - r, A[1] + 2 * r, A[2]], [A[0] - r, A[1], A[2]], mats.dark);
+    quad([A[0] - r, A[1] + 2 * r, A[2]], [B[0] - r, B[1] + 2 * r, B[2]], [B[0] + r, B[1] + 2 * r, B[2]], [A[0] + r, A[1] + 2 * r, A[2]], mats.dark);
+  }
+  box(-0.06, 5.42, 1.7, 0.06, 5.52, 1.95, mats.dark);                                                           // its shoe
+  return { pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), idx: Uint32Array.from(idx), mats: Uint16Array.from(mat), L };
+}
+{
+  const s = streetcar(), m = part.mesh({ name: 'streetcar body', pos: s.pos, nrm: s.nrm, idx: s.idx, mats: s.mats });
+  moving.push('streetcar body');
+  bodies.push({ key: 'streetcar', kind: 'streetcar', body: 'streetcar body', wheel: null, rear: null, whole: null, length: s.L, width: 2.72, height: 3.16, base: 9.2, front: s.L / 2, back: s.L / 2,
+    hubs: null, radius: 0.34, share: 0, own: false, seat: null, lamp: [0, 1.26, s.L / 2], driver: null, vmax: 12, kerb: false, tris: part.json.meshes[m].tris,
+    // the F line's cars in the colours of the cities they came from (invented here): greens, orange, cream, maroon, blue
+    paints: [[0x2f6b3f, 3], [0x4f7f3a, 2], [0xc8642a, 2], [0xd8b65a, 2], [0x7a2328, 2], [0x2c4f7c, 2], [0x8a8f3c, 1]] });
+}
 
-// ---------------------------------------------------------------- signals: plans, and the lit lenses of the heads that part props draws
-
-/** Seconds of the green in which the hand flashes (src/world/signals.ts). */
-const CLEAR = 11;
-const groupPlan = new Map();                                              // group -> { plan, phases it is green in }
-for (const p of plans) p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const id = String(a); (groupPlan.get(id) ?? groupPlan.set(id, { plan: p, phases: [] }).get(id)).phases.push(i); } });
-const headFiles = [];
-for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const f = join(PARTS, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) headFiles.push(f); }
-if (!headFiles.length && existsSync(join(PARTS, 'props', 'heads.json'))) headFiles.push(join(PARTS, 'props', 'heads.json'));
-const heads = headFiles.flatMap((f) => JSON.parse(readFileSync(f, 'utf8')).heads);
-if (!heads.length) console.log(`no heads.json in ${PARTS}/props@i_j: run props.mjs first; no lit lenses`);
-else console.log(`heads: ${heads.length} from ${headFiles.length} parts`);
-// the heads whose lenses this part lights: props.mjs `moved()` leaves them dark (the same test)
-const near = heads.filter((h) => groupPlan.has(h.group) && inNine(h.x, h.z));
-const used = new Set(net.lanes.flatMap((p) => [p.lane.group, p.lane.left]).filter(Boolean).map(String));
-for (const h of near) used.add(h.group);
-const planList = plans.filter((p) => p.phases.some((ph) => ph.approaches.some((a) => used.has(String(a)))))
-  .map((p) => ({ id: String(p.id), cycle: p.cycle, offset: p.offset, phases: p.phases.map((ph) => ({ green: ph.green, yellow: ph.yellow, allred: ph.allred, approaches: ph.approaches.map(String) })) }));
+// ---------------------------------------------------------------- the lit lenses of the library's signal heads
 
 const lensMats = new Map();
 function lensMaterial(slot) {
@@ -310,108 +425,72 @@ function lensMaterial(slot) {
   }
   return lensMats.get(slot);
 }
-const glbs = new Map();
+/** The lenses of one head form by slot, in its own coordinates, 3 mm in front of the unlit ones that part props draws, so that a ray meets the lit one first. */
 async function lensesOf(file, node) {
-  const k = `${file}>${node}`;
-  if (!glbs.has(k)) {
-    const g = await openGlb(file), out = {};
-    for (const n of flatten(g, (q) => q === node)) for (const p of n.prims) {
-      const slot = (g.json.materials[p.material]?.name ?? '').replace(/\.\d+$/, '');
-      if (slot in LIT) (out[slot] ??= []).push(p);
-    }
-    glbs.set(k, out);
+  const g = await openGlb(file), out = {};
+  for (const n of flatten(g, (q) => q === node)) for (const p of n.prims) {
+    const slot = (g.json.materials[p.material]?.name ?? '').replace(/\.\d+$/, '');
+    if (!(slot in LIT)) continue;
+    const l = (out[slot] ??= { pos: [], nrm: [], idx: [] }), base = l.pos.length / 3;
+    for (let i = 0; i < p.pos.length; i += 3) { l.pos.push(p.pos[i] + p.nrm[i] * 0.003, p.pos[i + 1] + p.nrm[i + 1] * 0.003, p.pos[i + 2] + p.nrm[i + 2] * 0.003); l.nrm.push(p.nrm[i], p.nrm[i + 1], p.nrm[i + 2]); }
+    for (const v of p.idx) l.idx.push(base + v);
   }
-  return glbs.get(k);
+  return out;
 }
-/** A head's lens of one colour in scene coordinates, 3 mm in front of the unlit one that part props draws, so that a ray meets the lit one first. */
-async function lensOf(h, slot) {
-  const prims = (await lensesOf(h.file, h.node))[slot] ?? [], M = h.m, pos = [], nrm = [], idx = [];
-  for (const p of prims) {
-    const base = pos.length / 3;
-    for (let i = 0; i < p.pos.length; i += 3) {
-      const x = p.pos[i], y = p.pos[i + 1], z = p.pos[i + 2], nx = p.nrm[i], ny = p.nrm[i + 1], nz = p.nrm[i + 2];
-      const wx = M[0] * nx + M[1] * ny + M[2] * nz, wy = M[4] * nx + M[5] * ny + M[6] * nz, wz = M[8] * nx + M[9] * ny + M[10] * nz;
-      pos.push(M[0] * x + M[1] * y + M[2] * z + M[3] + wx * 0.003, M[4] * x + M[5] * y + M[6] * z + M[7] + wy * 0.003, M[8] * x + M[9] * y + M[10] * z + M[11] + wz * 0.003);
-      nrm.push(wx, wy, wz);
-    }
-    for (const v of p.idx) idx.push(base + v);
-  }
-  return { pos, nrm, idx };
-}
-/** What a car head shows in a piece of its plan's cycle. */
-function carShows(h, phase, piece) {
-  const mine = groupPlan.get(h.group).phases.includes(phase);
-  return `lens_${!mine || piece === 'allred' ? 'red' : piece === 'yellow' ? 'yellow' : 'green'}`;
-}
-const made = new Map(), lensCache = new Map();
+/** form (node name) -> the meshes of LENS_ORDER, or null where it has no such lens */
+const forms = {};
 let lensTris = 0;
-/** One mesh of all these lit lenses [index in near, slot], each slot with its material; the same set of lenses is made once. */
-async function meshFor(tag, lit) {
-  if (!lit.length) return null;
-  const key = lit.map(([i, s]) => `${i}:${s}`).sort().join(',');
-  if (made.has(key)) return made.get(key);
-  const pos = [], nrm = [], idx = [], mats = [];
-  for (const [i, slot] of lit) {
-    const lk = `${i}:${slot}`, l = lensCache.get(lk) ?? lensCache.set(lk, await lensOf(near[i], slot)).get(lk), base = pos.length / 3;
-    for (const v of l.pos) pos.push(v);
-    for (const v of l.nrm) nrm.push(v);
-    for (const v of l.idx) idx.push(base + v);
-    for (let t = 0; t < l.idx.length / 3; t++) mats.push(lensMaterial(slot));
+for (const [key, e] of Object.entries(man.kinds)) {
+  if (!/^signal_head/.test(key) || !e.lods) continue;
+  for (const l of [0, 1]) {
+    const node = e.lods[Math.min(l, e.lods.length - 1)]?.node;
+    if (!node || forms[node]) continue;
+    let file = null;
+    for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const p = join(man.dir, f); if (!existsSync(p)) continue; if (!nodeSets.has(p)) nodeSets.set(p, new Set((await openGlb(p)).json.nodes.map((n) => n.name))); if (nodeSets.get(p).has(node)) { file = p; break; } }
+    if (!file) continue;
+    const got = await lensesOf(file, node);
+    forms[node] = LENS_ORDER.map((slots) => {
+      if (!slots.every((s) => got[s])) return null;
+      const pos = [], nrm = [], idx = [], mats = [];
+      for (const s of slots) { const g = got[s], base = pos.length / 3; pos.push(...g.pos); nrm.push(...g.nrm); for (const v of g.idx) idx.push(base + v); for (let t = 0; t < g.idx.length / 3; t++) mats.push(lensMaterial(s)); }
+      const name = `lens ${node} ${slots.join('+')}`;
+      part.mesh({ name, pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), idx: Uint32Array.from(idx), ...(new Set(mats).size > 1 ? { mats: Uint16Array.from(mats) } : { mat: mats[0] }) });
+      moving.push(name);
+      lensTris += idx.length / 3;
+      return name;
+    });
   }
-  if (!idx.length) { made.set(key, null); return null; }
-  const name = `signal ${tag} ${made.size}`;
-  part.mesh({ name, pos: Float32Array.from(pos), nrm: Float32Array.from(nrm), idx: Uint32Array.from(idx), ...(new Set(mats).size > 1 ? { mats: Uint16Array.from(mats) } : { mat: mats[0] }) });
-  lensTris += idx.length / 3;
-  moving.push(name);
-  made.set(key, name);
-  return name;
 }
-// Car heads: one place for each plan, and a mesh for every piece of its cycle with the lenses lit then (a red lens is in several of them).
-const carLenses = [], pedLenses = [];
-for (const plan of plans) {
-  const mine = near.map((h, i) => [h, i]).filter(([h]) => h.kind !== 'signal_head_ped' && groupPlan.get(h.group).plan === plan);
-  if (!mine.length) continue;
-  const segs = [];
-  let t = 0;
-  for (let i = 0; i < plan.phases.length; i++) {
-    const ph = plan.phases[i];
-    for (const [piece, len] of [['green', ph.green], ['yellow', ph.yellow], ['allred', ph.allred]]) {
-      if (len <= 0) continue;
-      t += len;
-      segs.push([+t.toFixed(3), await meshFor(`${plan.id}`, mine.map(([h, k]) => [k, carShows(h, i, piece)]))]);
-    }
-  }
-  carLenses.push({ plan: String(plan.id), heads: mine.length, segs });
-}
-// Heads for people on foot: one place for each group (they follow its green): walk; hand; in the last CLEAR seconds of the green the count, and the hand flashing.
-for (const group of new Set(near.filter((h) => h.kind === 'signal_head_ped').map((h) => h.group))) {
-  const mine = near.map((h, i) => [h, i]).filter(([h]) => h.kind === 'signal_head_ped' && h.group === group), all = (slots) => mine.flatMap(([, k]) => slots.map((s) => [k, s]));
-  pedLenses.push({ group, heads: mine.length, walk: await meshFor(`ped ${group}`, all(['ped_walk'])), hand: await meshFor(`ped ${group}`, all(['ped_hand'])), flash: await meshFor(`ped ${group}`, all(['ped_hand', 'ped_count'])), count: await meshFor(`ped ${group}`, all(['ped_count'])) });
-}
+
+// ---------------------------------------------------------------- transit lines
+
+/** Muni's routes, each way of each line, as the turns its vehicles take (traffic_net.mjs). */
+const routes = transitLines(N, RAW);
 
 // ---------------------------------------------------------------- moves.json
 
 const PAINT = [[0xeceae5, 21], [0x17181b, 17], [0x4c5054, 15], [0x9ea2a5, 14], [0x2a2d31, 7], [0x1d2f4d, 7], [0x2f5b8c, 4], [0x6e1416, 5], [0xb3282a, 2],
   [0x35443a, 2], [0x5d6b52, 1], [0x8a7d66, 2], [0xc9c0ad, 2], [0x7f3a1d, 1], [0xd9a520, 0.5], [0x71858f, 2],
-  // near the block as many colours as the parked cars (props.mjs COLOURFUL)
+  // as many colours as the parked cars (props.mjs COLOURFUL)
   [0x7a1f22, 2], [0x9b2a1f, 2], [0x23466b, 2], [0x3c6e8f, 2], [0x2e4a3a, 2], [0x5f7a52, 1.5], [0xb89b6a, 1.5], [0x8c5a2b, 1], [0xd8c7a0, 1.5], [0x4b2e4f, 1], [0x1f5c5a, 1.5], [0xc46a2a, 1], [0xe2c13a, 0.7], [0x6c8f9e, 2], [0x5a3a22, 1], [0x30507a, 2]];
+const names = gather(part.dir);
 const data = {
-  why: 'part traffic: engine/src/moves/traffic.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN, centre: scene(CENTRE), reach: REACH,
-  bodies, drivers, paints: PAINT, plans: planList, clear: CLEAR, carLenses, pedLenses, paths,
+  why: 'part traffic: engine/src/moves/traffic.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
+  bodies, drivers, paints: PAINT, clear: CLEAR, forms, routes,
+  /** the tiles that have a file moves.<i>_<j>.json (the page asks for no others) */
+  tiles: tileList(names),
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
   start: 26.6,
   /** how many cars drive at a time by day, and from midnight to five (each takes 4 places: body, two front wheels, rear wheels; 24 more for drivers) */
-  cars: 80, night: 32,
-  /** the streets most cars come along */
-  main: ['Columbus Avenue', 'Broadway'],
+  cars: 90, night: 36,
 };
 writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
 part.json.moving = moving;
 part.json.data = 'moves.json';
+part.json.files = names;
 part.done();
 
-const lanes = paths.filter((p) => p.lane), turns = paths.filter((p) => p.turn), len = (p) => { let l = 0; for (let i = 2; i < p.pts.length; i += 2) l += Math.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1]); return l; };
-console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}+${b.wheelTris}, whole ${b.wholeTris}`).join(', ')}`);
+console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}${b.wheelTris ? `+${b.wheelTris}, whole ${b.wholeTris}` : ''}`).join(', ')}`);
 console.log(`thinned: ${thinned.join('; ')}`);
-console.log(`lanes ${lanes.length} (${(lanes.reduce((s, p) => s + len(p), 0) / 1000).toFixed(1)} km, ${lanes.filter((p) => p.lane.entry).length} entries, ${lanes.filter((p) => !p.lane.turns.length).length} exits), turns ${turns.length}; signal plans ${planList.length}, ${near.length} heads lit in ${carLenses.length} + ${pedLenses.length} places by ${made.size} lens meshes of ${lensTris} triangles; ground from the coarse grid at ${fromGrid} of ${samples} samples`);
-console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB; ${pulled} stop lines pulled back, by ${pulledBy.toFixed(2)} m at most`);
+console.log(`lenses: ${Object.keys(forms).length} forms, ${lensTris} triangles; transit: ${routes.length} ways (${routes.filter((r) => r.kind === 'bus').length} bus, ${routes.filter((r) => r.kind === 'cable').length} cable car, ${routes.filter((r) => r.kind === 'streetcar').length} streetcar); tiles: ${names.length}`);
+console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB`);

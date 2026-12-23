@@ -1,14 +1,22 @@
 /**
- * Part traffic (engine/export/traffic.mjs): the cars that drive round the Columbus block, and the lit lenses of its signals.
+ * Part traffic (engine/export/traffic.mjs): the cars, buses, streetcars and cable cars over the whole map, and the lit lenses of the signals near the eye.
  * The rules are the game's (src/world/traffic/sim.ts, signals.ts): lanes, gaps, signals with right on red, stop signs, who yields to whom, never into a full junction,
- * buses that halt at their stops. Cut down to some eighty cars by day (fewer at night) within 250 m of the block that come and go out of sight; most of them come up Columbus and Broadway
- * towards the eye, so that the crossing is seldom empty.
+ * buses that halt at their stops; they stop for the coupe, for her and for the crowd's people on the road (road.ts).
+ *
+ * The lanes come by tile (moves_traffic.<i>_<j>.json, beside moves_traffic.json): those within 600 m of the eye are loaded, a few paths a frame, those beyond
+ * 800 m forgotten once no car uses them. A turn into a lane of a tile that isn't here yet is not taken. Cars live within 350 m of the eye, 90 at most: they
+ * come where nobody sees them (beyond 250 m, or out of the view: road.view) and go the same way (never in view nearer than 250 m), except at the first
+ * picture and after a jump of the eye, when they stand anywhere and drive a few seconds before anybody looks. Transit vehicles keep to the turns of their
+ * line (moves_traffic.json routes, from Muni's routes): buses, the F line's streetcars on Market and the Embarcadero, cable cars on California, Powell,
+ * Hyde and Mason.
  *
  * Time: every car looks around and moves 15 times a second, a quarter of them at a time, so that every frame does about as much. What is drawn lies one such step behind
  * and glides between the last two: the body, the two front wheels (they steer), the rear wheels as one (rolling). The nearest cars within 70 m get a driver from a few places of their own.
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl).
+ * Lenses: the 128 signal heads nearest the eye within 150 m get a place each, its lit lens as its plan says (the heads of part props are dark where a plan rules them).
  */
 import { road, MOST_CARS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
+import { fetchPacked } from "../packed.ts";
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 export interface Mover {
   slots: number;
@@ -16,26 +24,52 @@ export interface Mover {
   lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void;
 }
 
-// ---------------------------------------------------------------- moves.json
+// ---------------------------------------------------------------- moves.json and the tiles' files
 
-interface BodyJ { key: string; kind: string; body: string; wheel: string; rear: string; whole?: string; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][]; radius: number; share: number; own: boolean }
+interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][] }
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
-interface LaneJ { name: string; street: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; entry: boolean; halts: number[] | null }
-interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[] }
+/** box: metres at its start where turns from elsewhere cross (nobody stands there) */
+interface LaneJ { name?: string; street?: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; halts: number[] | null; box?: number }
+/** conflicts: [turn, metres along that turn past which its car is out of this one's way, ...]; clear: metres after its end until its car is out of the way */
+interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[]; clear?: number }
 /** y: the ground every metre along it, [left, middle, right], world y; or yc: the same in cm, each the difference from the one a metre before on its side (export/traffic.mjs) */
 interface PathJ { id: number; pts: number[]; speed: number; y?: number[]; yc?: number[]; bends?: number[]; lane?: LaneJ; turn?: TurnJ }
+/** a head: its form (node of the library), group, 1 for people on foot, the 12 numbers of its place */
+type HeadJ = (string | number)[];
+export interface TileJ { tile?: number[]; plans: PlanJ[]; paths: PathJ[]; heads?: HeadJ[] }
+interface RouteJ { name: string; kind: string; pairs: number[]; spawn: number[] }
 interface Data {
-  bodies: BodyJ[]; paints: [number, number][]; plans: PlanJ[]; clear: number; start: number; paths: PathJ[]; cars?: number; night?: number; main?: string[]; drivers?: string[];
-  carLenses: { plan: string; segs: [number, string | null][] }[];
-  pedLenses: { group: string; walk: string | null; hand: string | null; flash: string | null; count: string | null }[];
+  bodies: BodyJ[]; paints: [number, number][]; clear: number; start: number; cars?: number; night?: number; drivers?: string[];
+  /** form -> the meshes of its lenses lit: red, yellow, green, walk, hand, hand with the count, count */
+  forms?: Record<string, (string | null)[]>;
+  routes?: RouteJ[];
+  /** the tiles that have a file */
+  tiles?: string[];
+  /** all lanes in this one file (tests: tools/drive_test.ts merges tiles so) */
+  plans?: PlanJ[]; paths?: PathJ[]; heads?: HeadJ[];
+}
+/** Moves.json with the given tiles' files in it, as one (for tests in node, which have no page to load from). */
+export function inline(data: unknown, tiles: TileJ[]): unknown {
+  const d = data as Data, plans = new Map<string, PlanJ>();
+  for (const t of tiles) for (const p of t.plans) plans.set(p.id, p);
+  return { ...d, tiles: [], plans: [...plans.values()], paths: tiles.flatMap((t) => t.paths), heads: tiles.flatMap((t) => t.heads ?? []) };
 }
 
 // ---------------------------------------------------------------- the network
 
-interface Group { plan: PlanJ; phases: number[] }
-interface Lane { name: string; street: string; ctl: number; group: Group | null; left: Group | null; stop: number; busy: number; turns: Path[]; entry: boolean; halts: number[] | null }
-interface Turn { from: Path; to: Path; way: number; skip: number; lead: number[] | null; trail: number[] | null; conflicts: Path[]; meets: Map<Path, number> | null }
-interface Path { id: number; pts: Float64Array; cum: Float64Array; len: number; speed: number; lane: Lane | null; turn: Turn | null; bends: number[] | null; y: number[]; on: Car[]; held: Car[]; feeds: Path[] }
+/** at, c, left: the light as last worked out, at which time (light()) */
+interface Group { plan: PlanJ; phases: number[]; at: number; c: number; left: number }
+interface Lane { name: string; street: string; ctl: number; group: Group | null; left: Group | null; stop: number; busy: number; turns: Path[]; halts: number[] | null; box: number }
+/** to: null while the tile of that lane isn't here; conflicts with, for each, the metres along it past which its car is out of the way (meet); want: the file's
+ *  pairs (a conflict of another tile comes in when that one does) */
+interface Turn { from: Path; to: Path | null; toId: number; way: number; skip: number; lead: number[] | null; trail: number[] | null; conflicts: Path[]; meet: number[]; want: number[]; clear: number }
+interface Path { id: number; pts: Float64Array; cum: Float64Array; len: number; speed: number; lane: Lane | null; turn: Turn | null; bends: number[] | null; y: Float32Array; on: Car[]; held: Car[]; feeds: Path[]; tile: Tile; raw: PathJ | null }
+interface Head { form: (string | null)[]; group: Group | null; ped: boolean; m: Float32Array; x: number; z: number; slot: number; d2: number }
+interface Tile {
+  key: string; i: number; j: number; data: TileJ | null; built: number; paths: Path[]; lanes: Path[];
+  /** lanes where cars may come in, by length and how busy; the lanes of transit lines where their vehicles may [lane, route] */
+  cum: Float64Array; total: number; transit: [Path, number][]; heads: Head[]; d: number;
+}
 interface Spot { x: number; z: number; dx: number; dz: number }
 
 const NONE = 0, STOP = 1, SIGNAL = 2;
@@ -62,10 +96,17 @@ function yOn(p: Path, s: number, k: number): number {
   const y = p.y, n = y.length / 3 - 1, u = s < 0 ? 0 : s > n ? n : s, i = Math.floor(u), j = i < n ? i + 1 : n, a = y[i * 3 + k];
   return a + (y[j * 3 + k] - a) * (u - i);
 }
+/** heights from cm steps (PathJ yc) */
+function fromCm(c: number[]): Float32Array {
+  const y = new Float32Array(c.length);
+  let a = 0, b = 0, d = 0;
+  for (let i = 0; i + 2 < c.length; i += 3) { a += c[i]; b += c[i + 1]; d += c[i + 2]; y[i] = a / 100; y[i + 1] = b / 100; y[i + 2] = d / 100; }
+  return y;
+}
 
 // ---------------------------------------------------------------- cars
 
-interface Body { mesh: string; wheel: string; rear: string; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; bus: boolean; hubs: number[][]; lamp: number[] }
+interface Body { kind: string; mesh: string; wheel: string | null; rear: string | null; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; transit: boolean; kerb: boolean; vmax: number; hubs: number[][] | null; lamp: number[]; paints: [number, number][] | null }
 interface Car {
   slot: number; live: boolean; id: number; body: Body; path: Path; s: number; v: number; a: number; length: number; base: number;
   next: Path | null; go: boolean; since: number; stood: number; stuck: number; prev: Path | null; tail: Path[]; tailLeft: number[];
@@ -75,6 +116,8 @@ interface Car {
   seat: number; gone: number;
   /** who drives it (a mesh of data.drivers) */
   who: string;
+  /** the line it keeps to (lane -> turn), and which (-1: none) */
+  route: Map<number, number> | null; line: number;
   /** paint and dirt; the hour after which its lamps burn; when its blinker flashes */
   word: number; dusk: number; beat: number;
   /** x, y, z, heading, pitch, roll, steer, spin: at the end of its last step (p1) and of the one before (p0) */
@@ -84,19 +127,25 @@ interface Car {
   rest: boolean; drawn: boolean; near: boolean;
 }
 
-/** Longer than this is a bus, metres; it stands so many seconds at a stop, and moves over by so much for it. */
-const BUS = 9, STAND = 9, OVER = 0.55;
+/** It stands so many seconds at a stop, and moves over by so much for it (buses). */
+const STAND = 9, OVER = 0.55;
 const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25;
-/** Cars come no nearer to the eye than this, and go beyond that; those that drive off go beyond GONE; seconds a car may stand in a jam nobody sees. */
-const NEAR = 130, FAR = 250, GONE = 210, JAM = 90;
+/** Cars live within ALIVE metres of the eye; nearer than SEEN (250 m and what a car moves in a step) one sees them where they are in the view; those that drive off go beyond GONE; seconds a car may stand in a jam nobody sees. */
+const ALIVE = 350, SEEN = 256, GONE = 210, NEAR = 130, JAM = 90;
+/** Out of the view: the cosine of the angle to where the eye looks below this (and nearer than 12 m behind it nothing is seen either); a car comes no nearer than CLOSE. */
+const VIEW = 0.45, CLOSE = 45;
+/** Tiles within LOAD metres of the eye are loaded, those beyond FORGET forgotten; numbers built per frame at most; tiles asked for at once. */
+const LOAD = 600, FORGET = 800, BUDGET = 6000, ASKING = 3;
+/** The eye moving further than this in a frame is a jump: the cars start anew round it. Seconds they drive then before anybody looks. */
+const JUMP = 150, WARM = 4;
 /** Nearer than this (squared metres) wheels turn and steer, each in a place of its own; beyond it a car is one mesh, its wheels in it (body.whole). */
 const NEAR_WHEELS = 100 * 100;
 /** Places for drivers, and how near a car must be to get one (squared metres). */
 const DRIVERS = 24, SEATED = 70 * 70;
-/** Spawning: the main streets weigh so much more than the rest. */
-const MAIN = 4;
-/** so many places the traffic may take (movers.ts) */
-const ROOM = 450;
+/** Places for lit lenses, the heads nearer than so many metres. */
+const LENSES = 128, LENS_NEAR = 150;
+/** At most so many transit vehicles round the eye. */
+const CAP: Record<string, number> = { bus: 5, streetcar: 2, cable: 3 };
 /** How often every car looks and moves, seconds. */
 const TICK = 1 / 15;
 const CELL = 32, ROW = 64;
@@ -104,99 +153,202 @@ const CELL = 32, ROW = 64;
 const K9 = 1 - Math.exp(-9 * TICK), K22 = 1 - Math.exp(-22 * TICK);
 /** Head lamps: so many cars get lights of their own, two each. */
 const LAMPS = 12, LAMP = { lumens: 1100, color: [1, 0.85, 0.74], angle: [14, 38] as [number, number] };
-const ID = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
 const pull = (v: number, g: number, vl: number, s0: number): number => { const s = (s0 + Math.max(0, v * HEAD + (v * (v - vl)) / (2 * Math.sqrt(ACC * DEC)))) / Math.max(0.2, g); return s * s; };
 const clamp = (v: number, a: number): number => (v < -a ? -a : v > a ? a : v);
 
-/** heights from cm steps (PathJ yc) */
-function fromCm(c: number[]): number[] { const cm: number[] = [], y: number[] = []; for (let i = 0; i < c.length; i++) { const v = (i < 3 ? 0 : cm[i - 3]) + c[i]; cm.push(v); y.push(v / 100); } return y; }
-
-export default function start(raw: unknown, clock: () => number): Mover {
+export default function start(raw: unknown, clock: () => number, files = ""): Mover {
   const data = raw as Data;
-  // ---- signals
-  const groups = new Map<string, Group>();
-  for (const p of data.plans) p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const g = groups.get(a); if (g) g.phases.push(i); else groups.set(a, { plan: p, phases: [i] }); } });
+  let seed = 7;
+  const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+  // ---- signals: plans come with the tiles that use them
+  const groups = new Map<string, Group>(), plans = new Set<string>();
+  const addPlans = (list: PlanJ[]): void => {
+    for (const p of list) {
+      if (plans.has(p.id)) continue;
+      plans.add(p.id);
+      p.phases.forEach((ph, i) => { for (const a of ph.approaches) { const g = groups.get(a); if (!g) groups.set(a, { plan: p, phases: [i], at: -1, c: 0, left: 0 }); else if (g.plan === p) g.phases.push(i); } });
+    }
+  };
   let T = 0, left = 0;
   /** The colour of a group at T (signals.ts state()); `left`: seconds of green still to come. */
   const light = (g: Group | null): number => {
     left = 99;
     if (!g) return GREEN;
+    if (g.at === T) { left = g.left; return g.c; }
     const p = g.plan;
-    let t = (((T + p.offset) % p.cycle) + p.cycle) % p.cycle;
+    let t = (((T + p.offset) % p.cycle) + p.cycle) % p.cycle, c = RED;
     left = 0;
     for (let i = 0; i < p.phases.length; i++) {
       const ph = p.phases[i], len = ph.green + ph.yellow + ph.allred;
       if (t < len) {
-        if (g.phases.indexOf(i) < 0) return RED;
-        if (t < ph.green) { left = ph.green - t; return GREEN; }
-        return t < ph.green + ph.yellow ? YELLOW : RED;
+        if (g.phases.indexOf(i) < 0) c = RED;
+        else if (t < ph.green) { left = ph.green - t; c = GREEN; }
+        else c = t < ph.green + ph.yellow ? YELLOW : RED;
+        break;
       }
       t -= len;
     }
-    return RED;
-  };
-
-  // ---- paths
-  const byId = new Map<number, Path>(), lanes: Path[] = [];
-  for (const j of data.paths) {
-    const pts = Float64Array.from(j.pts), cum = new Float64Array(pts.length / 2);
-    for (let i = 1; i < cum.length; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
-    byId.set(j.id, { id: j.id, pts, cum, len: cum[cum.length - 1], speed: j.speed, lane: null, turn: null, bends: j.bends ?? null, y: j.y ?? fromCm(j.yc ?? [0, 0, 0]), on: [], held: [], feeds: [] });
-  }
-  const streets = new Map<string, number>();
-  for (const j of data.paths) {
-    const p = byId.get(j.id)!;
-    if (j.lane) {
-      const l = j.lane;
-      p.lane = { name: l.name, street: l.street, ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : NONE, group: l.group ? groups.get(l.group) ?? null : null, left: l.left ? groups.get(l.left) ?? null : null, stop: l.stop, busy: l.busy, turns: l.turns.map((t) => byId.get(t)!), entry: l.entry, halts: l.halts };
-      lanes.push(p);
-      if (l.halts) streets.set(l.street, (streets.get(l.street) ?? 0) + l.halts.length);
-    } else if (j.turn) {
-      const t = j.turn;
-      p.turn = { from: byId.get(t.from)!, to: byId.get(t.to)!, way: WAYS[t.way] ?? STRAIGHT, skip: t.skip, lead: t.lead, trail: t.trail, conflicts: [], meets: null };
-    }
-  }
-  for (const j of data.paths) if (j.turn) { const p = byId.get(j.id)!; p.turn!.conflicts = j.turn.conflicts.map((c) => byId.get(c)!); p.turn!.to.feeds.push(p); }
-  /** Streets that buses run on: two stops or more of theirs lie within reach. */
-  const routes = new Set([...streets].filter(([, n]) => n >= 2).map(([k]) => k));
-  const isRoute = (p: Path): boolean => routes.has(p.lane!.street);
-  /** Where new cars come from: lanes by length and how busy they are, Columbus and Broadway (data.main) several times over; entries at the edges by how busy alone. */
-  const main = new Set(data.main ?? ['Columbus Avenue', 'Broadway']);
-  const weigh = (list: Path[], w: (p: Path) => number): { list: Path[]; cum: Float64Array } => {
-    const cum = new Float64Array(list.length);
-    let sum = 0;
-    list.forEach((p, i) => { sum += p.lane!.busy > 0 && p.len >= 14 ? w(p) * (main.has(p.lane!.street) ? MAIN : 1) : 0; cum[i] = sum; });
-    return { list, cum };
-  };
-  const anywhere = weigh(lanes, (p) => p.len * (0.3 + p.lane!.busy)), edges = weigh(lanes.filter((p) => p.lane!.entry), (p) => 0.3 + p.lane!.busy);
-  const pick = (w: { list: Path[]; cum: Float64Array }): Path => {
-    const x = rnd() * w.cum[w.cum.length - 1];
-    let lo = 0, hi = w.cum.length - 1;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (w.cum[m] <= x) lo = m + 1; else hi = m; }
-    return w.list[lo];
+    g.at = T; g.c = c; g.left = left;
+    return c;
   };
 
   // ---- bodies and their looks
   const people = data.drivers?.length ? data.drivers : ['driver'];
-  const bodies: Body[] = data.bodies.map((b) => ({ mesh: b.body, wheel: b.wheel, rear: b.rear, whole: b.whole ?? null, driver: b.driver, length: b.length, width: b.width ?? 1.8, mid: b.front - b.length / 2, base: b.base, share: b.share, radius: b.radius, bus: b.length > BUS, hubs: b.hubs,
-    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12] }));
-  let paintSum = 0;
-  for (const [, w] of data.paints) paintSum += w;
+  const bodies: Body[] = data.bodies.map((b) => ({
+    kind: b.kind, mesh: b.body, wheel: b.wheel ?? null, rear: b.rear ?? null, whole: b.whole ?? null, driver: b.driver, length: b.length, width: b.width ?? 1.8, mid: b.front - b.length / 2, base: b.base, share: b.share, radius: b.radius,
+    transit: b.kind === 'bus' || b.kind === 'streetcar' || b.kind === 'cable', kerb: b.kerb ?? b.kind === 'bus', vmax: b.vmax ?? 99, hubs: b.hubs, paints: b.paints ?? null,
+    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12],
+  }));
+  const ofKind = (k: string): Body[] => bodies.filter((b) => b.kind === k);
+  const ordinary = bodies.filter((b) => b.share > 0 && !b.transit);
+  let shareSum = 0;
+  for (const b of ordinary) shareSum += b.share;
 
-  let seed = 7;
-  const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  // ---- transit lines: for each, the turn to take from each of its lanes; where its vehicles may come in
+  const routes = data.routes ?? [], follow: Map<number, number>[] = [], spawnAt = new Map<number, number[]>(), kindOf: Body[][] = [];
+  routes.forEach((r, k) => {
+    const m = new Map<number, number>();
+    for (let i = 0; i + 1 < r.pairs.length; i += 2) m.set(r.pairs[i], r.pairs[i + 1]);
+    follow.push(m);
+    kindOf.push(ofKind(r.kind));
+    for (const id of r.spawn) { const l = spawnAt.get(id); if (l) l.push(k); else spawnAt.set(id, [k]); }
+  });
+  const kinds: Record<string, number> = { bus: 0, streetcar: 0, cable: 0 };
+
+  // ---- the tiles: loaded near the eye, forgotten far away
+  const tiles = new Map<string, Tile>(), byId = new Map<number, Path>(), waiting = new Map<number, Path[]>();
+  const have = new Set(data.tiles ?? []), asked = new Set<string>(), failed = new Set<string>(), came: [string, TileJ][] = [];
+  let asking = 0, building: Tile | null = null, frame = 0;
+  const out = <X>(list: X[], c: X): void => { const i = list.indexOf(c); if (i >= 0) list.splice(i, 1); };
+  const wait = (id: number, p: Path): void => { const w = waiting.get(id); if (w) w.push(p); else waiting.set(id, [p]); };
+  const grp = (id: string | null): Group | null => (id === null ? null : groups.get(id) ?? null);
+  const boxD = (i: number, j: number, ex: number, ez: number): number => Math.hypot(Math.max(0, Math.abs(ex - i * 256) - 128), Math.max(0, Math.abs(ez - j * 256) - 128));
+  const make = (j: PathJ, tile: Tile): Path => {
+    const pts = Float64Array.from(j.pts), cum = new Float64Array(pts.length / 2);
+    for (let i = 1; i < cum.length; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+    return { id: j.id, pts, cum, len: cum[cum.length - 1], speed: j.speed, lane: null, turn: null, bends: j.bends ?? null, y: j.y ? Float32Array.from(j.y) : fromCm(j.yc ?? [0, 0, 0]), on: [], held: [], feeds: [], tile, raw: j };
+  };
+  // the lit lenses' places (filled further down; a forgotten tile gives its heads' places up)
+  const lensOf: (Head | null)[] = new Array(LENSES).fill(null), lensFreed = new Int32Array(LENSES).fill(-1);
+  const link = (t: Tile): void => {
+    const d = t.data!;
+    addPlans(d.plans);
+    for (const p of t.paths) byId.set(p.id, p);
+    for (const p of t.paths) {
+      const j = p.raw!;
+      if (j.lane) {
+        const l = j.lane;
+        p.lane = { name: l.name ?? '', street: l.street ?? '', ctl: l.ctl === 'signal' ? SIGNAL : l.ctl === 'stop' ? STOP : NONE, group: grp(l.group), left: grp(l.left), stop: l.stop, busy: l.busy, turns: [], halts: l.halts, box: l.box ?? 0 };
+        if (p.lane.ctl === SIGNAL && !p.lane.group) p.lane.ctl = NONE;
+        t.lanes.push(p);
+      } else if (j.turn) {
+        const k = j.turn, from = byId.get(k.from);
+        if (from) p.turn = { from, to: null, toId: k.to, way: WAYS[k.way] ?? STRAIGHT, skip: k.skip, lead: k.lead, trail: k.trail, conflicts: [], meet: [], want: k.conflicts, clear: k.clear ?? 0 };
+      }
+    }
+    for (const p of t.paths) {
+      const j = p.raw!;
+      if (p.lane) { for (const id of j.lane!.turns) { const q = byId.get(id); if (q && q.turn) p.lane.turns.push(q); } }
+      else if (p.turn) {
+        const w = p.turn.want;
+        for (let i = 0; i + 1 < w.length; i += 2) {
+          const q = byId.get(w[i]);
+          if (!q || !q.turn) continue;
+          p.turn.conflicts.push(q); p.turn.meet.push(w[i + 1]);
+          if (q.tile !== t) { const v = q.turn.want; for (let k = 0; k + 1 < v.length; k += 2) if (v[k] === p.id) { q.turn.conflicts.push(p); q.turn.meet.push(v[k + 1]); break; } }   // and back, from a tile here before
+        }
+        const to = byId.get(p.turn.toId);
+        if (to && to.lane) { p.turn.to = to; to.feeds.push(p); } else wait(p.turn.toId, p);
+      }
+      p.raw = null;
+    }
+    for (const p of t.lanes) { const w = waiting.get(p.id); if (w) { for (const q of w) { q.turn!.to = p; p.feeds.push(q); } waiting.delete(p.id); } }
+    // where cars come in: lanes long enough that somebody drives on, by length and how busy they are
+    const cum = new Float64Array(t.lanes.length);
+    let sum = 0;
+    t.lanes.forEach((p, i) => { const l = p.lane!; sum += l.busy > 0 && p.len >= 14 && l.turns.length ? p.len * (0.3 + l.busy) : 0; cum[i] = sum; const r = spawnAt.get(p.id); if (r) for (const k of r) t.transit.push([p, k]); });
+    t.cum = cum; t.total = sum;
+    for (const h of d.heads ?? []) {
+      const form = data.forms?.[h[0] as string], g = groups.get(String(h[1]));
+      if (form && g) t.heads.push({ form, group: g, ped: h[2] === 1, m: Float32Array.from(h.slice(3, 15) as number[]), x: h[6] as number, z: h[14] as number, slot: -1, d2: 0 });
+    }
+    t.data = null;
+    tiles.set(t.key, t);
+  };
+  /** Builds a few more paths of the tile; links it once all are there. Returns whether it is done. */
+  const build = (t: Tile, budget: number): boolean => {
+    const list = t.data!.paths;
+    while (t.built < list.length && budget > 0) { const j = list[t.built++]; t.paths.push(make(j, t)); budget -= (j.yc ?? j.y ?? []).length + j.pts.length + 20; }
+    if (t.built < list.length) return false;
+    link(t);
+    return true;
+  };
+  /** Does any car use a path of the tile, or one that leads into it? */
+  const uses = (t: Tile): boolean => {
+    for (const c of pool) {
+      if (!c.live) continue;
+      if (c.path.tile === t || c.path.turn?.to?.tile === t || c.next?.tile === t || c.next?.turn?.to?.tile === t || c.prev?.tile === t) return true;
+      for (const p of c.tail) if (p.tile === t) return true;
+    }
+    return false;
+  };
+  const forget = (t: Tile): void => {
+    for (const p of t.paths) if (p.turn) for (const q of p.turn.conflicts) if (q.tile !== t) { const u = q.turn!, i = u.conflicts.indexOf(p); if (i >= 0) { u.conflicts.splice(i, 1); u.meet.splice(i, 1); } }
+    for (const p of t.paths) if (p.turn) {
+      const to = p.turn.to;
+      if (to) { if (to.tile !== t) out(to.feeds, p); }
+      else { const w = waiting.get(p.turn.toId); if (w) { out(w, p); if (!w.length) waiting.delete(p.turn.toId); } }
+    }
+    for (const p of t.lanes) for (const f of p.feeds) if (f.tile !== t) { f.turn!.to = null; wait(p.id, f); }
+    for (const p of t.paths) byId.delete(p.id);
+    for (const h of t.heads) if (h.slot >= 0) { lensOf[h.slot] = null; lensFreed[h.slot] = frame; h.slot = -1; }
+    tiles.delete(t.key); asked.delete(t.key);
+  };
+  const newTile = (key: string, i: number, j: number, d: TileJ): Tile => ({ key, i, j, data: d, built: 0, paths: [], lanes: [], cum: new Float64Array(0), total: 0, transit: [], heads: [], d: 0 });
+  /** The tiles that should be here: asks for the nearest missing one, forgets those far away; `near`: those within ALIVE, nearest first; `ready`: all of those are here. */
+  const near: Tile[] = [];
+  let ready = false;
+  const tend = (ex: number, ez: number): void => {
+    const i0 = Math.floor((ex - LOAD + 128) / 256), i1 = Math.floor((ex + LOAD + 128) / 256), j0 = Math.floor((ez - LOAD + 128) / 256), j1 = Math.floor((ez + LOAD + 128) / 256);
+    let missing = 0, best = '', bestD = 1e9;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const key = `${i}_${j}`;
+      if (tiles.has(key) || !have.has(key) || failed.has(key)) continue;
+      const d = boxD(i, j, ex, ez);
+      if (d > LOAD) continue;
+      if (d < ALIVE) missing++;
+      if (!asked.has(key) && d < bestD) { bestD = d; best = key; }
+    }
+    if (best && asking < ASKING && files) {
+      const key = best;
+      asked.add(key); asking++;
+      fetchPacked(`${files}.${key}.json`).then((r) => r.json()).then((d: TileJ) => { came.push([key, d]); }).catch(() => { failed.add(key); }).finally(() => { asking--; });
+    }
+    near.length = 0;
+    for (const t of tiles.values()) {
+      t.d = boxD(t.i, t.j, ex, ez);
+      if (t.d > FORGET && t.key !== 'inline' && !uses(t)) { forget(t); continue; }
+      if (t.d < ALIVE || t.key === 'inline') near.push(t);
+    }
+    near.sort((a, b) => a.d - b.d);
+    ready = missing === 0 && !building && (have.size === 0 || tiles.size > 0);
+  };
 
   // ---- the cars: one place in the pool each, for as long as they live
-  // all that moves in the city shares 512 places: the coupe and the people on foot need some too
-  const N = Math.min(data.cars ?? 48, Math.floor((ROOM - DRIVERS - data.carLenses.length - data.pedLenses.length) / 4)), pool: Car[] = [];
+  const N = Math.min(data.cars ?? 90, 90), pool: Car[] = [];
   for (let i = 0; i < N; i++) pool.push({
-    slot: i, live: false, id: 0, body: bodies[0], path: lanes[0], s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
-    bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', word: 0, dusk: 18, beat: 0,
+    slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
+    bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
     p0: new Float64Array(8), p1: new Float64Array(8), t1: 0, y: 0, pitch: 0, roll: 0, pv: 0, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
     rest: false, drawn: false, near: false,
   });
-  let count = 0, live = 0, buses = 0, now = 0, frame = 0;
+  if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
+    const t = newTile('inline', 0, 0, { plans: data.plans ?? [], paths: data.paths, heads: data.heads ?? [] });
+    build(t, 1e12);
+  }
+  let count = 0, live = 0, now = 0, EX = 0, EZ = 0;
   /** As many cars as the hour wants: all of them by day, data.night of them from midnight to five, and between the two in the hours before and after. */
   const NIGHT = Math.min(N, data.night ?? Math.round(N * 0.4));
   const crowd = (h: number): number => {
@@ -206,54 +358,62 @@ export default function start(raw: unknown, clock: () => number): Mover {
   let want = crowd(clock());
   const first = new Int16Array(ROW * ROW), after = new Int16Array(N);
   const q: Spot = { x: 0, z: 0, dx: 0, dz: 0 }, f: Spot = { x: 0, z: 0, dx: 0, dz: 0 }, r: Spot = { x: 0, z: 0, dx: 0, dz: 0 }, o: Spot = { x: 0, z: 0, dx: 0, dz: 0 };
+  /** Can the eye see a car at (x, z), `d` metres away? */
+  const seen = (x: number, z: number, d: number): boolean => d < SEEN && (d < 12 || (x - EX) * road.view.dx + (z - EZ) * road.view.dz > 0.3 * d);
+  /** May a car come in at (x, z) without being seen to? */
+  const hidden = (x: number, z: number, d: number): boolean => d > SEEN || (d > CLOSE && (x - EX) * road.view.dx + (z - EZ) * road.view.dz < VIEW * d);
 
-  const out = (list: Car[], c: Car): void => { const i = list.indexOf(c); if (i >= 0) list.splice(i, 1); };
   const drop = (c: Car): void => {
     out(c.path.on, c);
     if (c.next) { out(c.next.on, c); out(c.next.held, c); }
     out(c.path.held, c);
     for (const p of c.tail) out(p.held, c);
     c.tail.length = 0; c.tailLeft.length = 0;
-    if (c.body.bus) buses--;
-    c.live = false; live--; c.gone = frame;
+    if (c.body.transit) kinds[c.body.kind]--;
+    c.live = false; live--; c.gone = frame; c.route = null; c.line = -1; c.next = null; c.prev = null;
   };
   const hold = (p: Path, c: Car): void => { if (p.held.indexOf(c) < 0) p.held.push(c); };
 
-  /** Which body drives next: most are ordinary cars, a few vans and cabs; a bus only where its line runs, and three at most. */
-  const draw = (lane: Path): Body => {
-    const line = isRoute(lane) && buses < 3 ? 0.6 : 0;
-    let sum = 0;
-    for (const b of bodies) sum += b.bus ? line : b.share;
-    let x = rnd() * sum;
-    for (const b of bodies) if ((x -= b.bus ? line : b.share) < 0) return b;
-    return bodies[0];
+  /** An ordinary body: most are cars, a few vans and cabs. */
+  const draw = (): Body => {
+    let x = rnd() * shareSum;
+    for (const b of ordinary) if ((x -= b.share) < 0) return b;
+    return ordinary[0] ?? bodies[0];
   };
-  const paint = (): number => {
-    let x = rnd() * paintSum;
-    for (const [c, w] of data.paints) if ((x -= w) < 0) return c;
+  const paint = (list: [number, number][]): number => {
+    let sum = 0;
+    for (const [, w] of list) sum += w;
+    let x = rnd() * sum;
+    for (const [c, w] of list) if ((x -= w) < 0) return c;
     return 0xeceae5;
   };
   /** The stops of the lane a bus is on; null for everybody else. */
-  const stops = (c: Car): number[] | null => (c.body.bus && c.path.lane ? c.path.lane.halts : null);
+  const stops = (c: Car): number[] | null => (c.body.transit && c.path.lane ? c.path.lane.halts : null);
 
   const choose = (c: Car): void => {
     const t = c.path.lane!.turns;
-    let sum = 0;
-    for (const p of t) sum += WEIGHT[p.turn!.way] * (0.4 + p.turn!.to.lane!.busy) * (c.body.bus && !isRoute(p.turn!.to) ? 0.02 : 1);
-    let x = rnd() * sum;
-    c.next = t.length ? t[t.length - 1] : null;
-    for (const p of t) if ((x -= WEIGHT[p.turn!.way] * (0.4 + p.turn!.to.lane!.busy) * (c.body.bus && !isRoute(p.turn!.to) ? 0.02 : 1)) <= 0) { c.next = p; break; }
     c.go = false; c.stood = 0; c.since = 0; c.stuck = 0;
+    if (c.route) {
+      const id = c.route.get(c.path.id);
+      if (id !== undefined) for (const p of t) if (p.id === id && p.turn!.to) { c.next = p; return; }
+    }
+    let sum = 0;
+    for (const p of t) { const to = p.turn!.to; if (to) sum += WEIGHT[p.turn!.way] * (0.4 + to.lane!.busy); }
+    c.next = null;
+    if (sum <= 0) return;
+    let x = rnd() * sum;
+    for (const p of t) { const to = p.turn!.to; if (!to) continue; c.next = p; if ((x -= WEIGHT[p.turn!.way] * (0.4 + to.lane!.busy)) <= 0) break; }
   };
 
-  const add = (c: Car, lane: Path, s: number, body: Body): void => {
-    c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = lane.speed * 0.6; c.a = 0; c.length = body.length; c.base = body.base;
+  const add = (c: Car, lane: Path, s: number, body: Body, line: number, vmax: number): void => {
+    c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = Math.min(lane.speed * 0.6, body.vmax * 0.6, vmax); c.a = 0; c.length = body.length; c.base = body.base;
     c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0;
-    c.bold = 0.82 + 0.3 * rnd(); c.side = (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
+    c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
-    c.word = ((paint() & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
+    c.word = ((paint(body.paints ?? data.paints) & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
     c.who = people[Math.floor(rnd() * people.length)];
-    if (body.bus) buses++;
+    c.line = line; c.route = line >= 0 ? follow[line] : null;
+    if (body.transit) kinds[body.kind]++;
     const calls = stops(c);
     while (calls && c.halt < calls.length && calls[c.halt] < s + c.length / 2) c.halt++;
     choose(c);
@@ -266,34 +426,15 @@ export default function start(raw: unknown, clock: () => number): Mover {
 
   // ---- may a car drive into the junction now (sim.ts may())
   let full = false, heldUp = false;
-  /** Car `k` on `o` is out of the way of `t`: its rear is past the last point where `o` comes within 2.3 m of `t` (two ways that run close for a while, as on a narrow street, are both). */
-  const past = (k: Car, o: Path, t: Path): boolean => {
-    if (o.turn!.to === t.turn!.to) return false;
-    const known = (o.turn!.meets ??= new Map<Path, number>());
-    let meet = known.get(t);
-    if (meet === undefined) {
-      meet = 0;
-      const P = t.pts;
-      for (let s = 0; s <= o.len + 0.5; s += 0.5) {
-        at(o, Math.min(s, o.len), q);
-        for (let i = 0; i + 3 < P.length; i += 2) {
-          const ax = P[i], az = P[i + 1], ex = P[i + 2] - ax, ez = P[i + 3] - az, l = ex * ex + ez * ez, u = l > 0 ? Math.max(0, Math.min(1, ((q.x - ax) * ex + (q.z - az) * ez) / l)) : 0;
-          if ((q.x - ax - ex * u) ** 2 + (q.z - az - ez * u) ** 2 < 5.3) { meet = Math.min(s, o.len); break; }
-        }
-      }
-      known.set(t, meet);
-    }
-    return k.s - k.length / 2 > meet + 1;
-  };
   const may = (c: Car, line: number): boolean => {
-    const lane = c.path.lane!, t = c.next!, turn = t.turn!, d = line - c.s - c.length / 2;
-    const ahead = turn.to.on, last = ahead.length ? ahead[ahead.length - 1] : null;
+    const lane = c.path.lane!, t = c.next!, turn = t.turn!, to = turn.to!, d = line - c.s - c.length / 2;
+    const ahead = to.on, last = ahead.length ? ahead[ahead.length - 1] : null;
     // into the junction only with room in the lane beyond for the whole body, after those on their way into it from whichever side, and counting as if all there stood
     // at its stop line (nobody blocks the junction); into an empty one that nobody else is driving into always
     let coming = 0, packed = 0;
-    for (const u of turn.to.feeds) coming += u.held.length;
+    for (const u of to.feeds) coming += u.held.length;
     for (const k of ahead) packed += k.length + GAP;
-    const room = Math.min(last ? last.s - last.length / 2 : 1e9, turn.to.lane!.stop - packed);
+    const room = Math.min(last ? last.s - last.length / 2 : 1e9, to.lane!.stop - packed) - to.lane!.box;   // nobody stands in the box behind it
     full = (!!last || coming > 0) && room < c.length + GAP + 0.4 + coming * 6.5;
     heldUp = false;
     if (full) return false;
@@ -311,8 +452,9 @@ export default function start(raw: unknown, clock: () => number): Mover {
       if (c.stood < 0.7 + 0.5 * c.bold) return false;
       yields = true;
     } else if (turn.way === LEFT || turn.way === BACK) yields = true;
-    for (const o2 of turn.conflicts) {
-      for (const k of o2.held) if (!(k.path === o2 && past(k, o2, t))) { heldUp = true; return false; }
+    for (let n = 0; n < turn.conflicts.length; n++) {
+      const o2 = turn.conflicts[n], meet = o2.turn!.to === to ? 1e9 : turn.meet[n];
+      for (const k of o2.held) if (!(k.path === o2 && k.s - k.length / 2 > meet + 1)) { heldUp = true; return false; }   // a car there out of the way already: its rear is past the last place it touches this one
       const from = o2.turn!.from, other = from.lane!, waiting = from.on[0];
       if (!waiting || waiting.next !== o2 || waiting === c) continue;
       const far = other.stop - waiting.s - waiting.length / 2, soon = far / Math.max(3, waiting.v);
@@ -330,7 +472,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   // ---- looking around (sim.ts think(), without people and bicycles)
   let gap = 0, lead = 0;
   /** Car `c` follows `o` too, if that one is ahead of it on a way that runs into its own. */
-  const follow = (c: Car, o2: Car): void => {
+  const behind = (c: Car, o2: Car): void => {
     const dx = o2.x - c.x, dz = o2.z - c.z;
     if (dx * dx + dz * dz > 400) return;
     const hx = c.hx, hz = c.hz, fw = dx * hx + dz * hz, ox = o2.hx, oz = o2.hz, w = ox * hx + oz * hz;
@@ -369,12 +511,12 @@ export default function start(raw: unknown, clock: () => number): Mover {
   const beyond = (c: Car, rest: number): void => {
     const t = c.next!, a = t.on;
     if (a.length) { const k = a[a.length - 1], g = rest + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } return; }
-    const b = t.turn!.to.on;
+    const b = t.turn!.to!.on;
     if (b.length) { const k = b[b.length - 1], g = rest + t.len + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } }
   };
   const think = (c: Car, dt: number): void => {
     const p = c.path;
-    let want = p.speed * (p.lane ? c.bold : 1);
+    let want = Math.min(p.speed * (p.lane ? c.bold : 1), c.body.vmax);
     gap = 1e9; lead = 0;
     const row = p.on, i = row.indexOf(c);
     if (i > 0) { gap = row[i - 1].s - row[i - 1].length / 2 - c.s - c.length / 2; lead = row[i - 1].v; }
@@ -385,10 +527,11 @@ export default function start(raw: unknown, clock: () => number): Mover {
       if (c.v < 0.25 && halt < 1.6) { if (!c.wait) c.wait = STAND * (0.7 + 1.1 * rnd()); if ((c.wait -= dt) <= 0) { c.wait = 0; c.halt++; halt = 1e9; } }
       else if (halt < -2) { c.halt++; c.wait = 0; halt = 1e9; }
     }
-    c.over += ((halt < 16 ? OVER : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));
+    if (c.body.kerb || c.over) c.over += ((halt < 16 && c.body.kerb ? OVER : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));
     if (p.lane) {
       const lane = p.lane, d = lane.stop - c.s - c.length / 2, bends = p.bends;
       if (bends) for (let k = 0; k < bends.length; k += 3) if (c.s < bends[k + 1] + 1 && bends[k] - c.s < 60) want = Math.min(want, Math.sqrt(bends[k + 2] * bends[k + 2] + 2 * 1.6 * Math.max(0, bends[k] - c.s)));
+      if (!c.next && lane.turns.length && p.len - c.s < 40) choose(c);   // a way that wasn't there: its tile may have come since
       if (i === 0 && c.next) {
         if (!c.go) {
           if (d < 40 && !c.since) c.since = now;
@@ -398,12 +541,14 @@ export default function start(raw: unknown, clock: () => number): Mover {
           else if (d < reach && (full || heldUp) && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { choose(c); c.stuck = 6; }   // jammed that way: another one
           if (!c.go) stop = Math.max(0.01, d);
         }
-        const v = c.next.speed;
-        want = Math.min(want, Math.sqrt(v * v + 2 * 1.6 * Math.max(0, p.len - c.s)));
-        if (c.go) beyond(c, p.len - c.s);
+        if (c.next) {
+          const v = c.next.speed;
+          want = Math.min(want, Math.sqrt(v * v + 2 * 1.6 * Math.max(0, p.len - c.s)));
+          if (c.go) beyond(c, p.len - c.s);
+        }
       } else if (!c.next) want = Math.min(want, 0.5 + Math.sqrt(2 * 1.6 * Math.max(0, p.len - c.s)));
     } else {
-      const to = p.turn!.to.on, last = to.length ? to[to.length - 1] : null;
+      const to = p.turn!.to!.on, last = to.length ? to[to.length - 1] : null;
       if (last) { const g = p.len - c.s + last.s - last.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = last.v; } }
       for (const o2 of p.turn!.from.lane!.turns) {                         // the car in front may just have turned another way
         if (o2 === p || !o2.on.length) continue;
@@ -413,7 +558,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     }
     // whoever is ahead on the own way is followed, whatever lane it is on
     const i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
-    for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o2 = pool[n]; if (o2 !== c && o2.path !== p) follow(c, o2); }
+    for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o2 = pool[n]; if (o2 !== c && o2.path !== p) behind(c, o2); }
     if (road.me.on) guest(c, road.me);
     if (road.her.on) guest(c, road.her);
     for (let k = 0; k < road.feet.n; k++) guest(c, road.feet.list[k]);
@@ -435,16 +580,19 @@ export default function start(raw: unknown, clock: () => number): Mover {
       const p = c.path;
       let to: Path;
       if (p.lane) {
-        if (!c.next) { drop(c); return; }                                  // out at the edge
+        if (!c.next) {                                                     // at an end of the map, or a way not here yet: gone where nobody sees it, else it waits
+          if (!seen(c.x, c.z, Math.hypot(c.x - EX, c.z - EZ))) { drop(c); return; }
+          c.s = p.len; c.v = 0; break;
+        }
         if (!c.go) { c.s = p.len; c.v = 0; break; }
         to = c.next;
-      } else to = p.turn!.to;
+      } else to = p.turn!.to!;
       out(p.on, c);
-      if (p.turn) { c.tail.push(p); c.tailLeft.push(c.length / 2); }       // the junction is free again once the tail is out
+      if (p.turn) { c.tail.push(p); c.tailLeft.push(c.length / 2 + p.turn.clear); }   // the junction is free again once the tail is out, and out of the way
       c.s -= p.len - (p.turn ? p.turn.skip : 0); c.prev = p; c.path = to;
       const n = to.on; n.push(c);
       for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
-      if (to.lane) { choose(c); c.halt = 0; c.wait = 0; }
+      if (to.lane) { c.next = null; choose(c); c.halt = 0; c.wait = 0; }
     }
   };
 
@@ -456,7 +604,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
     if (n && w > 0 && (n !== p || w > n.len)) {
       if (n !== p && w <= n.len) return at(n, w, out);
       w += n.turn!.skip - n.len;
-      return aside(n.turn!.to, w, n.turn!.trail, w, out);
+      return aside(n.turn!.to!, w, n.turn!.trail, w, out);
     }
     const t = l ? l.turn : null;
     if (t) {
@@ -491,7 +639,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
   };
   /** Stands on its four wheels; springs even out the road, the nose dips when braking, the body leans out of a bend (traffic.ts pose()). */
   const pose = (c: Car, born: boolean): void => {
-    const b = c.base / 2, fl = ground(c, c.s + b, 0), fr = ground(c, c.s + b, 2), rl = ground(c, c.s - b, 0), rr = ground(c, c.s - b, 2);
+    // far away the middle of the road will do (no leaning to the side)
+    const b = c.base / 2, near = born || c.d2 < NEAR_WHEELS, fl = ground(c, c.s + b, near ? 0 : 1), fr = near ? ground(c, c.s + b, 2) : fl, rl = ground(c, c.s - b, near ? 0 : 1), rr = near ? ground(c, c.s - b, 2) : rl;
     const a = born ? 0 : Math.max(-6, Math.min(3, (c.v - c.pv) / TICK));
     c.pv = c.v;
     const slope = clamp(Math.atan2((fl + fr - rl - rr) / 2, c.base), 0.42), lean = clamp(Math.atan2((fl + rl - fr - rr) / 2, 1.56), 0.26), sideways = (c.v * c.v * Math.tan(c.steer)) / c.base;
@@ -514,20 +663,52 @@ export default function start(raw: unknown, clock: () => number): Mover {
     first.fill(-1);
     for (let i = 0; i < N; i++) { const c = pool[i]; if (!c.live) continue; const k = (Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1)); after[i] = first[k]; first[k] = i; }
   };
-  /** Somewhere on a lane, `near` to `far` metres from the eye (anywhere when far < 0), with room: the car is added there. */
-  const tryAdd = (ex: number, ez: number, near: number, far: number, entry: boolean): boolean => {
+  /** Somewhere on a lane of a tile near the eye, where nobody sees it come (anywhere when `anyhow`), with room: a car is added there; a transit vehicle when `transit`. */
+  const tryAdd = (ex: number, ez: number, anyhow: boolean, transit: boolean): boolean => {
     let c: Car | null = null;
     for (const k of pool) if (!k.live && k.gone !== frame) { c = k; break; }      // a place given up this frame stays empty for it (the picture's memory)
-    if (!c) return false;
-    const lane = pick(entry ? edges : anywhere);
-    const s = entry ? Math.min(6, lane.len / 2) : 5 + rnd() * (lane.len - 10);
+    if (!c || !near.length) return false;
+    let lane: Path | null = null, line = -1, body: Body;
+    if (transit) {
+      let n = 0;
+      for (const t of near) n += t.transit.length;
+      if (!n) return false;
+      let x = Math.floor(rnd() * n);
+      for (const t of near) { if (x < t.transit.length) { [lane, line] = t.transit[x]; break; } x -= t.transit.length; }
+      if (line < 0) return false;
+      const list = kindOf[line], kind = routes[line].kind;
+      if (!list.length || kinds[kind] >= CAP[kind]) return false;
+      body = list[Math.floor(rnd() * list.length)];
+    } else {
+      let sum = 0;
+      for (const t of near) sum += t.total;
+      if (sum <= 0) return false;
+      let x = rnd() * sum, t: Tile = near[0];
+      for (const u of near) { t = u; if ((x -= u.total) < 0) break; }
+      const y = rnd() * t.total, cum = t.cum;
+      let lo = 0, hi = cum.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] <= y) lo = m + 1; else hi = m; }
+      lane = t.lanes[lo];
+      body = draw();
+    }
+    if (!lane) return false;
+    // somewhere behind its stop line and out of the box at its start, the whole body
+    const l = lane.lane!, half = body.length / 2, lo = Math.max(l.box, 2) + half, hi = Math.min(l.stop, lane.len) - half - 1;
+    if (hi < lo) return false;
+    const s = lo + rnd() * (hi - lo);
     at(lane, s, o);
     const d = Math.hypot(o.x - ex, o.z - ez);
-    if (far > 0 && (d < near || d > far)) return false;
-    if (far > 0 && (ex - o.x) * o.dx + (ez - o.z) * o.dz < 0.2 * d && rnd() < 0.7) return false;   // mostly cars that come this way
-    for (const k of lane.on) if (Math.abs(k.s - s) < 13) return false;
+    if (d > ALIVE - 20) return false;
+    if (!anyhow && !hidden(o.x, o.z, d)) return false;
+    if (!anyhow && d > SEEN && (ex - o.x) * o.dx + (ez - o.z) * o.dz < 0.2 * d && rnd() < 0.7) return false;   // mostly cars that come this way
+    for (const k of lane.on) if (Math.abs(k.s - s) < (k.length + body.length) / 2 + 4) return false;
+    for (const k of pool) if (k.live && (k.x - o.x) ** 2 + (k.z - o.z) ** 2 < ((k.length + body.length) / 2 + 3) ** 2) return false;   // nor on anybody of another lane
     if (road.me.on && (o.x - road.me.x) ** 2 + (o.z - road.me.z) ** 2 < 10 * 10) return false;   // not on top of the coupe
-    add(c, lane, s, draw(lane));
+    if (road.her.on && (o.x - road.her.x) ** 2 + (o.z - road.her.z) ** 2 < 6 * 6) return false;
+    // as fast as it can still stop behind whoever is ahead on its lane, or at its stop line
+    let room = l.stop - s - half;
+    for (const k of lane.on) if (k.s > s) room = Math.min(room, k.s - k.length / 2 - s - half - GAP);
+    add(c, lane, s, body, line, Math.sqrt(2 * DEC * 0.7 * Math.max(0, room)));
     return true;
   };
   const populate = (ex: number, ez: number): void => {
@@ -535,11 +716,19 @@ export default function start(raw: unknown, clock: () => number): Mover {
       if (!c.live) continue;
       if (c.v >= 0.3) c.still = now;
       const d = Math.hypot(c.x - ex, c.z - ez);
+      if (d > ALIVE) { drop(c); continue; }
+      if (seen(c.x, c.z, d)) continue;                                      // never taken away where one sees it
       const off = (c.x - ex) * c.hx + (c.z - ez) * c.hz;
-      if (d > FAR + 40 || (d > GONE && off > 0.3 * d) || (now - c.still > JAM && d > NEAR + 20)) drop(c);   // gone away, or part of a jam nobody sees
-      else if (live > want && d > NEAR + 20 && off > 0) drop(c);                // fewer at night: those driving off
+      if ((d > GONE && off > 0.3 * d) || (now - c.still > JAM && d > CLOSE)) drop(c);   // gone away, or part of a jam nobody sees
+      else if (c.line >= 0 && c.path.lane && !c.route!.has(c.path.id)) drop(c);        // a bus off its line
+      else if (live > want && d > NEAR && off > 0) drop(c);                // fewer at night: those driving off
     }
-    for (let tries = live < want * 0.8 ? 24 : 6; tries > 0 && live < want; tries--) tryAdd(ex, ez, NEAR, FAR, (tries & 1) === 0);
+    let transit = CAP.bus + CAP.streetcar + CAP.cable - kinds.bus - kinds.streetcar - kinds.cable;
+    for (let tries = live < want * 0.8 ? 24 : 6; tries > 0 && live < want; tries--) {
+      const tr = transit > 0 && (tries & 3) === 0;
+      if (tr) transit--;
+      tryAdd(ex, ez, false, tr);
+    }
   };
 
   // ---- one step of a quarter of the cars
@@ -557,33 +746,76 @@ export default function start(raw: unknown, clock: () => number): Mover {
       c.t1 = now;
     }
   };
+  /** The first cars, and those after a jump: anywhere round the eye, and some seconds of driving before anybody looks. */
+  let filled = false;
+  const fill = (ex: number, ez: number): void => {
+    const end = now;
+    now = end - WARM; T = data.start + now;
+    for (let tries = N * 8; tries > 0 && live < want; tries--) tryAdd(ex, ez, true, (tries & 7) === 0);
+    for (let k = 0; now < end; now += TICK / 4, k = (k + 1) & 3) { T = data.start + now; quarter(k, ex, ez); }
+    now = end; T = data.start + end;
+    filled = true;
+  };
 
-  // the first cars stand anywhere, and drive for a while before anybody looks; at time 0 the signals show what they show at `start` (as part props drew them)
-  const skew = 12, at0 = data.start - skew;
-  T = at0;
-  for (let tries = N * 8; tries > 0 && live < want; tries--) tryAdd(0, 0, 0, -1, false);
-  let next = 0, k = 0;
-  while (now < skew) { now += TICK / 4; T = at0 + now; quarter(k, 0, 0); k = (k + 1) & 3; }
-  next = now;
+  // ---- lenses: the heads nearest the eye, a place each for as long as they are near
+  const cand: Head[] = [];
+  let lensAt = -1;
+  const aim = (ex: number, ez: number): void => {
+    for (let s = 0; s < LENSES; s++) {
+      const h = lensOf[s];
+      if (!h) continue;
+      h.d2 = (h.x - ex) ** 2 + (h.z - ez) ** 2;
+      if (h.d2 > (LENS_NEAR + 20) ** 2) { lensOf[s] = null; h.slot = -1; lensFreed[s] = frame; }
+    }
+    cand.length = 0;
+    for (const t of near) {
+      if (t.d > LENS_NEAR) break;
+      for (const h of t.heads) { if (h.slot >= 0) continue; h.d2 = (h.x - ex) ** 2 + (h.z - ez) ** 2; if (h.d2 < LENS_NEAR * LENS_NEAR) cand.push(h); }
+    }
+    cand.sort((a, b) => a.d2 - b.d2);
+    let s = 0;
+    for (const h of cand) {
+      while (s < LENSES && (lensOf[s] || lensFreed[s] === frame)) s++;
+      if (s < LENSES) { lensOf[s] = h; h.slot = s; continue; }
+      // none free: the farthest gives its place up if this one is much nearer (taken the next time: a place given up stays empty for a frame)
+      let far = -1;
+      for (let k = 0; k < LENSES; k++) { const g = lensOf[k]; if (g && (far < 0 || g.d2 > lensOf[far]!.d2)) far = k; }
+      if (far >= 0 && lensOf[far]!.d2 > h.d2 * 2.5) { lensOf[far]!.slot = -1; lensOf[far] = null; lensFreed[far] = frame; }
+      break;
+    }
+  };
 
-  // ---- lenses
-  const carL = data.carLenses.map((l) => ({ plan: data.plans.find((p) => p.id === l.plan)!, segs: l.segs }));
-  const pedL = data.pedLenses.map((l) => ({ ...l, g: groups.get(l.group) ?? null }));
-  const slots = N * 4 + DRIVERS + carL.length + pedL.length;
+  const slots = N * 4 + DRIVERS + LENSES;
   /** who sits in which driver's place */
   const seats: (Car | null)[] = new Array(DRIVERS).fill(null), freed = new Int32Array(DRIVERS).fill(-1);
-  let lamps = false, hour = 12, lastHour = -1;
+  let lamps = false, hour = 12, lastHour = -1, next = 0, k = 0, lastX = 0, lastZ = 0, any = false;
   const beams = Array.from({ length: LAMPS * 2 }, () => ({ pos: [0, 0, 0], dir: [0, 0, 1], lumens: LAMP.lumens, color: LAMP.color, angle: LAMP.angle })), best: Car[] = [];
+  T = data.start;
 
-  return {
+  const mover = {
     slots,
+    /** for tests: what the car in each place is doing */
+    look: (i: number) => { const c = pool[i]; return c && c.live ? { id: c.id, kind: c.body.kind, path: c.path.id, lane: !!c.path.lane, s: +c.s.toFixed(2), len: +c.path.len.toFixed(2), stop: c.path.lane ? c.path.lane.stop : -1, next: c.next ? c.next.id : -1, go: c.go, v: +c.v.toFixed(2), line: c.line, halt: c.halt, prev: c.prev ? c.prev.id : -1 } : null; },
     step(time: number, _dt: number, eye: [number, number, number], put: Put) {
-      const t = time + skew, ex = eye[0], ez = eye[2];
+      const t = time, ex = eye[0], ez = eye[2];
       frame++;
+      EX = ex; EZ = ez;
+      if (any && Math.hypot(ex - lastX, ez - lastZ) > JUMP) { for (const c of pool) if (c.live) drop(c); filled = false; }   // a jump: start anew
+      lastX = ex; lastZ = ez; any = true;
+      // tiles: a few paths of one that came, and every so often which should be here
+      if (building) { if (build(building, BUDGET)) building = null; }
+      else if (came.length) {
+        const [key, d] = came.shift()!, [i, j] = key.split('_').map(Number);
+        if (!tiles.has(key) && boxD(i, j, ex, ez) < FORGET) { building = newTile(key, i, j, d); if (build(building, BUDGET)) building = null; }
+        else asked.delete(key);
+      }
+      if (frame % 8 === 1 || !filled) tend(ex, ez);
+      if (!filled && ready) { now = t; fill(ex, ez); next = t; }
       if (t - next > 1) next = t;                                         // after a long pause no catching up
-      while (next <= t) { next += TICK / 4; now = next; T = at0 + now; quarter(k, ex, ez); k = (k + 1) & 3; }
-      now = t; T = at0 + t;
+      while (next <= t) { next += TICK / 4; now = next; T = data.start + now; if (filled) quarter(k, ex, ez); k = (k + 1) & 3; }
+      now = t; T = data.start + t;
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; lamps = hour > 16.9 || hour < 7.2; want = crowd(hour); }
+      if (time - lensAt > 0.5 || time < lensAt) { lensAt = time; aim(ex, ez); }
       // cars: one step behind, between their last two
       const R = t - TICK, flash = (time * 1.6) % 1;
       let shown = 0;
@@ -605,7 +837,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
           M[0] = X0; M[1] = Y0; M[2] = Z0; M[3] = x; M[4] = X1; M[5] = Y1; M[6] = Z1; M[7] = y; M[8] = X2; M[9] = Y2; M[10] = Z2; M[11] = z;
           const near = c.d2 < NEAR_WHEELS;
           c.near = near; c.drawn = c.rest;
-          if (near || !b.whole) {
+          if (b.wheel && b.hubs && (near || !b.whole)) {
             // wheels: spin about the axle; the front ones steer about their hub
             const st = P0[6] + (P1[6] - P0[6]) * A, sp0 = P0[7] + (P1[7] - P0[7]) * A;
             const cs = near ? Math.cos(sp0) : 1, ss = near ? Math.sin(sp0) : 0, ct = near ? Math.cos(st) : 1, sn = near ? Math.sin(st) : 0;
@@ -639,7 +871,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
         }
         const lit = lamps && hour > 16.9 + c.dusk || lamps && hour < 7.2 - c.dusk, blinkOn = c.blink !== 0 && (flash + c.beat) % 1 < 0.5;
         const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && c.blink < 0 ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
-        if (c.near || !b.whole) {
+        if (!b.wheel || !b.rear) put(slot, b.mesh, M, word);
+        else if (c.near || !b.whole) {
           put(slot, b.mesh, M, word);
           put(slot + 1, b.wheel, c.m[1], word);
           put(slot + 2, b.wheel, c.m[2], word);
@@ -663,23 +896,16 @@ export default function start(raw: unknown, clock: () => number): Mover {
         seats[j] = c; c.seat = j;
       }
       for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && c.d2 < SEATED * 1.2) put(N * 4 + j, c.who, c.m[4]); }
-      // lenses: the car heads of each plan as its cycle says, the hands and figures for people on foot as their group's green
-      let s = N * 4 + DRIVERS;
-      for (const l of carL) {
-        const p = l.plan, u = (((T + p.offset) % p.cycle) + p.cycle) % p.cycle;
-        let mesh: string | null = null;
-        for (const g of l.segs) if (u < g[0]) { mesh = g[1]; break; }
-        if (mesh) put(s, mesh, ID);
-        s++;
-      }
-      const blink = Math.floor(T * 2) % 2;
-      for (const l of pedL) {
-        const c = light(l.g), mesh = c !== GREEN ? l.hand : left > data.clear ? l.walk : blink ? l.flash : l.count;
-        if (mesh) put(s, mesh, ID);
-        s++;
+      // lenses: a car head as its plan says, a head for people on foot as its group's green: walk, then the count with the hand flashing, else the hand
+      const base = N * 4 + DRIVERS, blink = Math.floor(T * 2) % 2;
+      for (let s = 0; s < LENSES; s++) {
+        const h = lensOf[s];
+        if (!h) continue;
+        const c = light(h.group), F = h.form, mesh = !h.ped ? F[c === GREEN ? 2 : c === YELLOW ? 1 : 0] : c !== GREEN ? F[4] : left > data.clear ? F[3] : blink ? F[5] : F[6];
+        if (mesh) put(base + s, mesh, h.m);
       }
     },
-    lights(add) {
+    lights(add: Parameters<NonNullable<Mover["lights"]>>[0]) {
       if (!lamps) return;
       // the nearest cars with their lamps on, two beams each, a little down the road
       best.length = 0;
@@ -702,4 +928,5 @@ export default function start(raw: unknown, clock: () => number): Mover {
       }
     },
   };
+  return mover satisfies Mover;
 }
