@@ -585,6 +585,48 @@ WELL, ROOM, MOST = 1.2, .25, 2.5                               # fine/build.py: 
 DOWNTOWN = (250.0, -300.0)                                     # world x, z: east and north of it most wells have grates (the nine tiles: trees.py's rule)
 
 
+def ground_grid(i, j):
+    """the heights of tile i, j as the build will draw its ground: GROUND's fine ground.bin where it is made, else its plain ground.pak
+    (engine/src/groundpak.ts; the predictor's residuals summed along both ways give the steps back): 1024 x 1024 cells of 25 cm from the
+    tile's south-west corner, rows along z, under houses the nearest cell's. -> function (x, z) -> y, or None without either"""
+    from scipy.ndimage import distance_transform_edt
+    env = [Path(os.environ["SF_PARTS"])] if os.environ.get("SF_PARTS") else []
+    h = None
+    for base in dict.fromkeys(env + [SF / "engine/parts"]):
+        f = base / f"ground@{i}_{j}" / "ground.bin"
+        if f.exists():
+            h = np.fromfile(f, dtype=np.float32, count=1024 * 1024).reshape(1024, 1024)
+            break
+    if h is None:
+        for base in dict.fromkeys(env + [SF / "engine/parts_plain"]):
+            f = base / f"ground@{i}_{j}" / "ground.pak"
+            if f.exists():
+                import gzip
+                raw = gzip.decompress(f.read_bytes())
+                if raw[:4] != b"SFG1":
+                    continue
+                n = int(np.frombuffer(raw, np.uint32, 1, 4)[0])
+                base_, step = (float(v) for v in np.frombuffer(raw, np.float32, 2, 20))
+                N = n * n
+                k = np.frombuffer(raw, np.uint8, N, 32).reshape(n, n)
+                z = np.frombuffer(raw, np.uint8, N, 32 + N).astype(np.int64) | (np.frombuffer(raw, np.uint8, N, 32 + 2 * N).astype(np.int64) << 8)
+                q = np.cumsum(np.cumsum(np.where(z & 1, -((z + 1) >> 1), z >> 1).reshape(n, n), 0), 1) & 0xFFFF
+                h = (base_ + step * q).astype(np.float32)
+                h[k == 255] = np.nan
+                break
+    if h is None or np.isnan(h).all():
+        return None
+    h = h[tuple(distance_transform_edt(np.isnan(h), return_distances=False, return_indices=True))]
+    x0, z0 = T.ORIGIN_X + T.TILE * (i - .5), T.ORIGIN_Z + T.TILE * (j - .5)
+
+    def at(x, z):
+        fx, fz = (x - x0) * 4 - .5, (z - z0) * 4 - .5
+        c, r = min(1022, max(0, int(math.floor(fx)))), min(1022, max(0, int(math.floor(fz))))
+        tx, tz = min(1, max(0, fx - c)), min(1, max(0, fz - r))
+        return float((h[r, c] * (1 - tx) + h[r, c + 1] * tx) * (1 - tz) + (h[r + 1, c] * (1 - tx) + h[r + 1, c + 1] * tx) * tz)
+    return at
+
+
 def ground_wells(i, j):
     """GROUND's wells round tile i, j (places.json of its fine ground parts, the tile and its eight neighbours), or None when the tile itself
     has no fine ground yet"""
@@ -639,7 +681,7 @@ def bed_holds(G, r, trunk):
     return bool(np.isfinite(G.HB(r["x"] + rr * np.cos(a), r["z"] + rr * np.sin(a))[0]).all())
 
 
-def coming_well(G, r, trunk):
+def coming_well(G, r, trunk, grid=None):
     """the well GROUND's fine ground will make for a street tree on the walk that no bed holds (fine/build.py tree_wells), for a tile whose
     ground is not made yet: a square of side 2 h along the kerb, moved back from the road by up to 1 m where the tree stands nearer to it than
     h + 35 cm. The tree goes to its middle, so that GROUND's well is made round it there and nothing moves again. None without a road near"""
@@ -653,7 +695,7 @@ def coming_well(G, r, trunk):
     n = (p - G.roads.data[k]) / d                              # away from the road
     e = np.array([-n[1], n[0]])                                # along the kerb
     c = p + min(max(0.0, .35 + h - d), 1.0) * n
-    yw = G.HG(np.array([c[0]]), np.array([c[1]]))[0][0] if G.HG else np.nan
+    yw = grid(c[0], c[1]) if grid is not None else G.HG(np.array([c[0]]), np.array([c[1]]))[0][0] if G.HG else np.nan
     if not np.isfinite(yw):
         return None
     ring = [(c + h * (sa * e + sb * n)).round(3).tolist() for sa, sb in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
@@ -730,6 +772,11 @@ def make_tile(i, j, finish, bark):
     G.stand(R)
     W = ground_wells(i, j)                                     # GROUND's wells where its fine ground of the tile is made (either finish stands on it then)
     in_wells = into_wells(R, W) if W else 0
+    grid = ground_grid(i, j)                                   # and the heights the build will draw (round7's meshes where GROUND has made none)
+    if grid is not None:
+        for r in R:
+            if r["on"] != "far":
+                r["y"] = round(grid(r["x"], r["z"]), 3)
     for r in R:
         r["look"] = pick_look(r)
     # the tile's looks, counted once, within its budget: the least used go to their species' nearest look kept
@@ -790,7 +837,7 @@ def make_tile(i, j, finish, bark):
             if W is not None:
                 w = r.get("_well")
             elif finish == "fine" and (r["on"] == "sidewalk" or (r["on"] == "bed" and not bed_holds(G, r, tr))):   # the wells to come
-                w = coming_well(G, r, tr)
+                w = coming_well(G, r, tr, grid)
                 if w is not None:
                     r["x"], r["z"] = w["x"], w["z"]
                     pits["coming well"] += 1
