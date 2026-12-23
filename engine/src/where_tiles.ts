@@ -5,8 +5,10 @@
  * (x0, z0, step, n, base) and where its blocks lie (`at`: heights, kinds, solid as [offset, bytes]), then the blocks, each on a 4-byte boundary:
  *   heights  n * n u16: steps of `scale` metres (0.001, or 0.002 on a tile that rises more than 65 m) above `base` (65535: no ground, in a house), sample (c, k) at (x0 + c step, z0 + k step), scene coordinates, the first and last rows and columns on the
  *            tile's borders; each stored as its difference (mod 65536) from the plane through the ones left, below and below left (solid.ts unpack())
- *   kinds    n * n u8: 0 other ground, 1 road, 2 kerb top, 3 walk, 255 none
+ *   kinds    n * n u8: 0 other ground, 1 road, 2 kerb top, 3 walk, 4 water (engine/src/groundpak.ts), 255 none
  *   solid    the tile's collision map, SOL2 (solid.ts), its positions from `solidAt` (the tile's middle) where the head says so
+ * The water (kind 4) is put to the map here as heavy boxes as high as anything: she and the coupe stop at its edge as at a wall (her.ts push(), drive.ts bump()), while
+ * the camera, which looks only for outlines (solid.ts inside()), goes out over it. So is a tile of the bay that has no file.
  */
 import { Solid, type SolidArrays } from "./solid.ts";
 
@@ -35,7 +37,69 @@ export function openTile(buf: ArrayBuffer): Tile {
     const [ox, oz] = head.solidAt ?? [0, 0], C = map.circles, B = map.boxes, V = map.corners;                  // back to scene coordinates
     if (ox || oz) { for (let q = 0; q < C.length; q += 5) { C[q] += ox; C[q + 1] += oz; } for (let q = 0; q < B.length; q += 8) { B[q] += ox; B[q + 1] += oz; } for (let q = 0; q < V.length; q += 2) { V[q] += ox; V[q + 1] += oz; } map.x0 += ox; map.z0 += oz; }
   }
+  const wet = waterBoxes(k, n, head.x0, head.z0, head.step);
+  if (wet.length) map = withHeavy(map, wet);
   return { i: head.tile[0], j: head.tile[1], x0: head.x0, z0: head.z0, step: head.step, n, base: head.base, scale: head.scale ?? 0.001, h, k, map };
+}
+
+/** the kind of water; samples of it joined together fewer than this (a speck, not a pond one sees) are no wall */
+export const WATER = 4;
+const LEAST_WATER = 12;
+
+/**
+ * The water of a grid of kinds (n * n samples `step` apart from (x0, z0)) as boxes (8 numbers each as solid.ts has them: x, z, half along z, half across x, cos, sin, lo,
+ * hi), each sample standing for the square of `step` round it: runs of water in a row, and the same run in the rows after it, one box. Open water is one box; a
+ * shore that runs aslant is a stair of them half a metre high.
+ */
+export function waterBoxes(k: Uint8Array, n: number, x0: number, z0: number, step: number): Float32Array {
+  const N = n * n;
+  let any = false;
+  for (let o = 0; o < N; o++) if (k[o] === WATER) { any = true; break; }
+  if (!any) return new Float32Array(0);
+  const wet = new Uint8Array(N), seen = new Uint8Array(N), stack = new Int32Array(N), group = new Int32Array(N);
+  for (let o = 0; o < N; o++) wet[o] = k[o] === WATER ? 1 : 0;
+  for (let o = 0; o < N; o++) {
+    if (!wet[o] || seen[o]) continue;
+    let top = 0, m = 0; stack[top++] = o; seen[o] = 1;
+    while (top) {
+      const q = stack[--top], c = q % n; group[m++] = q;
+      if (c > 0 && wet[q - 1] && !seen[q - 1]) { seen[q - 1] = 1; stack[top++] = q - 1; }
+      if (c < n - 1 && wet[q + 1] && !seen[q + 1]) { seen[q + 1] = 1; stack[top++] = q + 1; }
+      if (q >= n && wet[q - n] && !seen[q - n]) { seen[q - n] = 1; stack[top++] = q - n; }
+      if (q < N - n && wet[q + n] && !seen[q + n]) { seen[q + n] = 1; stack[top++] = q + n; }
+    }
+    if (m < LEAST_WATER) for (let e = 0; e < m; e++) wet[group[e]] = 0;
+  }
+  const out: number[] = [];
+  const close = (c0: number, c1: number, r0: number, r1: number) => {
+    const ax = x0 + (c0 - 0.5) * step, bx = x0 + (c1 + 0.5) * step, az = z0 + (r0 - 0.5) * step, bz = z0 + (r1 + 0.5) * step;
+    out.push((ax + bx) / 2, (az + bz) / 2, (bz - az) / 2, (bx - ax) / 2, 1, 0, WALL_LO, WALL_HI);
+  };
+  // the runs still open (first column, last column, first row), by their first column
+  let open: number[] = [];
+  for (let r = 0; r <= n; r++) {
+    const next: number[] = [];
+    let p = 0;
+    for (let c = 0; r < n && c < n;) {
+      if (!wet[r * n + c]) { c++; continue; }
+      const c0 = c; while (c < n && wet[r * n + c]) c++;
+      const c1 = c - 1;
+      while (p < open.length && open[p] < c0) { close(open[p], open[p + 1], open[p + 2], r - 1); p += 3; }
+      if (p < open.length && open[p] === c0 && open[p + 1] === c1) { next.push(c0, c1, open[p + 2]); p += 3; } else next.push(c0, c1, r);
+    }
+    for (; p < open.length; p += 3) close(open[p], open[p + 1], open[p + 2], r - 1);
+    open = next;
+  }
+  return Float32Array.from(out);
+}
+
+/** A tile's map with these boxes among its heavy ones (a map of them alone where it had none); its own cells are no longer kept: merge() makes them anew. */
+function withHeavy(m: SolidArrays | null, add: Float32Array): SolidArrays {
+  const none = { start: new Uint32Array(1), list: new Uint32Array(0), nx: 0, nz: 0 };
+  if (!m) return { circles: new Float32Array(0), boxes: add, polys: new Uint32Array(0), corners: new Float32Array(0), x0: 0, z0: 0, cell: CELL, ...none, heavyCircles: 0, heavyBoxes: add.length / 8 };
+  const b = new Float32Array(m.boxes.length + add.length), h = m.heavyBoxes * 8;
+  b.set(m.boxes.subarray(0, h)); b.set(add, h); b.set(m.boxes.subarray(h), h + add.length);
+  return { ...m, ...none, boxes: b, heavyBoxes: m.heavyBoxes + add.length / 8 };
 }
 
 /** cells of the merged map, metres */
@@ -45,17 +109,19 @@ const WALL_LO = -1000, WALL_HI = 10000;
 
 /**
  * One map out of the tiles' maps, in a box of tiles [i0, i1] x [j0, j1] and a little more for what hangs over (Solid.take() reads it): heavy circles and boxes of all tiles
- * first, then the light ones, outlines one after the other. Tiles of the box that are `shut` (not there yet, or with nothing to stand on) are each an outline as high as
- * anything: one can't go there, and the camera doesn't look in.
+ * first, then the light ones, outlines one after the other. Tiles of the box that are `shut` (not there yet, or their file failed) are each an outline as high as
+ * anything: one can't go there, and the camera doesn't look in. Those of the `sea` (no file: the bay, or beyond the city) are each a heavy box as high as anything: one
+ * can't go there either, but the camera goes out over it as over the water of a tile.
  */
-export function merge(tiles: Tile[], shut: [number, number][], box: [number, number, number, number]): SolidArrays {
-  let hc = 0, lc = 0, hb = 0, lb = 0, np = shut.length, nv = shut.length * 4;
+export function merge(tiles: Tile[], shut: [number, number][], box: [number, number, number, number], sea: [number, number][] = []): SolidArrays {
+  let hc = 0, lc = 0, hb = sea.length, lb = 0, np = shut.length, nv = shut.length * 4;
   for (const t of tiles) {
     const m = t.map; if (!m) continue;
     hc += m.heavyCircles; lc += m.circles.length / 5 - m.heavyCircles; hb += m.heavyBoxes; lb += m.boxes.length / 8 - m.heavyBoxes; np += m.polys.length / 4; nv += m.corners.length / 2;
   }
   const C = new Float32Array((hc + lc) * 5), B = new Float32Array((hb + lb) * 8), P = new Uint32Array(np * 4), PH = new Float32Array(P.buffer), V = new Float32Array(nv * 2);
   let ch = 0, cl = hc, bh = 0, bl = hb, pp = 0, vv = 0;
+  for (const [i, j] of sea) { B.set([i * TILE, j * TILE, TILE / 2, TILE / 2, 1, 0, WALL_LO, WALL_HI], bh * 8); bh++; }
   for (const t of tiles) {
     const m = t.map; if (!m) continue;
     const nc = m.circles.length / 5, nb = m.boxes.length / 8;

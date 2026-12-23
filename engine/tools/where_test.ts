@@ -3,13 +3,14 @@
  *   node engine/tools/where_test.ts [folder of walk@i_j parts, default $SF_WALK_OUT or ../parts_plain] [--box i,j]
  * For every tile: bytes (raw and packed), time to open, how much has no ground, the kinds, the heights, the collision map's shapes. Then: neighbours agree on their shared
  * border; a box of 3 x 3 tiles round --box (default 0,0) put together as where.worker.ts does it, the missing ones shut, and asked as her and the coupe ask it (inside, query,
- * height); and the known places (places.ts): ground and kind under her feet and under the coupe where their tiles are there.
+ * height); the water (kind 4) as walls: where she would touch them over water and on land near it; and the known places (places.ts): ground and kind under her feet and
+ * under the coupe where their tiles are there.
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { gzipSync } from "node:zlib";
-import { openTile, merge, tileOf, type Tile } from "../src/where_tiles.ts";
+import { openTile, merge, tileOf, waterBoxes, WATER, type Tile } from "../src/where_tiles.ts";
 import { Solid } from "../src/solid.ts";
 import { PLACES } from "../src/places.ts";
 
@@ -63,6 +64,27 @@ let inHouse = 0, asked = 0, touches = 0; const q0 = performance.now();
 for (let z = bj * 256 - 127; z < bj * 256 + 127; z += 2) for (let x = bi * 256 - 127; x < bi * 256 + 127; x += 2) { asked++; const y = height(x, z); if (S.inside(x, z, (y === y ? y : 0) + 1)) inHouse++; touches += S.query(x, z, 0, 1, 0.25, 0.25, (y === y ? y : 0) + 0.05, (y === y ? y : 0) + 1.7, 1) ? 1 : 0; }
 const qMs = performance.now() - q0;
 console.log(`middle tile, every 2 m: ${pct(inHouse, asked)} inside an outline, ${pct(touches, asked)} touch something as she would; ${((qMs * 1000) / asked / 2).toFixed(2)} us an ask`);
+
+// the water as walls (where_tiles.ts waterBoxes): of the tiles with water, her body (0.25 m) over every third sample of water, and on land a metre or more from it
+console.log("\nwater (kind 4) as walls: tile, samples of water, boxes, ms; where she touches them: over water, on land 1 m or more from it, on land within 1 m");
+let wetAll = 0, wetHit = 0, dryAll = 0, dryHit = 0;
+for (const t of tiles.values()) {
+  const n = t.n; let wet = 0; for (let o = 0; o < n * n; o++) if (t.k[o] === WATER) wet++;
+  if (!wet) continue;
+  const w0 = performance.now(), wb = waterBoxes(t.k, n, t.x0, t.z0, t.step), wMs = performance.now() - w0;
+  const W = new Solid(null); W.take(merge([{ ...t, map: { circles: new Float32Array(0), boxes: wb, polys: new Uint32Array(0), corners: new Float32Array(0), x0: 0, z0: 0, cell: 8, nx: 0, nz: 0, start: new Uint32Array(1), list: new Uint32Array(0), heavyCircles: 0, heavyBoxes: wb.length / 8 } }], [], [t.i, t.i, t.j, t.j]));
+  let a = 0, ah = 0, b = 0, bh = 0, c = 0, ch = 0;
+  for (let r = 1; r < n - 1; r += 3) for (let q = 1; q < n - 1; q += 3) {
+    const o = r * n + q, x = t.x0 + q * t.step, z = t.z0 + r * t.step, hit = W.query(x, z, 0, 1, 0.25, 0.25, 0, 2, 1) > 0;
+    if (t.k[o] === WATER) { a++; if (hit) ah++; continue; }
+    if (t.k[o] === 255) continue;
+    let near = false; for (let dr = -2; dr <= 2 && !near; dr++) for (let dq = -2; dq <= 2; dq++) { const rr = r + dr, qq = q + dq; if (rr >= 0 && qq >= 0 && rr < n && qq < n && t.k[rr * n + qq] === WATER) { near = true; break; } }
+    if (near) { c++; if (hit) ch++; } else { b++; if (hit) bh++; }
+  }
+  wetAll += a; wetHit += ah; dryAll += b; dryHit += bh;
+  console.log(`  ${`${t.i},${t.j}`.padEnd(8)} ${String(wet).padStart(7)} ${String(wb.length / 8).padStart(5)} ${wMs.toFixed(1).padStart(5)}   over water ${pct(ah, a).padStart(6)}, on land ${pct(bh, b).padStart(5)}, within 1 m ${pct(ch, c).padStart(6)}`);
+}
+if (wetAll) console.log(`  all: over water ${pct(wetHit, wetAll)} touch, on land 1 m or more from it ${pct(dryHit, dryAll)}`);
 
 console.log("\nplaces (her feet; the coupe):");
 for (const p of PLACES) {

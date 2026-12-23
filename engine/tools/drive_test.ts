@@ -7,6 +7,8 @@
  *   yield    the coupe standing in a lane of Columbus Avenue: the traffic queues behind it and never runs into it
  *   spread   the traffic over all it covers: the eye in the middle of each tile and going across; cars round it, none half a metre in another, a frame's step
  *   crash    into a house's wall at 40 km/h, square and at a slant: it stops at the wall, never goes through, and the slanting knock turns it
+ *   loading  towards a street still on its way (moves/short.ts) at 60 to 230 km/h with the gas held down, seen from as far as it looks and seen late: it slows
+ *            gently, stands a few metres short of it, never runs into the wall there (a tile that isn't there is one: where_tiles.ts merge())
  *   lap      round the block from where it waits (always the next turn right along the traffic's lanes), on the part's ground and its solid map, as fast as it
  *            goes without touching anything: lap time, the most g it pulls, how far it strays from the lanes
  *   time     how long a step takes (60 steps a second), and that it makes (next to) nothing new on the heap
@@ -25,6 +27,8 @@ import { fileURLToPath } from "node:url";
 import { Drive, type Controls, type Ground } from "../src/drive.ts";
 import { Solid, grid, unpack, type Heights, type Pack } from "../src/solid.ts";
 import { road } from "../src/road.ts";
+import { short, EASE } from "../src/moves/short.ts";
+import { merge } from "../src/where_tiles.ts";
 
 const args = process.argv.slice(2), opt = (k: string) => (args.includes(`--${k}`) ? args[args.indexOf(`--${k}`) + 1] : null), only = opt("only");
 const dir = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "scratch-ref/sf-drive/engine/scene/columbus12");
@@ -285,6 +289,38 @@ if (want("crash")) {
     out.push(`${slant} degrees: met it at ${hitV.toFixed(0)} km/h (knock ${knock.toFixed(1)} m/s), at most ${(Math.max(0, through) * 100).toFixed(0)} cm into it, turned ${turned.toFixed(1)} degrees, ${car.pose.speed.toFixed(2)} m/s 3 s later`);
   }
   say("crash", ok, out.join("; "));
+}
+
+if (want("loading")) {
+  // flat ground; tile (0, 3) still on its way: its south edge at z = 640, an outline as high as anything there as where.worker.ts makes it
+  const wall = new Solid(null), EDGE = 640, out: string[] = [];
+  wall.take(merge([], [[0, 3]], [0, 0, -1, 3]));
+  let ok = true;
+  for (const [kmh, seen] of [[60, 0], [120, 0], [180, 0], [230, 0], [100, 120], [100, 60]]) {
+    const car = new Drive(flat, wall);
+    car.place(0, EDGE - 4000, 0);
+    // the street ahead is on its way from when it goes as fast as wanted (seen 0: from as far as the coupe looks; else from `seen` metres before the edge on)
+    let armed = false, t = 0, worst = 0, knock = 0, stood = NaN, slowFrom = NaN, fromV = 0;
+    const back: number[] = [];
+    const ahead = (_x: number, z: number, _ux: number, uz: number, most: number) => { const d = uz > 1e-6 ? (EDGE - z) / uz : Infinity; return armed && (!seen || d <= seen) && d <= most ? d : Infinity; };
+    for (; t < 300; t += DT) {
+      // the one who drives holds the speed wanted with the gas, and keeps the gas down once the street ahead is on its way
+      if (!armed && car.pose.kmh >= kmh && EDGE - car.pose.z < 3000) armed = true;
+      set(car.pose.kmh < kmh ? 1 : 0, 0, 0);
+      const c = short(car, input, ahead);
+      if (c && Number.isNaN(slowFrom)) { slowFrom = EDGE - (car.pose.z + car.layout.centre); fromV = car.pose.kmh; }
+      if (c) input.gas = 1;
+      car.step(DT, c ? short(car, input, ahead) ?? input : input);
+      knock = Math.max(knock, car.crash);
+      // how fast it slows, over a quarter of a second
+      back.push(car.pose.speed); if (back.length > 15) { const a = (back.shift()! - car.pose.speed) / (15 * DT); if (!Number.isNaN(slowFrom)) worst = Math.max(worst, a); }
+      if (armed && car.pose.speed < 0.05) { stood = EDGE - (car.pose.z + car.layout.centre + car.layout.size[2]); break; }
+    }
+    const good = knock === 0 && stood > 0.5 && stood < 8 && (seen ? true : worst < EASE * 1.6);
+    ok &&= good;
+    out.push(`${kmh} km/h${seen ? ` seen ${seen} m before` : ""}: slows from ${slowFrom.toFixed(0)} m at ${fromV.toFixed(0)} km/h, at most ${(worst / G).toFixed(2)} g, stands ${stood.toFixed(1)} m short${knock ? `, KNOCK ${knock.toFixed(1)} m/s` : ""}`);
+  }
+  say("loading", ok, out.join("; "));
 }
 
 if (want("lap")) {
