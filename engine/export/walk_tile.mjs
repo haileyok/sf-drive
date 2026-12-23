@@ -47,6 +47,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { PARTS, ORIGIN } from './part.mjs';
 import { encode, round, stepOf } from './solid_file.mjs';
 import { BODY, LEAST, DOOR } from './coupe_walk.mjs';
+import { crowdTile } from './crowd_tile.mjs';
 
 const PLAIN = process.env.SF_PARTS_PLAIN ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts_plain');
 const FINISH = process.env.SF_FINISH || 'fine';
@@ -943,9 +944,16 @@ function tile(i, j) {
   rmSync(fresh, { recursive: true, force: true });
   mkdirSync(fresh, { recursive: true });
   writeFileSync(join(fresh, 'walk.bin'), file);
-  writeFileSync(join(fresh, 'part.json'), JSON.stringify({ part: name, walk: 'walk.bin', meshes: [], instances: [], materials: [] }));
+  // where the crowd walks in the tile (crowd_tile.mjs), with the same ground
+  const crowd = crowdTile(i, j, groundPoint);
+  if (crowd) writeFileSync(join(fresh, 'crowd.bin'), crowd.file);
+  writeFileSync(join(fresh, 'part.json'), JSON.stringify({ part: name, walk: 'walk.bin', ...(crowd ? { crowd: 'crowd.bin' } : {}), meshes: [], instances: [], materials: [] }));
   if (!existsSync(dir)) renameSync(fresh, dir);
-  else { for (const f of ['walk.bin', 'part.json']) renameSync(join(fresh, f), join(dir, f)); rmSync(fresh, { recursive: true, force: true }); }
+  else {
+    for (const f of ['walk.bin', 'part.json', ...(crowd ? ['crowd.bin'] : [])]) renameSync(join(fresh, f), join(dir, f));
+    if (!crowd) rmSync(join(dir, 'crowd.bin'), { force: true });
+    rmSync(fresh, { recursive: true, force: true });
+  }
 
   const gz = gzipSync(file, { level: 9 }).length;
   const goneText = Object.entries(gone).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || 'nothing';
@@ -957,6 +965,7 @@ function tile(i, j) {
     kept: Object.fromEntries([['c', circles], ['b', boxes]].map(([k, L]) => [k, L.map((e) => [...e.v.map((v) => +v.toFixed(4)), e.kind, e.light ? 1 : 0, e.street ? 1 : 0, e.label])])),
     dropped: dropped.map(([k, e, why]) => [k, ...e.v.map((v) => +v.toFixed(4)), e.kind, e.light ? 1 : 0, e.street ? 1 : 0, e.label, why]),
   }));
+  if (crowd) console.log(`${name}: ${crowd.text}`);
   if (process.env.WALK_TALLY) console.log(Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', '));
   return { file: join(dir, 'walk.bin'), bytes: file.length, gz };
 }

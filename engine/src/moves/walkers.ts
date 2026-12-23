@@ -9,10 +9,12 @@
  *
  * Every frame: who is due steps (ten times a second each), and everybody is drawn between their last two steps, the nearest first (they get the finest bodies while there is
  * room on the card). No allocation per frame. ?crowd=N: at most N people (0: none).
+ * Over the whole city (crowd/index.json beside the scene: cells.ts ships walk@i_j/crowd.bin as crowd/<i>_<j>.bin, export/crowd_tile.mjs) the lines come by tile as the eye
+ * comes near (Tiles), in place of moves_walkers.walks.bin.
  */
 import { road } from "../road.ts";
 import { fetchPacked } from "../packed.ts";
-import { Net, SIDEWALK } from "../crowd/net.ts";
+import { Net, SIDEWALK, type City } from "../crowd/net.ts";
 import { Crowd, type Look, type Clip, type World, GAZE, CAR } from "../crowd/sim.ts";
 
 export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
@@ -30,7 +32,6 @@ export interface Data { bones: { name: string; parent: number }[]; head: number;
 
 /** At most so many people (figures.ts MOST less her). */
 const MOST_PEOPLE = 140;
-const near = (a: number) => { a %= 6.283185307; return a > Math.PI ? a - 6.283185307 : a < -Math.PI ? a + 6.283185307 : a; };
 
 /** The people of moves_walkers.json who can be in the crowd, as crowd/sim.ts knows them. */
 export function looksOf(data: Data): Look[] {
@@ -71,28 +72,40 @@ export class Seen {
   }
 }
 
-/** Everybody of the crowd as a figure, the nearest first: `order` is scratch of MOST_PEOPLE slots, `m` and `pose` too. */
+/** draw(): the order of the last frame (by slot, `lastN` of them) and a mark per slot */
+const mark = new Int32Array(1024); let lastN = 0, stamp = 0;
+
+/** Everybody of the crowd as a figure, the nearest first: `order` is scratch of MOST_PEOPLE slots (kept from frame to frame), `m` and `pose` too. */
 export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Array, m: Float64Array, pose: Pose): void {
-  const P = c.pool, L = c.live, N = c.count;
-  for (let i = 0; i < N; i++) { const p = P[L[i]]; p.d2 = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2; order[i] = L[i]; }
+  const P = c.pool, L = c.live, N = c.count, ex = eye[0], ez = eye[2], T = c.time;
+  // the last frame's order with those still out, then whoever is new: nearly in order already, so that sorting it takes little
+  const now = ++stamp;
+  for (let i = 0; i < N; i++) { const s = L[i], p = P[s], dx = p.x - ex, dz = p.z - ez; p.d2 = dx * dx + dz * dz; mark[s] = now; }
+  let n = 0;
+  for (let i = 0; i < lastN; i++) { const s = order[i]; if (mark[s] === now) { order[n++] = s; mark[s] = -now; } }
+  for (let i = 0; i < N; i++) { const s = L[i]; if (mark[s] === now) order[n++] = s; }
+  lastN = N;
   for (let i = 1; i < N; i++) { const s = order[i], d = P[s].d2; let j = i - 1; while (j >= 0 && P[order[j]].d2 > d) { order[j + 1] = order[j]; j--; } order[j + 1] = s; }
-  const F = road.folk, most = F.data.length / 4; F.n = 0;
+  const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look; F.n = 0;
   for (let i = 0; i < N; i++) {
-    const p = P[order[i]], l = c.looks[p.look], k = c.k(p);
-    const x = p.x0 + (p.x - p.x0) * k, y = p.y0 + (p.y - p.y0) * k, z = p.z0 + (p.z - p.z0) * k, turn = near(p.yaw - p.yaw0), yaw = p.yaw0 + turn * k, mix = p.mix0 + (p.mix - p.mix0) * k;
+    const p = P[order[i]], l = looks[p.look], wk = l.walk;
+    let k = (T - p.t1) / p.span; k = k < 0 ? 0 : k > 1 ? 1 : k;
+    let turn = (p.yaw - p.yaw0) % 6.283185307; turn = turn > Math.PI ? turn - 6.283185307 : turn < -Math.PI ? turn + 6.283185307 : turn;
+    const x = p.x0 + (p.x - p.x0) * k, y = p.y0 + (p.y - p.y0) * k, z = p.z0 + (p.z - p.z0) * k, yaw = p.yaw0 + turn * k, mix = p.mix0 + (p.mix - p.mix0) * k;
     const walk = p.walk0 + (p.walk - p.walk0) * k, stand = p.stand0 + (p.stand - p.stand0) * k, gaze = p.gaze0 + (p.gaze - p.gaze0) * k, st = l.stands[p.clip];
     const sy = Math.sin(yaw), cy = Math.cos(yaw), s = p.tall / l.height;
     // model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy)
     m[0] = cy * s; m[1] = 0; m[2] = sy * s; m[3] = x; m[4] = 0; m[5] = s; m[6] = 0; m[7] = y; m[8] = -sy * s; m[9] = 0; m[10] = cy * s; m[11] = z;
-    pose.clip[0] = l.walk.id; pose.at[0] = walk % l.walk.frames; pose.share[0] = mix;
-    pose.clip[1] = st.id; pose.at[1] = stand % st.frames; pose.share[1] = 1 - mix;
-    pose.clip[2] = st.id; pose.at[2] = 0; pose.share[2] = 0;
+    clip[0] = wk.id; at[0] = walk % wk.frames; share[0] = mix;
+    clip[1] = st.id; at[1] = stand % st.frames; share[1] = 1 - mix;
+    clip[2] = st.id; at[2] = 0; share[2] = 0;
     // a little forward as they walk and more up a slope, into a bend; the head where they look
-    pose.lean[0] = mix * (0.03 + 0.3 * p.grade); pose.lean[1] = Math.max(-0.1, Math.min(0.1, (-turn / 0.1) * p.v * 0.02));
-    pose.look[0] = Math.max(-GAZE, Math.min(GAZE, gaze)); pose.look[1] = 0;
+    const bend = -turn * p.v * 0.2;
+    lean[0] = mix * (0.03 + 0.3 * p.grade); lean[1] = bend < -0.1 ? -0.1 : bend > 0.1 ? 0.1 : bend;
+    look[0] = gaze < -GAZE ? -GAZE : gaze > GAZE ? GAZE : gaze; look[1] = 0;
     put.figure(p.slot, l.name, m, p.set, pose);
     // the nearest of them, as drawn, for her and the camera behind her (her.ts)
-    if (F.n < most) { const o = F.n++ * 4; F.data[o] = x; F.data[o + 1] = z; F.data[o + 2] = Math.sin(p.yaw) * p.v; F.data[o + 3] = Math.cos(p.yaw) * p.v; }
+    if (F.n < most) { const o = F.n++ * 4, v = p.v; FD[o] = x; FD[o + 1] = z; FD[o + 2] = Math.sin(p.yaw) * v; FD[o + 3] = Math.cos(p.yaw) * v; }
   }
 }
 
@@ -111,17 +124,61 @@ export function onRoad(c: Crowd): void {
   F.n = k;
 }
 
+/** metres from the eye within which a tile's lines must be there (the crowd's reach, FAR, and some), and beyond which they go out of the way */
+const LOAD = 175, HIDE = 240, TILE = 256;
+
+/**
+ * The crowd's tiles round the eye over the whole city: fetched as the eye comes within LOAD of a tile (`get` gives a tile's file), shown again when it comes back, hidden
+ * beyond HIDE (net.ts). Looks again when the eye has gone 8 m.
+ */
+export class Tiles {
+  private readonly asked = new Set<string>(); private lastX = 1e9; private lastZ = 1e9;
+  constructor(readonly net: Net, private readonly index: Set<string>, private readonly get: (name: string) => Promise<ArrayBuffer>) {}
+  /** how far (x, z) is from tile (i, j) */
+  private gap(x: number, z: number, i: number, j: number): number { return Math.hypot(Math.max(0, Math.abs(x - TILE * i) - TILE / 2), Math.max(0, Math.abs(z - TILE * j) - TILE / 2)); }
+  follow(x: number, z: number): void {
+    if (Math.abs(x - this.lastX) < 8 && Math.abs(z - this.lastZ) < 8) return;
+    this.lastX = x; this.lastZ = z;
+    const n = this.net;
+    for (const [k, on] of n.shown()) { const [i, j] = k.split("_").map(Number), g = this.gap(x, z, i, j); if (on && g > HIDE) n.hide(k); else if (!on && g <= LOAD) n.show(k, true); }
+    for (let j = Math.floor((z - LOAD) / TILE + 0.5); j <= Math.floor((z + LOAD) / TILE + 0.5); j++) for (let i = Math.floor((x - LOAD) / TILE + 0.5); i <= Math.floor((x + LOAD) / TILE + 0.5); i++) {
+      const k = `${i}_${j}`; if (this.asked.has(k) || !this.index.has(k) || this.gap(x, z, i, j) > LOAD) continue;
+      this.asked.add(k);
+      void this.get(k).then((b) => { n.add(b, k); if (this.gap(this.lastX, this.lastZ, i, j) > HIDE) n.hide(k); }, (e) => console.warn(`the crowd's tile ${k} didn't come: ${e}`));
+    }
+  }
+  /** whether the tile of (x, z) is there, or has no lines */
+  here(x: number, z: number): boolean { const k = `${Math.floor(x / TILE + 0.5)}_${Math.floor(z / TILE + 0.5)}`; return !this.index.has(k) || this.net.shown().some(([t, on]) => t === k && on); }
+}
+
 export default function start(raw: unknown, clock: () => number, files = ""): Mover {
   const data = (raw ?? { bones: [], head: 0, people: [], clips: [] }) as Data, looks = looksOf(data);
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search), most = Math.min(MOST_PEOPLE, Math.max(0, Number(q?.get("crowd") ?? MOST_PEOPLE) || 0));
-  let crowd: Crowd | null = null, first = true, hour = 12, lastHour = -1e9;
-  if (looks.length && most > 0 && files) void fetchPacked(`${files}.walks.bin`).then((r) => r.arrayBuffer()).then((b) => { crowd = new Crowd(new Net(b), looks, most); }, (e) => console.warn(`the crowd has nowhere to walk: ${e}`));
+  let crowd: Crowd | null = null, tiles: Tiles | null = null, first = true, hour = 12, lastHour = -1e9, waiting = true, lastEye = [1e9, 1e9];
+  if (looks.length && most > 0 && files) {
+    // the whole city by tiles where the scene has them, else the lines of the block
+    const base = files.slice(0, files.lastIndexOf("/") + 1);
+    void fetch(`${base}crowd/index.json`).then((r) => (r.ok && !(r.headers.get("content-type") ?? "").includes("html") ? (r.json() as Promise<City & { tiles: [number, number, number][] }>) : null)).catch(() => null).then(async (ix) => {
+      if (ix?.tiles?.length) {
+        const net = Net.city(ix);
+        tiles = new Tiles(net, new Set(ix.tiles.map(([i, j]) => `${i}_${j}`)), async (k) => (await fetchPacked(`${base}crowd/${k}.bin`)).arrayBuffer());
+        crowd = new Crowd(net, looks, most);
+      } else crowd = new Crowd(new Net(await (await fetchPacked(`${files}.walks.bin`)).arrayBuffer()), looks, most);
+    }).catch((e) => console.warn(`the crowd has nowhere to walk: ${e}`));
+  }
   const seen = new Seen(), order = new Int32Array(MOST_PEOPLE), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] };
   return {
     slots: 0,                                                                            // figures have numbers of their own
     step(time, dt, eye, put) {
       const c = crowd; if (!c) return;
       if (Math.abs(time - lastHour) > 1) { hour = clock(); lastHour = time; }
+      if (tiles) {
+        // after a jump across the city (places.ts) the crowd is made anew round the eye, as at first, once the lines there have come
+        if (Math.hypot(eye[0] - lastEye[0], eye[2] - lastEye[1]) > 150) waiting = true;
+        lastEye[0] = eye[0]; lastEye[1] = eye[2];
+        tiles.follow(eye[0], eye[2]);
+        if (waiting) { if (!tiles.here(eye[0], eye[2])) { road.feet.n = 0; road.folk.n = 0; return; } waiting = false; first = true; }
+      }
       c.step(dt, seen.fill(c.net, time, hour, eye), first); first = false;
       onRoad(c);
       draw(c, eye, put, order, m, pose);
