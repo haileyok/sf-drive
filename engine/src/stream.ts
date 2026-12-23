@@ -194,7 +194,7 @@ export class Stream {
   private until() {
     const o = this.opening; if (!o) return; const away = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]) > 1.5 || this.ahead[0] * Math.sin((o.at[3] * Math.PI) / 180) + this.ahead[1] * Math.cos((o.at[3] * Math.PI) / 180) < 0.85, left = this.left(), way = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]);
     // a few steps from where it was made for it still looks better than coarse cells
-    if (left.all ? away && !left.near && (!left.fine || way > 7) : !this.asked && !this.got.length) this.opening = null;
+    if (left.all ? away && !left.near && (!left.fine || way > (this.slow ? 14 : 7)) : !this.asked && !this.got.length) this.opening = null;
   }
   /** Does a cell lie aside of what the opening shows? */
   private aside(c: Cell): boolean { const o = this.opening!, a = [Math.sin((o.at[3] * Math.PI) / 180), Math.cos((o.at[3] * Math.PI) / 180)]; for (const x of [c[1], c[3]]) for (const z of [c[2], c[4]]) { const dx = x - o.at[0], dz = z - o.at[2]; if (dx * a[0] + dz * a[1] > 0.62 * Math.hypot(dx, dz)) return false; } return !(o.at[0] > c[1] - 8 && o.at[0] < c[3] + 8 && o.at[2] > c[2] - 8 && o.at[2] < c[4] + 8); }
