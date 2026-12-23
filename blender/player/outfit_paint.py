@@ -82,7 +82,7 @@ def colour(p, g, st):
     slub = fine(p, 1.5, 2, seed, (1, 55)) * .5 + fine(p, 5., 2, seed + 1, (1, 40)) * .4; blot = fine(p, 38, 4, seed + 2); weft = fine(p, 1.6, 1, seed + 3, (45, 1))
     if g == "tee":
         w = 1 + .035 * blot + .05 * fine(p, 2.2, 2, seed, (1, 6)) - .10 * np.clip(-fold, 0, 1); c = L_(st["color"], np.float32)[None, None] * w[..., None] if False else np.asarray(st["color"], np.float32)[None, None] * w[..., None]; c = c * (1 - .30 * np.clip(p.dirt, 0, 1))[..., None]; return np.where(p.thread[..., None] > 0, c * (1 - .12 * p.thread[..., None]), c)
-    w = st["base"] + .075 * slub + .035 * blot + .016 * weft + .24 * np.clip(fold, 0, 1) + .16 * np.clip(big, 0, 1) - .13 * np.clip(-fold, 0, 1) - .07 * np.clip(-big, 0, 1) + .19 * np.clip(p.wear, 0, 1.6)
+    w = st["base"] + .075 * slub + .035 * blot + .016 * weft + .24 * np.clip(fold, 0, 1) + .16 * np.clip(big, 0, 1) - .13 * np.clip(-fold, 0, 1) - .07 * np.clip(-big, 0, 1) + st.get("wear", .19) * np.clip(p.wear, 0, 1.6)
     if getattr(p, 'fold', None) is not None: w += .10 * np.clip(p.fold / 3.2, 0, 1) * (1 + .5 * slub)                 # the crests of small folds rub off first
     if g == "jeans" and "band" not in p.key: w += st.get("fade", .2) * (smooth(.50, .62, z) * smooth(.88, .76, z) * smooth(.02, -.05, y) + .9 * np.exp(-((z - .455) / .055) ** 2) * smooth(.0, -.05, y) + .55 * np.exp(-((z - .80) / .055) ** 2) * smooth(.05, .10, y)) * (1 + .22 * blot)
     if g == "jacket": w += st.get("fade", .12) * (smooth(1.27, 1.37, z) + .8 * np.exp(-((z - 1.07) / .06) ** 2) * smooth(.03, .06, y) * (p.key[1][0] == "S")) * (1 + .22 * blot)
@@ -90,10 +90,11 @@ def colour(p, g, st):
 
 
 def shoe_paint(p, D, su, sky):
-    """white canvas trainers that have been worn: rubber sole with a groove, leather at the toe, the laces and the heel"""
+    """white canvas trainers that have been worn: rubber sole with a groove, leather at the toe, the laces and the heel. Also how much of the woven
+    tile shows (canvas and laces all, leather a quarter, the stitching, eyelets and rubber none)"""
     s, f, part = D["s"], D["f"], D["part"]; uv = shoe_uv(su); q = np.c_[s * 1e3, D["n"], sky(D["x"], D["n"].astype(float), 64, reach=.25), part, su[:, 1]]; A = np.zeros((p.h_, p.w, q.shape[1]), np.float32); M = np.zeros((p.h_, p.w), bool); raster(((uv[f] + p.off) * p.k - [p.x0, p.y0]) / [p.w, p.h_], q[f].astype(np.float32), p.h_, p.w, A, M); grow(A, M, 14); A = A[::-1]
     X, Y, Z, ao, pt, v = A[..., 0], A[..., 1], A[..., 2], A[..., 6], np.round(A[..., 7]), A[..., 8]; L = float(D["len"]) * 1e3; y = Y / L; P = A[..., :3].copy(); on = np.ones(M.shape, bool); n1, n2, n3 = fbm(P, on, 22, 4, 3), fbm(P, on, 4, 3, 5), fbm(P, on, 1.3, 2, 7); h = np.zeros(M.shape, np.float32); C = np.zeros(M.shape + (3,), np.float32)
-    line = lambda d, w=.5: np.exp(-(d / w) ** 2); col = lambda *a: np.array(a, np.float32)
+    line = lambda d, w=.5: np.exp(-(d / w) ** 2); col = lambda *a: np.array(a, np.float32); WV = np.where(pt == 0, 0., 1.).astype(np.float32)
     # sole
     so = pt == 0; g = np.clip((14 - Z) / 14, 0, 1); C[so] = (col(.60, .57, .49) * (1 + .05 * n2 - .10 * np.clip(n1, 0, 1) - .30 * g ** 1.5 * np.clip(.7 + n1, 0, 1.3))[..., None])[so]; groove = line(v - .328, .010) * so; C *= (1 - .45 * groove)[..., None]; h -= .5 * groove; tex = ((np.abs((v * 160) % 1 - .5) < .25) & so & (v > .345) & (v < .43)); h += .10 * tex; stripe = so & (v > .375) & (v < .398); C[stripe] = col(.055, .10, .085) * (1 + .15 * n2[stripe])[:, None]; C[so & (Z < 1.5)] = col(.16, .14, .11)
     # upper
@@ -102,12 +103,13 @@ def shoe_paint(p, D, su, sky):
     def piece(d, c, thick, seed):                                # d in mm inside the piece
         nonlocal C, h
         m = up & (d > 0); gr = T.fbm(P, on, .9, 2, seed); C[m] = (c * (1 + .06 * n1 + .05 * gr)[..., None])[m]; h[up] += (thick * smooth(-.2, .8, d) - .5 * line(d + .5, .5))[up]; ph = ((X + Y + Z) / 3.0) % 1; st = up & (np.abs(d - 2.) < .45) & (ph > .22); C[st] = C[st] * .3 + col(.60, .57, .50) * .7; h -= .25 * line(d - 2., .9) * up; h += np.where(st, .25, 0); h += np.where(m, .05 * gr, 0)
+        WV[m] = .25; WV[st] = 0
     piece(toe * L * 1.0, col(.50, .47, .41), .9, 31); piece(heel * L, col(.050, .095, .080), .9, 33); piece(stay, col(.52, .49, .43), .8, 35); piece(np.where((y < .06) & (Z > 60), (.06 - y) * L, -9), col(.44, .41, .35), .8, 37)
     cr = np.exp(-((y - .735) / .045) ** 2) * up; h += cr * 1.0 * np.sin((Y + 4 * n1) * 2 * np.pi / 7.5) * np.clip(.6 + n1, 0, 1.4); C *= (1 - .10 * cr * np.clip(-np.sin((Y + 4 * n1) * 2 * np.pi / 7.5), 0, 1))[..., None]
     ins = up & (v > .955); C[ins] = (col(.20, .20, .20) * (1 + .1 * n3)[..., None])[ins]
     for i in range(6):                                           # eyelets
         yy = (.655 - .052 * i) * L
-        d = np.hypot(rim - 6.5, Y - yy); e = up & (d < 3.4); C[e] = np.where((d[e] < 1.7)[:, None], col(.03, .03, .03), col(.30, .29, .27)); h += np.where(up, .7 * line(d - 2.5, .6), 0)
+        d = np.hypot(rim - 6.5, Y - yy); e = up & (d < 3.4); C[e] = np.where((d[e] < 1.7)[:, None], col(.03, .03, .03), col(.30, .29, .27)); h += np.where(up, .7 * line(d - 2.5, .6), 0); WV[e] = 0
     to = pt == 2; C[to] = (col(.62, .60, .55) * (1 + .04 * n2)[..., None])[to]; h += np.where(to, .07 * cv, 0); la = pt == 3; a, b = np.meshgrid(np.arange(M.shape[1]), np.arange(M.shape[0])); wv = np.sin(a * .9 + b * .9) * np.sin(a * .9 - b * .9); C[la] = (col(.70, .68, .62) * (1 + .10 * wv + .05 * n2)[..., None])[la]; h += np.where(la, .10 * wv, 0)
     dirt = np.clip(.55 * smooth(34, 20, Z) * up * np.clip(.35 + n1 * 1.3, 0, 1) + .35 * smooth(.86, 1.0, y) * np.clip(.2 + n1 + n2 * .6, 0, 1) + .12 * np.clip(n1, 0, 1) + .30 * so * np.clip(n1 + .1, 0, 1), 0, .8)[..., None]; C = C * (1 - dirt) + col(.17, .145, .11) * dirt
-    k = p.k / 1e3; h = gaussian_filter(h, .5); hx, hy = np.gradient(h, axis=1) * k, np.gradient(h, axis=0) * k; l = np.sqrt(hx * hx + hy * hy + 1); cav = np.clip(1 + (h - gaussian_filter(h, 3 * k)) * .35, .5, 1.0); C *= cav[..., None] ** .6; return C, -hx / l, -hy / l, ao * cav
+    k = p.k / 1e3; h = gaussian_filter(h, .5); hx, hy = np.gradient(h, axis=1) * k, np.gradient(h, axis=0) * k; l = np.sqrt(hx * hx + hy * hy + 1); cav = np.clip(1 + (h - gaussian_filter(h, 3 * k)) * .35, .5, 1.0); C *= cav[..., None] ** .6; return C, -hx / l, -hy / l, ao * cav, WV

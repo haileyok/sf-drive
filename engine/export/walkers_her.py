@@ -35,24 +35,35 @@ SIDED = {"clav": "clav", "uarm": "uarm", "utw": "uarm", "farm": "farm", "ftw": "
 # 18 times as wide, every third point
 KEEP = {"face": .24, "head and neck": .25, "hands": .37, "twill": .37, "leather": .40, "jersey": .38, "metal": .65, "eyes": .5, "cornea": .5}
 HAIR = dict(every=50, widen=18.0, along=3)
-# on the head every 36th strand, laid flat on it (`flat`: share of the ribbon's turn taken away) so that the scalp does not show between them
-HEAD_HAIR = dict(every=36, widen=18.0, flat=.7)
-# the ponytail thicker than the rest: every 14th of its strands, 11 times as wide and up to 1.7 times that in its middle (`full`), each cut short by
+# on the head every 25th strand, 12.5 times a hair's width (1.5 mm at the root), laid flat on it (`flat`: share of the ribbon's turn taken away), and
+# lifted off it in the middle of their length by up to `volume` metres (each strand a share of it of its own), so that the hair has some body and is
+# not painted on
+HEAD_HAIR = dict(every=25, widen=12.5, flat=.7, volume=.002)
+# the ponytail thicker than the rest: every 10th of its strands, 12 times as wide and up to twice that in its middle (`full`), each cut short by
 # up to 45 % at random so that its end thins out, drawn together towards its middle line below the tie (`together`)
-TAIL_HAIR = dict(every=12, widen=13.0, cut=.45, full=.7, together=.6)
+TAIL_HAIR = dict(every=10, widen=12.0, cut=.45, full=1.0, together=.4)
 # the hairline (where strands are rooted within `band` of skin with no hair on it): short strands besides (one for every `every` rooted there, `length`
 # metres, `widen` times a hair's width), grown along the skin from such a root the way the hair nearby runs, `over` metres off it at the root and at
 # the end, in steps of `step`, bending a little (`bend`, degrees a step at most)
-EDGE = dict(band=.012, every=4, widen=6.0, length=(.012, .036), over=(.0003, .0022), step=.004, bend=3.)
-# loose hairs: some from the hairline over the forehead and from the top of the head that stand off the rest (`lift`: metres off at their end), thin
-FLY = dict(count=80, widen=3.0, length=(.035, .10), lift=(.004, .018))
+EDGE = dict(band=.012, every=5, widen=6.0, length=(.012, .036), over=(.0003, .0022), step=.004, bend=3.)
+# loose hairs: some from the hairline over the forehead and from the top of the head that stand off the rest (`lift`: metres off at their end), thin;
+# and `nape` more from the lowest hair at the back of the head, short, standing off the neck
+FLY = dict(count=90, widen=3.0, length=(.035, .10), lift=(.004, .018), nape=50, nape_length=(.015, .045))
+# under the strands a layer the colour of her hair (CAP), on the scalp where hair grows: what one sees between strands is hair, not skin. Hair grows
+# where a root is within `reach` metres, and on bare patches amid it of no more than `island` m² with roots round them within `round` (not on specks
+# of `speck` m² by themselves), that smoothed `soft` metres wide; the layer begins where it is `edge`, `low` metres off the skin, and rises to `high`
+# where it is whole (above the strands' roots, below where they lie); the triangles its edge crosses split once if longer than `fine`; about `most`
+# triangles; its strands' word: number CAP_ID, lightness `light` (darker: the hair below lies in the shade of that above)
+CAP = dict(reach=.004, island=25e-4, round=.035, speck=2e-4, soft=.005, edge=.5, fine=.004, low=.00015, high=.0008, most=3200, light=.15)
+CAP_ID = 0xFFFE
 # SF_HAIR=coarse: a coarser form to try against the glitter of her hair while she moves. The live picture traces some 0.4 of 1440 lines, so where the
-# camera usually is (2.5 to 3 m) a traced pixel is about 4 mm; the strands above are 2.2 mm at the root and 0.7 mm at the tip on the head, 1.6 and 0.5 in
+# camera usually is (2.5 to 3 m) a traced pixel is about 4 mm; the strands above are 1.5 mm at the root and 0.5 mm at the tip on the head, 1.5 and 0.5 in
 # the ponytail, 0.7 and 0.4 along the hairline and the loose ones: half a pixel to a tenth, so each ray hits or misses them by chance from frame to frame.
 # Coarse: about a quarter of the strands, three to four times as wide (7 mm at the root, 2.4 at the tip: two pixels to half of one), no hairline strands
 # and no loose hairs; the strands' own detail would have to come from their pictures.
 if os.environ.get("SF_HAIR") == "coarse":
-    HEAD_HAIR.update(every=140, widen=60.0, flat=.8); TAIL_HAIR.update(every=40, widen=36.0); EDGE.update(on=False); FLY.update(count=0)
+    HEAD_HAIR.update(every=140, widen=60.0, flat=.8, volume=0.); TAIL_HAIR.update(every=40, widen=36.0, full=.7, together=.6); EDGE.update(on=False); FLY.update(count=0, nape=0)
+    CAP.update(on=False)
 # her hair's colour: a natural copper red, strands from auburn (base) to strawberry blond (light), roots darker, the highlight broad and soft
 HAIR_COLOUR = dict(base=[.26, .08, .03], light=[.55, .27, .12], root=.30, rough=.40, tilt=.30)
 # the ponytail's bones in hers: the head's (and the tie's), the upper half's, the lower half's; where ours stand (joints of hers)
@@ -220,6 +231,103 @@ def ribbon_shape(v, n, u, middle, flat, tail):
     return v2, np.repeat(nrm, 2, 0)
 
 
+def cap(her, posed, hv, hu, roots):
+    """the layer under her strands (CAP): the skin where hair grows (roots: where strands leave the skin), cut where the share of hair is
+    CAP["edge"] along a smooth line (not along the triangles), off the skin by CAP["low"] at that edge rising
+    to CAP["high"] where it is whole; the triangles that line crosses a step finer, those within thinned, about CAP["most"] triangles in all. Every triangle has
+    corners of its own, its uv laid so that v runs the way the strands nearby run (hv, hu: their ribbons; the family `hair` shines across that way)
+    and stays near 0.3 (a little way from the root). Returns positions, normals, uv, triangles, words"""
+    import people_mesh
+    P, N = posed["skin"]; f = her.meshes["skin"]["f"]
+    # where hair grows: a corner with a root within CAP["reach"]; a bare patch amid it too (no more than CAP["island"] square metres, with roots
+    # round it on 7 of 8 sides within CAP["round"]: not an eye, an ear or the neck), as roots are sparse where the hair began on cards of an outer
+    # layer. That as 1 or 0 at each corner, smoothed in space (CAP["soft"] wide, weighted by the corners' areas), so that the line where the layer
+    # ends is smooth though the corners are not
+    import scipy.sparse as sp, scipy.sparse.csgraph as cg
+    RT = cKDTree(roots); n = len(P); hairy = RT.query_ball_point(P, CAP["reach"], return_length=True) > 0; bare = ~hairy
+    ar = np.linalg.norm(np.cross(P[f[:, 1]] - P[f[:, 0]], P[f[:, 2]] - P[f[:, 0]]), axis=1) / 6; A = np.bincount(f.ravel(), np.repeat(ar, 3), n)
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); eb = e[bare[e[:, 0]] & bare[e[:, 1]]]
+    _, lab = cg.connected_components(sp.coo_matrix((np.ones(len(eb)), (eb[:, 0], eb[:, 1])), shape=(n, n)), directed=False)
+    area = np.bincount(lab[bare], A[bare], minlength=lab.max() + 1)
+    for L in np.flatnonzero((area > 0) & (area <= CAP["island"])):
+        m = bare & (lab == L); c = (P[m] * A[m, None]).sum(0) / A[m].sum(); nn = N[m].sum(0); nn /= max(np.linalg.norm(nn), 1e-12)
+        t1 = np.cross(nn, [0., 1., 0.] if abs(nn[1]) < .9 else [1., 0., 0.]); t1 /= np.linalg.norm(t1); t2 = np.cross(nn, t1)
+        r = roots[RT.query_ball_point(c, CAP["round"])] - c
+        if len(r) and len(np.unique((np.arctan2(r @ t2, r @ t1) / (np.pi / 4)).astype(int) % 8)) >= 7:
+            hairy |= m
+    # and not on a speck of no more than CAP["speck"] square metres off by itself (a root or two below the ear)
+    eh = e[hairy[e[:, 0]] & hairy[e[:, 1]]]
+    _, lab = cg.connected_components(sp.coo_matrix((np.ones(len(eh)), (eh[:, 0], eh[:, 1])), shape=(n, n)), directed=False)
+    area = np.bincount(lab[hairy], A[hairy], minlength=lab.max() + 1); hairy &= area[lab] > CAP["speck"]
+    used = np.unique(f); PU, IU, AU = P[used], hairy[used].astype(float), A[used]; TU = cKDTree(PU); sig = CAP["soft"]
+    def grows(Q):
+        out = np.empty(len(Q))
+        for i, js in enumerate(TU.query_ball_point(Q, 2.5 * sig)):
+            if not js:
+                out[i] = IU[TU.query(Q[i])[1]]; continue
+            w = AU[js] * np.exp(-(np.linalg.norm(PU[js] - Q[i], axis=1) / sig) ** 2); out[i] = (w * IU[js]).sum() / max(w.sum(), 1e-20)
+        return out
+    db = grows(P)
+    tau = CAP["edge"]
+    f = f[(db[f] >= tau).any(1)]
+    # the triangles the line crosses a step finer, the share of hair at their new corners worked out anew where it may cross (not halfway between),
+    # halfway between where both ends are within (so that they meet the whole triangles beside them)
+    cross = (db[f] < tau).any(1); inner = f[~cross]
+    long_ = np.max([np.linalg.norm(P[f[:, i]] - P[f[:, (i + 1) % 3]], axis=1) for i in range(3)], 0) > CAP["fine"]
+    plain = f[cross & ~long_]; edge = cross & long_
+    fe = f[edge]; a, b, c_ = P[fe[:, 0]], P[fe[:, 1]], P[fe[:, 2]]; na, nb, nc = N[fe[:, 0]], N[fe[:, 1]], N[fe[:, 2]]
+    ab, bc, ca = (a + b) / 2, (b + c_) / 2, (c_ + a) / 2; nab, nbc, nca = (na + nb) / 2, (nb + nc) / 2, (nc + na) / 2
+    da, dbb, dc = db[fe[:, 0]], db[fe[:, 1]], db[fe[:, 2]]
+    mid_d = lambda q, d0, d1: np.where((d0 >= tau) & (d1 >= tau), (d0 + d1) / 2, grows(q))
+    dab, dbc, dca = mid_d(ab, da, dbb), mid_d(bc, dbb, dc), mid_d(ca, dc, da)
+    T = np.concatenate([np.stack(t, 1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c_), (ab, bc, ca))])
+    Tn = np.concatenate([np.stack(t, 1) for t in ((na, nab, nca), (nab, nb, nbc), (nca, nbc, nc), (nab, nbc, nca))])
+    Td = np.concatenate([np.stack(t, 1) for t in ((da, dab, dca), (dab, dbb, dbc), (dca, dbc, dc), (dab, dbc, dca))])
+    T, Tn, Td = np.concatenate([T, P[plain]]), np.concatenate([Tn, N[plain]]), np.concatenate([Td, db[plain]])
+    keep = (Td >= tau).any(1); T, Tn, Td = T[keep], Tn[keep], Td[keep]
+    # those within, thinned to what is left of about CAP["most"] (their border, which they share with the finer ones, stays where it is)
+    near = int((Td >= tau).all(1).sum() + 2 * ((Td >= tau).sum(1) == 2).sum() + ((Td >= tau).sum(1) == 1).sum())
+    if len(inner) > 64:
+        inner, _ = people_mesh.slim(inner, np.zeros(len(inner), int), max(CAP["most"] - near, 64), P)
+    T, Tn, Td = np.concatenate([T, P[inner]]), np.concatenate([Tn, N[inner]]), np.concatenate([Td, db[inner]])
+    # cut along the share tau: each triangle's corners of its own, those outside moved onto the line
+    out_t, out_n, out_d = [], [], []
+    for k in range(4):
+        ins = Td >= tau; cnt = ins.sum(1)
+        if k == 0:
+            keep = cnt == 3; out_t.append(T[keep]); out_n.append(Tn[keep]); out_d.append(Td[keep]); continue
+        sel = cnt == k if k < 3 else np.zeros(len(T), bool)
+        if k == 3 or not sel.any():
+            continue
+        t, n_, d = T[sel], Tn[sel], Td[sel]; i_ = ins[sel]
+        o = np.argsort(~i_, axis=1, kind="stable"); r = np.arange(len(t))[:, None]      # inside corners first
+        t, n_, d = t[r, o], n_[r, o], d[r, o]
+        cut = lambda a, b: np.clip((tau - d[:, a]) / np.where(np.abs(d[:, b] - d[:, a]) > 1e-12, d[:, b] - d[:, a], 1e-12), 0, 1)[:, None]
+        lerp = lambda X, a, b, w: X[:, a] + (X[:, b] - X[:, a]) * w
+        if k == 1:                                                              # one inside: a smaller triangle
+            w1, w2 = cut(0, 1), cut(0, 2)
+            out_t.append(np.stack([t[:, 0], lerp(t, 0, 1, w1), lerp(t, 0, 2, w2)], 1)); out_n.append(np.stack([n_[:, 0], lerp(n_, 0, 1, w1), lerp(n_, 0, 2, w2)], 1))
+            out_d.append(np.stack([d[:, 0], np.full(len(t), tau), np.full(len(t), tau)], 1))
+        else:                                                                   # two inside: a quad, two triangles
+            w0, w1 = cut(0, 2), cut(1, 2); a0, a1 = lerp(t, 0, 2, w0), lerp(t, 1, 2, w1); m0, m1 = lerp(n_, 0, 2, w0), lerp(n_, 1, 2, w1); tt = np.full(len(t), tau)
+            out_t += [np.stack([t[:, 0], t[:, 1], a1], 1), np.stack([t[:, 0], a1, a0], 1)]; out_n += [np.stack([n_[:, 0], n_[:, 1], m1], 1), np.stack([n_[:, 0], m1, m0], 1)]
+            out_d += [np.stack([d[:, 0], d[:, 1], tt], 1), np.stack([d[:, 0], tt, tt], 1)]
+    T, Tn, Td = np.concatenate(out_t), np.concatenate(out_n), np.concatenate(out_d)
+    Tn /= np.maximum(np.linalg.norm(Tn, axis=2, keepdims=True), 1e-12)
+    k = np.clip((Td - tau) / (1 - tau), 0, 1); T = T + Tn * (CAP["low"] + (CAP["high"] - CAP["low"]) * k * k * (3 - 2 * k))[..., None]
+    mid = (hv[0::2] + hv[1::2]) / 2; s_ = hu[0::2, 1]; start = s_ == 0; end = np.r_[start[1:], True]
+    g = np.where(end[:, None], mid, np.roll(mid, -1, 0)) - np.where(start[:, None], mid, np.roll(mid, 1, 0)); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+    c = T.mean(1); n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    n *= np.sign((n * Tn.sum(1)).sum(1, keepdims=True) + 1e-12)
+    d, h = cKDTree(mid).query(c, k=12); flow = (g[h] / np.maximum(d, .002)[..., None]).sum(1); flow -= n * (flow * n).sum(1, keepdims=True)
+    flow /= np.maximum(np.linalg.norm(flow, axis=1, keepdims=True), 1e-12); side = np.cross(n, flow)
+    rel = T - c[:, None]; L = np.maximum(np.linalg.norm(rel, axis=2).max(1), 1e-6)[:, None]
+    U = np.stack([.5 + .02 * (rel * side[:, None]).sum(2) / L, .3 + .02 * (rel * flow[:, None]).sum(2) / L], 2).reshape(-1, 2)
+    V = T.reshape(-1, 3); Nn = Tn.reshape(-1, 3); F = np.arange(len(V)).reshape(-1, 3)
+    X = np.full(len(V), CAP_ID | (int(round(CAP["light"] * 255)) << 16), np.uint32)
+    return V, Nn, U, F, X
+
+
 def hairline(her, posed, hv, hu, roots, rg):
     """short strands along the skin from each root (EDGE): ribbons as people_hair makes them (positions, normals, uv, triangles, number of each corner's
     strand). Which way: the way the head's strands (hv, hu: their ribbons) run near the root, along the skin"""
@@ -253,6 +361,14 @@ def hairline(her, posed, hv, hu, roots, rg):
     return np.concatenate(V), np.concatenate(Nn), np.concatenate(U), np.concatenate(F), np.concatenate(X)
 
 
+def lift_field(root, seed, wide=.025):
+    """for every strand a share of HEAD_HAIR's volume, 0.3 to 1.3, smooth over where they leave the skin (neighbours within `wide` metres alike), so
+    that the hair lifts in locks and not strand by strand"""
+    rg = np.random.default_rng(seed + 5); c = rg.uniform(-.15, .15, (60, 3)) + np.median(root, 0); r = rg.uniform(0, 1, 60)
+    d = np.linalg.norm(root[:, None] - c[None], axis=2); w = np.exp(-(d / wide) ** 2) + 1e-9
+    return .3 + (w * r).sum(1) / w.sum(1)
+
+
 def hair_strands(her, M, posed, seed=11):
     """her hair as walkers' strands, posed: (positions, normals, uv, triangles, words, what was checked), how far down the ponytail each corner is and
     which corners are in it. Of people_hair's full head of strands: every HAIR["every"]-th on the head, every TAIL_HAIR["every"]-th in the ponytail,
@@ -282,6 +398,9 @@ def hair_strands(her, M, posed, seed=11):
     high = root[:, 1] > np.percentile(root[grown, 1], 55)                    # not from round the ears: a loose hair there lies across the cheek
     pool = ids[(edge | top) & high & ~on_head & (ids % EDGE["every"] != 0)]
     fly_ids = rg.choice(pool, min(FLY["count"], len(pool)), replace=False)
+    middle = scalp.mean(0)
+    low = grown & ~in_tail & (root[:, 1] < np.percentile(root[grown & ~in_tail, 1], 18)) & (root[:, 2] < middle[2]) & ~on_head & ~np.isin(ids, fly_ids)
+    nape_ids = rg.choice(ids[low], min(FLY["nape"], int(low.sum())), replace=False) if FLY["nape"] else np.zeros(0, int)
     # the strands themselves, in the cards' frame (z up)
     centre = np.mean([q[0][0] for q in S], 0)
     arc = lambda p: np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
@@ -291,16 +410,15 @@ def hair_strands(her, M, posed, seed=11):
     def tail_cut(q):
         p = q[0]; a = arc(p); keep = a[-1] * (1 - rg.uniform(0, TAIL_HAIR["cut"]) ** 1.5)          # most nearly whole, some much shorter
         return cut(q, keep)
-    def loose(q):
-        p, n = cut(q, rg.uniform(*FLY["length"]))[:2]; a = arc(p); t = a / max(a[-1], 1e-6)
+    def loose(q, length=FLY["length"]):
+        p, n = cut(q, rg.uniform(*length))[:2]; a = arc(p); t = a / max(a[-1], 1e-6)
         out = p[-1] - centre; out /= np.linalg.norm(out); side = np.cross(out, p[-1] - p[0]); side /= max(np.linalg.norm(side), 1e-9)
         off = (out * rg.uniform(*FLY["lift"]) + side * rg.normal(0, .004)) * (t ** 1.6)[:, None]
         return (p + off, n) + tuple(q[2:])
     sets = [("head", head_ids, [S[i] for i in head_ids], HEAD_HAIR["widen"], HAIR["along"]),
-            ("fly", fly_ids, [loose(S[i]) for i in fly_ids], FLY["widen"], HAIR["along"]),
+            ("fly", np.r_[fly_ids, nape_ids].astype(int), [loose(S[i]) for i in fly_ids] + [loose(S[i], FLY["nape_length"]) for i in nape_ids], FLY["widen"], HAIR["along"]),
             ("tail", tail_ids, [tail_cut(S[i]) for i in tail_ids], TAIL_HAIR["widen"], HAIR["along"])]
     sets = [s for s in sets if len(s[2])]                                       # no loose hairs in the coarse form
-    middle = scalp.mean(0)
     flat = dict(head=HEAD_HAIR["flat"], fly=0., tail=0.)
     # lightness: the lock's (the card's picture), the strand's own, now and then one much darker or lighter
     lock = np.array([q[2] for q in S]); lock = (lock - lock.mean()) / max(lock.std(), 1e-6)
@@ -312,6 +430,10 @@ def hair_strands(her, M, posed, seed=11):
         v, n, u, f, x, inf = people_hair.ribbons(her, M, S=strands, every=1, widen=widen, along=along)
         v, n = ribbon_shape(v, n, u, middle, flat[which], which == "tail")
         orig = sel[(x & 0xFFFF).astype(int)]                                    # the strand's number in the full head of hair
+        if which == "head" and HEAD_HAIR["volume"] > 0:                         # body: off the head in the middle of their length, each its own share
+            out = (v - middle) / np.maximum(np.linalg.norm(v - middle, axis=1, keepdims=True), 1e-9)
+            own_v = lift_field(root, seed)[orig]
+            v = v + out * (HEAD_HAIR["volume"] * own_v * np.sin(np.pi * np.clip(u[:, 1] / .85, 0, 1)) ** .7)[:, None]
         V.append(v); Nn.append(n); U.append(u); F.append(f + at); X.append(orig.astype(np.uint32) | word[orig]); part += [which] * len(v); at += len(v)
         info[which] = dict(strands=len(strands), triangles=len(f))
         if which == "head" and EDGE.get("on", True):                            # the hairline's strands go the way these run
@@ -321,6 +443,11 @@ def hair_strands(her, M, posed, seed=11):
             x = (len(S) + x).astype(np.uint32) | (np.maximum(np.round(own_e[x] * 255), 1).astype(np.uint32) << 16)
             V.append(v); Nn.append(n); U.append(u); F.append(f + at); X.append(x); part += ["edge"] * len(v); at += len(v)
             info["edge"] = dict(strands=len(e_ids), triangles=len(f))
+    if CAP.get("on", True):                                                     # the layer under the strands
+        pa = np.array(part); hm, hu_ = np.concatenate(V)[pa == "head"], np.concatenate(U)[pa == "head"]
+        cv, cn, cu, cf, ci = cap(her, posed, hm, hu_, root[grown])
+        V.append(cv); Nn.append(cn); U.append(cu); F.append(cf + at); X.append(ci); part += ["cap"] * len(cv); at += len(cv)
+        info["cap"] = dict(triangles=len(cf))
     V, Nn, U, F, X = map(np.concatenate, (V, Nn, U, F, X)); part = np.array(part)
     down, _ = tail_words(her, posed["hair"][0], V, U, X)
     tail = part == "tail"; down = np.where(tail, down, 0).astype(np.uint32)
