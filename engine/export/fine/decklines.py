@@ -14,8 +14,11 @@ alone, so tiles built apart meet; the dashes are counted from where the carriage
 
 Caltrans' freeway lines: 6 in wide, the broken ones 12 ft long with 36 ft gaps.
 
-  lines(box) -> {piece key: [(polygon (world xz), material, angle of the way)]}     every line near box, cut by the pieces it lies on
-  meshes(top, F, own) -> [mesh dict]                                                own of those draped on one piece's top triangles (world)
+Where a carriageway parts from another or joins it, the gore between their lanes has white chevrons (gores()); in the middle of each gap of
+a broken line sits a white raised marker (fine/markers.py).
+
+  lines(box) -> {piece key: [(polygon or point (world xz), material, angle of the way)]}   every line, chevron and marker near box
+  meshes(top, F, own) -> [mesh dict]                                                own of those laid on one piece's top triangles (world)
 """
 from __future__ import annotations
 
@@ -44,6 +47,9 @@ SMOOTH = 4.0                # m: the lines' offsets are smoothed along the way o
 SHORTEST = 8.0              # m: a stretch of line shorter than this is not drawn
 BLEND = 25.0                # m: a carriageway's lines run over this far from where the one before it left them
 THICK, SINK = 0.0025, 0.001
+GORE_CLOSE = 6.0            # m: a gore is what closing the two carriageways' lanes over this much adds between them
+GORE_REACH = 120.0          # m from where the two part or meet
+GORE_STEP, GORE_WIDTH = 6.1, 0.3   # m: a chevron every 20 ft, 12 in wide
 
 
 def _lanes(t):
@@ -480,6 +486,14 @@ def _chain_lines(k):
                                 u0, u1 = max(t0, lo), min(t0 + DASH, hi)
                                 if u1 - u0 > 0.05:
                                     pieces.append((u0, u1))
+                                # a white marker in the middle of each gap (markers.py)
+                                g = t0 + DASH + GAP / 2
+                                if lo + 0.5 < g < hi - 0.5:
+                                    oo = np.interp(g, sl, offl)
+                                    pm = np.array([np.interp(g, sl, P[a:b, 0]), np.interp(g, sl, P[a:b, 1])])
+                                    tg = np.array([np.interp(g, sl, T[a:b, 0]), np.interp(g, sl, T[a:b, 1])])
+                                    out.append((keys[i], shapely.Point(pm + oo * np.array([-tg[1], tg[0]]) / max(np.hypot(*tg), 1e-9)), "marker_white",
+                                                float(np.arctan2(tg[1], tg[0]))))
                         else:
                             cuts = np.r_[np.arange(lo, hi, 25.0), hi]
                             pieces = list(zip(cuts[:-1], cuts[1:]))
@@ -506,7 +520,7 @@ def _chain_lines(k):
         if not R.is_empty:
             R = R.buffer(0.25)
             out = [(key, g.difference(R), mat, th) for key, g, mat, th in out]
-            out = [(key, g, mat, th) for key, g, mat, th in out if not g.is_empty and g.area > 1e-3]
+            out = [(key, g, mat, th) for key, g, mat, th in out if not g.is_empty and (g.area > 1e-3 or g.geom_type == "Point")]
     _lines[k] = out
     return out
 
@@ -536,8 +550,75 @@ def _region(k):
     return _regions[k]
 
 
+_gores_ = None
+
+
+def gores():
+    """[(key, polygon, "paint_white", angle)]: chevrons in the gores, where a carriageway parts from another or joins it: stripes 12 in wide
+    every 20 ft along the gore, each a V whose point looks at the traffic coming, its arms at 45 degrees out to the gore's edge lines."""
+    global _gores_
+    if _gores_ is not None:
+        return _gores_
+    C = chains()
+    out = []
+    for k in range(len(C)):
+        for q in range(k + 1, len(C)):
+            c, d = C[k], C[q]
+            if c["prev"] == q or d["prev"] == k:
+                continue
+            A, B = shapely.LineString(c["P"]), shapely.LineString(d["P"])
+            ends = [(shapely.distance(shapely.Point(c["P"][0]), B), c["P"][0]), (shapely.distance(shapely.Point(c["P"][-1]), B), c["P"][-1]),
+                    (shapely.distance(shapely.Point(d["P"][0]), A), d["P"][0]), (shapely.distance(shapely.Point(d["P"][-1]), A), d["P"][-1])]
+            dist, pt = min(ends, key=lambda e: e[0])
+            if dist > 3.0:
+                continue
+            Rk, Rq = _region(k), _region(q)
+            if Rk.is_empty or Rq.is_empty:
+                continue
+            both = shapely.union(Rk, Rq)
+            near = shapely.Point(pt).buffer(GORE_REACH)
+            G = shapely.difference(both.buffer(GORE_CLOSE, join_style="mitre").buffer(-GORE_CLOSE, join_style="mitre"), both).intersection(near)
+            # the way the traffic goes there: the higher-ranked carriageway's, at its station nearest the gore
+            main = c if c["prio"] < d["prio"] else d
+            j = int(np.argmin(np.hypot(*(main["P"] - pt).T)))
+            T = main["T"][j]; N = np.array([-T[1], T[0]])
+            for g in shapely.get_parts(G):
+                if g.geom_type != "Polygon" or g.area < 4.0 or g.distance(Rk) > 0.3 or g.distance(Rq) > 0.3:
+                    continue
+                inner = g.buffer(-0.3)
+                if inner.is_empty:
+                    continue
+                r = np.asarray(g.exterior.coords)
+                along = (r - pt) @ T
+                arms = []
+                for t in np.arange(along.min() + GORE_STEP / 2, along.max(), GORE_STEP):
+                    m0 = pt + T * t
+                    cut = shapely.intersection(g, shapely.LineString([m0 - N * 40, m0 + N * 40]))
+                    segs = [x for x in shapely.get_parts(cut) if x.geom_type == "LineString"]
+                    if not segs:
+                        continue
+                    sg = max(segs, key=lambda x: x.length)
+                    if sg.length < 1.2:
+                        continue
+                    e = np.asarray(sg.coords)
+                    apex = e.mean(0); h = sg.length / 2 + 1.0
+                    for side in (1, -1):
+                        tip = apex + (N * side + T) * h
+                        arms.append(shapely.LineString([apex - T * 0.15, tip]).buffer(GORE_WIDTH / 2, cap_style="flat"))
+                if not arms:
+                    continue
+                V = shapely.intersection(shapely.union_all(arms), inner)
+                for p in [x for x in shapely.get_parts(V) if x.geom_type == "Polygon" and x.area > 0.05]:
+                    key = next((kk for kk in _assign(np.asarray(p.representative_point().coords)) if kk is not None), None)
+                    if key is not None:
+                        out.append((key, p, "paint_white", float(np.arctan2(T[1], T[0]))))
+    _gores_ = out
+    return out
+
+
 def lines(box, pad=40.0):
-    """{piece key: [(polygon (world xz), material, angle)]} of every lane line within pad of box (x0, z0, x1, z1, world)."""
+    """{piece key: [(polygon or point (world xz), material, angle)]} of every lane line within pad of box (x0, z0, x1, z1, world), the gores'
+    chevrons and the white markers in the gaps (points, material marker_white)."""
     B = shapely.box(*box).buffer(pad)
     out = {}
     for k, c in enumerate(chains()):
@@ -546,6 +627,9 @@ def lines(box, pad=40.0):
         for key, g, mat, th in _chain_lines(k):
             if g.intersects(B):
                 out.setdefault(key, []).append((g, mat, th))
+    for key, g, mat, th in gores():
+        if g.intersects(B):
+            out.setdefault(key, []).append((g, mat, th))
     return out
 
 
@@ -553,10 +637,21 @@ def meshes(top, F, own):
     """The lines `own` ([(polygon, material, angle)]) laid on the triangles (top (n, 3) world, F) of one piece: [mesh dict] with colours
     (rg the way cars go, cos and sin of twice its angle; b 255; a the paint's age) as fine/paint.py gives them."""
     import paint
+    import markers
     if not own:
         return []
     road = paint.Road([SimpleNamespace(V=top, F=F)])
     acc = {}
+    pts = [(g, th) for g, mat, th in own if g.geom_type == "Point"]
+    own = [(g, mat, th) for g, mat, th in own if g.geom_type != "Point"]
+    marks = []
+    if pts:
+        P = np.array([g.coords[0] for g, _ in pts]); th = np.array([t for _, t in pts])
+        y = markers.heights(road, P)
+        ok = np.isfinite(y)
+        if ok.any():
+            V, N, Fm = markers.solids(P[ok], th[ok], y[ok])
+            marks.append(dict(name="markers", material="marker_white", position=V, normal=N, index=Fm))
     for g, mat, th in own:
         for p in [q for q in shapely.get_parts(g) if q.geom_type == "Polygon"]:
             v, nn, f = paint.drape(road, p, THICK)
@@ -576,4 +671,4 @@ def meshes(top, F, own):
                 L[2].append(fv - a0 + L[4]); L[4] += len(vv)
     acc = {k: L for k, L in acc.items() if L[0]}
     return [dict(name="deck lines", material=mat, position=np.concatenate(L[0]), normal=np.concatenate(L[1]), index=np.concatenate(L[2]),
-                 color=np.concatenate(L[3])) for mat, L in sorted(acc.items())]
+                 color=np.concatenate(L[3])) for mat, L in sorted(acc.items())] + marks

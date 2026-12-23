@@ -21,10 +21,14 @@ PH = json.loads((RAW / "ph/textures.json").read_text())
 # name: (colour, GL normal, roughness, height or None, metres on the ground)
 SCANS = {}
 for n in ("asphalt_02", "aerial_asphalt_01", "clean_asphalt", "dirty_concrete", "granular_concrete", "gravel_concrete", "concrete_floor_02",
-          "floor_pavement", "park_dirt", "concrete_wall_008", "rusty_metal_02"):
+          "floor_pavement", "park_dirt", "concrete_wall_008", "rusty_metal_02",
+          # the squares' and parks' ground (fine/squares.py): decomposed granite, bark mulch, a front yard's gravel
+          "gravelly_sand", "wood_chips", "gravel_floor_02"):
     d = RAW / "ph" / n
     k = "2k" if n == "rusty_metal_02" else "4k"
-    SCANS[n] = (d / f"{n}_diff_{k}.jpg", d / f"{n}_nor_gl_{k}.jpg", d / f"{n}_rough_{k}.jpg", d / f"{n}_disp_{k}.png", PH[n]["dimensions"][0] / 1000)
+    disp = d / f"{n}_disp_{k}.png"
+    SCANS[n] = (d / f"{n}_diff_{k}.jpg", d / f"{n}_nor_gl_{k}.jpg", d / f"{n}_rough_{k}.jpg", disp if disp.exists() else disp.with_suffix(".jpg"),
+                PH[n]["dimensions"][0] / 1000)
 for n, m in (("Grass004", 2.0),):
     d = RAW / "tex" / n
     SCANS[n] = (d / f"{n}_2K-JPG_Color.jpg", d / f"{n}_2K-JPG_NormalGL.jpg", d / f"{n}_2K-JPG_Roughness.jpg", d / f"{n}_2K-JPG_Displacement.jpg", m)

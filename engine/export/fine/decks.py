@@ -764,12 +764,15 @@ def slabs(box, paint=True):
             Fs.append(F + base); base += len(P)
         out.append(dict(name=name, material=mat, position=np.concatenate([q[0] for q in parts]), normal=np.concatenate([q[1] for q in parts]),
                         index=np.concatenate(Fs)))
-    for mat in sorted({m["material"] for m in lines}):
-        ms, base, Fs = [m for m in lines if m["material"] == mat], 0, []
+    for name, mat in sorted({(m["name"], m["material"]) for m in lines}):          # the lines and chevrons; the markers (decklines.py)
+        ms, base, Fs = [m for m in lines if m["material"] == mat and m["name"] == name], 0, []
         for m in ms:
             Fs.append(m["index"] + base); base += len(m["position"])
-        out.append(dict(name="deck lines", material=mat, position=np.concatenate([m["position"] for m in ms]),
-                        normal=np.concatenate([m["normal"] for m in ms]), index=np.concatenate(Fs), color=np.concatenate([m["color"] for m in ms])))
+        d = dict(name=name, material=mat, position=np.concatenate([m["position"] for m in ms]), normal=np.concatenate([m["normal"] for m in ms]),
+                 index=np.concatenate(Fs))
+        if all("color" in m for m in ms):
+            d["color"] = np.concatenate([m["color"] for m in ms])
+        out.append(d)
     return out, tops_
 
 
