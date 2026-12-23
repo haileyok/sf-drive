@@ -18,7 +18,7 @@ export const none = (): Lump => ({ v: new Uint32Array(0), idx: new Uint32Array(0
 /** metres of a cell's side; nearest eye it is made for. The one of 256 m is a tile of the city; those above it lie over 8 x 8 tiles. A cell gives way only when all below it are there, so one far wider than
  *  those makes much come early that isn't near. */
 export const PAINTED = 5;      // from this level on
-export const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 256, from: 400 }, { size: 2048, from: 1200 }], TILE = 5, TOP = 6, FIRST = 3;
+export const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 256, from: 400 }, { size: 1024, from: 1200 }], TILE = 5, TOP = 6, FIRST = 3;
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
 export const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 

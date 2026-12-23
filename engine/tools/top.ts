@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib';
 import { LAMP, lampNumbers, type LightJson } from '../src/lamp.ts';
 import { BASE, Coarser, FIRST, Kinds, LEVELS, TILE, TOP, joined, loadLump, placed, readWords, units, welded, type Lump, type Unit } from './lumps.ts';
 
-const [city] = process.argv.slice(2), WORLD = join(BASE, 'scene', `${city}.world`), TILES = join(BASE, 'scene', `${city}.tiles`), SHIP = join(BASE, 'ship', city), GROUP = 8, WEST = -17, SOUTH = -21, BLOCK = [WEST * 256 - 128, SOUTH * 256 - 128, 5 * 256 + 128, 1 * 256 + 128];
+const [city] = process.argv.slice(2), WORLD = join(BASE, 'scene', `${city}.world`), TILES = join(BASE, 'scene', `${city}.tiles`), SHIP = join(BASE, 'ship', city), /* tiles a side in one cell of the farthest level; eight made pieces of 1.7 M triangles that found no room on the card after a while */ GROUP = 4, WEST = -17, SOUTH = -21, BLOCK = [WEST * 256 - 128, SOUTH * 256 - 128, 5 * 256 + 128, 1 * 256 + 128];
 const t0 = performance.now(), say = (s: string) => console.log(`${((performance.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`); mkdirSync(join(SHIP, 'packs'), { recursive: true });
 const world = JSON.parse(readFileSync(join(WORLD, 'world.json'), 'utf8')) as { families: string[]; materials: string[]; classes: number[]; layers: number[] }, K = new Kinds({ ...world, words: readWords(join(WORLD, 'mats.bin')) }), coarser = new Coarser(K), mats = join(WORLD, 'mats.bin');
 interface TileInfo { tile: [number, number]; mark: string; fine: boolean; unit: (string | number)[] | null; bytes: number; triangles: number[] }

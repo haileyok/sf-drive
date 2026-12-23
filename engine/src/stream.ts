@@ -38,7 +38,12 @@ const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cell
 /** Room for so many places in one of the big lists; keeps what is free in order. */
 class Room {
   private free: [number, number][]; constructor(readonly size: number) { this.free = [[0, size]]; }
-  take(n: number): number { let best = -1; for (let i = 0; i < this.free.length; i++) if (this.free[i][1] >= n && (best < 0 || this.free[i][1] < this.free[best][1])) best = i; if (best < 0) return -1; const f = this.free[best], at = f[0]; f[0] += n; f[1] -= n; if (!f[1]) this.free.splice(best, 1); return at; }
+  /** Small ones from the bottom up, large ones (a 400th of all and more) from the top down, each into the first gap that will do: so the large ones find each other's gaps, not ones full of small things. */
+  take(n: number): number {
+    const F = this.free, big = n * 400 > this.size;
+    for (let k = 0; k < F.length; k++) { const i = big ? F.length - 1 - k : k, f = F[i]; if (f[1] < n) continue; const at = big ? f[0] + f[1] - n : f[0]; if (!big) f[0] += n; f[1] -= n; if (!f[1]) F.splice(i, 1); return at; }
+    return -1;
+  }
   give(at: number, n: number) { if (!n) return; let i = 0; while (i < this.free.length && this.free[i][0] < at) i++; this.free.splice(i, 0, [at, n]); const f = this.free; if (i + 1 < f.length && f[i][0] + f[i][1] === f[i + 1][0]) { f[i][1] += f[i + 1][1]; f.splice(i + 1, 1); } if (i > 0 && f[i - 1][0] + f[i - 1][1] === f[i][0]) { f[i - 1][1] += f[i][1]; f.splice(i, 1); } }
 }
 
@@ -99,7 +104,8 @@ export class Stream {
 
   private want = new Map<number, number>();
   /** Asks for a unit; what has the lowest number comes first. Says whether it is there. */
-  private need(u: number, first: number): boolean { if (u < 0) return true; this.used[u] = this.now; if (this.state[u] === HERE) return true; const w = this.want.get(u); if (this.state[u] === NOT && (w === undefined || first < w)) this.want.set(u, first); return false; }
+  private need(u: number, first: number): boolean { if (u < 0) return true; this.used[u] = this.now; if (this.state[u] === HERE) return true; const w = this.want.get(u); if (this.state[u] === NOT && (w === undefined || first < w) && !(this.refused.get(u)! > this.now)) this.want.set(u, first); return false; }
+  /** pieces that found no room on the card, and until when they aren't asked for again */ private refused = new Map<number, number>();
   private now = 0;
   /** `over`, `seen`: how near the cell above is and whether one sees it: it can only give way when all below it are there, so none of them may be asked for later than it deserves. */
   /** What is to be drawn of a cell: itself or its children. False: something of it is still missing; then what is there is drawn. */
@@ -196,8 +202,9 @@ export class Stream {
       if (!g) {
         if (bytes < Infinity && ++begun > 16) break; const c = this.got.shift(); if (!c) break; const u = c.unit, q = this.j.units[u], n = [q[3], q[4], q[5]], place = this.fit(n); if (!place) {
           // no room: what one has left behind goes first, even before what replaces it has come; if that has been so for four seconds, everything is drawn as if it were a little further off
-          this.got.unshift(c); if (this.now - this.tight > 3000) this.since = this.now; else if (this.now - this.since > 4000) { this.bias = Math.min(4, this.bias * 1.15); this.since = this.now; console.warn(`no room on the card for all of the city: distances count ${this.bias.toFixed(2)} times`); }
-          this.tight = this.now; this.changed = true; break;
+          // The piece itself goes and is asked for again later; the others don't wait for it.
+          this.state[u] = NOT; this.asked--; this.way.delete(u); this.flying -= q[2]; this.waiting -= q[2]; this.refused.set(u, this.now + 5000); if (this.now - this.tight > 3000) this.since = this.now; else if (this.now - this.since > 4000) { this.bias = Math.min(4, this.bias * 1.15); this.since = this.now; console.warn(`no room on the card for all of the city: distances count ${this.bias.toFixed(2)} times`); }
+          this.tight = this.now; this.changed = true; continue;
         }
         // corners and triangles by blocks of 256, nodes by blocks of 64, what the rays test, then the boxes of the tree from its lowest tier up; what each writes is its cost. Each piece says how much of its
         // step is left from there on, so that pieces side by side can go as one: one after the other they keep only a sliver of the card busy
