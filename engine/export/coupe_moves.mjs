@@ -6,17 +6,32 @@
  *   moves.near.bin  the collision map and part ground's surface within NEAR m of where it waits (comes first)
  *   moves.far.bin   all of it (comes after the first pictures, and takes the place of the near one)
  * Heights stay mm above base (u16, 65535 where there is no ground), each stored as its difference from the plane through the three before it.
- * coupe.mjs writes the part through writeMoves(); run by itself it turns a part whose moves.json still carries everything (base64) into this form:
- *   node engine/export/coupe_moves.mjs [--part coupe]
+ * coupe.mjs writes the part through writeMoves(); run by itself it turns a part whose moves.json still carries everything (base64) into this form, or gives a
+ * part a new collision map (engine/export/coupe_solid.mjs) and keeps its model and its ground as they are:
+ *   node engine/export/coupe_moves.mjs [--part coupe] [--solid <solid.bin>]
  * (a copy in <parts>/<part>.new, renamed into place as part.mjs does it).
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, copyFileSync, rmSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { PARTS } from './part.mjs';
+import { decode, encode } from './solid_file.mjs';
 
 /** how far round where it waits the first file reaches, m */
 export const NEAR = 128;
 const NONE = 65535;
+
+/** what writeMoves wrote, read back: moves.json's fields with solid (bytes), ground and coarse (solid.ts Heights) as they were before the split */
+export function readMoves(dir) {
+  const { near, far, ...rest } = JSON.parse(readFileSync(join(dir, 'moves.json'), 'utf8'));
+  const b = readFileSync(join(dir, `moves.${far.file}`)), buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+  const [ground, coarse] = far.grids.map((g) => {
+    const n = g.nx * g.nz, d = new Uint16Array(buf, g.at, n), h = new Uint16Array(n), nx = g.nx;
+    for (let i = 0; i < nx && i < n; i++) h[i] = ((i ? h[i - 1] : 0) + d[i]) & 0xffff;
+    for (let o = nx; o < n; o += nx) { h[o] = (h[o - nx] + d[o]) & 0xffff; for (let i = 1; i < nx; i++) h[o + i] = (h[o + i - 1] + h[o + i - nx] - h[o + i - nx - 1] + d[o + i]) & 0xffff; }
+    return { x0: g.x0, z0: g.z0, step: g.step, nx: g.nx, nz: g.nz, base: g.base, data: Buffer.from(h.buffer).toString('base64') };
+  });
+  return { ...rest, solid: far.solid ? new Uint8Array(buf, far.solid[0], far.solid[1]) : null, ground: ground ?? null, coarse: coarse ?? null };
+}
 
 /** heights as u16 (from the base64 of solid.ts Heights) */
 const heights = (h) => { const b = Buffer.from(h.data, 'base64'); return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), 0, h.nx * h.nz); };
@@ -42,44 +57,40 @@ function residuals(H, nx) {
   return d;
 }
 
-/** the collision map (solid.ts format) cut to the cells that meet a box: the shapes those cells name, numbered anew; or the whole map if box is null */
+/**
+ * The collision map (solid.ts format) cut to the cells that meet a box: the shapes those cells name, numbered anew in the order they had (so heavy ones stay
+ * before light ones), in SOL2; or the whole map if box is null.
+ */
 export function clipSolid(bytes, box) {
   if (!bytes || bytes.length < 40) return null;
-  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), u = new Uint32Array(buf, 0, 10), f = new Float32Array(buf, 0, 10);
-  const [nc, nb, np, nv] = [u[1], u[2], u[3], u[4]], x0 = f[5], z0 = f[6], cell = f[7], nx = u[8], nz = u[9];
-  if (!box) return new Uint8Array(buf);
-  let at = 40;
-  const C = new Float32Array(buf, at, nc * 5); at += nc * 20;
-  const B = new Float32Array(buf, at, nb * 8); at += nb * 32;
-  const PU = new Uint32Array(buf, at, np * 4), PF = new Float32Array(buf, at, np * 4); at += np * 16;
-  const V = new Float32Array(buf, at, nv * 2); at += nv * 8;
-  const start = new Uint32Array(buf, at, nx * nz + 1); at += (nx * nz + 1) * 4;
-  const list = new Uint32Array(buf, at, start[nx * nz]);
+  const m = decode(bytes);
+  if (!box) return new Uint8Array(encode(m));
+  const { x0, z0, cell, nx, nz, start, list } = m;
   const i0 = Math.max(0, Math.floor((box[0] - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((box[2] - x0) / cell));
   const k0 = Math.max(0, Math.floor((box[1] - z0) / cell)), k1 = Math.min(nz - 1, Math.floor((box[3] - z0) / cell));
-  const mx = i1 - i0 + 1, mz = k1 - k0 + 1, ids = [new Map(), new Map(), new Map()], starts = [0], items = [];
+  const mx = i1 - i0 + 1, mz = k1 - k0 + 1, used = [new Set(), new Set(), new Set()];
+  for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) { const c = k * nx + i; for (let j = start[c]; j < start[c + 1]; j++) used[list[j] & 3].add(list[j] >>> 2); }
+  const ids = used.map((u) => { const a = [...u].sort((p, q) => p - q); return { a, at: new Map(a.map((s, n) => [s, n])) }; });
+  const [C, B, P] = ids;
+  const circles = new Float32Array(C.a.length * 5), boxes = new Float32Array(B.a.length * 8), polys = new Uint32Array(P.a.length * 4), polyH = new Float32Array(polys.buffer), corners = [];
+  C.a.forEach((s, n) => circles.set(m.circles.subarray(s * 5, s * 5 + 5), n * 5));
+  B.a.forEach((s, n) => boxes.set(m.boxes.subarray(s * 8, s * 8 + 8), n * 8));
+  P.a.forEach((s, n) => {
+    const first = m.polys[s * 4], k = m.polys[s * 4 + 1];
+    polys[n * 4] = corners.length / 2; polys[n * 4 + 1] = k; polyH[n * 4 + 2] = m.polyH[s * 4 + 2]; polyH[n * 4 + 3] = m.polyH[s * 4 + 3];
+    for (let q = 0; q < k * 2; q++) corners.push(m.corners[first * 2 + q]);
+  });
+  const s2 = new Uint32Array(mx * mz + 1), items = [];
   for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
     const c = k * nx + i;
-    for (let j = start[c]; j < start[c + 1]; j++) {
-      const e = list[j], kind = e & 3, s = e >>> 2, m = ids[kind];
-      if (!m.has(s)) m.set(s, m.size);
-      items.push((m.get(s) << 2) | kind);
-    }
-    starts.push(items.length);
+    for (let j = start[c]; j < start[c + 1]; j++) { const e = list[j], kind = e & 3; items.push((ids[kind].at.get(e >>> 2) << 2) | kind); }
+    s2[(k - k0) * mx + (i - i0) + 1] = items.length;
   }
-  const corners = [], polys = [];
-  for (const [s] of ids[2]) { const first = PU[s * 4], n = PU[s * 4 + 1]; polys.push([corners.length / 2, n, PF[s * 4 + 2], PF[s * 4 + 3]]); for (let q = 0; q < n * 2; q++) corners.push(V[first * 2 + q]); }
-  const kc = ids[0].size, kb = ids[1].size, kp = polys.length, kv = corners.length / 2;
-  const out = new ArrayBuffer(40 + kc * 20 + kb * 32 + kp * 16 + kv * 8 + (mx * mz + 1) * 4 + items.length * 4), ou = new Uint32Array(out), of = new Float32Array(out);
-  ou[0] = 0x314c4f53; ou[1] = kc; ou[2] = kb; ou[3] = kp; ou[4] = kv; of[5] = x0 + i0 * cell; of[6] = z0 + k0 * cell; of[7] = cell; ou[8] = mx; ou[9] = mz;
-  let w = 10;
-  for (const [s] of ids[0]) for (let q = 0; q < 5; q++) of[w++] = C[s * 5 + q];
-  for (const [s] of ids[1]) for (let q = 0; q < 8; q++) of[w++] = B[s * 8 + q];
-  for (const p of polys) { ou[w++] = p[0]; ou[w++] = p[1]; of[w++] = p[2]; of[w++] = p[3]; }
-  for (const v of corners) of[w++] = v;
-  for (const s of starts) ou[w++] = s;
-  for (const e of items) ou[w++] = e;
-  return new Uint8Array(out);
+  const below = (a, h) => a.filter((s) => s < h).length;
+  return new Uint8Array(encode({
+    circles, boxes, polys, polyH, corners: Float32Array.from(corners), x0: x0 + i0 * cell, z0: z0 + k0 * cell, cell, nx: mx, nz: mz, start: s2, list: Uint32Array.from(items),
+    heavyCircles: below(C.a, m.heavyCircles), heavyBoxes: below(B.a, m.heavyBoxes), step: m.step,
+  }));
 }
 
 /** one file: the collision map and the grids, each on a 4-byte boundary; returns what goes into moves.json for it */
@@ -112,8 +123,11 @@ export function writeMoves(dir, data) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
   const name = arg('part', 'coupe'), from = join(PARTS, name), to = join(PARTS, `${name}.new`), old = join(PARTS, `${name}.old`);
-  const j = JSON.parse(readFileSync(join(from, 'part.json'), 'utf8')), data = JSON.parse(readFileSync(join(from, j.data ?? 'moves.json'), 'utf8'));
-  if (data.near) { console.log(`${name}: its data is in files already`); process.exit(0); }
+  const j = JSON.parse(readFileSync(join(from, 'part.json'), 'utf8')), solidFile = arg('solid', null);
+  let data = JSON.parse(readFileSync(join(from, j.data ?? 'moves.json'), 'utf8'));
+  if (data.near && !solidFile) { console.log(`${name}: its data is in files already`); process.exit(0); }
+  if (data.near) data = readMoves(from);
+  if (solidFile) data.solid = new Uint8Array(readFileSync(solidFile));
   rmSync(to, { recursive: true, force: true }); mkdirSync(join(to, 'tex'), { recursive: true });
   copyFileSync(join(from, j.bin), join(to, j.bin));
   for (const t of readdirSync(join(from, 'tex'))) copyFileSync(join(from, 'tex', t), join(to, 'tex', t));
@@ -121,5 +135,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(join(to, 'part.json'), JSON.stringify(j));
   rmSync(old, { recursive: true, force: true }); if (existsSync(from)) renameSync(from, old); renameSync(to, join(PARTS, name));
   const size = (f) => statSync(join(PARTS, name, f)).size;
-  console.log(`${name}: moves.json ${size('moves.json')} B, ${j.files.map((f) => `${f} ${size(f)} B`).join(', ')} (it was ${statSync(join(old, 'moves.json')).size} B in one)`);
+  console.log(`${name}: moves.json ${size("moves.json")} B, ${j.files.map((f) => `${f} ${size(f)} B`).join(", ")}${solidFile ? `, its collision map from ${solidFile}` : ` (it was ${statSync(join(old, "moves.json")).size} B in one)`}`);
 }

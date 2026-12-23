@@ -57,6 +57,8 @@ const G = 9.81;
 const MASS = 1450, IX = 2050, IY = 2250, IZ = 560;                       // kg; kg m2 about the right (pitch), up (yaw) and forward (roll) axes through the centre of mass
 const CG = [0, 0.47, -0.135];                                             // the centre of mass in the model's axes: 44.5 % on the front wheels, 55.5 % on the rear
 const DRAG = 0.36, LIFT = 0.03;                                          // 0.5 rho Cd A; a little lift that grows with speed
+/** the share of its speed the car loses to a light thing it goes through: a small one, a big one (solid.ts) */
+const LIGHT_LOSS = [0.05, 0.1];
 // ---- suspension, per wheel: wheel rate, damping in bump and in rebound; bars against roll per axle (front, rear); travel up and down from rest
 const SPRING = [32000, 32000, 50000, 50000], BUMP = [2300, 2300, 3100, 3100], REBOUND = [3900, 3900, 5300, 5300], BAR = [14000, 8000];
 const UP = 0.075, DOWN = 0.1, STOP = 0.055, SINK = 0.06;
@@ -114,6 +116,10 @@ export class Drive {
   lampsOn = false; braked = false; blink = 0; reversing = false;
   /** the hardest knock of the last step (m/s into what was hit), for sound */
   crash = 0;
+  /** a light thing knocked aside in the last step (a café chair, a board, a bike: solid.ts), as hard as a knock of this many m/s; 0 if none */
+  knock = 0;
+  /** the light things touched in the last step (their ids in the collision map), so that each costs speed once as the car goes through it */
+  private readonly knocked = new Int32Array(16); private knockedCount = 0;
   /** the lamps' and dials' state for put(): seconds, for the blinkers */
   private time = 0; private backFor = 0;
   // ---- scratch, so that nothing is allocated while it drives
@@ -217,7 +223,7 @@ export class Drive {
   // ------------------------------------------------------------------------------------------------ driving
 
   step(dt: number, input: Controls): void {
-    this.crash = 0;
+    this.crash = 0; this.knock = 0;
     if (!(dt > 0)) return;                                                // a frame of no time: browsers that round their clock
     dt = Math.min(dt, 0.1);
     this.time += dt;
@@ -484,8 +490,9 @@ export class Drive {
       const R = this.R, Ls = this.layout.size, s = R[2], c = R[10], l = Math.sqrt(s * s + c * c) || 1, sh = s / l, ch = c / l;
       const mx = this.px + R[2] * (this.layout.centre - CG[2]) - R[1] * CG[1], mz = this.pz + R[10] * (this.layout.centre - CG[2]) - R[9] * CG[1];
       const floor = this.py - CG[1] + 0.12, top = this.py - CG[1] + Ls[1] * 0.85;
-      solid.qx = mx; solid.qz = mz; solid.qs = sh; solid.qc = ch; solid.qhl = Ls[2]; solid.qhw = Ls[0]; solid.qlo = floor; solid.qhi = top;
+      solid.qx = mx; solid.qz = mz; solid.qs = sh; solid.qc = ch; solid.qhl = Ls[2]; solid.qhw = Ls[0]; solid.qlo = floor; solid.qhi = top; solid.qlight = pass === 0 ? 2 : 0;
       const n = solid.ask();
+      if (pass === 0) this.through(solid);
       if (!n) return;
       for (let j = 0; j < n; j++) {
         const t = solid.touches[j];
@@ -507,6 +514,25 @@ export class Drive {
         this.dx = ex * jt; this.dz = ez * jt; this.impulse();
       }
     }
+  }
+
+  /**
+   * Light things it goes through (solid.lights after a query with qlight 2): each one newly met takes LIGHT_LOSS of the speed, more for a big one (a table, a
+   * person) than for a small one (a cone, a crate), and knocks.
+   */
+  private through(solid: Solid): void {
+    const K = this.knocked, was = this.knockedCount;
+    for (let i = 0; i < solid.lightCount; i++) {
+      const id = solid.lights[i];
+      let seen = false;
+      for (let j = 0; j < was; j++) if (K[j] === id) { seen = true; break; }
+      if (seen) continue;
+      const big = Math.min(1, Math.max(0, (solid.size(id) - 0.2) / 0.5)), loss = LIGHT_LOSS[0] + (LIGHT_LOSS[1] - LIGHT_LOSS[0]) * big, v = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
+      this.vx *= 1 - loss; this.vz *= 1 - loss;
+      if (v > 1) this.knock = Math.max(this.knock, Math.min(6, 1.6 + 3 * v * loss));
+    }
+    for (let i = 0; i < solid.lightCount; i++) K[i] = solid.lights[i];
+    this.knockedCount = solid.lightCount;
   }
 
   /** a push on the body: where (l, from the centre of mass), along or how much (d); km: 1 / how heavy the car seems there along d. By fields, so nothing is made new. */
