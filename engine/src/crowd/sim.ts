@@ -4,18 +4,20 @@
  * looks. The game's src/world/people/sim.ts, on a fixed pool and without allocating once it runs.
  *
  * Time: everybody thinks and moves ten times a second (STEP), each at a moment of their own, so that every frame does about as much; what is drawn lies between their last two
- * steps (`k`, from `t1`, `span` apart). Who is further from the eye (and has nobody with them) does so less often: five times a second beyond FAR_STEP[0], three beyond
- * FAR_STEP[1]; there a step's 26 or 40 cm are a pixel or two, and script without a compiler has half or a third of the work for them. No page here: it runs in node for tests
+ * steps (`k`, from `t1`, `span` apart). Who is further from the eye does so less often: five times a second beyond FAR_STEP[0], three and two and a half beyond
+ * FAR_STEP[1] and [2] (two who walk together five times, who stands still three times), and behind the eye as if half as far again; there a step's 30 to 55 cm are a
+ * pixel or two, and script without a compiler has a half to a quarter of the work for them. Who is near whom is looked up in cells made anew every third frame or so.
+ * No page here: it runs in node for tests
  * (tools/crowd_test.ts).
  */
 import { SIDEWALK, type Net, type Spot } from "./net.ts";
 import { Things } from "./things.ts";
 
 export const STEP = 0.1;
-/** metres from the eye beyond which people step every 2 and every 3 STEP */
-const FAR_STEP = [18, 50];
-/** per step of 1, 2, 3 STEP: how much of the way to where they want to face they turn (on the spot, walking), and the most a step changes the walk's share */
-const TURN_STILL = [0, 0.16, 1 - 0.84 ** 2, 1 - 0.84 ** 3], TURN_WALK = [0, 0.42, 1 - 0.58 ** 2, 1 - 0.58 ** 3], GRADE = [0, 0.35, 1 - 0.65 ** 2, 1 - 0.65 ** 3];
+/** metres from the eye beyond which people step every 2, 3 and 4 STEP (two who walk together every 2 at most) */
+const FAR_STEP = [15, 35, 60];
+/** per step of 1 .. 4 STEP: how much of the way to where they want to face they turn (on the spot, walking), and the most a step changes the walk's share */
+const TURN_STILL = [0, 0.16, 1 - 0.84 ** 2, 1 - 0.84 ** 3, 1 - 0.84 ** 4], TURN_WALK = [0, 0.42, 1 - 0.58 ** 2, 1 - 0.58 ** 3, 1 - 0.58 ** 4], GRADE = [0, 0.35, 1 - 0.65 ** 2, 1 - 0.65 ** 3, 1 - 0.65 ** 4];
 /** a clip of moves_walkers.json: its number, frames and seconds; `still`: it looks where it looks itself (at a phone, at whoever they talk to) */
 export interface Clip { id: number; frames: number; seconds: number; still: boolean }
 /** a person of moves_walkers.json as the crowd knows them */
@@ -114,6 +116,8 @@ export class Crowd {
   private seed = 7;
   /** who is in which square of CELL metres: the first of each (hashed), the next after each, by slot; -1: none */
   private readonly cellFirst = new Int32Array(CELLS);
+  /** move(): those in the nine cells round who moves now, for apart() too; the cars that go */
+  private readonly nb = new Int32Array(64); private nbN = 0; private readonly fast = new Int32Array(256); private fastN = 0;
   private readonly cellNext: Int32Array;
   /** where people wait for the bus: the edge, how far along it, the pole's side of the line, how many like it here; the grid of 64 m they lie in */
   private readonly halts: { e: number; s: number; lat: number; like: number; here: number }[] = [];
@@ -125,7 +129,7 @@ export class Crowd {
   private readonly edges: Int32Array; private readonly upTo: Float64Array;
   /** queue(): places taken round the kerb */
   private readonly taken = new Float64Array(256);
-  private lastFill = -1e9;
+  private lastFill = -1e9; private lastGrid = -1e9;
 
   constructor(readonly net: Net, readonly looks: Look[], readonly most = 140) {
     const n = net;
@@ -563,17 +567,32 @@ export class Crowd {
    */
   step(dt: number, w: World, first = false): void {
     this.time += dt;
-    if (this.net.version !== this.version) this.refit();
+    if (this.net.version !== this.version) { this.refit(); this.lastGrid = -1e9; }
     const P = this.pool, L = this.live;
-    if (first || this.time - this.lastFill >= 0.5) { this.lastFill = this.time; this.populate(w, first); }
-    // who is where (as last stepped), and who goes beside whom
-    this.cellFirst.fill(-1);
-    for (let i = 0; i < this.count; i++) { const p = P[L[i]]; p.mate = null; const c = this.cell(Math.floor(p.x / CELL), Math.floor(p.z / CELL)); this.cellNext[p.slot] = this.cellFirst[c]; this.cellFirst[c] = p.slot; }
-    for (let i = 0; i < this.count; i++) { const p = P[L[i]]; if (p.friend) p.friend.mate = p; }
+    if (first || this.time - this.lastFill >= 0.5) { this.lastFill = this.time; this.populate(w, first); this.lastGrid = -1e9; }
+    // who is where (as last stepped), and who goes beside whom: anew every third frame or so, and whenever people came or went (a list of the cells some hundredths of a
+    // second old still finds whoever is near: meet() and apart() take where they are now)
+    if (this.time - this.lastGrid >= 0.045) {
+      this.lastGrid = this.time;
+      const head = this.cellFirst, next = this.cellNext;
+      head.fill(-1);
+      for (let i = 0; i < this.count; i++) { const p = P[L[i]]; p.mate = null; const c = ((Math.floor(p.x / CELL) * 73856093) ^ (Math.floor(p.z / CELL) * 19349663)) & (CELLS - 1); next[p.slot] = head[c]; head[c] = p.slot; }
+      for (let i = 0; i < this.count; i++) { const p = P[L[i]]; if (p.friend) p.friend.mate = p; }
+    }
+    // the cars that go (faster than 2.5 m/s): only they make anybody step away (move())
+    this.fastN = 0;
+    for (let i = 0, D = w.cars.data; i < w.cars.n && this.fastN < this.fast.length; i++) { const o = i * CAR; if (D[o + 2] * D[o + 2] + D[o + 3] * D[o + 3] >= 6.25) this.fast[this.fastN++] = i; }
+    const now = this.time;
     for (let i = 0; i < this.count; i++) {
       const p = P[L[i]];
-      if (p.due > this.time) continue;
-      const dx = p.x - w.x, dz = p.z - w.z, d2 = dx * dx + dz * dz, steps = p.friend || p.mate || d2 < FAR_STEP[0] * FAR_STEP[0] ? 1 : d2 < FAR_STEP[1] * FAR_STEP[1] ? 2 : 3, dt = steps * STEP;
+      if (p.due > now) continue;
+      // behind the eye (seen only in glass and in shadows) as if half as far again
+      const dx = p.x - w.x, dz = p.z - w.z, e2 = dx * dx + dz * dz, d2 = dx * w.dx + dz * w.dz < 0 ? e2 * 2.25 : e2, F = FAR_STEP;
+      let steps = d2 < F[0] * F[0] ? 1 : d2 < F[1] * F[1] ? 2 : d2 < F[2] * F[2] ? 3 : 4;
+      // two who walk together every 2 at most; who stands still (not at a kerb, where the light may change) beyond FAR_STEP[0] every 3 at least: little of it to see
+      const still = p.does === STANDS && p.v < 0.05;
+      if (steps > 2 && !still && (p.friend || p.mate)) steps = 2; else if (steps === 2 && still) steps = 3;
+      const dt = steps * STEP;
       this.dt = p.span = dt; this.steps = steps; p.t1 = this.time; p.due = Math.max(p.due + dt, this.time + dt * 0.5);
       this.keepStill(p); this.move(p, w); this.told.steps++;
     }
@@ -602,18 +621,14 @@ export class Crowd {
    * coming and go round (meet()); the camera only nudges them aside, as it should not seem to be there.
    */
   private apart(p: Person, w: World): void {
-    const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL), P = this.pool;
+    const P = this.pool, nb = this.nb, nn = this.nbN;
     let mx = 0, mz = 0;
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-      for (let i = this.cellFirst[this.cell(cx + a, cz + b)]; i >= 0; i = this.cellNext[i]) {
-        const q = P[i];
-        if (q === p || Math.floor(q.x / CELL) !== cx + a || Math.floor(q.z / CELL) !== cz + b) continue;
-        const dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz;
-        if (d2 >= APART * APART) continue;
-        const d = Math.sqrt(d2);
-        if (d < 1e-3) { mx += Math.cos(p.yaw) * APART * 0.5; mz -= Math.sin(p.yaw) * APART * 0.5; continue; }        // on the same spot: to one's right
-        const k = ((APART - d) * 0.6) / d; mx += dx * k; mz += dz * k;
-      }
+    for (let j = 0; j < nn; j++) {
+      const q = P[nb[j]], dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz;
+      if (d2 >= APART * APART) continue;
+      const d = Math.sqrt(d2);
+      if (d < 1e-3) { mx += Math.cos(p.yaw) * APART * 0.5; mz -= Math.sin(p.yaw) * APART * 0.5; continue; }        // on the same spot: to one's right
+      const k = ((APART - d) * 0.6) / d; mx += dx * k; mz += dz * k;
     }
     for (let o = 0; o < 2; o++) {
       const on = o ? w.lens.on : w.other.on, x = o ? w.lens.x : w.other.x, z = o ? w.lens.z : w.other.z, r = o ? FROM_LENS : FROM_HER;
@@ -670,7 +685,8 @@ export class Crowd {
       if (d < 0.2) stop = true; else want = Math.min(want, 0.3 + d);
       if (this.time > p.until) { p.does = WALKS; p.face = NaN; p.off = this.things.free(p.e, p.waitAt, 1, 0.3, 0.3, this.wish(p, o), o.lo, o.hi); }
     } else {
-      // the place ahead: far enough on, across the ends of the edges
+      // the place ahead: far enough on, across the ends of the edges, in steps of `inc` (longer for who steps seldom: their steps are longer too)
+      const inc = this.steps > 2 ? 0.32 : this.steps === 2 ? 0.24 : 0.16;
       for (let g = 0; g < 14; g++) {
         const o = n.spot(p.e, clamp(p.s, 0, n.len[p.e]), this.p);
         tx = o.x - o.dz * p.off; tz = o.z + o.dx * p.off;
@@ -679,19 +695,19 @@ export class Crowd {
         if (n.kind[p.e] !== SIDEWALK) {
           // on the way to the kerb: may one go over?
           const kerb = (p.dir > 0 ? n.shops[p.e] : n.desks[p.e]) / 10, done = p.dir > 0 ? p.s : n.len[p.e] - p.s, whole = n.len[p.e];
-          if (done < kerb && done + 0.16 > kerb - 0.35 && p.next !== -2) {
+          if (done < kerb && done + inc > kerb - 0.35 && p.next !== -2) {
             if (!p.until) p.until = this.time;
             if (this.may(p, p.e, w, whole - kerb)) { p.next = -2; p.until = 0; this.told.crossings++; }
             else { this.queue(p); break; }
           }
         }
-        if (end < 0.16) {
+        if (end < inc) {
           const e = this.choose(p, w.hour), node = p.dir > 0 ? n.b[p.e] : n.a[p.e];
           if (e < 0) { p.dir = -p.dir; p.aim += Math.PI; p.off = this.wish(p, o); p.s += 0.15 * p.dir; continue; }
           p.e = e; p.dir = n.a[e] === node ? 1 : -1; p.s = p.dir > 0 ? 0 : n.len[e]; p.next = -1; p.until = 0; p.turns = 0;
           if (this.rnd() < 0.12) p.aim += (this.rnd() - 0.5) * 2.2;
           const q = n.spot(e, p.s, this.p); p.off = clamp(p.off, -q.lo, q.hi);
-        } else p.s += 0.16 * p.dir;
+        } else p.s += inc * p.dir;
         // sideways to where one likes to walk, not into what stands ahead
         const q = n.spot(p.e, p.s, this.p), m = p.mate && q.lo + q.hi > BESIDE + 0.2 ? -p.mate.side * p.dir * BESIDE : 0;                 // whoever goes beside them wants room too
         const off = this.things.steer(p.e, p.s, p.dir, clamp(p.off, -q.lo - 0.35, q.hi + 0.35), clamp(this.wish(p, q), Math.min(q.hi, -q.lo - Math.min(0, m)), Math.max(-q.lo, q.hi - Math.max(0, m))), q.lo, q.hi);
@@ -722,13 +738,18 @@ export class Crowd {
     const d = Math.hypot(X, Z) || 1e-6;
     X /= d; Z /= d;
     this.push = 0; this.slow = 1; this.hx = 0; this.hz = 0; this.me = p; this.hs = Math.sin(p.yaw); this.hc = Math.cos(p.yaw); this.stopped = stop;
-    const hs = this.hs, hc = this.hc, cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL), P = this.pool;
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-      for (let i = this.cellFirst[this.cell(cx + a, cz + b)]; i >= 0; i = this.cellNext[i]) {
-        const q = P[i];
-        if (q === p || Math.floor(q.x / CELL) !== cx + a || Math.floor(q.z / CELL) !== cz + b) continue;
-        this.meet(q.x, q.z, Math.sin(q.yaw) * q.v, Math.cos(q.yaw) * q.v, 0.56, q.friend === p || p.friend === q);
-      }
+    // those in the nine cells round one (as the cells were at the frame's beginning; a collision of the cells' hash only brings somebody far), for apart() too
+    const hs = this.hs, hc = this.hc, cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL), P = this.pool, first = this.cellFirst, next = this.cellNext, nb = this.nb, me = p.slot;
+    let nn = 0;
+    for (let b = -1; b <= 1; b++) {
+      const hz = (cz + b) * 19349663;
+      for (let a = -1; a <= 1; a++) for (let i = first[((cx + a) * 73856093 ^ hz) & (CELLS - 1)]; i >= 0; i = next[i]) if (i !== me && nn < 64) nb[nn++] = i;
+    }
+    this.nbN = nn;
+    for (let j = 0; j < nn; j++) {
+      const q = P[nb[j]], rx = q.x - p.x, rz = q.z - p.z;
+      if (rx * rx + rz * rz > 16) continue;                                    // meet() takes nobody further than 4 m
+      this.meet(q.x, q.z, Math.sin(q.yaw) * q.v, Math.cos(q.yaw) * q.v, 0.56, q.friend === p || p.friend === q);
     }
     const her = w.other;
     if (her.on) this.meet(her.x, her.z, her.vx, her.vz, passing ? 0.3 : 0.5, false);           // going round her (round_()), they slow only if still on her
@@ -740,9 +761,10 @@ export class Crowd {
     // a car that comes right at one: away
     p.flee = Math.max(0, p.flee - this.dt);
     let fx = 0, fz = 0;
-    for (let i = 0; i < w.cars.n; i++) {
-      const o = i * CAR, D = w.cars.data, vx = D[o + 2], vz = D[o + 3], v = Math.hypot(vx, vz), rx = p.x - D[o], rz = p.z - D[o + 1];
-      if (v < 2.5 || rx * rx + rz * rz > 900) continue;
+    for (let j = 0; j < this.fastN; j++) {
+      const o = this.fast[j] * CAR, D = w.cars.data, rx = p.x - D[o], rz = p.z - D[o + 1];
+      if (rx * rx + rz * rz > 900) continue;
+      const vx = D[o + 2], vz = D[o + 3], v = Math.hypot(vx, vz);
       const ux = vx / v, uz = vz / v, ahead = rx * ux + rz * uz - D[o + 4], side = rx * uz - rz * ux;
       if (ahead < -1 || ahead > v * 1.15 || Math.abs(side) > 1.45) continue;
       const k = side >= 0 ? 1 : -1; fx = uz * k; fz = -ux * k; p.flee = 0.5;
@@ -781,8 +803,11 @@ export class Crowd {
     const y = o.y + o.tilt * clamp(lat, -o.lo - 0.5, o.hi + 0.5);
     p.lat = lat;
     p.y += clamp(y - p.y, -0.09 * k, 0.09 * k);
-    const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
-    p.grade += (g - p.grade) * GRADE[k];
+    // how steep their way is (they lean into it) and where they look: not for those far off (steps of three STEP or more), who are a few pixels high
+    if (k < 3) {
+      const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
+      p.grade += (g - p.grade) * GRADE[k];
+    }
     // the clips: a stride of the walk as long as the legs and the speed have it (longer a little when faster than the walk was made for), standing by the clock
     const scale = p.tall / l.height, v0 = l.natural * scale, stride = l.stride * scale * (0.72 + 0.28 * Math.min(1.5, p.v / v0));
     p.walk += (p.v * this.dt * l.walk.frames) / stride;
@@ -791,7 +816,7 @@ export class Crowd {
     if (l.talk && p.clip >= l.talk && Math.floor(p.stand / c.frames) !== round) p.clip = p.clip === l.talk ? l.talk + 1 : l.talk;
     p.mix += clamp(clamp((p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25 * k, 0.25 * k);
     if (p.mix > 0.98 && p.does === WALKS && this.rnd() < 0.02) p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length));
-    this.look(p);
+    if (k < 3) this.look(p);
   }
 
   /** How far between its last two steps somebody is drawn now: 0 .. 1. */

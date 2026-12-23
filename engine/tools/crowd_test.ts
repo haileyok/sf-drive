@@ -51,10 +51,10 @@ const noPut = Object.assign((() => {}) as unknown as Put, { figure() {} }) as Pu
 let hits = 0, hitFast = 0, near = 0;
 let puts = 0, nan = 0;
 const figs: unknown[] = [];
-let keep = false;
+let keep = false, check = true;
 const put = Object.assign(((() => {}) as unknown as Put), {
   figure(slot: number, person: string, m: ArrayLike<number>, tint: number, p: Pose) {
-    puts++; for (let i = 0; i < 12; i++) if (!Number.isFinite(m[i])) nan++;
+    puts++; if (check) for (let i = 0; i < 12; i++) if (!Number.isFinite(m[i])) nan++;                // in every 30th frame: the time is the crowd's own
     if (keep) figs.push({ slot, person, m: Array.from(m), clip: [...p.clip], at: [...p.at], share: [...p.share], lean: [...p.lean], look: [...p.look], tint });
   },
 }) as Put;
@@ -64,6 +64,7 @@ let cpu = 0, cpuN = 0;
 /** plain script's speed here, as main.ts measures it on the page (ms for a million rounds): what a frame's time is worth elsewhere */
 const bench = () => { let x = 0; const t = performance.now(); for (let i = 0; i < 1e6; i++) x = (x * 31 + i) % 1000003; return performance.now() - t + (x < 0 ? 1 : 0); };
 const bench0 = Math.min(bench(), bench(), bench());
+let leastWindow = Infinity, leastBench = bench0;
 let first = true, heap0 = 0, closest = 1e9, air = 0, under = 0, samples = 0, crossingRed = 0, tight = 0;
 const counts: number[] = [];
 let farthest = 0, farSum = 0, farN = 0;
@@ -71,7 +72,7 @@ for (let f = 0; f < N; f++) {
   if (tiles) { eye[0] += mvx * dt; eye[2] += mvz * dt; tiles.follow(eye[0], eye[2]); if (f % 6 === 0) await new Promise((r) => setImmediate(r)); if (mvx || mvz) { ex = eye[0]; ez = eye[2]; if (herOn) { road.her.x = ex; road.her.z = ez; } } }
   const t = f * dt, w = seen.fill(net, t, hour, eye);
   if (f === Math.round(N / 2)) { (globalThis as { gc?: () => void }).gc?.(); heap0 = process.memoryUsage().heapUsed; }
-  keep = !!frameOut && f === Math.round(frameAt * fps);
+  keep = !!frameOut && f === Math.round(frameAt * fps); check = f % 30 === 0;
   const c0 = f >= fps * 10 ? process.cpuUsage() : null, t0 = performance.now();
   crowd.step(dt, w, first); first = false;
   onRoad(crowd);
@@ -79,6 +80,8 @@ for (let f = 0; f < N; f++) {
   draw(crowd, eye, put, order, m, pose);
   const t2 = performance.now(); times.push(t2 - t0); stepTimes.push(t1 - t0); drawTimes.push(t2 - t1);
   if (c0) { const c = process.cpuUsage(c0); cpu += (c.user + c.system) / 1000; cpuN++; }
+  // the least of two-second stretches, and of the plain script's measure taken after each: on a busy machine the nearest to what each costs alone
+  if (c0 && f % 120 === 119) { let s = 0; for (let k = times.length - 120; k < times.length; k++) s += times[k]; leastWindow = Math.min(leastWindow, s / 120); leastBench = Math.min(leastBench, bench()); }
   if (herOn || lensOn) {
     // nobody in her nor in the camera, as drawn (road.folk: the nearest, between their steps)
     const P0 = crowd.pool, L0 = crowd.live, lx = ex - road.view.dx * 2.5, lz = ez - road.view.dz * 2.5; let within = 0;
@@ -138,6 +141,9 @@ console.log(`did: ${JSON.stringify(crowd.told)}; just off the kerb at red (half-
 console.log(`closest two (not together): ${closest.toFixed(2)} m, ${tight} times two closer than 35 cm; feet more than 12 cm above the line's ground ${air} and below ${under} of ${samples}`);
 console.log(`farthest out from the eye: on average ${(farSum / Math.max(1, farN)).toFixed(0)} m, at most ${farthest.toFixed(0)} m${tiles ? `; tiles in or shown again ${adds} times, ${(addMs / Math.max(1, adds)).toFixed(2)} ms each, at most ${addMost.toFixed(2)} ms; shown at the end: ${net.shown().filter(([, on]) => on).map(([k]) => k).join(" ")}` : ""}`);
 { const b = Math.min(bench0, bench(), bench(), bench()); console.log(`processor time a frame from 10 s: ${(cpu / Math.max(1, cpuN)).toFixed(3)} ms; plain script here: ${b.toFixed(1)} ms a million rounds (main.ts's measure), so a frame is worth ${((cpu / Math.max(1, cpuN)) / b).toFixed(4)} of them`); }
+// DRAW_BENCH=1: draw() alone, again and again on the last frame's crowd (its own cost, without the steps)
+if (process.env.DRAW_BENCH) { let least = Infinity; for (let c = 0; c < 30; c++) { const t = performance.now(); for (let r = 0; r < 100; r++) draw(crowd, eye, put, order, m, pose); least = Math.min(least, (performance.now() - t) / 100); } console.log(`draw alone: ${(least * 1000).toFixed(1)} us for ${crowd.count} people (the least of 30 runs of 100)`); }
+console.log(`least of two-second stretches from 10 s: ${leastWindow.toFixed(3)} ms a frame; least plain script measure ${leastBench.toFixed(1)} ms; share ${(leastWindow / leastBench).toFixed(4)}`);
 { const mean = (a: number[]) => a.slice(Math.round(fps * 10)).reduce((x, y) => x + y, 0) / Math.max(1, a.length - Math.round(fps * 10)); console.log(`on average from 10 s: step ${mean(stepTimes).toFixed(3)} ms, draw ${mean(drawTimes).toFixed(3)} ms, both ${mean(times).toFixed(3)} ms`); }
 console.log(`a frame (step and draw): median ${q(0.5)} ms, 99% ${q(0.99)} ms, most ${sorted[sorted.length - 1].toFixed(3)} ms; heap ${(heap0 / 1e6).toFixed(2)} -> ${(heap1 / 1e6).toFixed(2)} MB over the second half`);
 console.log(`within 4 m of the eye's spot on the pavement, on average from 10 s on: ${(around / Math.max(1, aroundN)).toFixed(2)}${herOn ? " (she stands there)" : ""}; of them walk/stand/wait ${why.slice(0, 3).map((k) => (k / Math.max(1, aroundN)).toFixed(2)).join("/")}, slower than 0.3 m/s ${(why[3] / Math.max(1, aroundN)).toFixed(2)}, 0.3-0.8 ${(why[6] / Math.max(1, aroundN)).toFixed(2)}, held ${(why[4] / Math.max(1, aroundN)).toFixed(2)}, in twos ${(why[5] / Math.max(1, aroundN)).toFixed(2)}`);
