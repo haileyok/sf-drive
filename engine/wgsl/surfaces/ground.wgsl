@@ -3,7 +3,8 @@
 // two or three scans at different sizes and angles, mixed by their heights under large noise, so that no repeat shows.
 // The pictures' detail has the height (0..1) in its alpha. The ground map of ring A (fine/map.py) adds tyre polish, oil, grime and hollows.
 //   m.p[0]  kind: 0 plain scan, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar strip (asphalt with a sealed or open crack on it),
-//           8 warning plate (its domes are geometry), 9 concrete gutter (ring A)
+//           8 warning plate (its domes are geometry), 9 concrete gutter (ring A), 10 walk scored by the program, 11 plain scan in fields
+//           (10 and 11 where the ground is not cut into slabs, the plain finish: their uv is the round's own, see ground_score and ground_fields)
 //   m.p[1]  metres of the material's own scan            m.p[2]  its gain (reflectance wanted / mean of the picture)
 //   m.p[3]  second scan: number of its colour in the part's textures (its detail is the next one), -1 for none
 //   m.p[4]  its metres                                    m.p[5]  its gain
@@ -168,7 +169,52 @@ fn ground_asphalt(h: Hit, m: Material, mp: vec4f, d: GroundDry) -> Surface {
   return ground_wet(d.s, h, m.p[11], ground_asphalt_depth(ground_world(h).xz, mp, d.h));
 }
 
-fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
+// Joints that the program draws where the ground is not cut into slabs (the plain finish): j how much of the pixel lies in a joint, band a
+// darker rim along it, tone the slab's own lightness, deep how much lower a joint lies (mm: water stands in it)
+struct GroundJoint { j: f32, band: f32, tone: f32, deep: f32 }
+
+// A walk scored in squares of 3 ft (uv: the round's frame of the block's side, metres along it and across): a tooled joint 9 mm wide that
+// wanders a little and is filled with dirt, a wider one where one lot's walk ends and the next begins (every 8 squares), each owner's walk a
+// little lighter or darker, here and there a single square poured anew
+fn ground_score(h: Hit) -> GroundJoint {
+  let S = 0.914;
+  let q = h.uv + (vec2f(noise2(h.uv * 0.9), noise2(h.uv * 0.9 + vec2f(5.1, 1.7))) - 0.5) * 0.008;
+  let g = q / S; let id = floor(g); let e = (0.5 - abs(fract(g) - 0.5)) * S;
+  let w = max(h.px, 2e-4);
+  let hl = hash1(vec3f(floor(g.x / 8.0), 3.0, 11.0));
+  let seam = abs(g.x - 8.0 * round(g.x / 8.0)) * S;
+  let hw = 0.0045 * (0.7 + 0.6 * noise2(q * 0.37));
+  let j = max(max(ground_cover(e.x, hw, w), ground_cover(e.y, hw, w)), ground_cover(seam, 0.008, w));
+  let band = max(ground_cover(e.x, 0.022, w + 0.012), ground_cover(e.y, 0.022, w + 0.012));
+  let hs = hash3(vec3f(id, 5.0));
+  var tone = (0.93 + 0.14 * hl) * (0.96 + 0.08 * hs.x);
+  if (hs.y > 0.985) { tone *= 0.86 + 0.1 * hs.z; }
+  return GroundJoint(j, band, tone, 2.0 * j);
+}
+
+// Concrete poured in fields (lots, yards; uv.y the round's code: the slabs' direction in radians + 4 * their size, 1 for 5 ft, 2 for 10,
+// 3 for 13, 4 for 16; below 4 none): sawn joints, each slab a little other, now and then one darker
+fn ground_fields(h: Hit) -> GroundJoint {
+  let v = floor(h.uv.y / 4.0 + 0.01);
+  if (v < 0.5 || v > 4.5) { return GroundJoint(0.0, 0.0, 1.0, 0.0); }
+  let size = select(select(select(4.88, 3.96, v < 3.5), 3.05, v < 2.5), 1.52, v < 1.5);
+  let q = ground_rot(4.0 * v - h.uv.y) * ground_world(h).xz;
+  let g = q / size; let e = (0.5 - abs(fract(g) - 0.5)) * size;
+  let w = max(h.px, 2e-4);
+  let j = max(ground_cover(e.x, 0.005, w), ground_cover(e.y, 0.005, w));
+  let band = max(ground_cover(e.x, 0.03, w + 0.015), ground_cover(e.y, 0.03, w + 0.015)) * 0.5;
+  let hs = hash3(vec3f(floor(g), 9.0));
+  return GroundJoint(j, band, (0.9 + 0.2 * hs.x) * select(1.0, 0.78, hs.y > 0.95), 1.5 * j);
+}
+fn ground_joints(s0: Surface, jn: GroundJoint) -> Surface {
+  var s = s0;
+  s.base *= jn.tone * (1.0 - 0.12 * jn.band);
+  s.base = mix(s.base, s.base * vec3f(0.33, 0.31, 0.28), jn.j * 0.88);
+  s.rough = mix(s.rough, 0.95, jn.j);
+  return s;
+}
+
+fn ground_walk(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   let w = ground_world(h).xz;
   var l = GL[0];
   if (m.p[3] >= 0.0) {
@@ -193,7 +239,8 @@ fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
     s.base = mix(s.base, g.c, g.k);
     s.rough = mix(s.rough, g.r, g.k);
   }
-  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - (l.h - 0.5) * 0.6 - 0.6;
+  s = ground_joints(s, jn);
+  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - (l.h - 0.5) * 0.6 - 0.6 + jn.deep;
   return ground_wet(s, h, m.p[11], depth);
 }
 
@@ -291,7 +338,7 @@ fn ground_kerb(h: Hit, m: Material, mp: vec4f) -> Surface {
   return ground_wet(s, h, mix(m.p[11], 0.1, paint), depth);
 }
 
-fn ground_plain(h: Hit, m: Material, mp: vec4f) -> Surface {
+fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   let w = ground_world(h).xz;
   var l = GL[0];
   let b = GL[1];
@@ -308,7 +355,8 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f) -> Surface {
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;
   }
-  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - 0.4 + select(0.0, 1.5, m.p[0] > 4.5 && m.p[0] < 5.5);
+  s = ground_joints(s, jn);
+  let depth = mp.a * 25.5 + (ground_fbm(w + 9.0, 0.3) - 0.5) * 0.6 - 0.4 + select(0.0, 1.5, m.p[0] > 4.5 && m.p[0] < 5.5) + jn.deep;
   return ground_wet(s, h, m.p[11], depth);
 }
 
@@ -496,18 +544,22 @@ fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
 }
 
 fn surface_ground(h0: Hit, m: Material) -> Surface {
-  let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; if (kind == 7u) { h = ground_plan_hit(h0); } ground_layers(h, m, kind);
+  let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; if (kind == 7u || kind >= 10u) { h = ground_plan_hit(h0); }
+  ground_layers(h, m, select(kind, 2u, kind == 10u));
+  let none = GroundJoint(0.0, 0.0, 1.0, 0.0);
   if (kind == 1u || kind == 3u || kind == 7u) {
     // under paint and tar lies the asphalt exactly as the road beside it is laid: where the paint has gone it is that asphalt
     var ma = m; var ha = h; if (kind == 3u) { ma.base = vec3f(1.0); ma.rough = 1.0; ha.col = vec4f(1.0); } let dry = ground_asphalt_dry(ha, ma, mp); if (kind == 3u) { return ground_paint(h, m, mp, dry); }
     let road = ground_asphalt(h, m, mp, dry); if (kind == 7u) { return ground_tar(h0, m, mp, road); } return road;
   }
   switch (kind) {
-    case 2u: { return ground_walk(h, m, mp); }
+    case 2u: { return ground_walk(h, m, mp, none); }
+    case 10u: { return ground_walk(h, m, mp, ground_score(h0)); }
+    case 11u: { return ground_plain(h, m, mp, ground_fields(h0)); }
     case 4u: { return ground_kerb(h, m, mp); }
     case 6u: { return ground_steel(h, m); }
     case 8u: { return ground_tactile(h, m, mp); }
     case 9u: { return ground_gutter(h, m, mp); }
-    default: { return ground_plain(h, m, mp); }
+    default: { return ground_plain(h, m, mp, none); }
   }
 }

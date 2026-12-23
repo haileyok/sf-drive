@@ -14,7 +14,7 @@ For a tile also the heights for whoever walks (--bin): 1024 x 1024 cells of 25 c
 the highest flat ground in the cell's middle, bridges' decks and walls' tops left out, NaN where there is none: in buildings), then u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk,
 255 none).
 
-  python map.py <out.png> [fine dir] [--tile i,j [--bin ground.bin]]
+  python map.py <out.png> [fine dir] [--tile i,j [--bin ground.bin] [--pak ground.pak]]
 """
 from __future__ import annotations
 
@@ -39,12 +39,12 @@ GRID0 = (X0, Z0)                       # where pixel (0, 0) of the world's pixel
 CITY0, CITY = (702.0, 2007.0), 256.0   # city tile (i, j) covers x 702 + 256 i .. + 256, z 2007 + 256 j .. + 256
 
 
-def use_tile(i, j, margin=16.0):
-    """Work over city tile (i, j) instead of ring A."""
+def use_tile(i, j, margin=16.0, px=CITY / 4096):
+    """Work over city tile (i, j) instead of ring A, at `px` metres a pixel (a divisor of 25 cm)."""
     global X0, Z0, SIZE, N, PX, CORE, MARGIN, GRID0
-    PX = CITY / 4096
+    PX = px
     MARGIN = int(round(margin / PX))
-    CORE = 4096
+    CORE = int(round(CITY / PX))
     N = CORE + 2 * MARGIN
     X0, Z0 = CITY0[0] + CITY * i - MARGIN * PX, CITY0[1] + CITY * j - MARGIN * PX
     SIZE = N * PX
@@ -111,8 +111,32 @@ def noise(metres, seed):
     return np.clip(0.5 + (a - 0.5) / (6 * std), 0, 1)
 
 
-def main(out, fine, bin_out=None):
+def main(out, fine, bin_out=None, pak_out=None, tile=None):
+    img, H, hcov = compute(fine)
     t0 = time.time()
+    Image.fromarray(np.rint(img).astype(np.uint8), "RGBA").save(out, optimize=False, compress_level=6)
+    print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
+    if bin_out:
+        write_bin(bin_out, H, hcov)
+    if pak_out:
+        print(f"written {pak_out}: {write_pak(pak_out, H, hcov, *tile)}", flush=True)
+
+
+def plain_tile(png, pak, i, j, size=512):
+    """A city tile's map and heights in the plain finish, from the round's near tiles as they are: worked out at 25 cm (a quarter of the time of
+    12.5 cm, most of it the hollows' filling), the map given at `size` (the mean of each block of pixels), the heights packed (write_pak)."""
+    use_tile(i, j, px=0.25)
+    img, H, hcov = compute(R7 / "data/ground", quiet=True)
+    s = img.shape[0] // size
+    small = img.reshape(size, s, size, s, 4).mean((1, 3))
+    Image.fromarray(np.rint(small).astype(np.uint8), "RGBA").save(png, optimize=False, compress_level=6)
+    return write_pak(pak, H, hcov, i, j)
+
+
+def compute(fine, quiet=False):
+    """The map (N x N x 4, 0..255, of the core) and the rastered ground (heights and kinds, and where there is any)."""
+    t0 = time.time()
+    say = (lambda *a, **k: None) if quiet else print
     tiles = [(i, j) for i in range(int(X0 // TILE), int((X0 + SIZE) // TILE) + 1) for j in range(int(Z0 // TILE), int((Z0 + SIZE) // TILE) + 1)]
     wear, tops = [], []
     for i, j in tiles:
@@ -145,7 +169,7 @@ def main(out, fine, bin_out=None):
             kind = 1.0 if m["material"] in ("asphalt", "tar", "patch", "gutter", "pothole") else 2.0 if m["name"] in ("curb", "kerb") else 3.0 if m["material"] in ("walk", "joint", "sidewalk", "paver", "flag") else 0.0
             A = np.concatenate([T[up][:, :, 1:2], np.full((up.sum(), 3, 1), kind)], 2)
             tops.append((T[up][:, :, [0, 2]], A))
-    print(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
+    say(f"{len(wear)} wear meshes, {len(tops)} ground meshes; {time.time() - t0:.1f} s", flush=True)
     W, wcov = raster(np.concatenate([w[0] for w in wear]), np.concatenate([w[1] for w in wear]))
     H, hcov = raster(np.concatenate([t[0] for t in tops]), np.concatenate([t[1] for t in tops]), mode=1)
     # pixels that no flat triangle covers, a few cm across (the steep walls of potholes, the asphalt's lip over a gutter), are no drains: they
@@ -162,8 +186,8 @@ def main(out, fine, bin_out=None):
         _, near = ndimage.distance_transform_edt(gap, return_indices=True)
         H = np.where(gap[..., None], H[near[0], near[1]], H)
         hcov = hcov | gap
-    print(f"{gap.sum()} pixels of steep walls filled in", flush=True)
-    print(f"rastered; {time.time() - t0:.1f} s", flush=True)
+    say(f"{gap.sum()} pixels of steep walls filled in", flush=True)
+    say(f"rastered; {time.time() - t0:.1f} s", flush=True)
     lane, along, age, stop, seed, fade = (W[..., k] for k in range(6))
     park = wcov & (lane > 12)
     drive = wcov & ~park
@@ -255,34 +279,93 @@ def main(out, fine, bin_out=None):
     sizes = np.bincount(lab.ravel())[1:] * PX * PX
     for k, nm in ((1, "road"), (3, "walk")):
         own = kind == k
-        print(f"hollow {nm}: share over 0.5 mm {(hollow[own] > 5).mean():.4f}, over 1 mm {(hollow[own] > 10).mean():.4f}, over 3 mm {(hollow[own] > 30).mean():.4f}", flush=True)
+        if not quiet and own.any():
+            say(f"hollow {nm}: share over 0.5 mm {(hollow[own] > 5).mean():.4f}, over 1 mm {(hollow[own] > 10).mean():.4f}, over 3 mm {(hollow[own] > 30).mean():.4f}", flush=True)
     if nl:
-        print(f"pools over 1 mm: {nl}, m2 at 50/90/99 %: {np.percentile(sizes, [50, 90, 99]).round(3)}, largest {sizes.max():.1f}; {time.time() - t0:.1f} s", flush=True)
+        say(f"pools over 1 mm: {nl}, m2 at 50/90/99 %: {np.percentile(sizes, [50, 90, 99]).round(3)}, largest {sizes.max():.1f}; {time.time() - t0:.1f} s", flush=True)
     img = np.stack([np.clip(polish, 0, 1) * 255, np.clip(oil, 0, 1) * 255, np.clip(grime, 0, 1) * 255, hollow], -1)
-    Image.fromarray(np.rint(img).astype(np.uint8), "RGBA").save(out, optimize=False, compress_level=6)
-    print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
-    if bin_out:
-        write_bin(bin_out, H, hcov)
+    return img, H, hcov
+
+
+def cells(H, hcov, cell=0.25):
+    """The heights for whoever walks: per cell of 25 cm the mean height of the flat ground in its middle 2 x 2 pixels (NaN where none is) and the
+    kind of the highest of them (255 where none is)."""
+    s = int(round(cell / PX))
+    n = H.shape[0] // s
+    w = min(s, 2)                          # pixels of the middle taken each way (one where a pixel is a cell)
+    m = s // 2 - w // 2
+    h = H[..., 0].reshape(n, s, n, s)[:, m:m + w, :, m:m + w]
+    k = np.rint(H[..., 1]).reshape(n, s, n, s)[:, m:m + w, :, m:m + w]
+    c = hcov.reshape(n, s, n, s)[:, m:m + w, :, m:m + w]
+    cnt = c.sum((1, 3))
+    hm = np.where(cnt > 0, np.where(c, h, 0).sum((1, 3)) / np.maximum(cnt, 1), np.nan).astype(np.float32)
+    top = np.where(c, h, -np.inf).transpose(0, 2, 1, 3).reshape(n, n, w * w)
+    kk = np.take_along_axis(k.transpose(0, 2, 1, 3).reshape(n, n, w * w), top.argmax(2)[..., None], 2)[..., 0]
+    kind = np.where(cnt > 0, kk, 255).astype(np.uint8)
+    return hm, kind
 
 
 def write_bin(out, H, hcov, cell=0.25):
-    """The heights for whoever walks: per cell of 25 cm the mean height of the flat ground in its middle 2 x 2 pixels (NaN where none is) and the
-    kind of the highest of them."""
-    s = int(round(cell / PX))
-    n = H.shape[0] // s
-    m = s // 2 - 1
-    h = H[..., 0].reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
-    k = np.rint(H[..., 1]).reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
-    c = hcov.reshape(n, s, n, s)[:, m:m + 2, :, m:m + 2]
-    cnt = c.sum((1, 3))
-    hm = np.where(cnt > 0, np.where(c, h, 0).sum((1, 3)) / np.maximum(cnt, 1), np.nan).astype(np.float32)
-    top = np.where(c, h, -np.inf).reshape(n, 2, n, 2).transpose(0, 2, 1, 3).reshape(n, n, 4)
-    kk = np.take_along_axis(k.transpose(0, 2, 1, 3).reshape(n, n, 4), top.argmax(2)[..., None], 2)[..., 0]
-    kind = np.where(cnt > 0, kk, 255).astype(np.uint8)
+    """The heights as they were first given: n * n f32, then n * n u8 kinds (5 MB a tile)."""
+    hm, kind = cells(H, hcov, cell)
     with open(out, "wb") as f:
         f.write(hm.tobytes())
         f.write(kind.tobytes())
-    print(f"written {out}: {n} x {n} cells of {cell} m, {np.isnan(hm).mean():.3f} without ground", flush=True)
+    print(f"written {out}: {len(hm)} x {len(hm)} cells of {cell} m, {np.isnan(hm).mean():.3f} without ground", flush=True)
+
+
+@numba.njit(cache=True)
+def _residuals(q, none, n):
+    """What the gradient predictor (left + below - below-left, in steps, mod 2^16) leaves of each cell, row by row from the south, zigzagged
+    (0, -1, 1, -2 .. as 0, 1, 2, 3 ..). A cell without ground takes the predicted height (it leaves 0); q is changed so."""
+    r = np.empty(n * n, np.uint16)
+    for y in range(n):
+        for x in range(n):
+            if y == 0 and x == 0:
+                p = 0
+            elif y == 0:
+                p = q[x - 1]
+            elif x == 0:
+                p = q[(y - 1) * n]
+            else:
+                p = q[y * n + x - 1] + q[(y - 1) * n + x] - q[(y - 1) * n + x - 1]
+            p &= 0xFFFF
+            if none[y * n + x]:
+                q[y * n + x] = p
+            d = (q[y * n + x] - p) & 0xFFFF
+            if d >= 32768:
+                d -= 65536
+            r[y * n + x] = (d << 1) if d >= 0 else ((-d << 1) - 1)
+    return r
+
+
+PAK = """ground.pak: gzip of a header of 32 bytes ('SFG1', u32 n, f32 cell, f32 x0, f32 z0 (scene: the tile's south-west corner), f32 base, f32 step,
+u32 0), then n * n u8 kinds (0 other ground, 1 road, 2 kerb top, 3 walk, 255 none: in a building), then the heights as n * n u16 steps q
+(height = base + step q), given as what a predictor leaves: d = q - p mod 2^16 as a signed number, p = left + below - below-left mod 2^16
+(the first row predicts from the left only, the first column from below only, the first cell from 0), zigzagged: z = 2 d for d >= 0,
+-2 d - 1 below; first all n * n low bytes of z, then all high bytes. Row k lies at z0 + (k + 0.5) cell from the south, column c at
+x0 + (c + 0.5) cell from the west. A cell without ground (kind 255) holds the predicted height, which has no meaning."""
+
+
+def write_pak(out, H, hcov, i, j, cell=0.25):
+    """The heights packed for the line (PAK); returns what it holds."""
+    import gzip
+    hm, kind = cells(H, hcov, cell)
+    n = len(hm)
+    have = ~np.isnan(hm)
+    if have.any():
+        lo, hi = float(np.floor(hm[have].min() * 100) / 100), float(hm[have].max())
+    else:
+        lo, hi = 0.0, 0.0
+    step = 1 / 256 if hi - lo < 255.0 else (hi - lo) / 65000
+    q = np.rint((np.nan_to_num(hm, nan=lo) - lo) / step).astype(np.int64).clip(0, 65535).ravel()
+    r = _residuals(q, (kind == 255).ravel(), n)
+    head = b"SFG1" + np.array([n], "<u4").tobytes() + np.array([cell, CITY0[0] + CITY * i - 830.0, CITY0[1] + CITY * j - 2135.0, lo, step], "<f4").tobytes() + bytes(4)
+    body = head + kind.tobytes() + (r & 0xFF).astype(np.uint8).tobytes() + (r >> 8).astype(np.uint8).tobytes()
+    data = gzip.compress(body, 9, mtime=0)
+    Path(out).write_bytes(data)
+    return dict(pak_bytes=len(data), none=round(float((~have).mean()), 4), base=lo, range=round(hi - lo, 2), step=step,
+                kinds={int(k): int(c) for k, c in zip(*np.unique(kind, return_counts=True))})
 
 
 if __name__ == "__main__":
@@ -292,6 +375,9 @@ if __name__ == "__main__":
         k = a.index("--tile"); tile = tuple(map(int, a[k + 1].split(","))); del a[k:k + 2]
     if "--bin" in a:
         k = a.index("--bin"); bin_out = a[k + 1]; del a[k:k + 2]
+    pak_out = None
+    if "--pak" in a:
+        k = a.index("--pak"); pak_out = a[k + 1]; del a[k:k + 2]
     if tile:
         use_tile(*tile)
-    main(a[0], a[1] if len(a) > 1 else str(Path.home() / "scratch-ref/sf-drive/engine/cache/fine"), bin_out)
+    main(a[0], a[1] if len(a) > 1 else str(Path.home() / "scratch-ref/sf-drive/engine/cache/fine"), bin_out, pak_out if tile else None, tile)
