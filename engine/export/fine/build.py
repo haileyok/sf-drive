@@ -7,6 +7,8 @@ With --box any other region (world metres): the city's tiles are built as one re
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import json
 import os
 import sys
@@ -23,6 +25,7 @@ import paint as pt
 import slabs as sl
 import tactile
 import kerbs as kb
+import stencils
 import covers as cv
 import mend
 import gutters as gt
@@ -133,6 +136,28 @@ LOAD = float(os.environ.get("SF_FINE_LOAD", 96.0))     # m round the box whose r
                                                        # the box comes whole, as in the build of the box next to it
 
 
+def plain(out, TILES, G, marks, Wr, t0):
+    """A box without a kerb in it (the bay, the middle of a park, the far land): nothing to rebuild, so its tiles go as the round has them, as
+    the plain finish takes them (the paint, and of roadwear's the cracks, patches, beds and bays too: ground_plain.TAKE), with an empty fine.sfm
+    and nothing for the others to place."""
+    for t in TILES:
+        keep = []
+        wear = [m for m in Wr[t] if m.name in ("tar", "patch", "bed") or (m.name == "bays" and m.material.startswith("paint_"))]
+        for m in G[t] + marks[t] + wear:
+            d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
+            if m.uv is not None:
+                d["uv"] = np.asarray(m.uv, np.float32)
+            if m.color is not None:
+                d["color"] = np.asarray(m.color)
+            keep.append(d)
+        sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
+    stencils.atlas(out / "kerb_letters.png")
+    (out / "covers.json").write_text(json.dumps({"dips": []}))
+    (out / "places.json").write_text(json.dumps({"frame": "world x, z, y in metres", "wells": [], "lids": [], "kerbs": [], "flights": [], "paving": []}))
+    sfm.write(out / "fine.sfm", [])
+    print(f"no kerb in the box: its tiles as the round has them; written {out}; {time.time() - t0:.1f} s", flush=True)
+
+
 def main(out, box=RING_A):
     t0 = time.time()
     TILES = tiles_of((box[0] - LOAD, box[1] - LOAD, box[2] + LOAD, box[3] + LOAD))
@@ -155,6 +180,8 @@ def main(out, box=RING_A):
         p = shapely.orient_polygons(p)                          # runs go the same way round in every build
         for r in (p.exterior, *p.interiors):
             kerbs += runs(np.asarray(r.coords))
+    if not kerbs:
+        return plain(out, TILES, G, marks, Wr, t0)
     B = [b for t in TILES for b in beds(Wr[t])]
     B = [b.intersection(Wa.buffer(-0.05)) for b in B if b.intersects(Wa)]
     B = [p for b in B for p in polys(b, 0.05)]

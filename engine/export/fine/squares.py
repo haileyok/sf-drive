@@ -16,6 +16,8 @@ uv: the kind's pattern for the ground program's units (ground.wgsl ground_units:
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import pickle
 import zlib
 from types import SimpleNamespace
@@ -279,6 +281,10 @@ def _strip(line, side, width, thick, road, step=0.8):
         return f[:, ::-1] if flip else f
     # wound so that each face is seen from its own side (the ground's triangles are wound clockwise from above: decks.py)
     F = np.concatenate([quad(0, m, side > 0), quad(2 * m, 3 * m, side > 0), quad(4 * m, 5 * m, side < 0)])
+    # where the line turns back on itself within a step (np.gradient at a sharp corner) or the outer edge folds over at an inner corner, a
+    # triangle comes out the other way round: each is turned by what it faces (its cross product points away from its normal)
+    cr = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    F = np.where(((cr * N[F[:, 0]]).sum(1) > 0)[:, None], F[:, ::-1], F)
     return V, N, F
 
 
