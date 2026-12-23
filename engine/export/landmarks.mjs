@@ -1,11 +1,11 @@
 /** Part `landmarks`, step 2 of 2: what landmarks_prep.py put together, written with part.mjs.
- *    python engine/export/landmarks_prep.py [dump] [prep]  &&  node engine/export/landmarks.mjs [prep]
+ *    python engine/export/landmarks_prep.py [dump] [prep]  &&  [SF_TILES="i,j ..." | SF_TILE=far] [SF_FINISH=plain] node engine/export/landmarks.mjs [prep]
  * The landmarks of blender/landmarks at their finest (one mesh each, scene coordinates, identity instance), the far land with the bay, the bridge,
  * the lights of the heroes. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { Part } from './part.mjs';
+import { Part, PARTS, FINISH, tilesOf } from './part.mjs';
 
 const PREP = process.argv[2] ?? join(homedir(), 'scratch-ref/sf-drive/work/landmarks/eng/prep');
 const j = JSON.parse(readFileSync(join(PREP, 'prep.json'), 'utf8'));
@@ -29,11 +29,25 @@ function write(name, meshes, lights) {
   part.done(); console.log(`${name}: ${meshes.length} meshes, ${(tris / 1e6).toFixed(2)} M triangles, ${used.size} materials, ${lights.length} lights`);
 }
 
-// the whole as one part (as before), and by the city's tiles (CONTRACT.md "Tiles of the city"): a landmark in the tile of its origin when that
-// is one of the 3 x 3 round the middle, else and all the rest (far land, bay, bridge, far lights) in landmarks@far; a light in the tile it stands in
-const tile = (x, z) => { const i = Math.round(x / 256), k = Math.round(z / 256); return Math.abs(i) <= 1 && Math.abs(k) <= 1 ? `landmarks@${i}_${k}` : 'landmarks@far'; };
-if (!process.argv.includes('--tiles-only')) write('landmarks', j.meshes, j.lights ?? []);
+// by the city's tiles (CONTRACT.md "The whole map"): a landmark in the tile of its origin, landmarks@i_j; what stands outside tiles -17..5, -21..1
+// (Coit Tower, Saints Peter and Paul) and all that has no origin (far land, bay, bridge, the lights across the bay) in landmarks@far. A light goes
+// with the landmark whose box holds it (the smallest), else with the tile it stands in.
+//   SF_TILES="i,j ..." or SF_TILE=i,j: those tiles (a tile without a landmark gets no part); SF_TILE=far: landmarks@far; neither: every tile with a
+//   landmark and far. SF_FINISH=plain writes to parts_plain: the landmarks have one finish, so plain is the same as fine.
+const I0 = -17, I1 = 5, J0 = -21, J1 = 1;
+const tileOf = (x, z) => { const i = Math.round(x / 256), k = Math.round(z / 256); return i >= I0 && i <= I1 && k >= J0 && k <= J1 ? `landmarks@${i}_${k}` : 'landmarks@far'; };
 const groups = new Map(), lightsOf = new Map(), put = (g, m, to) => { if (!to.has(g)) to.set(g, []); to.get(g).push(m); };
-for (const m of j.meshes) put(m.at ? tile(m.at[0], m.at[1]) : 'landmarks@far', m, groups);
-for (const l of j.lights ?? []) put(groups.has(tile(l.pos[0], l.pos[2])) ? tile(l.pos[0], l.pos[2]) : 'landmarks@far', l, lightsOf);
-for (const [g, ms] of groups) write(g, ms, lightsOf.get(g) ?? []);
+for (const m of j.meshes) put(m.at ? tileOf(m.at[0], m.at[1]) : 'landmarks@far', m, groups);
+const boxes = j.meshes.filter((m) => m.at).map((m) => {
+  const p = new Float32Array(bin.buffer, bin.byteOffset + m.pos, m.verts * 3), b = [Infinity, Infinity, -Infinity, -Infinity, Infinity, -Infinity];
+  for (let v = 0; v < p.length; v += 3) { b[0] = Math.min(b[0], p[v]); b[1] = Math.min(b[1], p[v + 2]); b[2] = Math.max(b[2], p[v]); b[3] = Math.max(b[3], p[v + 2]); b[4] = Math.min(b[4], p[v + 1]); b[5] = Math.max(b[5], p[v + 1]); }
+  return { g: tileOf(m.at[0], m.at[1]), b, a: (b[2] - b[0]) * (b[3] - b[1]) };
+});
+for (const l of j.lights ?? []) {
+  const [x, y, z] = l.pos, own = boxes.filter(({ b }) => x >= b[0] - 2 && x <= b[2] + 2 && z >= b[1] - 2 && z <= b[3] + 2 && y >= b[4] - 2 && y <= b[5] + 2).sort((p, q) => p.a - q.a)[0];
+  put(own ? own.g : tileOf(x, z), l, lightsOf);
+}
+const asked = tilesOf(), words = (process.env.SF_TILES ?? process.env.SF_TILE ?? '').split(/\s+/);
+const want = asked.length || words.includes('far') ? [...asked.map(([i, k]) => `landmarks@${i}_${k}`), ...(words.includes('far') ? ['landmarks@far'] : [])] : [...groups.keys()];
+console.log(`landmarks, ${FINISH} -> ${PARTS}: ${want.length} tiles asked, ${want.filter((g) => groups.has(g)).length} with landmarks`);
+for (const g of want) if (groups.has(g)) write(g, groups.get(g), lightsOf.get(g) ?? []);
