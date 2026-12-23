@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { escapes, doorways, probe as openings, type Doorway, type Opening } from "../../src/buildings/facade";
-import { Sink, SHADE, SLIM, type Frame } from "../../src/buildings/sink";
+import { Sink, SHADE, SLIM, PLAIN_LOOK, type Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
@@ -58,6 +58,7 @@ const tb = (k: string, n: number) => { triBy[k] = (triBy[k] ?? 0) + n; };
 if (process.env.NO_SLIM) SLIM.on = false;
 // plain is good from 6 m on: mouldings over the eyes may lose what lies within 1.5 cm of a line (6 mm between 3 m and SLIM.high), not 5 and 3 mm
 const PLAIN_EARLY = process.env.SF_FINISH === "plain";
+PLAIN_LOOK.on = PLAIN_EARLY && !process.env.NO_PLAIN_LOOK;
 if (PLAIN_EARLY && !process.env.NO_SLIM) { SLIM.tol = Number(process.env.SLIM_TOL ?? 0.015); SLIM.tolMid = Number(process.env.SLIM_TOL_MID ?? 0.006); }
 if (process.env.SINK_PROFILE) {
   const P = Sink.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
@@ -5360,7 +5361,7 @@ for (const w of want) {
   if (near && districtNow === "chinatown" && !process.env.NO_CHINA) tm("chinatown", () => { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); });
   if (near && districtNow === "jackson" && !process.env.NO_DISTRICTS) jackson(out, f0, foot, hk, winStart, ring === "A");
   if (near && districtNow === "fidi" && !process.env.NO_DISTRICTS) fidi(out, f0, foot, hk);
-  if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
+  if (ring === "A" && WIRE_STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
   if (near && STREETS.length) tm("blade signs", () => bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A"));
   if (probe) {
     const b = json.buildings![i], outside = probe;
