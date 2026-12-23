@@ -8,7 +8,7 @@ The near form straight from the script's builder, before anything is baked into 
                    then per triangle the material u16, then per triangle the family's word u32, then per triangle the normal it keeps f32 x3
                    (carved relief keeps the wall's; 0 0 0 = none, smooth by the angle as the game's builder does)
 The heroes (HEROES) are built by a module of their own here, with real glass, rooms and lights (landmarks_engine.py); their json has `engine` for each
-material that the engine sees otherwise than the game, and `lights`.
+material that the engine sees otherwise than the game, and `lights`; the others' `lights` are the lamps of their night() (OWN_NIGHT).
 """
 import json
 import sys
@@ -30,6 +30,9 @@ from classic import CM
 
 import landmarks_engine as LE
 
+# the lamps of a script's night() go with it: its beams (cd) always, its other lamps only where no material of it glows (a glowing material
+# gets its light from landmarks_glow.py); not for these, whose light at night is set elsewhere (landmarks_glow.py's floods, the glow rules alone)
+OWN_NIGHT = {"city_hall", "ferry_building", "castro_theatre"}
 HEROES = {"sentinel_building": "hero_sentinel", "transamerica": "hero_transamerica", "california_555": "hero_555", "california_101": "hero_101", "ss_peter_paul": "hero_sspp", "coit_tower": "hero_coit", "russian_hill": "hero_russian_hill", "broadway_tunnel": "hero_broadway_tunnel"}
 
 
@@ -94,4 +97,13 @@ else:
     L.reset()
     lkit.LM = CM
     L.B_ = CM("night")
+    night = getattr(L, "night", None)
+    if mod not in HEROES and mod not in OWN_NIGHT and callable(night):
+        glows = "_glow" in (LM / f"{mod}.py").read_text()
+        try:
+            lamps = [q for q in night()["lamps"] if "cd" in q or not glows]
+        except Exception as e:                      # a night() that needs what only the game's builder sets up
+            print(f"> {mod}: night() not used ({type(e).__name__}: {e})")
+            lamps = []
+        LE.night_lamps(lamps, f"lamp of {mod}")
     dump(L.S, importlib.import_module(HEROES[mod]).build if mod in HEROES else getattr(L, "build", None) or L.hotel)
