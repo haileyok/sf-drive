@@ -138,17 +138,25 @@ const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
 @group(0) @binding(14) var way: texture_2d<f32>;
 @group(0) @binding(15) var wayWas: texture_2d<f32>;
 @compute @workgroup_size(8, 8) fn join(@builtin(global_invocation_id) g: vec3u) {
-  let N = vec2i(i32(S.w), i32(S.h)); let me = vec2i(g.xy); if (any(me >= N)) { return; } let ex = bitcast<f32>(S.last) * 0.2; let f0 = textureLoad(full, me, 0);
-  let w = textureLoad(way, me, 0); let still = dot(w.xy, w.xy) < 4e-4; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var moves = false; let now = ycc(soft(f0.rgb, ex));
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = textureLoad(full, clamp(me + vec2i(x, y), vec2i(0), N - 1), 0); let v = ycc(soft(q.rgb, ex)); m1 += v; m2 += v * v; moves = moves || q.a > 0.5; } }
-  let P = vec2f(me) + 0.5 + w.xy; var c = now; var had = 0.0;
+  let N = vec2i(i32(S.w), i32(S.h)); let me = vec2i(g.xy); if (any(me >= N)) { return; } let ex = bitcast<f32>(S.last) * 3.0;      // pressed together about as the eye sees it, or an edge between dark and bright stays a staircase
+  // this frame, through a filter one pixel wide round the middle of this pixel; what is here at all; and the nearest thing round here, whose way the edge goes
+  var m1 = vec3f(0.0); var m2 = vec3f(0.0); var moves = false; var coarse = false; var sum = vec3f(0.0); var ws = 0.0; var w = textureLoad(way, me, 0); var lo = vec3f(1e9); var hi = vec3f(-1e9);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let q = clamp(me + vec2i(x, y), vec2i(0), N - 1); let f = textureLoad(full, q, 0); let v = ycc(soft(f.rgb, ex)); m1 += v; m2 += v * v; lo = min(lo, v); hi = max(hi, v); moves = moves || (u32(f.a + 0.5) & 1u) != 0u; coarse = coarse || f.a > 1.5; let e = vec2f(f32(x), f32(y)) + env.full.zw; let k = exp(-2.29 * dot(e, e)); sum += v * k; ws += k; let z = textureLoad(way, q, 0); if (z.z < w.z * 0.98 - 0.02) { w = z; }
+  } }
+  // mirrors, hair and people take their light from traced pixels, each as large as a block of these: a look at the next eight sees only one of them, so one looks at the next eight blocks
+  var count = 9.0; if (coarse) { let far = max(1, i32(ceil(env.full.x / f32(env.size.x)))); for (var k = 0; k < 9; k++) { if (k == 4) { continue; } let q = clamp(me + vec2i(k % 3 - 1, k / 3 - 1) * far, vec2i(0), N - 1); let f = textureLoad(full, q, 0); if (f.a < 1.5 || abs(textureLoad(way, q, 0).z - w.z) > 0.05 * w.z + 0.1) { continue; } let v = ycc(soft(f.rgb, ex)); m1 += v; m2 += v * v; lo = min(lo, v); hi = max(hi, v); count += 1.0; } }
+  let now = sum / ws; let still = dot(w.xy, w.xy) < 4e-4; let P = vec2f(me) + 0.5 + w.xy; var c = now; var had = 0.0;
   if (env.live.y < 0.5 && all(P > vec2f(0.0)) && all(P < vec2f(N))) {
-    var fits = 1e9; let q0 = vec2i(floor(P - 0.5)); for (var k = 0; k < 4; k++) { let z = textureLoad(wayWas, clamp(q0 + vec2i(k & 1, k >> 1), vec2i(0), N - 1), 0).z; fits = min(fits, abs(z - w.w)); }
-    if (fits < 0.02 * w.w + 0.03) {
+    // was it here one frame ago? Asked of all nine places round there, for each frame looks a part of a pixel beside the last, and at an edge one sees now the near thing, now the far one
+    var fits = 1e9; let q0 = vec2i(floor(P)); for (var k = 0; k < 9; k++) { let z = textureLoad(wayWas, clamp(q0 + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), N - 1), 0).z; fits = min(fits, abs(z - w.w)); }
+    if (fits < 0.03 * w.w + 0.05) {
       let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let F = vec2f(N); let a = f * (-0.5 + f * (1.0 - 0.5 * f)); let b = 1.0 + f * f * (-2.5 + 1.5 * f); let e = f * (0.5 + f * (2.0 - 1.5 * f)); let d = f * f * (-0.5 + 0.5 * f); let be = b + e; let p0 = (t1 - 1.0) / F; let p3 = (t1 + 2.0) / F; let p1 = (t1 + e / be) / F;
       var h = past(vec2f(p1.x, p0.y), ex) * (be.x * a.y) + past(vec2f(p0.x, p1.y), ex) * (a.x * be.y) + past(p1, ex) * (be.x * be.y) + past(vec2f(p3.x, p1.y), ex) * (d.x * be.y) + past(vec2f(p1.x, p3.y), ex) * (be.x * d.y); h /= (be.x * a.y + a.x * be.y + be.x * be.y + d.x * be.y + be.x * d.y);
-      had = min(textureLoad(old, clamp(vec2i(P), vec2i(0), N - 1), 0).a % 64.0, select(10.0, 40.0, still && !moves)); let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let hy = ycc(max(h.rgb, vec3f(0.0)));
-      let box = sd * select(1.15, 2.6, still && !moves) + 1e-4; let v = hy - mean; let r = abs(v) / box; let o = max(r.x, max(r.y, r.z)); let hc = select(hy, mean + v / o, o > 1.0); had *= select(1.0, 0.6, o > 1.5 && !still); c = mix(hc, now, 1.0 / (had + 1.0));
+      let calm = still && !moves; had = min(textureLoad(old, clamp(q0, vec2i(0), N - 1), 0).a % 64.0, select(select(14.0, 24.0, coarse), 48.0, calm)); let mean = m1 / count; let sd = sqrt(max(vec3f(0.0), m2 / count - mean * mean)); let hy = ycc(max(h.rgb, vec3f(0.0)));
+      // no more than what is round here now, or things leave trails; while nothing moves a little beyond that, or thin things flicker
+      let r = select(1.25, 3.0, calm); let L = max(mean - sd * r, lo - (hi - lo) * select(0.0, 0.5, calm)); let H = min(mean + sd * r, hi + (hi - lo) * select(0.0, 0.5, calm)); let mid = (L + H) * 0.5; let box = (H - L) * 0.5 + 1e-4; let v = hy - mid; let o3 = abs(v) / box; let o = max(o3.x, max(o3.y, o3.z)); let hc = select(hy, mid + v / o, o > 1.0); if (o > 2.0 && !still) { had *= 0.5; }
+      c = mix(hc, now, 1.0 / (had + 1.0));
     }
   }
   let r = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0); textureStore(to, me, vec4f(r.rgb, min(had + 1.0, 63.0))); out_[g.y * S.w + g.x] = r;
