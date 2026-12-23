@@ -144,7 +144,7 @@ def sign(B, parts):
         return
     z = Z["lobby"] + 2.6
     with B.paint((1, 1, 1), 0):
-        letters(B, best, "MOSCONE CENTER WEST", best.L / 2 - 17, z, 2.4, .02, .18, LETTERS(), LETTERS(), width=34, back=False)
+        letters(B, best, "MOSCONE CENTER WEST", best.L / 2 - 17, z, 2.4, .02, .18, LETTERS(), M.alu, width=34, back=False)
 
 
 def build(B):
