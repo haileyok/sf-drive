@@ -99,7 +99,8 @@ export function placed(l: Lump, at: ArrayLike<number>, tint: number): Lump {
 export class Painter {
   private readonly plain: number; private readonly mean: Uint32Array; private readonly Q: Uint32Array; private readonly F: Float32Array;
   constructor(k: Kinds, means: Uint32Array) { this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
-  private colour(m: number): number[] { const w = this.mean[m]; if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
+  private colour(m: number): number[] { const w = this.mean[m]; if (this.Q[m * 32 + 1] & 4) return [0.13, 0.17, 0.21];      // glass: a dark room behind it, with some of the sky
+     if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
   paint(l: Lump): Lump {
     const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
     for (let k = 0; k < l.mats.length; k++) { const m = l.mats[k], keep = m === this.plain || shines(m); mats[k] = keep ? m : this.plain; for (let c = 0; c < 3; c++) { const v = l.idx[k * 3 + c], key = v * most + (keep ? most - 1 : m); let n = num.get(key); if (n === undefined) { num.set(key, (n = from.length)); from.push(v); ms.push(keep ? -1 : m); } idx[k * 3 + c] = n; } }
