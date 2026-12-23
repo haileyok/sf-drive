@@ -345,14 +345,29 @@ export function routeTurns(N, line, rail) {
   // the kept lane of each stretch (an edge one way)
   for (const [p, q] of on) { const k = `${p.lane.edge.id}:${p.lane.dir}`, g = groups.get(k); if (!g || q[0] < on.get(g)[0]) groups.set(k, p); }
   for (const p of groups.values()) spawn.push(p.id);
+  const way = new Map();
   for (const [p, [, , s1]] of on) {
     let best = null, fit = 1e9;
     for (const t of p.lane.turns) {
       const q = on.get(t.turn.to);
       if (q && q[1] > s1 - 30 && q[1] < s1 + 60 && q[0] < fit) { fit = q[0]; best = t; }
     }
-    if (best) out.push(p.id, best.id);
+    if (best) { out.push(p.id, best.id); way.set(p, best); }
     covered += p.len;
+  }
+  // lanes the line's turns lead onto that it has no way on from (its shape strays from the lanes there, as on Stockton at Vallejo): the turn back onto the
+  // line (straight on if there are two), or straight on and back onto it one lane later; else the vehicles choose there as cars do
+  const back = (p) => { let best = null; for (const t of p.lane.turns) if (t.turn.to && way.has(t.turn.to) && (!best || t.turn.way === 'straight')) best = t; return best; };
+  for (const t of [...way.values()]) {
+    const p = t.turn.to;
+    if (!p?.lane || way.has(p) || p.lane.turns.length < 2) continue;
+    const b = back(p);
+    if (b) { out.push(p.id, b.id); way.set(p, b); continue; }
+    const s = p.lane.turns.find((u) => u.turn.way === 'straight'), q = s?.turn.to;
+    if (!q?.lane) continue;
+    if (way.has(q)) { out.push(p.id, s.id); way.set(p, s); continue; }
+    const b2 = back(q);
+    if (b2) { out.push(p.id, s.id, q.id, b2.id); way.set(p, s); way.set(q, b2); }
   }
   return { pairs: out, spawn: spawn.sort((a, b) => a - b), lanes: on.size, covered, total: cum[cum.length - 1] };
 }
