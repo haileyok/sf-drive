@@ -31,6 +31,7 @@ RULES = [
     (r"posters_glow", 230, 4000, True, 1),
     (r"sign_glow|letters_glow|name_glow|board_glow", 400, 4000, True, 1),
     (r"ceiling_glow", 200, 3500, True, 1),
+    (r"window_glow", 40, 3200, False, 0),                     # lit windows far off (a room behind a curtain); they light nothing near anyone
     (r"lens_glow", 20000, 3000, False, 1),                     # lamp heads whose light the landmark gives itself (landmarks_decks.py)
     # a lamp gives what a real one does, about 2500 lm at most: where a script drew its globe or lantern large, it shines less than 1500
     (r"lamp_glow|globe_glow|lantern_glow|can_glow|spot_glow|light_glow", 1500, 2900, True, 1, 2500),
