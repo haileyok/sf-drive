@@ -19,12 +19,13 @@ import { road } from "../src/road.ts";
 const args = process.argv.slice(2), opt = (k: string, d: string) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1]; };
 const dir = opt("part", join(homedir(), "scratch-ref/sf-drive/work/walkers/parts/walkers")), walks = opt("walks", join(homedir(), "scratch-ref/sf-drive/work/walkers/stage/walks.bin"));
 const [ax, az] = opt("at", "0,0").split(",").map(Number), hour = Number(opt("hour", "13")), secs = Number(opt("secs", "120")), fps = Number(opt("fps", "60")), most = Number(opt("most", "140"));
-const frameOut = opt("frame", ""), frameAt = Number(opt("frame-at", "60")), trackOut = opt("track", ""), trafficFile = opt("traffic", "");
+const frameOut = opt("frame", ""), frameAt = Number(opt("frame-at", "60")), trackOut = opt("track", ""), trafficFile = opt("traffic", ""), herOn = process.argv.includes("--her") || !!trafficFile, lensOn = process.argv.includes("--lens");
 
 const data = JSON.parse(readFileSync(join(dir, "moves.json"), "utf8")) as Data, looks = looksOf(data);
 const b = readFileSync(walks), net = new Net(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 console.log(`${looks.length} people (${looks.map((l) => `${l.name}:${l.sets}`).join(" ")}); net: ${net.count} edges, ${net.stops.length} stops, lights' clock from ${net.start}`);
 const crowd = new Crowd(net, looks, most), seen = new Seen();
+if (opt("seed", "")) (crowd as unknown as { seed: number }).seed = Number(opt("seed", "7"));
 // the eye: on the pavement nearest to --at, 1.7 m up, looking along it
 let best = 1e9, ex = ax, ez = az, ey = 0;
 const o = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
@@ -33,7 +34,10 @@ const eye: [number, number, number] = [ex, ey, ez];
 console.log(`eye at ${ex.toFixed(1)}, ${ey.toFixed(1)}, ${ez.toFixed(1)} looking ${road.view.dx.toFixed(2)}, ${road.view.dz.toFixed(2)}`);
 
 const traffic = trafficFile ? (await import("../src/moves/traffic.ts")).default(JSON.parse(readFileSync(trafficFile, "utf8")), () => hour) : null;
-if (traffic) { road.her.on = true; road.her.x = ex; road.her.z = ez; }
+if (herOn) { road.her.on = true; road.her.x = ex; road.her.z = ez; }
+// the camera behind her as when one plays: 2.5 m back from her against where the eye looks
+if (lensOn) Object.assign(road, { lens: { on: true, x: ex - road.view.dx * 2.5, z: ez - road.view.dz * 2.5 } });
+let herIn = 0, lensIn = 0, around = 0, aroundN = 0; const why = [0, 0, 0, 0, 0, 0, 0]; const round4: string[] = [];
 const noPut = Object.assign((() => {}) as unknown as Put, { figure() {} }) as Put;
 let hits = 0, hitFast = 0, near = 0;
 let puts = 0, nan = 0;
@@ -58,6 +62,12 @@ for (let f = 0; f < N; f++) {
   onRoad(crowd);
   draw(crowd, eye, put, order, m, pose);
   times.push(performance.now() - t0);
+  if (herOn || lensOn) {
+    // nobody in her nor in the camera, as drawn (road.folk: the nearest, between their steps)
+    const P0 = crowd.pool, L0 = crowd.live, lx = ex - road.view.dx * 2.5, lz = ez - road.view.dz * 2.5; let within = 0;
+    for (let i = 0; i < crowd.count; i++) { const p = P0[L0[i]], k = crowd.k(p), x = p.x0 + (p.x - p.x0) * k, z = p.z0 + (p.z - p.z0) * k; if (herOn && Math.hypot(x - ex, z - ez) < 0.45) herIn++; if (lensOn && Math.hypot(x - lx, z - lz) < 0.35) lensIn++; }
+    if ([2, 5, 10, 20, 40, 80, 160].some((k) => f === Math.round(k * fps))) { const P = crowd.pool, L = crowd.live; for (let i = 0; i < crowd.count; i++) if (Math.hypot(P[L[i]].x - ex, P[L[i]].z - ez) < 4) within++; round4.push(`${Math.round(t)} s ${within}`); if (process.env.NEAR_HER) for (let i = 0; i < crowd.count; i++) { const p = P[L[i]], X = p.x - ex, Z = p.z - ez; if (Math.hypot(X, Z) >= 4) continue; net.spot(p.e, Math.max(0, Math.min(net.len[p.e], p.s)), o); console.log(`   t ${t.toFixed(0)} #${p.slot} ahead ${(X * road.view.dx + Z * road.view.dz).toFixed(2)} right ${(X * road.view.dz - Z * road.view.dx).toFixed(2)} v ${p.v.toFixed(2)} does ${p.does} held ${p.held.toFixed(1)} friend ${p.friend ? 1 : 0} e ${p.e} kind ${net.kind[p.e]} lo ${o.lo.toFixed(2)} hi ${o.hi.toFixed(2)} off ${p.off.toFixed(2)} lat ${p.lat.toFixed(2)}`); } }
+  }
   if (traffic) {
     traffic.step(t, dt, eye, noPut);
     // a car's outline over somebody of the crowd on the road
@@ -87,6 +97,8 @@ for (let f = 0; f < N; f++) {
   }
   if (f % Math.round(fps / 2) === 0) {
     counts.push(crowd.count);
+    if (process.env.SLOW_HER && t >= 10) for (let i = 0; i < crowd.count; i++) { const p = crowd.pool[crowd.live[i]], X = ex - p.x, Z = ez - p.z; if (Math.hypot(X, Z) > 2.5 || p.v >= 0.3) continue; const hs = Math.sin(p.yaw), hc = Math.cos(p.yaw); net.spot(p.e, Math.max(0, Math.min(net.len[p.e], p.s)), o); console.log(`  t ${t.toFixed(1)} #${p.slot} yaw ${p.yaw.toFixed(2)} edge ${Math.atan2(o.dx * p.dir, o.dz * p.dir).toFixed(2)} herlat ${((ex - o.x) * -o.dz + (ez - o.z) * o.dx).toFixed(2)} her ahead ${(X * hs + Z * hc).toFixed(2)} left ${(-X * hc + Z * hs).toFixed(2)} v ${p.v.toFixed(2)} held ${p.held.toFixed(1)} dir ${p.dir} off ${p.off.toFixed(2)} lat ${p.lat.toFixed(2)} lo ${o.lo.toFixed(2)} hi ${o.hi.toFixed(2)} friend ${p.friend ? p.friend.slot : -1} mate ${p.mate ? p.mate.slot : -1} e ${p.e}`); }
+    if (t >= 10) { aroundN++; for (let i = 0; i < crowd.count; i++) { const p = crowd.pool[crowd.live[i]]; if (Math.hypot(p.x - ex, p.z - ez) < 4) { around++; why[p.does]++; if (p.v < 0.3) why[3]++; if (p.held > 0.3) why[4]++; if (p.friend || p.mate) why[5]++; if (p.v >= 0.3 && p.v < 0.8) why[6]++; } } }
     const P = crowd.pool, L = crowd.live, row: number[] = [t];
     for (let i = 0; i < crowd.count; i++) {
       const p = P[L[i]]; row.push(p.slot, +p.x.toFixed(2), +p.z.toFixed(2), p.does, p.v > 0.1 ? 1 : 0);
@@ -107,6 +119,8 @@ console.log(`out: ${crowd.count} (wanted ${crowd.want.toFixed(0)} within ${crowd
 console.log(`did: ${JSON.stringify(crowd.told)}; just off the kerb at red (half-second samples): ${crossingRed}`);
 console.log(`closest two (not together): ${closest.toFixed(2)} m, ${tight} times two closer than 35 cm; feet more than 12 cm above the line's ground ${air} and below ${under} of ${samples}`);
 console.log(`a frame (step and draw): median ${q(0.5)} ms, 99% ${q(0.99)} ms, most ${sorted[sorted.length - 1].toFixed(3)} ms; heap ${(heap0 / 1e6).toFixed(2)} -> ${(heap1 / 1e6).toFixed(2)} MB over the second half`);
+console.log(`within 4 m of the eye's spot on the pavement, on average from 10 s on: ${(around / Math.max(1, aroundN)).toFixed(2)}${herOn ? " (she stands there)" : ""}; of them walk/stand/wait ${why.slice(0, 3).map((k) => (k / Math.max(1, aroundN)).toFixed(2)).join("/")}, slower than 0.3 m/s ${(why[3] / Math.max(1, aroundN)).toFixed(2)}, 0.3-0.8 ${(why[6] / Math.max(1, aroundN)).toFixed(2)}, held ${(why[4] / Math.max(1, aroundN)).toFixed(2)}, in twos ${(why[5] / Math.max(1, aroundN)).toFixed(2)}`);
+if (herOn || lensOn) console.log(`her: frame-people within 45 cm of her ${herIn}, within 35 cm of the camera ${lensIn}; within 4 m of her: ${round4.join(", ")}`);
 if (traffic) console.log(`traffic: car outlines within 2 m of somebody on the road ${near} frame-pairs, centre inside them ${hits} (moving over 1 m/s: ${hitFast})`);
 const P = crowd.pool, L = crowd.live, by = [0, 0, 0], far = [0, 0, 0, 0];
 for (let i = 0; i < crowd.count; i++) { const p = P[L[i]]; by[p.does]++; const d = Math.hypot(p.x - ex, p.z - ez); far[d < 30 ? 0 : d < 70 ? 1 : d < 150 ? 2 : 3]++; }

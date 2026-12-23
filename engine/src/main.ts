@@ -15,6 +15,8 @@ import { spent, timed } from "./gauge";
 import { coupe } from "./moves/coupe";
 import { road } from "./road";
 import { Sound } from "./sound";
+import { where } from "./where";
+import { Menu, eyeFor, startPlace, type Place } from "./places";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
@@ -36,11 +38,14 @@ async function main() {
   const size = () => { /* more than 4K the browser enlarges: there the card's time is better spent on traced pixels */ const f = Math.min(1, Math.sqrt(num("pixels", 6e6) / Math.max(1, innerWidth * innerHeight * devicePixelRatio ** 2))) * devicePixelRatio, w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * f) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * f); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);
   const v: View = { ...usual, x: num("x", START.x) - ORIGIN[0], z: num("z", START.z) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", START.yaw), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
+  // the ground and walls of the tiles round one, for her and the coupe (where.ts), if the scene has them; `?at=` (places.ts) says where the coupe waits
+  const tiles = await where.start(base); if (tiles) where.update(v.x, v.z); const spot = startPlace()?.car; if (spot) coupe.wait(spot[0] - ORIGIN[0], spot[1] - ORIGIN[2], (spot[2] * Math.PI) / 180);
   const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1); live.whole = !q.has("splat");
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
-  /** height of the ground, scene coordinates */
-  const ground = (x: number, z: number) => {
+  /** height of the ground, scene coordinates: the tiles' where they are there, else the scene's round the block, else the last found */
+  let lastGround = 0; const ground = (x: number, z: number) => {
+    if (tiles) { const h = where.height(x, z); if (h === h) return (lastGround = h); if (Math.abs(x) > 510 || Math.abs(z) > 510) return lastGround; }
     const a = Math.min(511.99, Math.max(0, x / 2 + 256)), b = Math.min(511.99, Math.max(0, z / 2 + 256)), i = Math.floor(a), k = Math.floor(b) * 513 + i, u = a - i, w = b - Math.floor(b);
     return (floor[k] * (1 - u) + floor[k + 1] * u) * (1 - w) + (floor[k + 513] * (1 - u) + floor[k + 514] * u) * w;
   };
@@ -51,7 +56,7 @@ async function main() {
   if (her) {
     const a = (v.yaw * Math.PI) / 180; her.place(v.x + Math.sin(a) * 3 + Math.cos(a) * 0.6, v.z + Math.cos(a) * 3 - Math.sin(a) * 0.6, a);
     movers.guest = (put, dt) => {
-      const R = road.her; R.on = !coupe.driving; if (coupe.driving) return; const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
+      const R = road.her; R.on = !coupe.driving; if (coupe.driving) return; if (!where.open(her.x, her.z)) { her.put(put, MOST - 1); return; } /* she waits for the ground under her */ const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
       if (c && k < S.cars.length / 8) { const p = c.pose, L = c.layout, s = Math.sin(p.yaw), q = Math.cos(p.yaw), o = k * 8; S.cars[o] = p.x + s * L.centre; S.cars[o + 1] = p.z + q * L.centre; S.cars[o + 2] = L.size[2]; S.cars[o + 3] = L.size[0]; S.cars[o + 4] = q; S.cars[o + 5] = s; S.cars[o + 6] = 0; S.cars[o + 7] = 0; S.carCount = k + 1; }
       her.step(dt, walk); her.put(put, MOST - 1); S.carCount = k; R.x = her.x; R.z = her.z; R.hx = Math.sin(her.yaw); R.hz = Math.cos(her.yaw); R.v = her.speed; R.vx = R.hx * her.speed; R.vz = R.hz * her.speed;
     };
@@ -122,6 +127,20 @@ async function main() {
   const sound = new Sound(); addEventListener("keydown", (e) => { if (e.code === "KeyM" && !e.repeat) { sound.on = !sound.on; note = sound.on ? "sound on" : "sound off"; setTimeout(() => { note = ""; }, 1500); } });
   let note = "", padY = false; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; held(); if (coupe.driving) document.exitPointerLock(); else if (her && !free) { const p = car.pose, s = Math.sin(p.yaw), c = Math.cos(p.yaw); begun = true; her.place(p.x - c * 1.55 - s * 0.2, p.z + s * 1.55 - c * 0.2, p.yaw); } else { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
+  // T: the list of known places (places.ts); one goes there on foot, the coupe waits in a lane near by. Until the tiles there have come, they are what is asked for
+  let going: { x: number; z: number } | null = null;
+  const go = async (p: Place) => {
+    const x = p.x - ORIGIN[0], z = p.z - ORIGIN[2], e = eyeFor(p); going = { x, z }; coupe.driving = false; keys.clear(); note = `to ${p.title}`;
+    where.update(x, z); await where.settle(x, z); going = null;
+    const c = p.car ? { x: p.car[0] - ORIGIN[0], z: p.car[1] - ORIGIN[2], yaw: (p.car[2] * Math.PI) / 180 } : coupe.home; if (c) coupe.wait(c.x, c.z, c.yaw);
+    v.x = e.x - ORIGIN[0]; v.z = e.z - ORIGIN[2]; v.yaw = p.yaw; v.pitch = 2; v.fov = usualFov; eye = 1.7; v.y = ground(v.x, v.z) + eye; blend = 1;
+    if (her) { her.place(x, z, (p.yaw * Math.PI) / 180); free = false; begun = true; }
+    const u = new URL(location.href); for (const k of ["x", "y", "z", "yaw", "pitch"]) u.searchParams.delete(k); u.searchParams.set("at", p.key); history.replaceState(null, "", u);
+    setTimeout(() => { note = ""; }, 1500);
+  };
+  new Menu((p) => void go(p));
+  /** where the one who plays is, and how fast: the coupe, her, or the camera by itself */
+  const player = (): [number, number, number, number] => { const c = coupe.car; if (going) return [going.x, going.z, 0, 0]; if (coupe.driving && c) return [c.pose.x, c.pose.z, c.vx, c.vz]; if (onFoot()) return [her!.x, her!.z, her!.vx, her!.vz]; return [v.x, v.z, 0, 0]; };
   let ticked = performance.now(); const frame = (now: number) => {
     requestAnimationFrame(frame); const gap = now - ticked; ticked = now; if (gap > 3 && gap < 40) { beats.push(gap); if (beats.length === 60) { beat = beats.sort((a, b) => a - b)[25]; beats.length = 0; } }
     if (now - last < (every() - 0.5) * beat || busy > (cost() > span() ? 0 : 1)) return; busy++; drawn++; const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
@@ -133,6 +152,7 @@ async function main() {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
+    if (tiles) { const [px, pz, pvx, pvz] = player(); where.update(px, pz, pvx, pvz); }
     if (!reference) { road.view.dx = Math.sin((v.yaw * Math.PI) / 180); road.view.dz = Math.cos((v.yaw * Math.PI) / 180); timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
     if (stream) { stream.lines = live.h; const P = scene.pictures; if (P && drawn % 30 === 0) { const l = stream.left(); P.cap = !stream.slow ? 4096 : l.near + l.fine > 1e6 ? 512 : l.all > 2e7 ? 1024 : 4096; P.many = stream.slow ? 3 : 10; } }
     if (stream) stream.spare = Math.min(3.5, span() * 0.72 - cost());      // a card with time to spare takes in more

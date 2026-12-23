@@ -53,7 +53,7 @@ export function looksOf(data: Data): Look[] {
 /** What the crowd sees of the world, filled in every frame from the eye, road.ts and the clock. */
 export class Seen {
   readonly cars = new Float32Array((road.cars.length / 8 + 1) * CAR);
-  readonly w: World = { hour: 12, lights: 0, x: 0, y: 0, z: 0, dx: 0, dz: 1, wide: 0.5, cars: { n: 0, data: this.cars }, other: { on: false, x: 0, z: 0, vx: 0, vz: 0 } };
+  readonly w: World = { hour: 12, lights: 0, x: 0, y: 0, z: 0, dx: 0, dz: 1, wide: 0.5, cars: { n: 0, data: this.cars }, other: { on: false, x: 0, z: 0, vx: 0, vz: 0 }, lens: { on: false, x: 0, z: 0 } };
   /** the hour, the lights' clock, the eye and where it looks, the cars near her and the coupe, and her */
   fill(net: Net, time: number, hour: number, eye: ArrayLike<number>): World {
     const w = this.w, cars = this.cars;
@@ -66,6 +66,7 @@ export class Seen {
     const me = road.me; if (me.on) { const k = n++ * CAR; cars[k] = me.x; cars[k + 1] = me.z; cars[k + 2] = me.vx; cars[k + 3] = me.vz; cars[k + 4] = me.hl; cars[k + 5] = me.hw; cars[k + 6] = me.hx; cars[k + 7] = me.hz; }
     w.cars.n = n;
     const her = road.her; w.other.on = her.on; w.other.x = her.x; w.other.z = her.z; w.other.vx = her.vx; w.other.vz = her.vz;
+    w.lens.on = her.on && road.lens.on; w.lens.x = road.lens.x; w.lens.z = road.lens.z;
     return w;
   }
 }
@@ -75,6 +76,7 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   const P = c.pool, L = c.live, N = c.count;
   for (let i = 0; i < N; i++) { const p = P[L[i]]; p.d2 = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2; order[i] = L[i]; }
   for (let i = 1; i < N; i++) { const s = order[i], d = P[s].d2; let j = i - 1; while (j >= 0 && P[order[j]].d2 > d) { order[j + 1] = order[j]; j--; } order[j + 1] = s; }
+  const F = road.folk, most = F.data.length / 4; F.n = 0;
   for (let i = 0; i < N; i++) {
     const p = P[order[i]], l = c.looks[p.look], k = c.k(p);
     const x = p.x0 + (p.x - p.x0) * k, y = p.y0 + (p.y - p.y0) * k, z = p.z0 + (p.z - p.z0) * k, turn = near(p.yaw - p.yaw0), yaw = p.yaw0 + turn * k, mix = p.mix0 + (p.mix - p.mix0) * k;
@@ -89,6 +91,8 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
     pose.lean[0] = mix * (0.03 + 0.3 * p.grade); pose.lean[1] = Math.max(-0.1, Math.min(0.1, (-turn / 0.1) * p.v * 0.02));
     pose.look[0] = Math.max(-GAZE, Math.min(GAZE, gaze)); pose.look[1] = 0;
     put.figure(p.slot, l.name, m, p.set, pose);
+    // the nearest of them, as drawn, for her and the camera behind her (her.ts)
+    if (F.n < most) { const o = F.n++ * 4; F.data[o] = x; F.data[o + 1] = z; F.data[o + 2] = Math.sin(p.yaw) * p.v; F.data[o + 3] = Math.cos(p.yaw) * p.v; }
   }
 }
 
