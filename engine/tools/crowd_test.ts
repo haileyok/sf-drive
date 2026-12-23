@@ -1,12 +1,13 @@
 /**
  * The crowd in node, as the page runs it (moves/walkers.ts, crowd/sim.ts), before believing it:
  *   node --experimental-transform-types --expose-gc engine/tools/crowd_test.ts [--part <dir>] [--walks <walks.bin>] [--at x,z] [--hour 13] [--secs 120] [--fps 60] [--most 140]
- *        [--frame out.json --frame-at <secs>] [--track out.json] [--traffic <moves_traffic.json>]
+ *        [--frame out.json --frame-at <secs>] [--track out.json] [--traffic <moves_traffic.json>] [--begin]
  * Prints how many are out and wanted, what they did (crossings, on red, bumps, ways shut), how close any two come, whether anybody stands in the air or in the ground (against
  * the net's own heights), the time a frame takes (step and draw, with a put that only counts), and the heap before and after a stretch of frames (it should not grow).
  * --frame: the figures of one frame as put.figure gets them ({ eye, figures: [{ person, m, clip, at, share, lean, look, tint }] }) for tools/crowd_shot.mjs; --track: everybody's
  * place every half second, and the lines, for a plan from above. --traffic: the cars of part traffic (moves/traffic.ts) drive too, she stands at the eye (so that road.ts
  * has the cars near her, as when one plays), the crowd's people on the road go to the cars (onRoad); how often a car's outline comes over somebody on the road, and how fast.
+ * --begin: the crowd comes over the first pictures as on the page (Crowd.begin), not all at once.
  */
 import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -78,7 +79,7 @@ for (let f = 0; f < N; f++) {
   if (f === Math.round(N / 2)) { (globalThis as { gc?: () => void }).gc?.(); heap0 = process.memoryUsage().heapUsed; }
   keep = !!frameOut && f === Math.round(frameAt * fps); check = f % 30 === 0;
   const c0 = f >= fps * 10 ? process.cpuUsage() : null, t0 = performance.now();
-  crowd.step(dt, w, first); first = false;
+  if (first && args.includes("--begin")) { crowd.begin(); crowd.step(dt, w); } else crowd.step(dt, w, first); first = false;
   onRoad(crowd);
   const t1 = performance.now();
   draw(crowd, eye, put, order, m, pose);
