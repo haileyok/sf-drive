@@ -1,6 +1,6 @@
 /** Part `items`, second half: writes what engine/export/items.py made ready (stage.json, stage.bin, labels) as a part of the scene.
- *    node engine/export/items.mjs [stage folder]        SF_PARTS=<folder> writes elsewhere */
-import { readFileSync } from 'node:fs';
+ *    node engine/export/items.mjs [stage folder]        SF_FINISH=plain writes into parts_plain/, SF_PARTS=<folder> elsewhere */
+import { readFileSync, linkSync, copyFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { Part } from './part.mjs';
@@ -12,6 +12,17 @@ if (bin.byteOffset % 16) bin = Buffer.from(bin);            // typed arrays want
 const view = (T, off, n) => new T(bin.buffer, bin.byteOffset + off, n);
 
 const part = new Part(S.part ?? 'items');
+// the library's pictures (surfaces, labels cut once in work/items/lib) are the same file in every tile: linked, not copied, so that 529 tiles
+// don't hold 529 copies; the city keeps pictures by their content anyway
+part.picture = function (file, as = basename(file)) {
+  const key = `${file}>${as}`;
+  if (!this.known.has(key)) {
+    const to = join(this.dir, 'tex', as);
+    try { linkSync(file, to); } catch { copyFileSync(file, to); }
+    this.known.set(key, `tex/${as}`);
+  }
+  return this.known.get(key);
+};
 // pictures: the surfaces by their layer number, the labels by their own names
 const as = (file) => (file.includes('/tex/lab/') ? `lab_${basename(file)}` : `items_${basename(file)}`);
 for (const m of S.materials) {
