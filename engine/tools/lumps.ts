@@ -99,8 +99,11 @@ export function placed(l: Lump, at: ArrayLike<number>, tint: number): Lump {
 /** What is far off, in one material with the mean colours of its own in its corners: so walls, windows and trim can become one. What shines keeps its material, for the city's lights at night. */
 export class Painter {
   private readonly plain: number; private readonly mean: Uint32Array; private readonly Q: Uint32Array; private readonly F: Float32Array;
-  constructor(k: Kinds, means: Uint32Array) { this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
-  private colour(m: number): number[] { const w = this.mean[m]; if (this.Q[m * 32 + 1] & 4) return [0.13, 0.17, 0.21];      // glass: a dark room behind it, with some of the sky
+  private readonly names: string[];
+  constructor(k: Kinds, means: Uint32Array) { this.names = k.m.materials; this.plain = k.m.materials.indexOf('far/plain'); this.mean = means; this.Q = k.m.words; this.F = new Float32Array(this.Q.buffer, this.Q.byteOffset, this.Q.length); if (this.plain < 0) throw new Error('the list of materials has no far/plain'); }
+  private named: Map<string, number> | null = null;
+  private colour(m: number): number[] { let w = this.mean[m]; if (!w) { if (!this.named) { this.named = new Map(); this.names.forEach((q, i) => { if (this.mean[i]) this.named!.set(q, this.mean[i]); }); } w = this.named.get(this.names[m]) ?? 0; }      // newer than the last look at all of them (matmeans.mjs): what others of its name have
+     if (this.Q[m * 32 + 1] & 4) return [0.13, 0.17, 0.21];      // glass: a dark room behind it, with some of the sky
      if (w) return [0, 1, 2].map((c) => (((w >>> (c * 8)) & 255) / 255) ** 2); const o = m * 32; return [0, 1, 2].map((c) => Math.min(1, Math.max(0, this.F[o + 8 + c] * 0.5))); }
   paint(l: Lump): Lump {
     const shines = (m: number) => { const o = m * 32; return this.F[o + 16] > 0 || this.F[o + 17] > 0 || this.F[o + 18] > 0; }, num = new Map<number, number>(), from: number[] = [], ms: number[] = [], idx = new Uint32Array(l.idx.length), mats = new Uint32Array(l.mats.length), most = this.Q.length / 32 + 1;
