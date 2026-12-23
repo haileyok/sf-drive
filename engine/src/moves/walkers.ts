@@ -86,27 +86,30 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   for (let i = 0; i < N; i++) { const s = L[i]; if (mark[s] === now) order[n++] = s; }
   lastN = N;
   for (let i = 1; i < N; i++) { const s = order[i], d = P[s].d2; let j = i - 1; while (j >= 0 && P[order[j]].d2 > d) { order[j + 1] = order[j]; j--; } order[j + 1] = s; }
-  const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look; F.n = 0;
+  const F = road.folk, FD = F.data, most = FD.length / 4, looks = c.looks, clip = pose.clip, at = pose.at, share = pose.share, lean = pose.lean, look = pose.look;
+  // what is the same for everybody (put.figure only reads them): model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy); no third clip
+  m[1] = 0; m[4] = 0; m[6] = 0; m[9] = 0; at[2] = 0; share[2] = 0; look[1] = 0;
+  let folk = 0;
   for (let i = 0; i < N; i++) {
-    const p = P[order[i]], l = looks[p.look], wk = l.walk;
+    const p = P[order[i]], l = looks[p.look], wk = l.walk, st = l.stands[p.clip];
     let k = (T - p.t1) / p.span; k = k < 0 ? 0 : k > 1 ? 1 : k;
-    let turn = (p.yaw - p.yaw0) % 6.283185307; turn = turn > Math.PI ? turn - 6.283185307 : turn < -Math.PI ? turn + 6.283185307 : turn;
+    let turn = p.yaw - p.yaw0;
+    if (turn > 3.141592654 || turn < -3.141592654) { turn %= 6.283185307; turn = turn > 3.141592654 ? turn - 6.283185307 : turn < -3.141592654 ? turn + 6.283185307 : turn; }
     const x = p.x0 + (p.x - p.x0) * k, y = p.y0 + (p.y - p.y0) * k, z = p.z0 + (p.z - p.z0) * k, yaw = p.yaw0 + turn * k, mix = p.mix0 + (p.mix - p.mix0) * k;
-    const walk = p.walk0 + (p.walk - p.walk0) * k, stand = p.stand0 + (p.stand - p.stand0) * k, gaze = p.gaze0 + (p.gaze - p.gaze0) * k, st = l.stands[p.clip];
-    const sy = Math.sin(yaw), cy = Math.cos(yaw), s = p.tall / l.height;
-    // model x (their right) -> (cy, 0, -sy), y up, z (where they look) -> (sy, 0, cy)
-    m[0] = cy * s; m[1] = 0; m[2] = sy * s; m[3] = x; m[4] = 0; m[5] = s; m[6] = 0; m[7] = y; m[8] = -sy * s; m[9] = 0; m[10] = cy * s; m[11] = z;
+    const walk = p.walk0 + (p.walk - p.walk0) * k, stand = p.stand0 + (p.stand - p.stand0) * k, gaze = p.gaze0 + (p.gaze - p.gaze0) * k, v = p.v;
+    const sy = Math.sin(yaw), cy = Math.cos(yaw), s = p.tall / l.height, a = cy * s, b = sy * s;
+    m[0] = a; m[2] = b; m[3] = x; m[5] = s; m[7] = y; m[8] = -b; m[10] = a; m[11] = z;
     clip[0] = wk.id; at[0] = walk % wk.frames; share[0] = mix;
-    clip[1] = st.id; at[1] = stand % st.frames; share[1] = 1 - mix;
-    clip[2] = st.id; at[2] = 0; share[2] = 0;
+    clip[1] = clip[2] = st.id; at[1] = stand % st.frames; share[1] = 1 - mix;
     // a little forward as they walk and more up a slope, into a bend; the head where they look
-    const bend = -turn * p.v * 0.2;
+    const bend = -turn * v * 0.2;
     lean[0] = mix * (0.03 + 0.3 * p.grade); lean[1] = bend < -0.1 ? -0.1 : bend > 0.1 ? 0.1 : bend;
-    look[0] = gaze < -GAZE ? -GAZE : gaze > GAZE ? GAZE : gaze; look[1] = 0;
+    look[0] = gaze < -GAZE ? -GAZE : gaze > GAZE ? GAZE : gaze;
     put.figure(p.slot, l.name, m, p.set, pose);
     // the nearest of them, as drawn, for her and the camera behind her (her.ts)
-    if (F.n < most) { const o = F.n++ * 4, v = p.v; FD[o] = x; FD[o + 1] = z; FD[o + 2] = Math.sin(p.yaw) * v; FD[o + 3] = Math.cos(p.yaw) * v; }
+    if (folk < most) { const o = folk++ * 4; FD[o] = x; FD[o + 1] = z; FD[o + 2] = sy * v; FD[o + 3] = cy * v; }
   }
+  F.n = folk;
 }
 
 /** Those of the crowd who are on a roadway or step on it now, for the cars (road.feet): as the game's sim.ts onRoad(). */
