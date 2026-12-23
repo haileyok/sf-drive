@@ -126,6 +126,9 @@ def material(name, info=None):
             m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
         if "files" in e:                                     # a sheet of the engine's own (colour, normal, orm), e.g. lm_mosaic.py's
             m["color"], m["detail"], m["rough"] = "src:" + e["files"]["color"], detail(e["files"]), 1.0
+    elif name.endswith("glass"):                          # the scripts' clear panes (canopies, rails, skylights): real glass, one sheet
+        m.update(flags=["glass"], base=[.86, .88, .87], rough=.03, metal=0)
+        m.pop("color", None), m.pop("detail", None)
     MATS.append(m)
     MIDX[key] = len(MATS) - 1
     return MIDX[key]

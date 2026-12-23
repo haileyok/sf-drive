@@ -135,7 +135,7 @@ def built():
 # ---- planned: the city's outlines (OpenStreetMap buildings, world coordinates)
 PLANNED = {
     # name: (OSM names or way ids, note)
-    "salesforce_transit_center": (["Salesforce Transit Center"], "the bus station four blocks long with the park on its roof, beside Salesforce Tower"),
+    "transit_center": (["Salesforce Transit Center"], "the bus station four blocks long with the park on its roof, beside Salesforce Tower"),
     "moscone_west": (["Moscone Convention Center West"], "glass hall at 4th and Howard"),
     "moscone_north_south": (["Moscone Convention Center North", "Moscone Convention Center South", "George R Moscone Convention Center",
                              "Moscone Convention Center Ballroom"], "the halls under Yerba Buena Gardens, their glass lobbies on Howard"),
@@ -155,7 +155,7 @@ PLANNED = {
 }
 
 
-def planned(osm):
+def planned(osm, built=()):
     out = []
     by = {}
     for q in osm["buildings"]:
@@ -164,6 +164,8 @@ def planned(osm):
         if nm:
             by.setdefault(nm, []).append(q)
     for name, (names, note) in PLANNED.items():
+        if name in built:                     # modelled now: its outline comes from the mesh
+            continue
         polys, hs = [], []
         for nm in names:
             for q in by.get(nm, []):
@@ -278,7 +280,7 @@ ALWAYS = {
 def main():
     osm = pickle.load(open(WORK / "bld_osm.pkl", "rb"))
     B, lights = built()
-    L = B + planned(osm)
+    L = B + planned(osm, {b["name"] for b in B})
     gone, flagged, over = replaced(L)
     by = {}
     for hid, e in gone.items():
