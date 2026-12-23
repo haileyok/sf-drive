@@ -14,21 +14,26 @@ import re
 import numpy as np
 
 # pattern on the material name: (cd/m2, colour as kelvin or linear rgb, lamps?, share of the surface's flux the lamp gives: the scripts' neon tubes
-# and aviation globes are drawn fatter than the real glass, so their full flux would be several times too much)
+# and aviation globes are drawn fatter than the real glass, so their full flux would be several times too much[, most lumens one piece may give:
+# the luminance comes down for the material where its typical piece is drawn large])
 RULES = [
-    (r"aviation", 3000, (1.0, 0.04, 0.02), True, 0.4),
+    (r"aviation", 3000, (1.0, 0.04, 0.02), True, 0.4, 400),
     (r"crown_glow", 60, 5200, False, 0),
     (r"emporium_light|sfmoma_light", 120, 3200, False, 0),
     (r"palace_sign", 500, 3000, False, 0),
     (r"dial_glow", 400, 3600, True, 1),
-    (r"red_glow", 4000, (1.0, 0.07, 0.04), True, 0.3),
-    (r"blue_glow", 4000, (0.10, 0.28, 1.0), True, 0.3),
-    (r"white_glow", 4000, 4600, True, 0.3),
-    (r"bulb_glow", 1500, 2600, True, 1),
-    (r"sign_glow|letters_glow|name_glow|board_glow|posters_glow", 300, 4000, True, 1),
+    # neon: 1000..2000 cd/m2 for a camera set for the street; the scripts' tubes are about twice as thick as real 15 mm glass
+    (r"red_glow", 1500, (1.0, 0.07, 0.04), True, 0.15),
+    (r"blue_glow", 1500, (0.10, 0.28, 1.0), True, 0.15),
+    (r"white_glow", 1500, 4600, True, 0.15),
+    (r"bulb_glow", 1500, 2600, True, 1, 120),
+    # lit panels: their picture is the emissive map, so letters stay black; the white of the panel comes to about 300 cd/m2, a poster box's to 200
+    (r"posters_glow", 230, 4000, True, 1),
+    (r"sign_glow|letters_glow|name_glow|board_glow", 400, 4000, True, 1),
     (r"ceiling_glow", 200, 3500, True, 1),
     (r"lens_glow", 20000, 3000, False, 1),                     # lamp heads whose light the landmark gives itself (landmarks_decks.py)
-    (r"lamp_glow|globe_glow|lantern_glow|can_glow|spot_glow|light_glow", 1500, 2900, True, 1),
+    # a lamp gives what a real one does, about 2500 lm at most: where a script drew its globe or lantern large, it shines less than 1500
+    (r"lamp_glow|globe_glow|lantern_glow|can_glow|spot_glow|light_glow", 1500, 2900, True, 1, 2500),
 ]
 
 
@@ -48,10 +53,54 @@ def colour(c):
 
 
 def rule(name):
-    for pat, lum, col, lamps, share in RULES:
+    for pat, lum, col, lamps, share, *cap in RULES:
         if re.search(pat, name):
-            return lum, colour(col), lamps, share
+            return lum, colour(col), lamps, share, (cap[0] if cap else None)
     return None
+
+
+def pieces(tri):
+    """label of the connected piece of each triangle (corners shared to the millimetre)"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, vid = np.unique(np.round(tri.reshape(-1, 3) * 1000).astype(np.int64), axis=0, return_inverse=True)
+    vid = vid.ravel().reshape(-1, 3)
+    n = int(vid.max()) + 1
+    e = np.concatenate([vid[:, [0, 1]], vid[:, [1, 2]]])
+    _, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
+    return lab[vid[:, 0]]
+
+
+LUM = {}           # material index -> the luminance it was given (a material shared by landmarks keeps the first one's)
+
+
+_PIC = {}
+
+
+def emissive_of(ref):
+    """the emissive picture for a material whose colour picture is `ref` ("src:/path/<sheet>_c.webp"): the sheet's own _e map where it has one
+    (only what really shines is light in it: a marquee's boards, not its painted band), else the colour picture itself"""
+    if not isinstance(ref, str) or not ref.startswith("src:"):
+        return None
+    if ref.endswith("_c.webp"):
+        from pathlib import Path
+        e = ref[:-7] + "_e.webp"
+        if Path(e[4:]).exists():
+            return e
+    return ref
+
+
+def picture(ref):
+    """linear luminance of a picture (a quarter of its size), None where it cannot be read"""
+    if ref not in _PIC:
+        try:
+            from PIL import Image
+            a = np.asarray(Image.open(ref[4:]).convert("RGB").reduce(4), np.float32) / 255.0
+            a = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+            _PIC[ref] = a @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        except OSError:
+            _PIC[ref] = None
+    return _PIC[ref]
 
 
 def emit_of(lum, rgb):
@@ -75,7 +124,7 @@ def clusters(cen, area, nrm, cap=32):
     return [(C[q], A[q], N[q]) for q in range(k) if A[q] > 1e-4]
 
 
-def glow(name, W, gm, MATS, infos, fresh):
+def glow(name, W, gm, MATS, infos, fresh, uv=None):
     """W: corners of the landmark's triangles in scene coordinates (3 a triangle), gm: material per triangle (index into MATS), infos: material
     index -> the script's info, fresh: material indices this pass may still set. Returns the lamps."""
     tri = W.reshape(-1, 3, 3)
@@ -90,15 +139,33 @@ def glow(name, W, gm, MATS, infos, fresh):
         r = rule(m["name"])
         if not r:
             continue
-        lum, rgb, lamps, share = r
+        lum, rgb, lamps, share, cap = r
+        sel = gm == k
+        if cap and int(k) not in LUM:
+            lab = pieces(tri[sel])
+            A = np.bincount(lab, area[sel])
+            lum = min(lum, cap / (np.pi * float(np.median(A[A > 0])) * share))
+        lum = LUM.setdefault(int(k), lum)
+        em = None
+        if m.get("color"):                         # a lit panel with a picture: its emissive map keeps the letters black; the lamps give what it shines
+            e = emissive_of(m["color"])
+            if e:
+                m["emissive"] = e
+                em = picture(e)
         if int(k) in fresh:
             m["emit"], m["when"] = emit_of(lum, rgb), "night"
             m["flags"] = sorted(set(m.get("flags", [])) | ({"lit", "nocast"} if lamps else {"lit"}))
             fresh.discard(int(k))
         if not lamps:
             continue
-        sel = gm == k
-        for c, a, n in clusters(cen[sel], area[sel], cr[sel] / 2):
+        a_ = area[sel]
+        if em is not None and uv is not None:
+            q = uv.reshape(-1, 3, 2)[sel].mean(1) % 1.0
+            hh, ww = em.shape
+            a_ = a_ * em[np.clip((q[:, 1] * hh).astype(int), 0, hh - 1), np.clip((q[:, 0] * ww).astype(int), 0, ww - 1)]
+        if not (a_ > 1e-4).any():
+            continue
+        for c, a, n in clusters(cen[sel][a_ > 1e-4], a_[a_ > 1e-4], (cr[sel] / 2)[a_ > 1e-4]):
             ln = np.linalg.norm(n)
             off = n / ln * 0.25 if ln > 0.5 * a else np.zeros(3)          # a flat sign: the lamp a little in front of it; a globe: in its middle
             lights.append(dict(kind="point", pos=[round(float(v), 3) for v in c + off], radius=round(float(np.clip(np.sqrt(a / (4 * np.pi)), 0.03, 0.5)), 3),

@@ -249,7 +249,7 @@ for f in sorted(DUMP.glob("*.json")):
     col = np.column_stack([srgb8(C), np.full(len(C), 255, np.uint8)])
     mi_of = [material(mi["name"], mi) for mi in j["mats"]]
     gm = np.array(mi_of, np.uint16)[M]
-    for L in landmarks_glow.glow(j["name"], W, gm, MATS, {k: mi for k, mi in zip(mi_of, j["mats"])}, FRESH):      # light at night (landmarks_glow.py)
+    for L in landmarks_glow.glow(j["name"], W, gm, MATS, {k: mi for k, mi in zip(mi_of, j["mats"])}, FRESH, UV):      # light at night (landmarks_glow.py)
         L["inside"] = False
         LIGHTS.append(L)
     Xc = np.repeat(X, 3)
