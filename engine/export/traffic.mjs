@@ -22,11 +22,12 @@ import { join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Part, ORIGIN, FINE_PARTS, PLAIN_PARTS, tilesOf, tileBox } from './part.mjs';
-import { addGlb, readManifest, openGlb, flatten } from './glb.mjs';
+import { addGlb, readManifest, openGlb } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, driverSeat } from './props_cars.mjs';
 import { at } from '../../src/world/traffic/network.ts';
 import { loadNetwork, junctionFix, transitLines, tileKey, R7 } from './traffic_net.mjs';
+import { LIT, CARD, START, CLEAR, lensesOf } from './signal_lenses.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 /** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
@@ -39,7 +40,6 @@ const TILES = tilesOf();
 const scene = ([x, z]) => [+(x - ORIGIN[0]).toFixed(2), +(z - ORIGIN[2]).toFixed(2)];
 const r2 = (v) => Math.round(v * 100) / 100;
 /** Seconds of the green in which the hand flashes (src/world/signals.ts). */
-const CLEAR = 11;
 const PED = 'signal_head_ped';
 
 // ---------------------------------------------------------------- the lanes of tiles
@@ -157,8 +157,7 @@ const LAMPS = {
 };
 /** the cable cars call their lamps so */
 const ALIAS = { head_light: 'head', tail_light: 'tail' };
-/** Lit lenses of the signal heads (props.mjs LIT), cd/m2 and colour; in the order of a form's `lens` list (traffic.ts), the flashing hand with the count last but one. */
-const LIT = { lens_red: [7000, [1, 0.06, 0.02]], lens_yellow: [9000, [1, 0.42, 0.02]], lens_green: [8000, [0.08, 1, 0.62]], ped_walk: [3000, [0.86, 0.92, 1]], ped_hand: [3000, [1, 0.38, 0.06]], ped_count: [2600, [1, 0.38, 0.06]] };
+/** Lit lenses of the signal heads (signal_lenses.mjs LIT) in the order of a form's `lens` list (traffic.ts), the flashing hand with the count last but one. */
 const LENS_ORDER = [['lens_red'], ['lens_yellow'], ['lens_green'], ['ped_walk'], ['ped_hand'], ['ped_hand', 'ped_count'], ['ped_count']];
 
 const man = readManifest(join(R7, 'assets/props'));
@@ -425,22 +424,11 @@ function lensMaterial(slot) {
   }
   return lensMats.get(slot);
 }
-/** The lenses of one head form by slot, in its own coordinates, 3 mm in front of the unlit ones that part props draws, so that a ray meets the lit one first. */
-async function lensesOf(file, node) {
-  const g = await openGlb(file), out = {};
-  for (const n of flatten(g, (q) => q === node)) for (const p of n.prims) {
-    const slot = (g.json.materials[p.material]?.name ?? '').replace(/\.\d+$/, '');
-    if (!(slot in LIT)) continue;
-    const l = (out[slot] ??= { pos: [], nrm: [], idx: [] }), base = l.pos.length / 3;
-    for (let i = 0; i < p.pos.length; i += 3) { l.pos.push(p.pos[i] + p.nrm[i] * 0.003, p.pos[i + 1] + p.nrm[i + 1] * 0.003, p.pos[i + 2] + p.nrm[i + 2] * 0.003); l.nrm.push(p.nrm[i], p.nrm[i + 1], p.nrm[i + 2]); }
-    for (const v of p.idx) l.idx.push(base + v);
-  }
-  return out;
-}
-/** form (node name) -> the meshes of LENS_ORDER, or null where it has no such lens */
+/** form (node name) -> the meshes of LENS_ORDER, or null where it has no such lens; none where the heads of parts props@i_j shine by themselves (SF_LENSES=card) */
 const forms = {};
 let lensTris = 0;
 for (const [key, e] of Object.entries(man.kinds)) {
+  if (CARD) break;
   if (!/^signal_head/.test(key) || !e.lods) continue;
   for (const l of [0, 1]) {
     const node = e.lods[Math.min(l, e.lods.length - 1)]?.node;
@@ -480,7 +468,7 @@ const data = {
   /** the tiles that have a file moves.<i>_<j>.json (the page asks for no others) */
   tiles: tileList(names),
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
-  start: 26.6,
+  start: START,
   /** how many cars drive at a time by day, and from midnight to five (each takes 4 places: body, two front wheels, rear wheels; 24 more for drivers) */
   cars: 90, night: 36,
 };

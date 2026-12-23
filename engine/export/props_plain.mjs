@@ -3,7 +3,8 @@
  * (pipeline/streets*.py) and signals.json, in near forms, every one a thing of one fixed library: parked cars in the map's paint, signals and stop signs
  * where the data has them, lamps with their lights (at night), hydrants, meters, bins, signs, blades with the street's name, Muni stops, poles.
  * Trees and palms are part trees@i_j's. Signal lenses stay dark where part traffic lights them (every head whose group has a plan); heads.json says
- * where the heads stand, for part traffic.
+ * where the heads stand, for part traffic. With SF_LENSES=card such a head's lenses shine by themselves instead, each lit while its plan says so
+ * (signal_lenses.mjs, wgsl/surfaces/signal.wgsl), near and far.
  *   SF_FINISH=plain SF_TILES="0,0 1,-3" node engine/export/props_plain.mjs
  * Writes parts_plain/props@i_j (part.mjs PARTS). A tile with nothing in it gets no part.
  *
@@ -20,6 +21,7 @@ import { Part, ORIGIN, PARTS, FINISH, tilesOf, tileBox } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { utilityPoles, poleFoot } from './wires_poles.mjs';
+import { CARD, lensesOf, lensWord, cardMaterial } from './signal_lenses.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
@@ -234,7 +236,20 @@ async function makeTile(ti, tj) {
   // a stable order (the files' order is the round's), so that the part comes out the same in every run
   todo.sort((a, b) => a.x - b.x || a.z - b.z || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0));
 
-  const part = new Part(name), meshes = new Map();
+  const part = new Part(name), meshes = new Map(), lensMeshes = new Map(), lensMats = new Map();
+  /** a head form's lenses that shine by themselves: slot -> mesh */
+  const cardLenses = async (file, node) => {
+    const k = `${file}>${node}`;
+    if (!lensMeshes.has(k)) {
+      const got = await lensesOf(file, node), out = {};
+      for (const [slot, g] of Object.entries(got)) {
+        if (!lensMats.has(slot)) lensMats.set(slot, cardMaterial(part, slot, man));
+        out[slot] = part.mesh({ name: `signal ${node} ${slot}`, pos: Float32Array.from(g.pos), nrm: Float32Array.from(g.nrm), idx: Uint32Array.from(g.idx), mat: lensMats.get(slot) });
+      }
+      lensMeshes.set(k, out);
+    }
+    return lensMeshes.get(k);
+  };
   const ground = groundAt([box[0] - 30, box[1] - 30, box[2] + 30, box[3] + 30]);
   const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
   /** The mesh of a form; `tag` and `override` make a version with other materials (a lit lamp, a blade's name). */
@@ -299,6 +314,7 @@ async function makeTile(ti, tj) {
     const m = await mesh(file, node, on, (slot, mat) => (slot !== on ? mat : { ...mat, emit: LIT[slot][1].map((v) => +(v * LIT[slot][0]).toFixed(1)) }));
     const HM = matrix(h.x, h.y, h.z, h.heading, 1);
     part.instance(m, HM);
+    if (CARD && planned) for (const [slot, lm] of Object.entries(await cardLenses(file, node))) { part.instance(lm, HM, { x: lensWord(slot, groups.get(String(h.group))) }); drawn += part.json.meshes[lm].tris; bump(count, 'lenses that shine by themselves'); }
     out.push({ group: String(h.group), kind: h.kind, key, node, file, x: h.x, z: h.z, m: HM.map((v) => +v.toFixed(5)) });
     bump(count, planned ? h.kind : `${h.kind} without a plan, lit`);
     drawn += part.json.meshes[m].tris;
