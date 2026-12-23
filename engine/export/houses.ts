@@ -28,7 +28,7 @@ import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs
 import earcut from "earcut";
 import LANDMARKS_PLAN from "./landmarks_plan.json";
 import { spawnSync } from "node:child_process";
-import { gunzipSync } from "node:zlib";
+import { crc32, deflateSync, gunzipSync } from "node:zlib";
 
 /**
  * SF_TILES="i,j i,j ...": the tiles one after the other, each in a process of its own (loading takes a second or two; what one tile leaves in memory is gone before the next).
@@ -315,6 +315,57 @@ function mat(name: string, m: Record<string, unknown>) {
   if (!matOf.has(name)) { matOf.set(name, mats.length); mats.push({ name, m: { name, ...m } }); }
   return matOf.get(name)!;
 }
+/** Light of a strip of lit office windows by colour temperature: about the brightness of the cool pane's (pane far lit cool), its colour that of a lamp of so many kelvin. */
+const KELVIN_EMIT: Record<number, number[]> = { 3000: [46, 32, 19], 3700: [46, 36, 26], 4300: [46, 39, 31] };
+/** Pictures made here, by name: each made once. */
+const madePics = new Map<string, string>();
+const madePic = (name: string, make: () => Buffer) => { let p = madePics.get(name); if (p === undefined) { const b = make(); p = (part ? part.pictureBytes(b, name) : name) as string; madePics.set(name, p); } return p; };
+/** A PNG of w x h pixels, RGBA. */
+function png(w: number, h: number, px: Uint8Array) {
+  const chunk = (type: string, data: Buffer) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, "latin1"); data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; Buffer.from(px.buffer, px.byteOffset + y * w * 4, w * 4).copy(raw, y * (w * 4 + 1) + 1); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+}
+/**
+ * What one sees of an office through its glass from the street below, by day, as albedo over the pane (u across it, v down from its head): the ceiling, looked up at, with two
+ * columns of light panels in rows that grow smaller and closer towards the back, then the line of the back wall and the dark of the room, partitions a little lighter. sRGB.
+ */
+function officeInside(u: number, v: number, lit = false): number[] {
+  const s8 = (x: number) => Math.round(Math.min(1, x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055) * 255), H = 0.44;
+  // (lit: how bright each part is when the lamps burn, as a share of the panels': the ceiling they light, the room under it)
+  let a = lit ? (v < H ? 0.5 - 0.2 * (v / H) : v < 0.68 ? 0.22 : v < 0.71 ? 0.3 : 0.18) : v < H ? 0.12 - 0.07 * (v / H) : v < 0.68 ? 0.03 : v < 0.71 ? 0.05 : 0.026;
+  if (v < H) for (const k of [0.5, 1.5, 2.5, 3.5, 4.5]) {
+    const f = 1 / (1 + 0.8 * k), vc = H * (1 - f), hv = 0.5 * 0.11 * f * f * 1.6, hu = 0.12 * (0.55 + 0.45 * f);
+    if (Math.abs(v - vc) < hv && (Math.abs(u - 0.27) < hu || Math.abs(u - 0.73) < hu)) a = lit ? 1 : 0.8;
+  }
+  if (Math.abs(v - H) < 0.006) a = lit ? 0.1 : 0.015;
+  return [s8(a * 0.98), s8(a), s8(a * 1.03)];
+}
+/** officeInside as a picture of 256 pixels square, for a pane of its own (uv 0..1 over the pane). */
+function insidePic(lit = false) {
+  return madePic(lit ? "office_inside_lit.png" : "office_inside.png", () => {
+    const W = 256, px = new Uint8Array(W * W * 4);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) px.set([...officeInside((x + 0.5) / W, (y + 0.5) / W, lit), 255], (y * W + x) * 4);
+    return png(W, W, px);
+  });
+}
+/**
+ * The mask of a strip of office windows (plainStrips): 256 pixels square, 8 cells of the wall side by side, in each a window q/16 of the cell wide in its middle (opaque, with
+ * officeInside squeezed into it), the wall beside it clear (alpha 0). The strip's picture repeats every 8 cells: far off, where a cell is a pixel or less, its smaller copies
+ * still hold so many cells that the packer's coverage for cutouts keeps the share of glass.
+ */
+function maskPic(q: number, lit = false) {
+  return madePic(`pane_mask_${String(q).padStart(2, "0")}${lit ? "_lit" : ""}.png`, () => {
+    const W = 256, px = new Uint8Array(W * W * 4), half = (q / 16) * 16;
+    for (let x = 0; x < W; x++) {
+      const c = (x % 32) + 0.5 - 16, on = Math.abs(c) < half, u = (c + half) / (2 * half || 1);
+      for (let y = 0; y < W; y++) px.set(on ? [...officeInside(u, (y + 0.5) / W, lit), 255] : [0, 0, 0, 0], (y * W + x) * 4);
+    }
+    return png(W, W, px);
+  });
+}
 /** A picture into the part: its 1024 copy where houses_small_tex.py made one (insides behind glass, curtains, entrance tiles, Chinatown's and the granite), else the full one. */
 const pic = (file: string) => (part ? part.picture(existsSync(join(TEX, "small", file)) ? join(TEX, "small", file) : join(TEX, file), file) : file);
 /**
@@ -362,9 +413,25 @@ const M = {
   // cooler in offices. No light stands for it: it lights what is near by itself
   // plain's windows laid on the wall (plainWindow, level 2): the pane as glass with nothing lit behind it looks from afar, glossy and dark; lit in the hours of its room's lamps;
   // a blind pulled down over its upper part, opaque
+  /** An office's pane laid on the wall (plain, level 2): glossy, with a hint of the room behind it (officeInside). */
+  paneOffice: () => mat("pane office", { family: "pbr", color: insidePic(), base: [1, 1, 1], rough: 0.05, metal: 0 }),
+  /** The back of an office window's box (plain, level 1): the room as a picture, its panels lit in the floor's hours. */
+  backOffice: (kelvin: number) => { const k = kelvin < 3300 ? 3000 : kelvin < 4000 ? 3700 : 4300; return mat(`office back ${k}`, { family: "pbr", flags: ["timed"], color: insidePic(), emissive: insidePic(true), base: [1, 1, 1], rough: 0.9, metal: 0, emit: KELVIN_EMIT[k].map((v) => Math.round(v * 1.6)) }); },
   pane: () => mat("pane far", { family: "pbr", base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0 }),
   paneLit: (warm: boolean) => mat(warm ? "pane far lit warm" : "pane far lit cool", { family: "pbr", flags: ["timed"], base: [0.035, 0.038, 0.042], rough: 0.05, metal: 0, emit: warm ? [30, 22, 14] : [40, 40, 36] }),
   shadeFar: () => mat("blind far", { family: "pbr", color: pic("linen_c.webp"), detail: pic("linen_d.png"), base: [0.8, 0.8, 0.8], rough: 0.9, metal: 0, bump: 0.3 }),
+  // a run of lit windows of an office floor laid on the wall as one strip (plainStrips): the pane where the mask (pictures made here, by the share of glass in a cell) is,
+  // the wall between; neutral white in three steps, or a floor dim with only its corridor lights on
+  strip: (share: number, kelvin: number, dim: boolean) => {
+    const q = Math.round(share * 16), k = kelvin < 3300 ? 3000 : kelvin < 4000 ? 3700 : 4300, e = KELVIN_EMIT[k].map((v) => Math.round(v * 2.4 * (dim ? 0.3 : 1) * 10) / 10);
+    return mat(`pane strip ${k}${dim ? " dim" : ""} ${q}`, { family: "pbr", flags: ["cutout", "timed"], color: maskPic(q), emissive: maskPic(q, true), base: [1, 1, 1], rough: 0.05, metal: 0, emit: e });
+  },
+  /** The upright of a curtain wall between its panes: anodised aluminium. */
+  mullion: () => mat("mullion", { family: "pbr", base: [0.2, 0.2, 0.21], rough: 0.35, metal: 1 }),
+  /** The floodlit top of an office tower in the evening. */
+  crown: () => mat("crown floodlit", { family: "pbr", flags: ["timed", "nocast"], base: [0.5, 0.48, 0.45], rough: 0.8, metal: 0, emit: [9, 8.2, 7] }),
+  /** The red obstruction lamps on the corners of the tallest roofs. */
+  beacon: () => mat("aviation red", { family: "pbr", flags: ["timed", "nocast"], base: [0.3, 0.02, 0.02], rough: 0.4, metal: 0, emit: [400, 6, 3] }),
   glow: (warm: boolean) => mat(warm ? "window glow warm" : "window glow cool", { family: "pbr", flags: ["timed"], base: [0.12, 0.11, 0.1], rough: 0.9, metal: 0, emit: warm ? [34, 25, 16] : [44, 44, 40] }),
   // what glows where a lamp burns: it has its light in `lights`, so it is `lit`. emit in cd/m² (the shade of a lamp, a panel in a shop's ceiling)
   shade: () => mat("lamp shade", { family: "pbr", flags: ["lit", "thin", "nocast", "timed"], base: [0.8, 0.74, 0.62], rough: 0.8, metal: 0, emit: [900, 700, 430], p: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
@@ -1015,6 +1082,8 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
     const cas = shop ? 0 : W2[a * 4 + 1] * 0.005, rev = shop ? 0 : W2[a * 4 + 2] * 0.005;
     if (cw < 0.05) cw = U1 - U0;
     if (ch < 0.05) ch = V1 - V0;
+    // for an office's lamps (officeLight): the side of the house this wall is on, in quarters of its facing, and the floor a height of the pattern is on, from the house's foot
+    const side = (Math.round(Math.atan2(n[2], n[0]) / (Math.PI / 2)) + 4) & 3, floorOf = (v: number) => Math.floor((pt(U0, v, 0)[1] - (foot.b?.base ?? 0)) / Math.max(ch * sv, 2.4) + 0.02);
     const tint = [T[a * 4], T[a * 4 + 1], T[a * 4 + 2], D[a * 4 + 3] || 40], trimC = [TR[a * 4] * 0.75, TR[a * 4 + 1] * 0.75, TR[a * 4 + 2] * 0.75, 40].map(Math.round);
     const sashC = SASH_COLORS[(own ? 0 : TR[a * 4 + 3]) % SASH_COLORS.length].concat(30);
     const wallMat = curtain ? M.spandrel() : layerMat(Math.min(layer, LAYERS.length - 1)), wallX = layer | (seed << 8);
@@ -1039,8 +1108,9 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
      * a blind or a sheer hangs behind the glass, as one sheet.
      */
     const plainWindow = (x0: number, x1: number, y0: number, y1: number, hh: number, R: number, lvl: number) => {
-      const j = Math.floor(((y0 + y1) / 2) / ch), lit = roomLight({ key: seed * 7.13 + hh * 131.7 + j * 3.1, use } as Look);
-      const hours = lit ? (Math.round(lit.when[0] * 100) | (Math.round(lit.when[1] * 100) << 16)) >>> 0 : 0, back = lit ? M.glow(lit.kelvin < 3300) : M.behind(), white = [255, 255, 255, 255];
+      const j = Math.floor(((y0 + y1) / 2) / ch), ol = use === USE.office ? officeLight(floorOf((y0 + y1) / 2), side) : null;
+      const lit = ol ? { kelvin: ol.kelvin, when: ol.when } : roomLight({ key: seed * 7.13 + hh * 131.7 + j * 3.1, use } as Look);
+      const hours = lit ? (Math.round(lit.when[0] * 100) | (Math.round(lit.when[1] * 100) << 16)) >>> 0 : 0, back = ol ? M.backOffice(ol.kelvin) : lit ? M.glow(lit.kelvin < 3300) : M.behind(), white = [255, 255, 255, 255];
       let gw = -0.06;
       if (lvl === 1) {
         const rc = cas > 0 ? trimC : tint, rm = cas > 0 ? layerMat(3) : wallMat;
@@ -1057,7 +1127,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         flat(x0, x1, y0, y1, -R, white, M.glass(), 0, 1);
         gw = -R;
         const c = [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], bk = c.map((q) => [q[0] - n[0] * 0.6, q[1], q[2] - n[2] * 0.6]), uv = [0, 0, 0, 1, 1, 1, 1, 0], dk = M.behind();
-        out.quad(bk, n, uv, white, hours, back);
+        out.quad(bk, n, ol ? [0, 1, 0, 0, 1, 0, 1, 1] : uv, white, hours, back);
         out.quad([c[0], bk[0], bk[1], c[1]], t, uv, white, 0, dk);
         out.quad([bk[3], c[3], c[2], bk[2]], [-t[0], 0, -t[2]], uv, white, 0, dk);
         out.quad([c[0], c[3], bk[3], bk[0]], [0, 1, 0], uv, white, 0, dk);
@@ -1068,7 +1138,9 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         const pw = 0.015, hq = fh(seed * 0.731 + 0.17), fl = fh(seed * 1.7 + j * 3.3 + 0.41), office = use === USE.office;
         const blind = use !== USE.service && use !== USE.church && use !== USE.lobby && (office ? hq >= 0.35 : use === USE.hotel || fl >= 0.3), drawn = 0.05 + 0.9 * hh * hh;
         const yb = blind ? y1 - (y1 - y0) * drawn : y1;
-        if (yb > y0 + 0.02) flat(x0, x1, y0, yb, pw, white, lit ? M.paneLit(lit.kelvin < 3300) : M.pane(), hours, 1);
+        // an office's pane: dark and glossy; where its floor burns late, the strip of its run (plainStrips) is its pane, lit in the evening, and the blind hangs in front of that
+        if (yb > y0 + 0.02 && ol && !ol.late) { const vb = (y1 - yb) / (y1 - y0); out.quad([pt(x0, y0, pw), pt(x0, yb, pw), pt(x1, yb, pw), pt(x1, y0, pw)], n, [0, 1, 0, vb, 1, vb, 1, 1], white, 0, M.paneOffice()); }
+        else if (yb > y0 + 0.02 && !ol) flat(x0, x1, y0, yb, pw, white, lit ? M.paneLit(lit.kelvin < 3300) : M.pane(), hours, 1);
         if (blind) flat(x0, x1, Math.max(y0, yb), y1, pw, dye(SHADES[Math.floor(fh(seed * 3.1 + (office ? 0 : fl * 7)) * SHADES.length)]), M.shadeFar(), 0, 0.27);
         return;
       }
@@ -1126,6 +1198,37 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       if (run >= 0) sided(() => flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size));
     }
     mk("wall");
+    /**
+     * plain: an office's windows of level 2 whose floor burns late (officeLight), in runs of neighbouring cells of a row, each run one strip on the wall: a cutout whose mask
+     * (maskPic) has the pane where the windows are and the wall between, 3 mm in front of the casing and behind the blinds. Far off (tools/lumps.ts) only what shines keeps
+     * its triangles, and small ones go: a strip of a whole run is big enough to stay, and two triangles for the run in place of two for each pane.
+     */
+    if (PLAIN && fine && use === USE.office && !shop) {
+      const late = ops.filter((o) => o[5] === 2).map((o) => ({ o, i: Math.floor((o[0] + o[1]) / 2 / cw), l: officeLight(floorOf((o[2] + o[3]) / 2), side) })).filter((q) => q.l.late);
+      late.sort((p, q) => p.o[2] - q.o[2] || p.i - q.i);
+      for (let a = 0; a < late.length; ) {
+        let b = a + 1;
+        while (b < late.length && Math.abs(late[b].o[2] - late[a].o[2]) < 1e-3 && Math.abs(late[b].o[3] - late[a].o[3]) < 1e-3 && late[b].i === late[b - 1].i + 1) b++;
+        const o0 = late[a].o, o1 = late[b - 1].o, l = late[a].l, hours = (Math.round(l.when[0] * 100) | (Math.round(l.when[1] * 100) << 16)) >>> 0, u0 = o0[0] / (8 * cw), u1 = o1[1] / (8 * cw);
+        out.quad([pt(o0[0], o0[2], 0.012), pt(o0[0], o0[3], 0.012), pt(o1[1], o0[3], 0.012), pt(o1[1], o0[2], 0.012)], n, [u0, 1, u0, 0, u1, 0, u1, 1], [255, 255, 255, 255], hours, M.strip(Math.min(1, ow / cw), l.kelvin, l.dim));
+        stripCount.runs++; stripCount.windows += b - a;
+        a = b;
+      }
+      for (const o of ops) if (o[5] === 2) stripCount.all++;
+      mk("plain strips");
+    }
+    // the floodlit top of an office tower: a band over the top 3 m of the walls of its top floor (1.5 m where the wall is lower; under the parapet, which is the generator's).
+    // 3 m, so that the band is still there in the far levels from 1200 m (simplified at 1.44 m)
+    if (PLAIN && towerNow.crown && pt(U0, V1, 0)[1] > towerNow.top - 2.5 && (V1 - V0) * sv > 1.6) {
+      const vb = V1 - ((V1 - V0) * sv > 3.2 ? 3 : 1.5) / sv;
+      out.quad([pt(U0, vb, 0.03), pt(U0, V1, 0.03), pt(U1, V1, 0.03), pt(U1, vb, 0.03)], n, [0, 0, 0, 1, 1, 1, 1, 0], [255, 255, 255, 255], (1800 | (100 << 16)) >>> 0, M.crown());
+      stripCount.crowns++;
+    }
+    // plain: a curtain wall whose panes lie on it (level 2) gets its uprights, 6 cm wide and 4 cm out, the whole height of the wall at every border of its cells
+    if (PLAIN && fine && curtain && ops.some((o) => o[5] === 2)) {
+      const hw = 0.03 / su, m = M.mullion(), mc = [255, 255, 255, 255];
+      for (let i = Math.ceil(U0 / cw + 1e-3); i * cw < U1 - 1e-3; i++) { box(i * cw - hw, i * cw + hw, V0, V1, 0, 0.04, mc, m, 25); stripCount.mullions++; }
+    }
     for (const [x0, x1, y0, y1, hh, lvl] of ops) {
       const R = rev > 0 ? rev : shop ? 0.02 : 0.05;
       if (lvl === 2) { plainWindow(x0, x1, y0, y1, hh, R, 2); mk("plain unseen"); continue; }
@@ -1247,7 +1350,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const off = (W2[a * 4 + 1] - 128) * 0.1, wide = W2[a * 4 + 2] * 0.1, together = shop && wide >= x1 - x0 - 0.05 && Math.abs(off) <= wide / 2 + 0.05;
       if (shop) { ry0 = y0 - (bare ? 0.05 : 0.6); ry1 = Math.max(y1 + 0.4, y0 + 3.2); }
       const C = pt((x0 + x1) / 2, (y0 + y1) / 2, -R), b0 = pt(x0, ry0, -R), b1 = pt(x1, ry0, -R);
-      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: shop ? 7 + 6 * hh : 3 + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j };
+      const look = { paint: PAINT[Math.floor(fh(seed + hh * 7) * PAINT.length)], floor: FLOOR[Math.floor(fh(seed * 2.1 + hh) * FLOOR.length)], depth: shop ? 7 + 6 * hh : 3 + 2 * hh, y0: pt(x0, ry0, 0)[1], y1: pt(x0, ry1, 0)[1], use, key: seed * 7.13 + hh * 131.7 + j * 3.1, house: seed, storey: j, fl: floorOf((y0 + y1) / 2), side };
       if (foot.inside(C[0] - n[0] * 0.3, C[2] - n[2] * 0.3) && !own) {
         // a window in a wall: the room square to it, as wide as its cell (or the shop), as deep as the house lets it be
         const lo = together ? (x0 + x1) / 2 - off - wide / 2 : Math.max(i * cw, x0 - 1.2), hi = together ? lo + wide : Math.min((i + 1) * cw, x1 + 1.2);
@@ -1291,7 +1394,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
 
 type Edge = { o: number[]; t: number[]; n: number[]; k: number };
 type Shops = { x: number; z: number; wide: number; y0: number; room: boolean; k?: number; fr?: FrontRoom | null; cover?: ShopRoom }[];
-type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number };
+type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number; fl?: number; side?: number };
 const bays: { pane: number[][]; n: number[]; e: Edge; a: number[]; d: number[]; look: Look; shop: { mid: number; wide: number } | null }[] = [];
 
 /** Where no room fits behind a pane: a dark wall 0.6 m behind it, closed at the sides, all within the pane's own outline. Corners lower left, upper left, upper right, lower right. */
@@ -1913,8 +2016,26 @@ function litByItems(P: (a: number, y: number, w: number) => number[], a0: number
  * The lamps of a room, when it has any: in a flat a pendant under the ceiling with its shade, on from dusk until bedtime by household; in an office panels that burn through the working
  * day and, in some, late; in a shop panels in the ceiling while it is open. The light stands in `lights`, the shade or panel glows as `lit`.
  */
+/**
+ * When the lamps of an office burn, by floor (fl, counted from the house's foot) and side (its wall's facing in quarters): on most floors from the morning to between half past
+ * five and half past seven; on some the cleaners or a late team keep them on till ten or later, the whole floor round (cleaners) or one side of it (a team). So at nine in the
+ * evening some 15 to 35 % of a tower's windows burn (the share is the house's), in whole runs of a floor. Neutral white mostly (3500 to 4500 K), one floor in ten warm; one late
+ * floor in seven dim (only its corridor lights). The same for a room's panels (lamps) and for plain's windows, strips and glowing backs.
+ */
+function officeLight(fl: number, side: number): { kelvin: number; when: [number, number]; late: boolean; dim: boolean } {
+  const H = houseKeyNow, L = 0.15 + 0.2 * fh(H * 0.917 + 0.3), f = fh(H * 1.31 + fl * 7.77 + 0.11), s = fh(H * 2.07 + fl * 3.91 + side * 1.73 + 0.57), g = fh(H * 0.53 + fl * 5.13 + 0.91);
+  const whole = f < 0.6 * L, team = !whole && s < 0.5 * L, late = whole || team;
+  const kelvin = fh(H * 3.3 + fl * 1.9 + 0.4) < 0.1 ? 3000 : Math.round((3500 + 1000 * fh(H * 1.7 + fl * 2.9 + 0.6)) / 100) * 100;
+  const when: [number, number] = whole ? [7.5, 22 + 1.5 * g] : team ? [8, 21.4 + 2 * g] : [7 + g, 17.5 + 2 * s];
+  return { kelvin, when, late, dim: late && fh(H * 4.1 + fl * 2.3 + 0.7) < 0.15 };
+}
+/** A number of the house being made (from houseNow), for what goes by house. */
+let houseKeyNow = 0;
 /** Whether the lamps of a room burn at all, and when and how warm (lamps; plain windows without a room glow by the same). */
 function roomLight(k: Look): { kelvin: number; when: [number, number] } | null {
+  // an office by its floor and side (officeLight); a lobby all day and all evening
+  if (k.use === USE.office && k.fl !== undefined) { const o = officeLight(k.fl, k.side ?? 0); return { kelvin: o.kelvin, when: o.when }; }
+  if (k.use === USE.lobby) return { kelvin: Math.round((3300 + 700 * fh(houseKeyNow * 0.37 + 0.2)) / 50) * 50, when: [5.5, 24] };
   const h = [fh(k.key), fh(k.key * 1.37 + 5.1), fh(k.key * 0.71 + 9.3), fh(k.key * 2.3 + 1.7)];
   const office = k.use === USE.office || k.use === USE.lobby, shop = k.use === USE.shop, hotel = k.use === USE.hotel;
   if (!office && !shop && h[0] < 0.3) return null;   // nobody lives here, or they are away
@@ -2134,6 +2255,38 @@ function closeSide(out: Mesh, f: FrontRoom, o: number[], t: number[], n: number[
   }
 }
 let closedFronts = 0, closedBeside = 0, closedJambs = 0, baySides = 0;
+/** plain's strips of lit office windows (runs, the windows in them, of all office windows of level 2), floodlit crowns, aviation lamps. */
+const stripCount = { runs: 0, windows: 0, all: 0, crowns: 0, beacons: 0, mullions: 0 };
+/**
+ * Red obstruction lamps on a house whose roof stands more than 90 m over its foot: at up to four corners of its highest part (the furthest out towards each diagonal), 0.6 m
+ * in from the edge and 0.8 m over the roof, a glowing box of 1 m (bigger than the lamp itself, so that its faces outlast the far levels' simplification at 0.48 m, from 400 m),
+ * burning from dusk to dawn.
+ */
+function beacons(out: Mesh, b: Building, ox: number, oz: number) {
+  const top = Math.max(...b.parts.map((p) => p.y1));
+  if (top - b.base < 90) return;
+  const p = b.parts.find((q) => q.y1 === top)!, r: number[][] = [];
+  for (let k = 0; k < p.ring.length; k += 2) r.push([p.ring[k] + ox - ORIGIN[0], p.ring[k + 1] + oz - ORIGIN[2]]);
+  const c = [r.reduce((a, q) => a + q[0], 0) / r.length, r.reduce((a, q) => a + q[1], 0) / r.length], at: number[][] = [];
+  for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const q = r.reduce((best, x) => (x[0] * dx + x[1] * dz > best[0] * dx + best[1] * dz ? x : best));
+    if (at.some((e) => Math.hypot(e[0] - q[0], e[1] - q[1]) < 3)) continue;
+    const l = Math.hypot(c[0] - q[0], c[1] - q[1]) || 1;
+    at.push([q[0] + ((c[0] - q[0]) / l) * 0.6, q[1] + ((c[1] - q[1]) / l) * 0.6]);
+  }
+  const m = M.beacon(), s = 0.5, white = [255, 255, 255, 255], hours = (1750 | (750 << 16)) >>> 0, uv = [0, 0, 0, 1, 1, 1, 1, 0];
+  for (const [x, z] of at) {
+    const y0 = top + 0.9 - s, y1 = top + 0.9 + s, P = (dx: number, y: number, dz: number) => [x + dx * s, y, z + dz * s];
+    out.quad([P(-1, y0, 1), P(-1, y1, 1), P(1, y1, 1), P(1, y0, 1)], [0, 0, 1], uv, white, hours, m);
+    out.quad([P(1, y0, -1), P(1, y1, -1), P(-1, y1, -1), P(-1, y0, -1)], [0, 0, -1], uv, white, hours, m);
+    out.quad([P(1, y0, 1), P(1, y1, 1), P(1, y1, -1), P(1, y0, -1)], [1, 0, 0], uv, white, hours, m);
+    out.quad([P(-1, y0, -1), P(-1, y1, -1), P(-1, y1, 1), P(-1, y0, 1)], [-1, 0, 0], uv, white, hours, m);
+    out.quad([P(-1, y1, 1), P(-1, y1, -1), P(1, y1, -1), P(1, y1, 1)], [0, 1, 0], uv, white, hours, m);
+    stripCount.beacons++;
+  }
+}
+/** The house being made as a tower: its top (y), whether its top is floodlit in the evening (an office over 50 m, two in three). */
+let towerNow = { top: 0, crown: false };
 
 /** The bays and turned shop panes of one house: per outer wall and floor one room behind the wall, and the bay's floor and ceiling out to its panes. */
 function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
@@ -5316,7 +5469,8 @@ for (const w of want) {
   ringTrueNow = w.ring;
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
-  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; frontsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
+  houseNow = String(json.buildings![i].id); houseKeyNow = [...houseNow].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7) + 0.5; shopRoomsNow = [];
+  { const b = json.buildings![i], top = Math.max(...b.parts.map((p) => p.y1)); towerNow = { top, crown: b.use === "office" && top - b.base > 50 && fh(houseKeyNow * 5.3 + 0.1) < 0.67 }; } spotsNow = []; frontsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
   escapeLook.plain = ring === "C" || PLAIN;
@@ -5353,6 +5507,7 @@ for (const w of want) {
   tm("bay rooms", () => bayRooms(out, foot, probe));
   tm("close fronts", () => closeFront(out, frontsNow));
   frontsNow = [];
+  if (PLAIN) tm("aviation lamps", () => beacons(out, json.buildings![i], ox, oz));
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
   if (!process.env.NO_BARE) tm("bare walls", () => { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); });
   if (near && !process.env.NO_YEARS) tm("rust tags cracks", () => { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); });
@@ -5442,6 +5597,7 @@ console.log("lights for signs (neon points, lit letters, halos, light boxes):", 
 console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.stringify(insideFloors), "shop panes whose room is another shop's:", roomsCovered, "later panes of such a shop that room is not behind:", roomsAlone);
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
+console.log("plain lights of offices: strips", stripCount.runs, "holding", stripCount.windows, "of", stripCount.all, "windows of level 2;", "crowns floodlit (walls)", stripCount.crowns, "aviation lamps", stripCount.beacons, "curtain wall uprights", stripCount.mullions);
 console.log("shop fronts closed down to their panes:", closedFronts, "panes partly beside their room, dark behind that part:", closedBeside, "room ends walled between glass and front:", closedJambs, "bay sides walled:", baySides);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
