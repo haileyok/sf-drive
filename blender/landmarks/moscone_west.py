@@ -20,7 +20,7 @@ LOBBY = Lobby("moscone_rooms_windows", (12.0, 9.3, 16.0), ("white", "granite"), 
 SILVER = col("#b9bcbc")
 CROWN = col("#b7babb")
 F0 = 8.9                                # the foot of the second level's spandrel; the third's is halfway up to the lobby's roof
-LETTERS = lambda: plain("moscone_letters", "#f2f0ea", .4, 0, "#ffffff", 3.0)
+LETTERS = lambda: plain("moscone_letters_glow", "#f2f0ea", .4, 0, "#ffffff", 3.0)
 
 
 def wall(B, r, i):
