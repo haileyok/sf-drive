@@ -21,13 +21,13 @@ import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
-const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex2048');   // python engine/export/ground_tex.py <it> 2048
+const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex2048c');   // python engine/export/ground_tex.py <it> 2048 (c: the asphalts' stones calmed)
 const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
 const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
 const PATCH = process.env.SF_GROUND_PATCH ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/patch');  // far tiles mended for the engine (tunnel.py)
-const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r5');   // fine/build.py and split.py
+const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r6');   // fine/build.py and split.py
 // (made by: fine/build.py <dir> --box 406,1711,1254,2559; fine/cutout.py <dir> fine/cutout_pyramid.json; fine/split.py <dir> -1,1,-1,1;
 // tunnel.py on <dir>/rest/-2_0.sfm, frame 830,2135; fine/map.py <dir>/map/<i>_<j>.png <dir> --tile i,j --bin <dir>/map/<i>_<j>.bin for each of the nine;
 // fine/floor.py <dir> <parts>/landmarks@1_-1 fine/cutout_pyramid.json: the plaza's floor in the bins)
@@ -60,11 +60,14 @@ const scans = JSON.parse(readFileSync(join(TEX, 'scans.json'), 'utf8'));
 
 // our materials: kind in the ground program (0 plain, 1 asphalt, 2 walk, 3 paint, 4 kerb, 5 joint, 6 steel, 7 tar, 8 tactile, 9 gutter), scan and the reflectance it should
 // have on average, a second scan (and its reflectance) mixed in, a third (asphalt: the road's own 30 m scan; walk: stains), how much it strays at
-// large, how much darker it gets when wet; `plain` stays in the pbr family
+// large, how much darker it gets when wet, `scale` how much larger than its own size the scan is laid; `plain` stays in the pbr family
 const KINDS = {
   asphalt: { kind: 1, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
   tar: { kind: 7, scan: 'asphalt_02c', refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3, ownUv: true },
-  patch: { kind: 1, scan: 'clean_asphalt', refl: 0.085, b: ['asphalt_02c', 0.09], c: 'aerial_asphalt_01', vary: 0.08, soak: 0.25 },
+  // patches: the road's own asphalt laid a little coarser (its stones don't run on across the cut), their age a tint (fine/mend.py); the
+  // new ones of the calmer, finer scan, as rough as the road (a smoother one shines with the sky)
+  patch: { kind: 1, scan: 'asphalt_02c', scale: 1.13, refl: 0.10, b: ['clean_asphalt', 0.093], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.3 },
+  patch_new: { kind: 1, scan: 'clean_asphalt', refl: 0.10, rough: 1.15, b: ['asphalt_02c', 0.10], c: 'aerial_asphalt_01', vary: 0.12, soak: 0.25 },
   walk: { kind: 2, scan: 'granular_concrete', refl: 0.30, tint: [0.98, 0.98, 1.0], b: ['gravel_concrete', 0.30], c: 'concrete_floor_02', vary: 0.07, soak: 0.45 },
   kerb: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45 },
   kerb_a: { kind: 4, scan: 'granular_concrete', refl: 0.33, b: ['gravel_concrete', 0.33], vary: 0.06, soak: 0.45, ownUv: true, letters: true },
@@ -99,7 +102,7 @@ const BY_NAME = {
   rock: 'rock', retaining: 'concrete', parapet: 'concrete', column: 'concrete', deck: 'concrete', girder: 'concrete', seawall: 'concrete',
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
-  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
+  slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', seam: 'tar', patch: 'patch', 'patch new': 'patch_new', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
   paver: 'paver', 'paver joint': 'joint', flag: 'flag', 'flag joint': 'joint', step: 'walk', 'step riser': 'walk', 'step side': 'walk',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
@@ -128,7 +131,7 @@ const lettersTex = existsSync(LETTERS) ? part.texture(part.picture(LETTERS), 'li
 for (const [k, d] of Object.entries(KINDS)) {
   if (d.plain) { matId[k] = part.material({ name: k, base: d.plain, rough: d.rough, metal: d.metal ?? 0 }); continue; }
   const own = d.paint ? KINDS.asphalt : d, s = scans[own.scan];
-  const p = [d.kind, s.metres, own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapRef, d.paint ? 0.1 : own.soak ?? 0.3];
+  const p = [d.kind, s.metres * (own.scale ?? 1), own.refl / s.mean, -1, 1, 1, -1, 1, 1, own.vary ?? 0, mapRef, d.paint ? 0.1 : own.soak ?? 0.3];
   if (own.b) { const b = scans[own.b[0]]; p[3] = scanTex(own.b[0]); p[4] = b.metres; p[5] = own.b[1] / b.mean; }
   if (own.c) { const c = scans[own.c]; p[6] = scanTex(own.c); p[7] = c.metres; p[8] = c.mean; }
   if (d.letters && lettersTex >= 0) { p[6] = lettersTex; p[7] = 1.44; p[8] = 0.09; }

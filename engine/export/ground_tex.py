@@ -31,11 +31,38 @@ for n, m in (("Grass004", 2.0),):
 
 
 UNCRACK = ("asphalt_02",)
+# light stones that stand out like snow from eye height: their lightness against the binder round them (some 3.5 cm) is taken to a power,
+# the light ones' more than the dark ones' (asphalt_02: the spread of log lightness 0.64 -> 0.42, the brightest percent 3.6 -> 2.1 times
+# the mean round it), so that near by one still sees stones and from 6 m on an even, slightly mottled surface. name: (light, dark, metres
+# of the neighbourhood); the road's 30 m scan only lays tone, its own stones are taken down most
+CALM = {"asphalt_02": (0.5, 0.75, 0.035), "asphalt_02c": (0.5, 0.75, 0.035), "clean_asphalt": (0.7, 0.85, 0.035),
+        "aerial_asphalt_01": (0.45, 0.6, 0.04)}
+# the road's 30 m scan is mauve on the whole (r and b 7 % over its lightness, g 1.5 % under): it only lays tone, so its mean colour is made grey
+GREY = {"aerial_asphalt_01"}
 
 
 def lin(c):
     c = c / 255.0
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def srgb(l):
+    return np.where(l <= 0.0031308, l * 12.92, 1.055 * np.power(np.clip(l, 0, None), 1 / 2.4) - 0.055) * 255
+
+
+def calm(out, n, file, metres):
+    """CALM on a written colour picture: its new mean reflectance."""
+    from scipy import ndimage
+    hi, lo, near = CALM[n]
+    c = lin(np.asarray(Image.open(out / file).convert("RGB"), np.float32))
+    L = c @ np.array([0.2126, 0.7152, 0.0722])
+    m = ndimage.gaussian_filter(L, near / metres * L.shape[0], mode="wrap")
+    r = np.clip(L / np.maximum(m, 1e-6), 1e-4, None)
+    c *= (np.where(r > 1, r ** hi, r ** lo) / r)[..., None]
+    if n in GREY:
+        c *= (c @ np.array([0.2126, 0.7152, 0.0722])).mean() / c.reshape(-1, 3).mean(0)
+    Image.fromarray(np.clip(srgb(c), 0, 255).round().astype(np.uint8)).save(out / file, quality=92, method=4)
+    return round(float((c @ np.array([0.2126, 0.7152, 0.0722])).mean()), 4)
 
 
 def _fill(c, d, m, band):
@@ -109,6 +136,10 @@ def main(out, size=4096, only=None):
         if n in UNCRACK:
             info[n + "c"] = uncrack(out, n)
             print(n + "c", info[n + "c"], flush=True)
+        for k in (n, n + "c"):                     # after uncrack, which finds the cracks by their darkness
+            if k in CALM and k in info:
+                info[k]["mean"] = calm(out, k, info[k]["color"], info[k]["metres"])
+                print(k, "calmed", info[k], flush=True)
     f.write_text(json.dumps(info, indent=1))
 
 

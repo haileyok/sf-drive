@@ -101,12 +101,12 @@ def collars(covers, road, rng):
     for c in covers:
         if c.kind not in LIDS or not road.contains(c.plan.centroid):
             continue
-        if rng.random() > 0.6:
+        if rng.random() > 0.9:                           # (few lids lie in the road: nearly all of them have one)
             continue
         ctr = np.asarray(c.plan.centroid.coords[0])
         rad = math.sqrt(c.plan.area / math.pi)
         m = rng.uniform(0.15, 0.4)
-        if rng.random() < 0.5:
+        if rng.random() < 0.3:
             outer = shapely.Point(ctr).buffer(rad + m, quad_segs=16)
         else:                                            # square, turned as the frame or as the street
             a = rng.uniform(0, math.pi / 2)

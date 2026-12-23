@@ -411,7 +411,8 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f, road: Surface) -> Surface {
   let n = noise2(wp * 5.3 + 0.3);
   if (code < 0.5) {
     // rubber and bitumen poured from a wand: it swells and thins, runs into the stones at its rim, stands up a little; tyres rub it off the
-    // highest stones and dust greys it
+    // highest stones and dust greys it. Here and in the cracks the road's own roughness stays and the rims lean only a little: smoother,
+    // rougher or leaning more, the dark band reads as a pale line in sun from eye height
     let one = select(0.63, 0.17, v > 0.0);
     let e = 0.66 + 0.55 * (noise2(vec2f(sl * 0.42, one)) - 0.5) + 0.0045 / W * (n - 0.5) * 2.0;
     let k = ground_cover(v, e, w);
@@ -420,8 +421,7 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f, road: Surface) -> Surface {
     let worn = smoothstep(0.44, 0.66, noise2(wp * 0.9 + 0.7) * 0.6 + 0.4 * n) * (0.25 + 0.5 * old);
     let tar = mix(vec3f(0.0125, 0.0125, 0.0135), vec3f(0.036, 0.035, 0.034), old) * (0.8 + 0.4 * n);
     s.base = mix(s.base, mix(tar, s.base, worn * 0.55), k);
-    s.n = normalize(mix(s.n, normalize(h.ns + side * sign(v) * x * x * x * 0.3), k * (1.0 - worn)));
-    s.rough = mix(s.rough, 0.45 + 0.14 * old + 0.2 * worn, k);
+    s.n = normalize(mix(s.n, normalize(h.ns + side * sign(v) * x * x * x * 0.12), k * (1.0 - worn)));
   } else if (code < 1.5) {
     // the road has torn: a jagged line a few millimetres wide, its rims broken away here and there
     let c = clamp((noise2(vec2f(sl * 0.37, 0.23)) - 0.5) * 1.6 + (noise2(vec2f(sl * 2.3, 0.71)) - 0.5) * 1.1, -0.72, 0.72);
@@ -430,8 +430,7 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f, road: Surface) -> Surface {
     let k = ground_cover(d, hw, w * W);
     let rim = (1.0 - smoothstep(hw, hw + 0.013, abs(d))) * smoothstep(0.35, 0.65, n + 0.12);
     s.base = mix(s.base * (1.0 - 0.42 * rim), vec3f(0.012, 0.011, 0.010), k * 0.95);
-    s.n = normalize(s.n + side * sign(c - v) * rim * 0.22);
-    s.rough = mix(s.rough, 1.0, k);
+    s.n = normalize(s.n + side * sign(c - v) * rim * 0.1);
   } else {
     // where wheels have bent a tired road too often it breaks into pieces a hand wide, the more the nearer the middle
     let much = 1.0 - smoothstep(0.3, 0.98, abs(v) + (noise2(wp * 0.33 + 0.1) - 0.5) * 1.1);
@@ -444,8 +443,7 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f, road: Surface) -> Surface {
       s.base *= 1.0 + (b.y - 0.5) * 0.16 * much;
       s.base = mix(s.base, vec3f(0.036, 0.033, 0.029), rim * (0.3 + 0.45 * more));
       s.base = mix(s.base, vec3f(0.012, 0.011, 0.010), k * 0.92);
-      s.n = normalize(s.n + vec3f(b.y - 0.5, 0.0, fract(b.y * 31.7) - 0.5) * 0.09 * much);
-      s.rough = mix(s.rough, 1.0, k);
+      s.n = normalize(s.n + vec3f(b.y - 0.5, 0.0, fract(b.y * 31.7) - 0.5) * 0.05 * much);
     }
   }
   return s;
