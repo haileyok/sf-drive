@@ -3,10 +3,10 @@
  *
  * walk@i_j/walk.bin (engine/export/walk_tile.mjs; the build serves it as walk/<i>_<j>.bin): little-endian, a u32 length, a head in JSON (padded to 4 bytes) with the tile, the grid
  * (x0, z0, step, n, base) and where its blocks lie (`at`: heights, kinds, solid as [offset, bytes]), then the blocks, each on a 4-byte boundary:
- *   heights  n * n u16: mm above `base` (65535: no ground, in a house), sample (c, k) at (x0 + c step, z0 + k step), scene coordinates, the first and last rows and columns on the
+ *   heights  n * n u16: steps of `scale` metres (0.001, or 0.002 on a tile that rises more than 65 m) above `base` (65535: no ground, in a house), sample (c, k) at (x0 + c step, z0 + k step), scene coordinates, the first and last rows and columns on the
  *            tile's borders; each stored as its difference (mod 65536) from the plane through the ones left, below and below left (solid.ts unpack())
  *   kinds    n * n u8: 0 other ground, 1 road, 2 kerb top, 3 walk, 255 none
- *   solid    the tile's collision map, SOL2 (solid.ts)
+ *   solid    the tile's collision map, SOL2 (solid.ts), its positions from `solidAt` (the tile's middle) where the head says so
  */
 import { Solid, type SolidArrays } from "./solid.ts";
 
@@ -15,9 +15,9 @@ export const TILE = 256;
 /** the city's tiles (CONTRACT.md, the whole map) */
 export const I0 = -17, I1 = 5, J0 = -21, J1 = 1;
 
-export interface TileHead { tile: [number, number]; finish?: string; x0: number; z0: number; step: number; n: number; base: number; at: { heights: [number, number]; kinds: [number, number]; solid: [number, number] | null } }
+export interface TileHead { tile: [number, number]; finish?: string; x0: number; z0: number; step: number; n: number; base: number; scale?: number; /** where the collision map's positions are measured from (the tile's middle); none: the scene's origin */ solidAt?: [number, number]; at: { heights: [number, number]; kinds: [number, number]; solid: [number, number] | null } }
 /** One tile opened: its grid as drive.ts reads it (heights in mm, kinds beside), and its collision map's arrays. */
-export interface Tile { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
+export interface Tile { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
 
 /** Opens a tile's file. */
 export function openTile(buf: ArrayBuffer): Tile {
@@ -30,8 +30,12 @@ export function openTile(buf: ArrayBuffer): Tile {
   }
   const k = new Uint8Array(buf.slice(head.at.kinds[0], head.at.kinds[0] + N));
   let map: SolidArrays | null = null;
-  if (head.at.solid) { const s = new Solid(new Uint8Array(buf, head.at.solid[0], head.at.solid[1])); map = s.arrays(); }
-  return { i: head.tile[0], j: head.tile[1], x0: head.x0, z0: head.z0, step: head.step, n, base: head.base, h, k, map };
+  if (head.at.solid) {
+    map = new Solid(new Uint8Array(buf, head.at.solid[0], head.at.solid[1])).arrays();
+    const [ox, oz] = head.solidAt ?? [0, 0], C = map.circles, B = map.boxes, V = map.corners;                  // back to scene coordinates
+    if (ox || oz) { for (let q = 0; q < C.length; q += 5) { C[q] += ox; C[q + 1] += oz; } for (let q = 0; q < B.length; q += 8) { B[q] += ox; B[q + 1] += oz; } for (let q = 0; q < V.length; q += 2) { V[q] += ox; V[q + 1] += oz; } map.x0 += ox; map.z0 += oz; }
+  }
+  return { i: head.tile[0], j: head.tile[1], x0: head.x0, z0: head.z0, step: head.step, n, base: head.base, scale: head.scale ?? 0.001, h, k, map };
 }
 
 /** cells of the merged map, metres */

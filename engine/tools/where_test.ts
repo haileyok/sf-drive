@@ -26,7 +26,7 @@ for (const f of readdirSync(dir).sort()) {
   if (t.i !== +m[1] || t.j !== +m[2]) console.log(`  ${f}: the head says tile ${t.i},${t.j}`);
   tiles.set(key(t.i, t.j), t);
   const N = t.n * t.n, kinds = [0, 0, 0, 0]; let none = 0, lo = Infinity, hi = -Infinity;
-  for (let o = 0; o < N; o++) { const h = t.h[o]; if (h === 65535) { none++; continue; } const y = t.base + h * 0.001; if (y < lo) lo = y; if (y > hi) hi = y; const k = t.k[o]; if (k < 4) kinds[k]++; }
+  for (let o = 0; o < N; o++) { const h = t.h[o]; if (h === 65535) { none++; continue; } const y = t.base + h * t.scale; if (y < lo) lo = y; if (y > hi) hi = y; const k = t.k[o]; if (k < 4) kinds[k]++; }
   const M = t.map, nc = M ? M.circles.length / 5 : 0, nb = M ? M.boxes.length / 8 : 0, np = M ? M.polys.length / 4 : 0, nv = M ? M.corners.length / 2 : 0;
   console.log(`${`${t.i},${t.j}`.padEnd(9)} ${(b.length / 1024).toFixed(0).padStart(7)} ${(gzipSync(b, { level: 9 }).length / 1024).toFixed(0).padStart(6)} ${ms.toFixed(1).padStart(8)} ${pct(none, N).padStart(10)} ${pct(kinds[1], N).padStart(5)} ${pct(kinds[2], N).padStart(5)} ${pct(kinds[3], N).padStart(5)} ${pct(kinds[0], N).padStart(6)} ${`${lo.toFixed(1)}..${hi.toFixed(1)}`.padStart(13)} ${String(nc).padStart(9)} ${String(nb).padStart(5)} ${String(np).padStart(5)} ${String(nv).padStart(7)}`);
 }
@@ -37,7 +37,7 @@ let pairs = 0, worst = 0, worstAt = "";
 for (const t of tiles.values()) for (const [di, dj] of [[1, 0], [0, 1]]) {
   const u = tiles.get(key(t.i + di, t.j + dj)); if (!u || u.n !== t.n) continue; pairs++;
   for (let s = 0; s < t.n; s++) {
-    const a = di ? t.h[s * t.n + t.n - 1] : t.h[(t.n - 1) * t.n + s], b = di ? u.h[s * u.n] : u.h[s], ya = t.base + a * 0.001, yb = u.base + b * 0.001;
+    const a = di ? t.h[s * t.n + t.n - 1] : t.h[(t.n - 1) * t.n + s], b = di ? u.h[s * u.n] : u.h[s], ya = t.base + a * t.scale, yb = u.base + b * u.scale;
     if (a === 65535 || b === 65535) continue; const d = Math.abs(ya - yb); if (d > worst) { worst = d; worstAt = `${t.i},${t.j} | ${u.i},${u.j} at ${s}`; }
   }
 }
@@ -52,7 +52,7 @@ const height = (x: number, z: number) => {
   for (const g of here) {
     const a = (x - g.x0) / g.step, b = (z - g.z0) / g.step, i = Math.floor(a), k = Math.floor(b); if (i < 0 || k < 0 || i >= g.n - 1 || k >= g.n - 1) continue;
     const H = g.h, o = k * g.n + i, p = H[o], q = H[o + 1], r = H[o + g.n], s = H[o + g.n + 1]; if (p === 65535 || q === 65535 || r === 65535 || s === 65535) continue;
-    const u = a - i, w = b - k; return g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * 0.001;
+    const u = a - i, w = b - k; return g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
   }
   return NaN;
 };

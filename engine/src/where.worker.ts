@@ -31,7 +31,7 @@ function tell(): void {
     for (const k of sent) if (!want.has(k)) { sent.delete(k); drop.push(k); }
     for (const [i, j] of a.want) {
       const k = key(i, j), t = got.get(k);
-      if (t) { have.push([i, j]); tiles.push(t); if (!sent.has(k) && t.h.length) { fresh.push({ i, j, x0: t.x0, z0: t.z0, step: t.step, n: t.n, base: t.base, h: t.h, k: t.k }); sent.add(k); } }
+      if (t) { have.push([i, j]); tiles.push(t); if (!sent.has(k) && t.h.length) { fresh.push({ i, j, x0: t.x0, z0: t.z0, step: t.step, n: t.n, base: t.base, scale: t.scale, h: t.h, k: t.k }); sent.add(k); } }
       else shut.push([i, j]);
     }
     let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
