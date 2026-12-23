@@ -26,7 +26,7 @@ struct Env {
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
-  skyLayer: vec4u,     // x the older map's layer, y the newer's
+  skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere)
   full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
 }
 @group(0) @binding(0) var<uniform> env: Env;
@@ -88,8 +88,8 @@ fn tell(r: u32, dx: vec2f, dy: vec2f) {
   if (!telling || tolds >= 8u) { return; } let a = dot(dx, dx); let b = dot(dy, dy); let g = max(min(a, b), max(a, b) / 64.0);
   told[tolds] = vec2u((r >> 16u) * 2048u + (r & 0xffffu), u32(clamp(ceil(-0.5 * log2(max(g, 1e-12)) - 0.35), 0.0, 12.0)) + 1u); tolds++;
 }
-/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. */
-fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; return unpack4x8unorm(words[i >> 2u][i & 3u]); }
+/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. Such looks are noted, too, behind those at pictures that are there. */
+fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; if (telling && tolds < 8u && env.skyLayer.z != 0u) { told[tolds] = vec2u(14352u + i - env.skyLayer.z, 1u); tolds++; } return unpack4x8unorm(words[i >> 2u][i & 3u]); }
 fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   if (r >= 0x80000000u) { if (r == NONE) { return vec4f(1.0); } let q = mean_of(r); return vec4f(select(pow((q.rgb + 0.055) / 1.055, vec3f(2.4)), q.rgb / 12.92, q.rgb <= vec3f(0.04045)), q.a); }
   let l = r & 0xffffu; tell(r, dx, dy);

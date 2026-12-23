@@ -36,7 +36,7 @@ async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: numbe
 
 /** A scene in cells: first a coarse picture of everything round `eye`, the rest comes while one looks. */
 async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pics: Pic[] }, progress: (share: number, what: string) => void): Promise<Scene> {
-  const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? START.yaw), eye: [number, number, number] = [Number(q.get("x") ?? START.x) - 830, 0, Number(q.get("z") ?? START.z) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
+  const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? START.yaw), eye: [number, number, number] = [Number(q.get("x") ?? START.x) - 830, 0, Number(q.get("z") ?? START.z) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : 0; let got = 0;
   const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words, stream.masks, stream.gauge);
   s.lampTiles = []; stream.lamps = (l, at) => { s.lampTiles!.push([l, at]); };      // the renderer takes them over when it has the scene
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));

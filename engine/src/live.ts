@@ -5,7 +5,7 @@ import cleanCode from "../wgsl/clean.wgsl?raw";
 import smoothCode from "../wgsl/smooth.wgsl?raw";
 import meansCode from "../wgsl/means.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
-import { SLOTS } from "./pictures";
+import { MOST_PICTURES, SLOTS } from "./pictures";
 import { timed } from "./gauge";
 import { shared } from "./programs";
 import type { Movers } from "./movers";
@@ -38,7 +38,7 @@ export class Live {
     const tx = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, texture: { sampleType } }), st = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({ binding, visibility: C, storageTexture: { format } });
     this.lSmooth = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "uniform"), buf(2, "read-only-storage"), buf(3, "read-only-storage"), buf(4, "storage"), tx(5, "uint"), tx(6, "float"), tx(7, "float"), tx(8, "float"), st(9, "rgba16float"), st(10, "rgba16float"), st(11, "rgba16float"), st(12, "rg32uint")] }); const sl = d.createPipelineLayout({ bindGroupLayouts: [this.lSmooth] }); for (const e of ["tight", "first", "next_"]) this.round[e] = await pipeline(d, e, smoothCode, e, sl);
     this.idle = (["rgba16float", "rgba16float", "rgba16float", "rg32uint", "rg32uint", "rgba16float"] as GPUTextureFormat[]).map((format) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }));
-    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4 + 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
+    this.cells = d.createBuffer({ label: "cells", size: CELLS * 32 + SLOTS * 4 + 64 + MOST_PICTURES * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.none = [0, 1, 2, 3, 4, 5].map(() => d.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE }));
     await drawing; if (d.features.has("timestamp-query")) { this.query = d.createQuerySet({ type: "timestamp", count: 64 }); this.qBuf = d.createBuffer({ size: 512, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); this.qRead = d.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
   }

@@ -155,7 +155,7 @@ export class Renderer {
    * the one shown and from that to the newer's, and the height at which they move the clouds (0: not at all) */
   private skyShown(older: number, newer: number, f: number, back: number, ahead: number) {
     const v = this.view, kind = v.kind ?? -1, k = Math.min(3, Math.max(0, kind)), i = Math.min(2, Math.floor(k)), km = kind < 0 ? 4.5 : SKY_DRIFT_KM[i] + (SKY_DRIFT_KM[i + 1] - SKY_DRIFT_KM[i]) * (k - i);
-    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, 0, 0], 92);
+    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, this.scene?.stream?.means ?? 0, 0], 92);
   }
 
   /** Draws the whole sky anew (the weather map first if cover or kind changed): when the hour, the cloud or the mist are set. */
