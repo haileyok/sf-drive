@@ -67,7 +67,7 @@ export class Movers {
 
   /** One step in time; to be called before the frame is drawn. */
   step(dt: number, eye: [number, number, number]) {
-    if (!this.any) return; this.time += dt; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
+    if (!this.any) return; this.time += dt; this.r.clock = this.time; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
     const F = this.figures; F?.begin(); this.tails = 0; this.eye = eye; this.put_.figure = this.figure;
     // she comes first: her figure gets its room on the card before the crowd's, and the others see where she is now
     if (this.guest) { const g = this.list.find((q) => q.meshes.has("her body")); if (g) { this.of = g; this.guest(this.put_, dt); } }

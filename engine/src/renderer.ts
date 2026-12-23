@@ -140,7 +140,7 @@ export class Renderer {
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
     u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
     this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air], 84); u[87] = q.has("nomasks") ? 0 : s.at.masks;
-    e.set([v.hour, this.night, v.wet, 0, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
+    e.set([v.hour, this.night, v.wet, this.clock, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];
 
@@ -220,7 +220,7 @@ export class Renderer {
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
     const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
-  /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
+  /** seconds that what moves has been moving (movers.ts): the clock of the signals */ clock = 0; /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;
