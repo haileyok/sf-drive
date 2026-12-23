@@ -13,6 +13,7 @@ own rig (people_her.mesh, her own 55 bones), then the head (face, eyes, lashes, 
 Clips for her: motion capture of CMU laid on her own joints by the crowd's way (blender/people/moves.py: the steadiest cycles, the soles on the
 ground, the legs worked out from hips and feet), the hands closing more the faster she goes."""
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -45,6 +46,13 @@ TAIL_HAIR = dict(every=12, widen=13.0, cut=.45, full=.7, together=.6)
 EDGE = dict(band=.012, every=4, widen=6.0, length=(.012, .036), over=(.0003, .0022), step=.004, bend=3.)
 # loose hairs: some from the hairline over the forehead and from the top of the head that stand off the rest (`lift`: metres off at their end), thin
 FLY = dict(count=80, widen=3.0, length=(.035, .10), lift=(.004, .018))
+# SF_HAIR=coarse: a coarser form to try against the glitter of her hair while she moves. The live picture traces some 0.4 of 1440 lines, so where the
+# camera usually is (2.5 to 3 m) a traced pixel is about 4 mm; the strands above are 2.2 mm at the root and 0.7 mm at the tip on the head, 1.6 and 0.5 in
+# the ponytail, 0.7 and 0.4 along the hairline and the loose ones: half a pixel to a tenth, so each ray hits or misses them by chance from frame to frame.
+# Coarse: about a quarter of the strands, three to four times as wide (7 mm at the root, 2.4 at the tip: two pixels to half of one), no hairline strands
+# and no loose hairs; the strands' own detail would have to come from their pictures.
+if os.environ.get("SF_HAIR") == "coarse":
+    HEAD_HAIR.update(every=140, widen=60.0, flat=.8); TAIL_HAIR.update(every=40, widen=36.0); EDGE.update(on=False); FLY.update(count=0)
 # her hair's colour: a natural copper red, strands from auburn (base) to strawberry blond (light), roots darker, the highlight broad and soft
 HAIR_COLOUR = dict(base=[.26, .08, .03], light=[.55, .27, .12], root=.30, rough=.40, tilt=.30)
 # the ponytail's bones in hers: the head's (and the tie's), the upper half's, the lower half's; where ours stand (joints of hers)
@@ -291,6 +299,7 @@ def hair_strands(her, M, posed, seed=11):
     sets = [("head", head_ids, [S[i] for i in head_ids], HEAD_HAIR["widen"], HAIR["along"]),
             ("fly", fly_ids, [loose(S[i]) for i in fly_ids], FLY["widen"], HAIR["along"]),
             ("tail", tail_ids, [tail_cut(S[i]) for i in tail_ids], TAIL_HAIR["widen"], HAIR["along"])]
+    sets = [s for s in sets if len(s[2])]                                       # no loose hairs in the coarse form
     middle = scalp.mean(0)
     flat = dict(head=HEAD_HAIR["flat"], fly=0., tail=0.)
     # lightness: the lock's (the card's picture), the strand's own, now and then one much darker or lighter
@@ -305,7 +314,7 @@ def hair_strands(her, M, posed, seed=11):
         orig = sel[(x & 0xFFFF).astype(int)]                                    # the strand's number in the full head of hair
         V.append(v); Nn.append(n); U.append(u); F.append(f + at); X.append(orig.astype(np.uint32) | word[orig]); part += [which] * len(v); at += len(v)
         info[which] = dict(strands=len(strands), triangles=len(f))
-        if which == "head":                                                     # the hairline's strands go the way these run
+        if which == "head" and EDGE.get("on", True):                            # the hairline's strands go the way these run
             e_ids = ids[edge][::EDGE["every"]]
             v, n, u, f, x = hairline(her, posed, v, u, root[e_ids], rg)
             own_e = np.clip(.32 + .11 * rg.standard_normal(len(e_ids)), .02, .98)
