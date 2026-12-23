@@ -37,6 +37,8 @@ const BUSY: Record<string, number> = { trunk: 3, primary: 2.6, secondary: 2, ter
 const BEND = 3, OVER = 2.2;
 /** So far from a junction a car begins to move over for it. */
 export const EASE = 16;
+/** A long curve across a junction may leave a car so many metres beyond the outer lane of its way where it leaves one lane or comes to the next (moveOver()). */
+const OFF_LANES = 5;
 
 /** The highest speed for the sharpest place of a line, m/s: bends count over two metres, as a car's two axles take them. */
 function pace(pts: ArrayLike<number>, side: number): number {
@@ -109,6 +111,15 @@ export function at(p: Path, s: number, out: Spot): void {
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m] <= s) lo = m; else hi = m - 1; }
   const l = c[lo + 1] - c[lo] || 1e-6, t = (s - c[lo]) / l, x = p.pts[lo * 2], z = p.pts[lo * 2 + 1], ex = p.pts[lo * 2 + 2] - x, ez = p.pts[lo * 2 + 3] - z;
   out.x = x + ex * t; out.z = z + ez * t; out.dx = ex / l; out.dz = ez / l;
+}
+
+/** Is a car `by` metres to the right of lane `p` on its road still: no further aside than the drive lanes of its edge that go its way, and OFF_LANES beyond the outer one? */
+function onRoad(p: Path, by: number): boolean {
+  const e = p.lane!.edge, d = p.lane!.dir, nth = Number(p.lane!.name.split(":")[2]);
+  let n = 0, own = 0, lo = 0, hi = 0;
+  for (const l of e.lanes) if (l.kind === "drive" && n++ === nth) own = d * l.offset;
+  for (const l of e.lanes) if (l.kind === "drive" && l.dir === d) { lo = Math.min(lo, d * l.offset - own); hi = Math.max(hi, d * l.offset - own); }
+  return by > lo - OFF_LANES && by < hi + OFF_LANES;
 }
 
 /** The part of an edge's line between two distances, moved sideways (positive = to the right of the line's direction). */
@@ -290,12 +301,13 @@ export class Network {
     const skip = along < 0.1 ? 0.1 - along : 0;
     const e = (speed * Math.sqrt((5.8 * side) / OVER) + (1.9 * angle * speed * speed) / OVER - d) / 2;
     if (e < 1 && !skip) return null;
-    for (const part of [1, 0.6, 0.36, 0.2]) { const way = this.curve(from, to, u, v, e * part, skip, side, mx, mz, line); if (way) return way; }
+    // the longest that keeps the car on its road (Post Street into Market Street went 10.6 m into the oncoming lanes and beyond), else the longest at all
+    for (const road of [true, false]) for (const part of [1, 0.6, 0.36, 0.2]) { const way = this.curve(from, to, u, v, e * part, skip, side, mx, mz, line, road); if (way) return way; }
     return null;
   }
 
-  /** The curve that begins `far` metres before the end of `from` and ends as far behind the start of `to`; null if it is of no use. */
-  private curve(from: Path, to: Path, u: Spot, v: Spot, far: number, skip: number, side: number, mx: number, mz: number, line: boolean): ReturnType<Network["moveOver"]> {
+  /** The curve that begins `far` metres before the end of `from` and ends as far behind the start of `to`; null if it is of no use (or, with `road`, if it leaves the car off its road at either end, onRoad()). */
+  private curve(from: Path, to: Path, u: Spot, v: Spot, far: number, skip: number, side: number, mx: number, mz: number, line: boolean, road: boolean): ReturnType<Network["moveOver"]> {
     const b = Math.min(EASE, (to.len - skip) * 0.4, Math.max(2, far)), room = line ? (b + Math.hypot(v.x - u.x, v.z - u.z)) / 3 : EASE;
     const a = Math.min(room, from.len * 0.4, Math.max(2, far)), A = { ...u }, B = { ...u }, q = { ...u };
     at(from, from.len - a, A); at(to, skip + b, B);
@@ -325,7 +337,8 @@ export class Network {
     if (pts.length === 4 && Math.hypot(pts[2] - pts[0], pts[3] - pts[1]) < 0.04) { pts[2] = pts[0] + u.dx * 0.04; pts[3] = pts[1] + u.dz * 0.04; }
     for (let k = Math.floor(skip), i = to0; k < trail.length - 1; k++) { if (k < skip) { at(to, skip, q); } else at(to, k, q); trail[k] = beside(q, i); i = piece; }
     // Where the lanes bend themselves a long curve cuts the corner, or runs backwards beside it: then a shorter one
-    const ok = Math.abs(lead[0]) < 0.75 * side + 0.7 && Math.abs(trail[Math.floor(skip)]) < 0.75 * side + 0.7 && (pts[pts.length - 2] - pts[0]) * mx + (pts[pts.length - 1] - pts[1]) * mz > 0;
+    const ok = Math.abs(lead[0]) < 0.75 * side + 0.7 && Math.abs(trail[Math.floor(skip)]) < 0.75 * side + 0.7 && (pts[pts.length - 2] - pts[0]) * mx + (pts[pts.length - 1] - pts[1]) * mz > 0
+      && (!road || (onRoad(from, lead[0]) && onRoad(to, trail[Math.floor(skip)])));
     if (!ok) return null;
     const all: number[] = [];
     for (let k = Math.ceil(a); k > 0; k--) { at(from, from.len - k, q); all.push(q.x + q.dz * lead[k], q.z - q.dx * lead[k]); }
