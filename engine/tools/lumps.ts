@@ -1,0 +1,101 @@
+/** Pieces of geometry with corners of their own, for tools/tile.ts and top.ts: how they are put together, placed, made coarser (cells.worker.ts) and written as units (unitpack.ts). */
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rmSync, statSync, writeSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
+import { small } from './unitpack.ts';
+import type { Lump, Task } from './cells.worker.ts';
+export type { Lump } from './cells.worker.ts';
+
+export const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine'), THREADS = Number(process.env.SF_THREADS ?? 4);
+export const readWords = (p: string): Uint32Array<ArrayBuffer> => { const n = statSync(p).size, b = new Uint8Array(Math.ceil(n / 4) * 4), h = openSync(p, 'r'); for (let q = 0; q < n;) q += readSync(h, b, q, Math.min(n - q, 1 << 30), q); closeSync(h); return new Uint32Array(b.buffer); };
+export const writeWords = (p: string, a: ArrayBufferView) => { const h = openSync(p, 'w'), b = new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength); for (let q = 0; q < b.length;) q += writeSync(h, b, q, Math.min(b.length - q, 1 << 30)); closeSync(h); };
+export const none = (): Lump => ({ v: new Uint32Array(0), idx: new Uint32Array(0), mats: new Uint32Array(0) });
+
+/** metres of a cell's side; nearest eye it is made for. The one of 256 m is a tile of the city; those above it lie over 8 x 8 tiles. A cell gives way only when all below it are there, so one far wider than
+ *  those makes much come early that isn't near. */
+export const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from: 40 }, { size: 64, from: 80 }, { size: 128, from: 160 }, { size: 256, from: 400 }, { size: 2048, from: 1200 }], TILE = 5, TOP = 6, FIRST = 3;
+/** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
+const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
+
+export interface Mats { families: string[]; materials: string[]; words: Uint32Array }
+/** What the simplifier has to know about every material. */
+export class Kinds {
+  readonly near: Uint8Array; readonly mid: Uint8Array; readonly far: Uint8Array; readonly timed: Uint8Array; readonly gone: Uint8Array; readonly never: Uint8Array; private readsWord: boolean[]; readonly m: Mats;
+  constructor(m: Mats) {
+    this.m = m;
+    const Q = m.words, n = m.materials.length, kinds = new Uint8Array(n); this.readsWord = m.families.map((f) => { const p = join(import.meta.dirname, `../wgsl/surfaces/${f}.wgsl`); return existsSync(p) && /\bh\.ix\b/.test(readFileSync(p, 'utf8')); });
+    for (let i = 0; i < n; i++) { const flags = Q[i * 32 + 1], label = m.materials[i]; kinds[i] = /^ground\/(asphalt|walk|lot|terrain|kerb|grass|gutter|yard|deck|concrete)/.test(label) ? 1 : (flags & 3) !== 0 && /leaves|leaf|twig|frond|fern|floret|blade|serrate|spray|lavender|needle|grass|far_|ivy|foliage/i.test(label) ? (/twig/i.test(label) && !/label/.test(label) ? 5 : 2) : m.families[Q[i * 32]] === 'hair' ? 4 : 0; }
+    this.mid = kinds; this.timed = Uint8Array.from(kinds, (_, i) => (Q[i * 32 + 1] & 32 ? 1 : 0));                   // their corners' words say when they burn
+    this.far = Uint8Array.from(kinds, (k) => (k === 1 ? 6 : k));                                                     // far off even the ground's borders may give
+    this.gone = Uint8Array.from(kinds, (_, i) => (/^ground\/(joint|weed)/.test(m.materials[i]) ? 1 : 0));              // what lies in cracks a hand wide and less: nobody sees it from 80 m on
+    this.near = Uint8Array.from(kinds, (k, i) => (m.families[Q[i * 32]] === 'car_paint' ? 3 : k)); this.never = new Uint8Array(n);     // near by, lacquer keeps every triangle: it mirrors the street
+  }
+  /** Does the surface of any of these triangles look at the word of the thing it is part of? */
+  wordy(l: Lump): boolean { return l.mats.some((q) => this.readsWord[this.m.words[q * 32]]); }
+}
+
+/** The workers that make lumps coarser. */
+export class Coarser {
+  private pool: { w: Worker; busy: boolean }[] = []; private waiting: { t: Task; done: (l: Lump) => void }[] = []; private open = new Map<number, (l: Lump) => void>(); private n = 0; private readonly k: Kinds;
+  constructor(k: Kinds, threads = THREADS) {
+    this.k = k;
+    for (let i = 0; i < threads; i++) { const f = { w: new Worker(new URL('./cells.worker.ts', import.meta.url)), busy: false }; f.w.on('message', (r: { id: number; lump: Lump }) => { f.busy = false; const d = this.open.get(r.id)!; this.open.delete(r.id); d(r.lump); this.push(); }); f.w.on('error', (e) => { throw e; }); this.pool.push(f); }
+  }
+  private push() { for (const f of this.pool) { if (f.busy) continue; const j = this.waiting.pop(); if (!j) return; f.busy = true; this.open.set(j.t.id, j.done); f.w.postMessage(j.t); } }
+  /** `scale`: how many times as big the thing stands there; `lock`, `off`: corners on these lines stay (cells.worker.ts); `bends`: a body, whose corners' words are bones. */
+  make(lump: Lump, level: number, scale = 1, lock = 0, off = 0, bends = false): Promise<Lump> {
+    if (!lump.mats.length) return Promise.resolve(lump); const k = this.k, l = level;
+    return new Promise<Lump>((done) => {
+      this.waiting.push({ t: { id: this.n++, lump, lock, off, shut: l === 3 ? 0.03 : 0, even: l < 4 ? 0 : l === 4 ? 6 : 12, tol: tolAt(l) / scale, leaf: leafAt(l) / scale, cover: [1e9, 14, 10, 7, 5, 2.5, 2][l], corners: [0, 5, 4, 4, 4, 4, 4][l], twigs: [1, 1, 2.5, 3, 4, 1e9, 1e9][l], stout: [1, 1, 1.7, 1.8, 2, 1, 1][l], hairs: [1, 5, 14, 28, 60, 100, 100][l], skip: [1, 2, 4, 8, 20, 20, 20][l], bend: [4, 2, 0.8, 0.5, 0.4, 0.3, 0.3][l], slide: [0.7, 0.4, 0.08, 0.02, 0, 0, 0][l], kinds: l < 2 ? k.near : l > 2 ? k.far : k.mid, gone: l > 2 ? k.gone : null, apart: bends ? k.never : l < 2 ? null : k.timed }, done });
+      this.waiting.sort((a, b) => a.t.lump.mats.length - b.t.lump.mats.length); this.push();
+    });
+  }
+  end() { for (const f of this.pool) void f.w.terminate(); }
+}
+
+export function joined(l: Lump[]): Lump {
+  if (l.length === 1) return l[0]; let nv = 0, nt = 0; for (const a of l) { nv += a.v.length; nt += a.mats.length; } const v = new Uint32Array(nv), idx = new Uint32Array(nt * 3), mats = new Uint32Array(nt); let a = 0, b = 0;
+  for (const q of l) { v.set(q.v, a); for (let i = 0; i < q.idx.length; i++) idx[b * 3 + i] = q.idx[i] + a / 8; mats.set(q.mats, b); a += q.v.length; b += q.mats.length; } return { v, idx, mats };
+}
+/** Corners that are the same in everything become one again, so that cells grown together can lose the seam. */
+export function welded(l: Lump): Lump {
+  const n = l.v.length / 8, table = new Int32Array(1 << Math.max(4, Math.ceil(Math.log2(n * 2 + 1)))).fill(-1), same = new Uint32Array(n), v = new Uint32Array(l.v.length); let used = 0;
+  for (let i = 0; i < n; i++) { const o = i * 8; let h = 0; for (let k = 0; k < 8; k++) { h = Math.imul(h ^ l.v[o + k], 0x9e3779b1); h ^= h >>> 15; } h &= table.length - 1; for (;;) { const j = table[h]; if (j < 0) { table[h] = used; v.set(l.v.subarray(o, o + 8), used * 8); same[i] = used++; break; } let k = 0; while (k < 8 && v[j * 8 + k] === l.v[o + k]) k++; if (k === 8) { same[i] = j; break; } h = (h + 1) & (table.length - 1); } }
+  const idx = new Uint32Array(l.idx.length), mats: number[] = []; let q = 0; for (let i = 0; i < l.mats.length; i++) { const a = same[l.idx[i * 3]], b = same[l.idx[i * 3 + 1]], c = same[l.idx[i * 3 + 2]]; if (a === b || b === c || a === c) continue; idx[q++] = a; idx[q++] = b; idx[q++] = c; mats.push(l.mats[i]); } return { v: v.slice(0, used * 8), idx: idx.slice(0, q), mats: Uint32Array.from(mats) };
+}
+const lin = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), s8 = (v: number) => Math.round(Math.min(1, v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255);
+export const oct = (w: number) => { let x = ((w << 16) >> 16) / 32767, y = (w >> 16) / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const c = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(x)) * (y >= 0 ? 1 : -1); x = c; } return [x, y, z]; };
+export const unoct = (x: number, y: number, z: number) => { const l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; let a = x / l, b = y / l; if (z < 0) { const c = (1 - Math.abs(b)) * (a >= 0 ? 1 : -1); b = (1 - Math.abs(a)) * (b >= 0 ? 1 : -1); a = c; } return ((Math.round(a * 32767) & 0xffff) | ((Math.round(b * 32767) & 0xffff) << 16)) >>> 0; };
+/** A thing's shape where it stands: `at` its three rows, `tint` its colour. */
+export function placed(l: Lump, at: ArrayLike<number>, tint: number): Lump {
+  const v = new Uint32Array(l.v), f = new Float32Array(v.buffer), src = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), [p, q, r, s, t, u, a, b, c] = [at[0], at[1], at[2], at[4], at[5], at[6], at[8], at[9], at[10]], flip = p * (t * c - u * b) - q * (s * c - u * a) + r * (s * b - t * a) < 0;
+  let N = [t * c - u * b, u * a - s * c, s * b - t * a, r * b - q * c, p * c - r * a, q * a - p * b, q * u - r * t, r * s - p * u, p * t - q * s]; if (flip) N = N.map((k) => -k);
+  for (let k = 0; k < v.length; k += 8) {
+    const x = src[k], y = src[k + 1], z = src[k + 2]; for (let g = 0; g < 3; g++) f[k + g] = at[g * 4] * x + at[g * 4 + 1] * y + at[g * 4 + 2] * z + at[g * 4 + 3]; const e = oct(v[k + 3] | 0); v[k + 3] = unoct(N[0] * e[0] + N[1] * e[1] + N[2] * e[2], N[3] * e[0] + N[4] * e[1] + N[5] * e[2], N[6] * e[0] + N[7] * e[1] + N[8] * e[2]);
+    if (tint !== 0xffffffff) { const w = v[k + 6]; v[k + 6] = (s8(lin[w & 255] * lin[tint & 255]) | (s8(lin[(w >>> 8) & 255] * lin[(tint >>> 8) & 255]) << 8) | (s8(lin[(w >>> 16) & 255] * lin[(tint >>> 16) & 255]) << 16) | (w & 0xff000000)) >>> 0; }
+  }
+  const idx = new Uint32Array(l.idx); if (flip) for (let k = 0; k < idx.length; k += 3) { const w = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = w; } return { v, idx, mats: l.mats };
+}
+
+/** A lump as a file, and back: how many corners and triangles, then the lists. */
+export const saveLump = (p: string, l: Lump) => { const o = new Uint32Array(2 + l.v.length + l.idx.length + l.mats.length); o[0] = l.v.length / 8; o[1] = l.mats.length; o.set(l.v, 2); o.set(l.idx, 2 + l.v.length); o.set(l.mats, 2 + l.v.length + l.idx.length); writeWords(p, o); };
+export const loadLump = (p: string): Lump => { const o = readWords(p), a = 2 + o[0] * 8, b = a + o[1] * 3; return { v: o.slice(2, a), idx: o.slice(a, b), mats: o.slice(b, b + o[1]) }; };
+
+/** A unit made small: its bytes, how many corners, triangles and nodes it has, the box round it, and the tiers of its tree. */
+export interface Unit { z: Buffer; n: [number, number, number]; box: number[]; tiers: number[] }
+const squeeze = promisify(gzip), run = promisify(execFile);
+/** Search trees for lumps, as if each were a mesh of one scene, and each small for the line. `bent`: these keep their triangles whole, for they bend on the card. */
+export async function units(list: { lump: Lump; level: number; bent?: boolean }[], mats: string, work: string, most = 24e6): Promise<Unit[]> {
+  const out: Unit[] = []; for (let from = 0; from < list.length;) { let to = from, n = 0; while (to < list.length && (to === from || n + list[to].lump.mats.length <= most)) n += list[to++].lump.mats.length; out.push(...(await some(list.slice(from, to), mats, `${work}.${from}`))); from = to; } return out;
+}
+async function some(list: { lump: Lump; level: number; bent?: boolean }[], mats: string, work: string): Promise<Unit[]> {
+  rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true }); let nv = 0, nt = 0; for (const u of list) { nv += u.lump.v.length / 8; nt += u.lump.mats.length; } const V = new Uint32Array(nv * 8), T = new Uint32Array(nt * 4), meshes = new Uint32Array(list.length * 2), bent = list.flatMap((u, i) => (u.bent ? [i] : []));
+  { let a = 0, b = 0; list.forEach((u, i) => { const { v, idx, mats: m } = u.lump; V.set(v, a * 8); meshes[i * 2] = b; meshes[i * 2 + 1] = m.length; for (let k = 0; k < m.length; k++) { const o = (b + k) * 4; T[o] = idx[k * 3] + a; T[o + 1] = idx[k * 3 + 1] + a; T[o + 2] = idx[k * 3 + 2] + a; T[o + 3] = m[k]; } a += v.length / 8; b += m.length; u.lump = none(); }); }
+  const one = new Uint32Array(16); new Float32Array(one.buffer).set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]); one[14] = 0xffffffff; writeWords(join(work, 'verts.bin'), V); writeWords(join(work, 'tris.bin'), T); writeWords(join(work, 'meshes.bin'), meshes); writeWords(join(work, 'place.bin'), one); copyFileSync(mats, join(work, 'mats.bin')); if (bent.length) writeFileSync(join(work, 'whole.bin'), new Uint8Array(Uint32Array.from(bent).buffer));
+  await run(join(BASE, 'bin/bvh'), [work, '99000000'], { maxBuffer: 1 << 26 }); const at = readWords(join(work, 'meshat.bin')), atf = new Float32Array(at.buffer), lists = { V, T, N: readWords(join(work, 'nodes.bin')), B: readWords(join(work, 'btris.bin')), at, units: list.length }; rmSync(work, { recursive: true, force: true });
+  const out: Unit[] = []; for (let i = 0; i < list.length; i += 32) out.push(...(await Promise.all(list.slice(i, i + 32).map(async (u, k) => { const s = small(lists, i + k, u.level); return { z: await squeeze(s.b, { level: 7 }), n: [s.nc, s.nt, s.nn] as [number, number, number], box: [2, 3, 4, 5, 6, 7].map((c) => Math.round(atf[(i + k) * 8 + c] * 1000) / 1000), tiers: s.tiers }; })))); return out;
+}

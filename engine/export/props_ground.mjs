@@ -10,20 +10,22 @@
  */
 import { readFileSync, openSync, readSync, closeSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PARTS, ORIGIN } from './part.mjs';
+import { PARTS, ORIGIN, FINE_PARTS, PLAIN_PARTS } from './part.mjs';
 
 const CELL = 2;
 
-/** The heights of the city's tiles under a box: [{x0, z0, step, n, h: Float32Array, k: Uint8Array}] from parts/ground@i_j/ground.bin. */
-function tileHeights(box, parts = PARTS) {
-  const out = [];
-  for (const d of existsSync(parts) ? readdirSync(parts) : []) {
-    if (!/^ground@-?\d+_-?\d+$/.test(d) || !existsSync(join(parts, d, 'part.json'))) continue;
+/** The heights of the city's tiles under a box: [{x0, z0, step, n, h: Float32Array, k: Uint8Array}] from ground@i_j/ground.bin, of the fine finish where a
+ *  tile has it (parts/), else of the plain one (parts_plain/; CONTRACT.md, "The whole map"). */
+function tileHeights(box) {
+  const out = [], seen = new Set();
+  for (const parts of [...new Set([FINE_PARTS, PLAIN_PARTS])]) for (const d of existsSync(parts) ? readdirSync(parts) : []) {
+    if (!/^ground@-?\d+_-?\d+$/.test(d) || seen.has(d) || !existsSync(join(parts, d, 'part.json'))) continue;
     const g = JSON.parse(readFileSync(join(parts, d, 'part.json'), 'utf8')).ground;
     if (!g || !existsSync(join(parts, d, g.file))) continue;
     const size = g.step * g.n;
     if (g.x0 + size < box[0] || g.x0 > box[2] || g.z0 + size < box[1] || g.z0 > box[3]) continue;
     const b = readFileSync(join(parts, d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    seen.add(d);
     out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
   }
   return out;
@@ -52,7 +54,7 @@ function tileAt(t, x, z) {
   return null;
 }
 
-export function groundAt(box, dir = join(PARTS, 'ground')) {
+export function groundAt(box, dir = join(FINE_PARTS, 'ground')) {
   const tiles = tileHeights(box);
   let old = null;
   if (!tiles.length) return meshGround(box, dir);
