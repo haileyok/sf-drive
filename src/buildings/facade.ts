@@ -7,7 +7,7 @@ import { canopy, courses, guard, plinth, quoins } from "./masonry";
 import { type Hall, hallDoor, hallFrame, hallOf, marqueeF, marqueePlain } from "./hall";
 import { GOLD, pick } from "./palette";
 import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, lookAt, panel, pediment, q, rail, railAlong, shopFront, steps, strip, upright, windowIn, world } from "./parts";
-import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
+import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, gateF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
 import type { RoofShape } from "./roof";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type WinSpec } from "./sink";
 import type { Part, Style } from "./types";
@@ -59,6 +59,27 @@ interface Front {
 
 const RES: Partial<Record<Style, 1>> = { victorian: 1, edwardian: 1, marina: 1, midcentury: 1, modern_res: 1, apartment_old: 1, shed: 1 };
 const isStreet = (w: Wall) => w.k === "street" && wallLength(w) >= 1.6;
+
+/** How likely the recessed entry of a house of each part of town is closed at its mouth by an iron gate ("": elsewhere). */
+const GATES: Record<string, number> = { mission: 0.45, soma: 0.4, richmond: 0.18, hayes: 0.16, castro: 0.12, chinatown: 0.3, northbeach: 0.1, marina: 0.03, "": 0.07 };
+/** How likely a house of each part of town has bars over the windows of its street floor ("": outside the parts of town that have a look of their own). */
+const BARS: Record<string, number> = { mission: 0.5, soma: 0.55, richmond: 0.22, castro: 0.12, hayes: 0.18, marina: 0.04, "": 0.1 };
+/**
+ * The paint of garage doors where the part of town has its own: white, cream and stained wood in the Marina and the Richmond, strong colours in the Mission, the greys,
+ * black and oxide red of the workshops South of Market, dark and wood in Hayes Valley; how many doors have it (the rest are painted like their house). Roll-up doors of works.
+ */
+const GARAGE_PAINT: Record<string, [number, number[][]]> = {
+  marina: [0.75, [[240, 238, 230], [236, 230, 214], [226, 218, 200], [150, 112, 78], [120, 86, 58], [244, 244, 242], [200, 196, 186]]],
+  richmond: [0.6, [[238, 236, 228], [222, 214, 196], [180, 172, 160], [140, 104, 72], [242, 242, 240], [96, 100, 104]]],
+  mission: [0.45, [[38, 120, 126], [178, 40, 36], [230, 178, 40], [62, 96, 160], [120, 60, 120], [30, 30, 32], [226, 120, 52], [40, 120, 70], [236, 236, 232]]],
+  soma: [0.6, [[52, 54, 56], [96, 98, 100], [150, 40, 34], [40, 52, 70], [180, 182, 180], [200, 160, 40]]],
+  hayes: [0.4, [[30, 32, 34], [96, 72, 52], [46, 62, 56], [230, 226, 216]]],
+};
+function garagePaint(d: string | undefined, q: number, k: number, works = false): number[] | null {
+  const p = GARAGE_PAINT[d ?? ""];
+  if (!p || q >= (works ? Math.min(0.85, p[0] + 0.2) : p[0])) return null;
+  return p[1][Math.floor(k * p[1].length) % p[1].length];
+}
 
 /** Levels of one part: floor lines from the lowest to the ceiling of the last storey. */
 function floorsOf(x: Ctx, part: Part, cap: number): number[] {
@@ -268,7 +289,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     return e;
   };
   const units = f.main && f.grounded ? (z.unit ? Math.max(1, Math.round(len / z.unit)) : 1) : 0;
-  const entries: Entry[] = [], garages: { u0: number; u1: number; v0: number; v1: number; kind: number }[] = [];
+  const entries: Entry[] = [], garages: { u0: number; u1: number; v0: number; v1: number; kind: number }[] = [], guarded = new Set<Op>();
   // garages given up for a real tree, meter or lamp in front: middle and width
   const dropped: [number, number][] = [];
   const shops = f.grounded && w.shop && f0 - f.gmin > 2.75;
@@ -385,7 +406,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           const o: Op = { u0: u, u1: u + ww, v0, v1, kind: z.kind, trim: z.trim === "vic" ? "edw" : z.trim, rev: 0.08, key: f.key + 700 + Math.round(m * 7) + j, use: USE.home, room, nth: j };
           if (ops.some((p) => p.u0 < o.u1 + 0.3 && p.u1 > o.u0 - 0.3) || (bayFrom < 0 && bays.some((y) => y.u0 < o.u1 && y.u1 > o.u0))) continue;
           ops.push(o);
-          if (bars && k.hi) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(f.key + 131) * 3));
+          if (bars && k.hi) { guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(f.key + 131) * 3)); guarded.add(o); }
         }
       }
       // small windows of the garage or basement
@@ -411,7 +432,12 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       const cut = r(110), foot = r(111);
       if (baseM.layer === L.stucco && cut < 0.62) courses(k, F, 0, len, Math.max(f.bottom, f.gmin - 0.2), f0 - 0.14, f.gnd, ops, baseM, 0.4 + 0.08 * r(112), cut < 0.24);
       if (foot < 0.75) plinth(k, F, 0, len, f.gnd, ops, foot < 0.4 ? { layer: L.granite, r: 176, g: 172, b: 166, wear: 0.4 } : { ...baseM, r: baseM.r * 0.7, g: baseM.g * 0.7, b: baseM.b * 0.7, wear: Math.min(1, baseM.wear + 0.15) }, 0.3 + 0.35 * r(113));
-      if (k.fine && r(114) < 0.62) for (const o of ops) if (!o.hole && o.v0 - f.gnd((o.u0 + o.u1) / 2) < 2.2) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(115) * 3));
+      if (k.fine && r(114) < 0.62) for (const o of ops) if (!o.hole && o.v0 - f.gnd((o.u0 + o.u1) / 2) < 2.2) { guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(115) * 3)); guarded.add(o); }
+    }
+    // bars over the windows of the street floor where the street is hard on houses: often in the Mission and South of Market, now and then anywhere
+    if (k.hi && r(116) < (BARS[b.district ?? ""] ?? 0)) {
+      const sort = Math.floor(r(117) * 3);
+      for (const o of ops) if (!o.hole && !guarded.has(o) && o.v1 - o.v0 > 0.45 && o.u1 - o.u0 < 2.6 && o.v0 - f.gnd((o.u0 + o.u1) / 2) < 2.3) { guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, sort); guarded.add(o); }
     }
     for (const g of garages) {
       s.use(baseM);
@@ -419,12 +445,15 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, g.u0, g.u1, -0.3, 0, g.v0, true, 0.7);
       probe.on?.({ kind: "garage", F, u0: g.u0, u1: g.u1, y: g.v0, out: 0, foot: g.v0, bottom: g.v0, kerb: f.w.d, steps: false, porch: false });
-      garageDoor(k, F, g.u0, g.u1, g.v0, g.v1, 0.28, g.kind, r(47) < 0.6 ? c.trimRgb : c.accentRgb, c.trim);
+      garageDoor(k, F, g.u0, g.u1, g.v0, g.v1, 0.28, g.kind, garagePaint(b.district, r(147), r(148)) ?? (r(47) < 0.6 ? c.trimRgb : c.accentRgb), c.trim);
     }
   } else if (f.bottom < f0) { s.use(wall); s.front(F, 0, len, f.bottom, f0); }
   for (const e of entries) {
     if (!e.wing) probe.on?.({ kind: e.out > 0.1 || e.porch ? "stairs" : "path", F, u0: e.u0, u1: e.u1, y: e.y, out: e.out + (e.porch ? 1.05 : 0), foot: e.g, bottom: e.bottom, kerb: f.w.d, steps: e.y >= f0 - 0.01 && e.y > e.g + 0.05, porch: e.porch });
     entry(x, k, f, e, baseM, st);
+    // an iron gate across the mouth of a recessed entry, at the top of its stoop
+    if (k.hi && f.main && !e.wing && !e.plain && !e.porch && !e.hall && e.inn < 0.05 && e.u1 - e.u0 > 0.8 && e.u1 - e.u0 < 2.6 && e.head - e.y > 2.05 && r(f.key + 150 + Math.round(e.u0 * 7)) < (GATES[b.district ?? ""] ?? 0.07))
+      gateF(k, F, e.u0 + 0.01, e.u1 - 0.01, e.y, Math.min(e.head - 0.02, e.y + 2.35), -0.03);
     if (apt && k.hi && !e.plain && !shops && r(100) < 0.3 && f0 - e.head < 1.4) canopy(k, F, e.u0 - 0.45, e.u1 + 0.45, e.head + 0.32, 1.3, r(101) < 0.5 ? { ...c.accent, wear: 0.2 } : { ...c.trim, r: 58, g: 56, b: 52, wear: 0.3 }, r(102) < 0.5);
   }
   // ---- storeys
@@ -1163,7 +1192,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       const rw = Math.min(u1 - u0, 3.8), uc = (u0 + u1) / 2, v1 = Math.min(g + 3.3, topV);
       ops.push({ u0: uc - rw / 2, u1: uc + rw / 2, v0: g, v1, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
       probe.on?.({ kind: "garage", F, u0: uc - rw / 2, u1: uc + rw / 2, y: g, out: 0, foot: g, bottom: g, kerb: f.w.d, steps: false, porch: false });
-      garageDoor(k, F, uc - rw / 2, uc + rw / 2, g, v1, 0.35, 3, [120, 122, 120], c.trim);
+      garageDoor(k, F, uc - rw / 2, uc + rw / 2, g, v1, 0.35, 3, garagePaint(b.district, r(f.key + i + 147), r(f.key + i + 148), true) ?? [120, 122, 120], c.trim);
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, uc - rw / 2, uc + rw / 2, -0.38, 0, g, true, 0.7);
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
@@ -1185,6 +1214,11 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
   gone.forEach((q, i) => { if (q) { const [u0, u1] = pier(i); ops.push({ u0, u1, v0: Math.min(f.gnd(u0), f.gnd(u1)) - 0.5, v1: topV, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); } });
   ops.sort((p, o) => p.u0 - o.u0);
   strip(k, F, 0, len, f.bottom, f0, ops, baseM, 0, 0.8, 1);
+  // bars over the street floor's windows of works and offices, as on the houses round them
+  if (k.hi && r(f.key + 118) < (BARS[b.district ?? ""] ?? 0) * (st === "warehouse" || st === "commercial_old" ? 1.2 : 0.6)) {
+    const sort = Math.floor(r(f.key + 119) * 3);
+    for (const o of ops) if (!o.hole && o.use !== USE.service && o.v1 - o.v0 > 0.45 && o.u1 - o.u0 < 3.6 && o.v0 - f.gnd((o.u0 + o.u1) / 2) < 2.3) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, sort);
+  }
   // ---- fire escape: rooms and hotels over the shops of an old commercial house, from the first storey over them
   if (st === "commercial_old" && n >= 2 && len > 7 && r(58) < 0.65 && b.escape !== 0) {
     const m = len * (r(59) < 0.5 ? 0.5 : r(59) < 0.75 ? 0.3 : 0.7), h = Math.min(1.7, m - 0.3, len - m - 0.3);

@@ -16,7 +16,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rea
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
-import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
+import { escapeLook, garageArt, shopProbe, type ShopSpot } from "../../src/buildings/parts";
 import { escapes, doorways, probe as openings, type Doorway, type Opening } from "../../src/buildings/facade";
 import { marquees } from "../../src/buildings/hall";
 import { Sink, SHADE, SLIM, PLAIN_LOOK, type Frame } from "../../src/buildings/sink";
@@ -26,6 +26,7 @@ import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
 import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs";
+import { TRADES, nameStats, shopTitle } from "./houses_names";
 import earcut from "earcut";
 import LANDMARKS_PLAN from "./landmarks_plan.json";
 import { spawnSync } from "node:child_process";
@@ -2777,7 +2778,27 @@ const SIGN_NAMES = [
 ].flatMap((g) => g.split("|"));
 type Font = { asc: number; desc: number; cap: number; g: Record<string, { adv: number; c: number[][] }> };
 let GLYPHS: Record<string, Font> | null = null;
-const glyphs = () => (GLYPHS ??= JSON.parse(readFileSync(join(TEX, "glyphs.json"), "utf8")) as Record<string, Font>);
+/** The sheets' twelve fonts, and the signs' own (houses_glyphs.py --fonts: glyphs_signs.json) where it is there. */
+const glyphs = () => (GLYPHS ??= { ...(JSON.parse(readFileSync(join(TEX, "glyphs.json"), "utf8")) as Record<string, Font>), ...(existsSync(join(TEX, "glyphs_signs.json")) ? (JSON.parse(readFileSync(join(TEX, "glyphs_signs.json"), "utf8")) as Record<string, Font>) : {}) });
+/**
+ * The type a board is set in, by its kind (BOARD): neon in thin scripts and round letters, lit and halo letters in strong sans, painted boards in serifs, slabs and
+ * show cards, the Mission's in its own bold display faces, gold leaf in classic capitals. Null where the signs' fonts are not there (the sheets' then).
+ */
+const TYPE = {
+  neon: ["Sacramento-Regular.ttf", "Yellowtail-Regular.ttf", "Pacifico-Regular.ttf", "Lobster-Regular.ttf", "Righteous-Regular.ttf", "KaushanScript-Regular.ttf"],
+  letters: ["Oswald-SemiBold.ttf", "Montserrat-Bold.ttf", "ArchivoBlack-Regular.ttf", "BebasNeue-Regular.ttf", "Anton-Regular.ttf", "Poppins-SemiBold.ttf", "Staatliches-Regular.ttf"],
+  painted: ["Cinzel-Bold.ttf", "PlayfairDisplay-Bold.ttf", "AbrilFatface-Regular.ttf", "Rye-Regular.ttf", "Sancreek-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Limelight-Regular.ttf", "Oswald-SemiBold.ttf", "Lobster-Regular.ttf"],
+  mission: ["Shrikhand-Regular.ttf", "LilitaOne-Regular.ttf", "Bungee-Regular.ttf", "KaushanScript-Regular.ttf", "Sancreek-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Rye-Regular.ttf", "ArchivoBlack-Regular.ttf"],
+  gold: ["Cinzel-Bold.ttf", "PlayfairDisplay-Bold.ttf", "AbrilFatface-Regular.ttf", "Limelight-Regular.ttf"],
+  vinyl: ["Montserrat-Bold.ttf", "Oswald-SemiBold.ttf", "Poppins-SemiBold.ttf", "BebasNeue-Regular.ttf"],
+};
+function typeFor(set: keyof typeof TYPE, q: number): Font | null {
+  const g = glyphs(), list = TYPE[set].filter((f) => g[f]);
+  return list.length > 4 || set === "gold" || set === "vinyl" ? g[list[Math.floor(q * list.length) % list.length]] ?? null : null;
+}
+const SCRIPTS = ["Lobster-Regular.ttf", "Pacifico-Regular.ttf", "Sacramento-Regular.ttf", "Yellowtail-Regular.ttf", "KaushanScript-Regular.ttf", "Shrikhand-Regular.ttf"];
+/** A name in the case its font wants: title case in scripts. */
+const cased = (F: Font, s: string) => (SCRIPTS.some((f) => glyphs()[f] === F) ? title(s).replace("Bbq", "BBQ").replace(/'S\b/g, "'s") : s);
 const title = (s: string) => s.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
 /** The font and the spelling a name was set in on the sheets (as build_textures.py chose them). */
 function signFont(name: number): [Font, string] {
@@ -2985,12 +3006,18 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
     const C = [0, 1, 2].map((k) => (ll[k] + ur[k]) / 2), [s0, v0, s1, v1] = b.uv;
     const cw = W / Math.max(1e-3, s1 - s0), ch = H / Math.max(1e-3, v1 - v0);
     const Q = (x: number, y: number, w: number) => [C[0] + t[0] * x + n[0] * w, C[1] + y, C[2] + t[2] * x + n[2] * w];
-    const [F, str] = signFont(b.name);
+    const [F0, str0] = signFont(b.name), bq = fh(b.name * 0.77 + C[0] * 0.031 + C[2] * 0.017);
+    const lumB = 0.2126 * lin(b.tint[0]) + 0.7152 * lin(b.tint[1]) + 0.0722 * lin(b.tint[2]);
+    const F = (districtNow === "chinatown" ? null : kind === BOARD.neon ? typeFor("neon", bq) : kind === BOARD.letters || kind === BOARD.halo || kind === BOARD.box ? typeFor("letters", bq)
+      : districtNow === "mission" && bq < 0.75 ? typeFor("mission", bq / 0.75) : lumB < 0.08 && bq < 0.5 ? typeFor("gold", bq * 2) : typeFor("painted", bq)) ?? F0;
+    // the shop's own name (houses_names.ts), unless its part of town names it (districtName) or the board is too small for one
+    const titled = CELL && b.name !== 95 && districtNow !== "chinatown" ? shopTitle(b.name, districtNow, b.name * 13.1 + houseKeyNow, C[0] + ORIGIN[0], C[2] + ORIGIN[2]) : null;
+    const str = titled ? cased(F, titled) : F === F0 ? str0 : cased(F, SIGN_NAMES[b.name] ?? "OPEN");
     // how far a simplified outline may stray: a share of the letters' height, finer for tubes of light (a kink in a glowing line shows)
     const th = Math.min(ch * 0.656, H * 0.8), tol = Math.max(0.0012, th * (fine ? 0.008 : 0.02) * (kind === BOARD.neon ? 1.2 : 1));
     // in Chinatown most boards carry an invented name in Chinese, and under it in English where the board is high enough
     const china = districtNow === "chinatown" && fh(b.name * 3.7 + C[0] * 0.13 + C[2] * 0.07) < 0.8;
-    const own = china ? null : districtName(districtNow, b.name * 0.531 + C[0] * 0.017 + C[2] * 0.011, F);
+    const own = china || titled ? null : districtName(districtNow, b.name * 0.531 + C[0] * 0.017 + C[2] * 0.011, F);
     const { shapes, contours } = china ? chinaBoard(b.name * 0.371 + C[0] * 0.013, F, Math.min(cw * 0.88, W - 0.08), th, H, tol) : setText(F, own ?? str, Math.min(cw * 0.88, W - 0.08), th, tol);
     const lum = 0.2126 * lin(b.tint[0]) + 0.7152 * lin(b.tint[1]) + 0.0722 * lin(b.tint[2]);
     const face = (w: number, nrm: number[], col: number[], m: number, x = 0) => {
@@ -3724,8 +3751,134 @@ function doorway(out: Mesh, f0: number, o: Doorway, ox: number, oz: number, fine
   }
 }
 
+/**
+ * How many shops of each part of town have a roll-down shutter (its box in the top of the opening, its guides at the sides): most along Mission Street and 24th, many South
+ * of Market and in Chinatown, few in the Marina ("": elsewhere).
+ */
+const SHUTTERS: Record<string, number> = { mission: 0.55, soma: 0.45, chinatown: 0.4, strip: 0.3, richmond: 0.3, castro: 0.15, northbeach: 0.15, hayes: 0.1, jackson: 0.06, fidi: 0.08, hill: 0.06, marina: 0.05, "": 0.14 };
+const shutStats = { boxes: 0, down: 0, murals: 0, painted: 0, galvanized: 0 };
+const SHUT = {
+  galv: () => mat("shutter galvanized", { family: "pbr", base: [0.66, 0.67, 0.66], rough: 0.42, metal: 1 }),
+  paint: () => mat("shutter paint", { family: "pbr", base: [1, 1, 1], rough: 0.55, metal: 0 }),
+  mural: (name: string) => mat(`shutter mural ${name}`, { family: "pbr", color: pic(`mural_${name}.webp`), base: [1, 1, 1], rough: 0.6, metal: 0 }),
+};
+/**
+ * A roll-down shutter over a shop front: the box it rolls into across the top of the opening (30 cm, in front of the glass), a guide down each side, and on some shops, shut
+ * for the day or for good, the curtain itself down to the floor: galvanized slats, or painted, or in the Mission often a mural. Its slats as a strip of shallow ribs, 7.5 cm
+ * apart (one flat sheet for ring B). True when the shop has one (no folding gate then).
+ */
+function shopShutter(out: Mesh, sp: ShopSpot, ox: number, oz: number, fine: boolean): boolean {
+  const { P, T, N } = frOf(sp.F, ox, oz), up = [0, 1, 0], c0 = P(sp.u0, sp.floor, 0), hs = Math.abs(Math.round(c0[0] * 7.1 + c0[2] * 13.3)), r = (q: number) => fh(hs * 0.377 + q * 3.17);
+  const empty = sp.kind === 10;
+  if (r(1) >= (SHUTTERS[districtNow ?? ""] ?? 0.14) + (empty ? 0.2 : 0)) return false;
+  const u0 = sp.u0 + 0.005, u1 = sp.u1 - 0.005, hb = 0.3, y1 = sp.head - 0.005, yb = y1 - hb, y0 = sp.floor + 0.005;
+  if (u1 - u0 < 1.2 || yb - y0 < 1.9) return false;
+  const down = r(2) < (empty ? 0.6 : 0.2), tone = r(3), mission = districtNow === "mission";
+  const muralOn = down && !empty && r(4) < (mission ? 0.45 : districtNow === "soma" ? 0.2 : 0.06), galv = !muralOn && tone < 0.55;
+  const paint = [[0.32, 0.33, 0.33], [0.06, 0.2, 0.12], [0.4, 0.07, 0.05], [0.08, 0.14, 0.3], [0.55, 0.52, 0.46], [0.05, 0.05, 0.05]][Math.floor(r(5) * 6)];
+  const box = galv ? SHUT.galv() : SHUT.paint(), bc = galv ? [255, 255, 255, 255] : col8(paint);
+  // the box, and a guide each side (a channel 4 cm wide, 5 cm deep)
+  fbox(out, P((u0 + u1) / 2, (yb + y1) / 2, -0.078), T, up, N, (u1 - u0) / 2, hb / 2, 0.072, bc, box);
+  for (const u of [u0 + 0.02, u1 - 0.02]) fbox(out, P(u, (y0 + yb) / 2, -0.03), T, up, N, 0.02, (yb - y0) / 2, 0.025, bc, box);
+  shutStats.boxes++;
+  if (!down) return true;
+  // the curtain between the guides
+  const a = u0 + 0.03, b = u1 - 0.03, H = yb - y0;
+  let m = box, cu = [0, (b - a) / 1.5, 0, H / 1.5];
+  if (muralOn) {
+    const [name, asp] = muralFor(fh(hs * 0.13 + 0.7), mission), [su, sv, fw, fhh] = muralCrop(fh(hs * 0.29 + 0.1), (b - a) / H, asp);
+    m = SHUT.mural(name); cu = [su, su + fw, sv + fhh, sv];
+    shutStats.murals++;
+  } else if (galv) shutStats.galvanized++; else shutStats.painted++;
+  const cc = muralOn ? [255, 255, 255, 255] : bc, uv = (u: number, y: number) => [cu[0] + ((u - a) / (b - a)) * (cu[1] - cu[0]), muralOn ? cu[2] + ((y - y0) / H) * (cu[3] - cu[2]) : ((y - y0) / H) * cu[3]];
+  const n = fine ? Math.max(8, Math.round(H / 0.075)) : 1, p = H / n;
+  for (let k = 0; k < n; k++) {
+    const ya = y0 + k * p, ym = ya + p / 2, yt = ya + p;
+    if (!fine) { out.quad([P(a, ya, -0.035), P(a, yt, -0.035), P(b, yt, -0.035), P(b, ya, -0.035)], N, [...uv(a, ya), ...uv(a, yt), ...uv(b, yt), ...uv(b, ya)], cc, 0, m); continue; }
+    // the lower half of a slat leans out, the upper half back in: a shallow rib that catches the light from above
+    const nl = unit3([N[0], -0.13, N[2]]), nu = unit3([N[0], 0.13, N[2]]);
+    out.quad([P(a, ya, -0.04), P(a, ym, -0.032), P(b, ym, -0.032), P(b, ya, -0.04)], nu, [...uv(a, ya), ...uv(a, ym), ...uv(b, ym), ...uv(b, ya)], cc, 0, m);
+    out.quad([P(a, ym, -0.032), P(a, yt, -0.04), P(b, yt, -0.04), P(b, ym, -0.032)], nl, [...uv(a, ym), ...uv(a, yt), ...uv(b, yt), ...uv(b, ym)], cc, 0, m);
+  }
+  // the bottom bar, its two locks at the floor
+  fbox(out, P((a + b) / 2, y0 + 0.03, -0.036), T, up, N, (b - a) / 2, 0.03, 0.012, galv || muralOn ? [200, 200, 196, 255] : bc, galv || muralOn ? SHUT.galv() : box);
+  if (fine) for (const u of [a + 0.35, b - 0.35]) fbox(out, P(u, y0 + 0.05, -0.02), T, up, N, 0.035, 0.045, 0.012, [255, 255, 255, 255], ENT.chrome());
+  shutStats.down++;
+  return true;
+}
+/** The second line on a shop's glass, by group of trades (houses_names.ts TRADES), and in Spanish in the Mission. */
+const GLASS_LINES: string[][] = [["OPEN 7 DAYS", "SINCE 1958", "KEYS CUT", "EST. 1972", "FAMILY OWNED"], ["ALTERATIONS", "NEW & USED", "EST. 1964", "OPEN DAILY"],
+  ["ESPRESSO - PASTRY", "FRESH DAILY", "SINCE 1961", "OPEN 6 AM"], ["OPEN LATE", "TAKE OUT", "LUNCH & DINNER", "DELIVERY"], ["WASH - DRY - FOLD", "OPEN 6AM - 10PM", "SELF SERVICE", "ATTENDANT ON DUTY"],
+  ["WALK INS WELCOME", "SINCE 1971", "BY APPOINTMENT"], ["OPEN WED - SUN", "FINE ART", "CUSTOM FRAMING", "EYE EXAMS"], ["OPEN 7 DAYS", "BEER - WINE - LIQUOR", "LOTTO", "ATM INSIDE"],
+  ["HAPPY HOUR 4 - 7", "OPEN DAILY", "POOL - DARTS"], ["BOUGHT & SOLD", "NEW & USED", "SINCE 1969"], []];
+const GLASS_LINES_ES = ["ABIERTO", "SE HABLA ESPANOL", "ABIERTO 7 DIAS", "DESDE 1979", "COMIDA PARA LLEVAR", "ENVIOS DE DINERO"];
+const glassStats = { gold: 0, vinyl: 0, blades: 0, lit: 0 };
+const glassy = (f: number, out: Mesh) => (mats[out.mats.a[f]].m.flags as string[] | undefined)?.includes("glass") ?? false;
+/**
+ * The shop's name on its window, as painters letter glass: in gold leaf (the old trades: bakers, barbers, tailors, booksellers, galleries) or cut vinyl, white or in a
+ * colour, a smaller line under it (hours, what it does, since when). On the inside of the widest pane beside the door, 3 mm behind the glass that the house's triangles show.
+ */
+function glassLetters(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number) {
+  if (sp.name === 95 || sp.kind === 10) return;
+  const { P, T, N } = frOf(sp.F, ox, oz), up = [0, 1, 0], c0 = P(sp.u0, sp.floor, 0), hs = Math.abs(Math.round(c0[0] * 3.7 + c0[2] * 9.1)), r = (q: number) => fh(hs * 0.271 + q * 4.13);
+  const grp = TRADES[sp.name]?.[2] ?? 0, oldTrade = [0, 1, 2, 5, 6, 9].includes(grp);
+  if (r(1) > (districtNow === "chinatown" ? 0.15 : 0.5)) return;
+  const dl = sp.door > 0 ? sp.door - (sp.dw ?? 1.05) / 2 - 0.15 : sp.u1, dr = sp.door > 0 ? sp.door + (sp.dw ?? 1.05) / 2 + 0.15 : sp.u1;
+  const [a, b] = sp.door > 0 ? (dl - sp.u0 >= sp.u1 - dr ? [sp.u0, dl] : [dr, sp.u1]) : [sp.u0, sp.u1];
+  const top = Math.min(sp.head - 0.4, sp.glass + 1.9), y1 = sp.glass + (top - sp.glass) * 0.7;
+  if (b - a < 1.1 || top - sp.glass < 0.9) return;
+  const pr = probeFront(out, f0, sp.F, ox, oz, a, b, 0, y1 - 0.4, y1 + 0.3), um = (a + b) / 2 - a;
+  const ws = [[um, y1], [um - 0.3, y1], [um + 0.3, y1], [um, y1 - 0.25]].map(([u, y]) => pr.face(u, y, -0.6, 0.05, (f) => glassy(f, out))).filter((w): w is number => w !== null);
+  if (ws.length < 3 || Math.max(...ws) - Math.min(...ws) > 0.02) return;
+  const w = Math.min(...ws) - 0.003, gold = r(2) < (oldTrade ? 0.6 : 0.25), name = shopTitle(sp.name, districtNow, sp.name * 13.1 + houseKeyNow, c0[0] + ORIGIN[0], c0[2] + ORIGIN[2]) ?? SIGN_NAMES[sp.name] ?? "";
+  const F = typeFor(gold ? "gold" : "vinyl", r(3)) ?? glyphs()["Poppins-SemiBold.ttf"], wl = b - a - 0.35;
+  const vin = districtNow === "mission" && r(4) < 0.4 ? col8([[0.7, 0.06, 0.05], [0.8, 0.62, 0.08], [0.05, 0.25, 0.6]][Math.floor(r(5) * 3)]) : col8([0.82, 0.82, 0.8]);
+  const col = gold ? col8([0.85, 0.85, 0.85]) : vin, m = gold ? SM.gold() : SM.paint(), nrm = N;
+  lettering(out, F, cased(F, name), wl, 0.17, P((a + b) / 2, y1, w), T, up, nrm, 0, col, m);
+  const lines = districtNow === "mission" && r(6) < 0.5 ? GLASS_LINES_ES : GLASS_LINES[grp] ?? [];
+  if (lines.length) lettering(out, typeFor("vinyl", r(7)) ?? F, lines[Math.floor(r(8) * lines.length)], wl * 0.8, 0.075, P((a + b) / 2, y1 - 0.2, w), T, up, nrm, 0, col, m);
+  if (gold) glassStats.gold++; else glassStats.vinyl++;
+}
+/** How many shops of each part of town hang a small blade sign out over the pavement ("": elsewhere; Chinatown and the big blades of Columbus have their own). */
+const BLADES_SMALL: Record<string, number> = { mission: 0.3, castro: 0.35, hayes: 0.4, soma: 0.15, marina: 0.3, richmond: 0.25, northbeach: 0.25, jackson: 0.3, hill: 0.2, "": 0.2 };
+/**
+ * A small blade sign at one end of a shop front: a painted panel 0.6 x 0.8 m on a bar from the wall, the trade or the name on both faces (a light box in some: its faces shine
+ * at night, the letters dark on them). Only where the wall is plain from 0.1 m below it to above it, and no fire escape or other blade is near.
+ */
+function shopBlade(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, fine: boolean) {
+  if (sp.name === 95 || sp.awning || districtNow === "chinatown") return;
+  const { P, T, N } = frOf(sp.F, ox, oz), up = [0, 1, 0], c0 = P(sp.u0, sp.floor, 0), hs = Math.abs(Math.round(c0[0] * 5.3 + c0[2] * 2.9)), r = (q: number) => fh(hs * 0.613 + q * 2.21);
+  if (r(1) >= (BLADES_SMALL[districtNow ?? ""] ?? 0.2) || sp.u1 - sp.u0 < 2.4) return;
+  const left = sp.door > 0 ? sp.door > (sp.u0 + sp.u1) / 2 : r(2) < 0.5, u = left ? sp.u0 + 0.3 : sp.u1 - 0.3, yb = sp.head + 0.4, yt = yb + 0.8;
+  if (yt > sp.top + 0.6) return;
+  const E = P(u, yb, 0);
+  if (byEscape([E[0], E[2]]) || blades.some((q) => Math.hypot(q.x - E[0], q.z - E[2]) < 4)) return;
+  const pr = probeFront(out, f0, sp.F, ox, oz, u - 0.2, u + 0.2, 0, yb - 0.2, yt + 0.4);
+  for (const y of [yb - 0.1, (yb + yt) / 2, yt + 0.05, yt + 0.3]) { const h = pr.hit(0.2, y); if (h && h.w > 0.1) return; }
+  const grp = TRADES[sp.name]?.[2] ?? 0, title = shopTitle(sp.name, districtNow, sp.name * 13.1 + houseKeyNow, c0[0] + ORIGIN[0], c0[2] + ORIGIN[2]);
+  const word = title && title.length <= 9 ? title : districtNow === "mission" ? TRADES[sp.name]?.[1] ?? "" : TRADES[sp.name]?.[0] ?? "";
+  if (!word || word.length > 14) return;
+  const lit = grp === 8 || grp === 3 ? r(3) < 0.5 : r(3) < 0.2, pc = col8([[0.75, 0.72, 0.62], [0.06, 0.18, 0.12], [0.45, 0.07, 0.05], [0.07, 0.1, 0.22], [0.05, 0.05, 0.05], [0.8, 0.6, 0.12]][Math.floor(r(4) * 6)]);
+  const panel = lit ? mat("blade light box", { family: "pbr", base: [0.9, 0.9, 0.88], rough: 0.4, metal: 0, emit: [140, 132, 118], when: SIGN_HOURS }) : SM.paint();
+  const wc = 0.47, ymid = (yb + yt) / 2, C = P(u, ymid, wc), m = M.metal();
+  fbox(out, C, N, up, T, 0.3, 0.4, 0.022, lit ? [255, 255, 255, 255] : pc, panel);
+  fbox(out, C, N, up, T, 0.315, 0.415, 0.016, [40, 38, 36, 255], m);
+  // the bar it hangs from, the plate on the wall, two chains of rods
+  fbox(out, P(u, yt + 0.06, 0.4), N, up, T, 0.4, 0.016, 0.016, [36, 34, 32, 255], m);
+  fbox(out, P(u, yt + 0.06, 0.01), T, up, N, 0.06, 0.1, 0.01, [36, 34, 32, 255], m);
+  for (const d of [0.22, 0.72]) fbox(out, P(u, yt + 0.025, d), N, up, T, 0.005, 0.025, 0.005, [36, 34, 32, 255], m);
+  const ink = lit ? col8([0.03, 0.03, 0.03]) : 0.2126 * lin(pc[0]) + 0.7152 * lin(pc[1]) + 0.0722 * lin(pc[2]) > 0.3 ? col8([0.04, 0.04, 0.05]) : col8([0.85, 0.82, 0.74]);
+  const F = (districtNow === "mission" ? typeFor("mission", r(5)) : typeFor("painted", r(5))) ?? glyphs()["Rye-Regular.ttf"];
+  for (const sg of [-1, 1]) {
+    const fn = T.map((v) => v * sg), ex = [-fn[2], 0, fn[0]];
+    lettering(out, F, cased(F, word), 0.5, 0.5, at3(C, fn, 0.0235), ex, up, fn, 0, ink, SM.paint());
+  }
+  if (lit) part?.light({ kind: "point", pos: C.map(r3), radius: 0.2, lumens: 300, kelvin: 4000, when: SIGN_HOURS, why: "lamp over a sign or a door" });
+  blades.push({ x: E[0], z: E[2], word });
+  glassStats.blades++; if (lit) glassStats.lit++;
+}
 /** A shop's door in its recess: the floor in tile (its name in it now and then), the threshold worn, a mat, its number, and a folding gate. */
-function shopDoor(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, fine: boolean, numberOf: () => string | null) {
+function shopDoor(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, fine: boolean, numberOf: () => string | null, shutter = false) {
   const F = sp.F, fr = frOf(F, ox, oz), { P, T, N } = fr, up = [0, 1, 0];
   const dc = sp.door, dw = sp.dw ?? 1.05, rev = 0.16, D = 1.0, back = -rev - D, a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12;
   const la = fine ? Math.max(sp.u0 + 0.5, a - 0.32) : a, lb = fine ? Math.min(sp.u1 - 0.5, b + 0.32) : b, floor = sp.floor, sill = floor + 0.055;
@@ -3741,7 +3894,7 @@ function shopDoor(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, f
     feat.push(`tile:${field}/${band}`);
     entStats.floors++;
     if (band >= 0) entStats.bands++;
-    const name = SIGN_NAMES[sp.name] ?? "";
+    const cw = P(dc, floor, 0), name = (CELL && sp.name !== 95 ? shopTitle(sp.name, districtNow, sp.name * 13.1 + houseKeyNow, cw[0] + ORIGIN[0], cw[2] + ORIGIN[2]) : null) ?? SIGN_NAMES[sp.name] ?? "";
     if (sp.kind !== 10 && name.length <= 18 && field !== "checker" && field !== "marble" && r(4) < 0.28) {
       const wc = (back + (fine ? -rev : 0)) / 2 + 0.04, wmax = Math.min(1.05, b - a - 2 * (band >= 0 ? 0.12 : 0) - 0.12), font = glyphs()[["Limelight-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Anton-Regular.ttf", "AbrilFatface-Regular.ttf"][Math.floor(r(5) * 4)]];
       const brass = field === "terrazzo", tone = r(6), col = brass ? col8([0.7, 0.62, 0.48]) : col8(tone < 0.6 ? [0.03, 0.03, 0.035] : tone < 0.8 ? [0.05, 0.16, 0.09] : [0.36, 0.06, 0.04]);
@@ -3776,7 +3929,7 @@ function shopDoor(out: Mesh, f0: number, sp: ShopSpot, ox: number, oz: number, f
   } else entStats.unnumbered++;
   // ---- a folding gate, pushed together at both ends of its track
   if (process.env.WALL_LOG) console.log("shopdoor", (c0[0] + ORIGIN[0]).toFixed(1), c0[1].toFixed(1), (c0[2] + ORIGIN[2]).toFixed(1), "n", F.nx.toFixed(2), F.nz.toFixed(2), fine ? "A" : "B", sp.kind, feat.join(" "), r(12) < 0.36 + 0.25 * condNow.cond ? "gate" : "");
-  if (r(12) < 0.36 + 0.25 * condNow.cond) {
+  if (!shutter && r(12) < 0.36 + 0.25 * condNow.cond) {
     const mouth = fine && r(13) < 0.4, g0 = mouth ? la : sp.u0, g1 = mouth ? lb : sp.u1, pitch = fine ? 0.021 : 0.042;
     const n = Math.max(mouth ? 5 : 6, Math.min(mouth ? 12 : 16, Math.round((g1 - g0) / 2 / 0.11))), y0 = floor + 0.015, y1 = sp.head - 0.05, wq = -0.025;
     if (y1 - y0 < 1.8 || g1 - g0 < 1.2) return;
@@ -3818,7 +3971,8 @@ function entrances(out: Mesh, f0: number, fine: boolean) {
     return i < n ? String(ad[0] + 2 * i) : `${ad[1]}${"ABCDEFGH"[Math.min(7, i - n)]}`;
   };
   for (const d of doorsNow) doorway(out, f0, d.o, d.ox, d.oz, fine, numberOf);
-  for (const s of spotsNow) if (s.spot.door > 0) shopDoor(out, f0, s.spot, s.ox, s.oz, fine, numberOf);
+  if (CELL) for (const s of spotsNow) { const sp = s.spot, c = frOf(sp.F, s.ox, s.oz).P((sp.u0 + sp.u1) / 2, sp.floor, 0); if (sp.name !== 95) shopTitle(sp.name, districtNow, sp.name * 13.1 + houseKeyNow, c[0] + ORIGIN[0], c[2] + ORIGIN[2]); }
+  for (const s of spotsNow) { if (CELL) { glassLetters(out, f0, s.spot, s.ox, s.oz); shopBlade(out, f0, s.spot, s.ox, s.oz, fine); } const sh = shopShutter(out, s.spot, s.ox, s.oz, fine); if (s.spot.door > 0) shopDoor(out, f0, s.spot, s.ox, s.oz, fine, numberOf, sh); }
   // the roof over a hotel's or an old office house's door (hall.ts marquees): its first number in gold leaf on the front of the fascia
   if (ad) for (const { o, ox, oz } of marqueesNow) {
     const { P, T, N } = frOf(o.F, ox, oz), str = String(ad[0]), h = Math.min(0.2, o.h * 0.56), tw = Math.min(o.u1 - o.u0 - 0.4, h * 0.62 * str.length);
@@ -4266,6 +4420,49 @@ const bareStats = { walls: 0, seen: 0, flashing: 0, murals: 0, ghosts: 0, signs:
 let baresNow: BareWall[] = [];
 /** Murals (houses_murals.py): name and width over height. */
 const MURALS: [string, number][] = [["bay", 2], ["parrots", 2], ["geo", 2], ["waves", 2], ["poppies", 1], ["hillsfog", 1]];
+/** The Mission's own (houses_murals_mission.py). */
+const MURALS_MISSION: [string, number][] = [["m_heart", 1], ["m_maize", 2], ["m_calavera", 1], ["m_quetzal", 2], ["m_papel", 2], ["m_nopal", 2], ["m_greca", 2]];
+/**
+ * The Mission's painted alleys, and how many of the walls and garage doors along them carry a mural: Balmy and Clarion all but every one, Lilac, Lucky, Sycamore, Cypress,
+ * Osage and Horace many.
+ */
+const PAINTED_ALLEYS: Record<string, number> = { "Balmy Street": 0.95, "Clarion Alley": 0.95, "Lilac Street": 0.6, "Lucky Street": 0.55, "Sycamore Street": 0.5, "Cypress Street": 0.45, "Osage Alley": 0.45, "Horace Street": 0.4 };
+let alleySegs: { p: number[]; w: number; v: number }[] | null = null;
+/** How likely a wall or a door at (x, z) (scene) is painted for the alley it is on (within half its width and 4 m), or 0. */
+function alleyPaint(x: number, z: number): number {
+  alleySegs ??= ALL_STREETS.filter((q) => PAINTED_ALLEYS[q.name]).map((q) => ({ p: q.p, w: q.w, v: PAINTED_ALLEYS[q.name] }));
+  let best = 0;
+  for (const a of alleySegs) for (let k = 0; k + 3 < a.p.length; k += 2) {
+    const ax = a.p[k], az = a.p[k + 1], dx = a.p[k + 2] - ax, dz = a.p[k + 3] - az, l2 = dx * dx + dz * dz, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+    if (Math.hypot(ax + dx * t - x, az + dz * t - z) <= a.w / 2 + 4) best = Math.max(best, a.v);
+  }
+  return best;
+}
+/** A mural for a wall or door: the Mission's own there (four in five), else the city's. */
+function muralFor(q: number, mission: boolean): [string, number] {
+  const list = mission && fh(q * 3.1 + 0.4) < 0.8 ? MURALS_MISSION : MURALS;
+  return list[Math.floor(q * list.length) % list.length];
+}
+/** The part of a mural of width over height a that a door or shutter of width over height da shows: u, v of its corner, width and height, all in 0..1. */
+function muralCrop(q: number, da: number, a: number): [number, number, number, number] {
+  let fw = da / a, fhh = 1;
+  if (fw > 1) { fhh = 1 / fw; fw = 1; }
+  return [fh(q * 7.7 + 0.2) * (1 - fw), fh(q * 5.3 + 0.6) * (1 - fhh), fw, fhh];
+}
+/** Garage and roll-up doors painted over (garageArt): their frame and face, painted after the house. */
+let garageArtNow: { F: Frame; u0: number; u1: number; v0: number; v1: number; w: number; ox: number; oz: number; q: number }[] = [];
+const artStats = { doors: 0, alleyWalls: 0, missionWalls: 0 };
+/** The murals on garage doors: a sheet of paint 4 mm over the flat door, a part of a mural cut to the door's shape. */
+function garageMurals(out: Mesh) {
+  for (const g of garageArtNow) {
+    const fr = frOf(g.F, g.ox, g.oz), [name, a] = muralFor(g.q, districtNow === "mission"), file = `mural_${name}.webp`;
+    const [su, sv, fw, fhh] = muralCrop(g.q, (g.u1 - g.u0) / Math.max(0.1, g.v1 - g.v0), a), w = g.w + 0.004;
+    const m = mat(`garage mural ${name}`, { family: "pbr", color: pic(file), base: [1, 1, 1], rough: 0.62, metal: 0 });
+    out.quad([fr.P(g.u0, g.v0, w), fr.P(g.u0, g.v1, w), fr.P(g.u1, g.v1, w), fr.P(g.u1, g.v0, w)], fr.N, [su, sv + fhh, su, sv, su + fw, sv, su + fw, sv + fhh], [255, 255, 255, 255], 0, m);
+    artStats.doors++;
+  }
+  garageArtNow = [];
+}
 const muralTex = new Map<string, number>();
 const BOARDFORM = LAYERS.findIndex((q) => q.name === "boardform");
 /** What one house has had already: one old house torn down beside it, one sign and one mural at most. */
@@ -4397,12 +4594,15 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
   let muralHere = false;
   // murals, old signs and the marks of a house torn down only on low houses' walls without windows (no tower carries one over its window wall)
   const low = (b.stories ?? 1) <= 5 && !o.holes.length;
-  if (low && near && !dressNow.mural && (brick || l === STUCCO || l === CONCRETE || l === BOARDFORM) && area > 35 && r(400) < (lot ? 0.3 : 0.12)) {
-    const [name, aspect] = MURALS[(bareStats.murals + Math.floor(fh(hk * 3.7 + 0.1) * MURALS.length)) % MURALS.length];
+  // the Mission paints many more walls, its alleys nearly all (alleyPaint); South of Market some more
+  const mission = districtNow === "mission", mp = P(len / 2, B, 2), alley = mission || districtNow === "soma" ? alleyPaint(mp[0], mp[2]) : 0;
+  const chance = Math.max(lot ? 0.3 : 0.12, alley, mission ? (lot ? 0.55 : 0.3) : districtNow === "soma" ? (lot ? 0.4 : 0.18) : 0);
+  if (low && near && !dressNow.mural && (brick || l === STUCCO || l === CONCRETE || l === BOARDFORM || (alley > 0 && wood)) && area > (alley > 0 ? 12 : 35) && r(400) < chance) {
+    const [name, aspect] = alley > 0 || mission ? muralFor(fh(hk * 3.7 + bareStats.murals * 0.37 + 0.1), true) : MURALS[(bareStats.murals + Math.floor(fh(hk * 3.7 + 0.1) * MURALS.length)) % MURALS.length];
     const v0 = Math.max(flashTop + 0.2, lot ? o.ground + 0.5 : B + 0.3), avail = Math.min(top(0.5), top(len - 0.5)) - 0.4 - v0;
     let Wm = (len - 1) * (0.7 + 0.3 * r(401)), Hm = Wm / aspect;
     if (Hm > avail) { Hm = avail; Wm = Hm * aspect; }
-    if (Wm > 4 && Hm > 2.5) {
+    if (alley > 0 ? Wm > 2.4 && Hm > 1.6 : Wm > 4 && Hm > 2.5) {
       const u0 = 0.5 + r(402) * (len - 1 - Wm), vb = v0 + r(403) * (avail - Hm) * 0.3;
       if (free(u0, u0 + Wm, vb, vb + Hm)) {
         const file = `mural_${name}.webp`;
@@ -4414,6 +4614,7 @@ function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string,
         busy.push([u0 - 0.3, u0 + Wm + 0.3, vb - 0.3, vb + Hm + 0.3]);
         log(`mural ${name}`, u0 + Wm / 2, vb);
         bareStats.murals++; dressNow.mural++; muralHere = true;
+        if (alley > 0) artStats.alleyWalls++; else if (mission) artStats.missionWalls++;
       }
     }
   }
@@ -5794,13 +5995,30 @@ function districtOf(x: number, z: number): District | undefined {
  * the hill's boards on the small houses of Russian and Nob Hill (east of Van Ness, west of Powell, north of California). Elsewhere a house is what its style makes it.
  */
 function districtBeyond(x: number, z: number): District | undefined {
-  if (x < -1000 || x > 2000 || z < 300 || z > 2900) return undefined;
+  if (x < -1000 || x > 2000 || z < 300 || z > 2900) return districtOuter(x, z);
   const w = (st: string) => streetSide(st, x, z).s > 0;
   const market = w("Market Street");
   if (z < 1680 && x > 380 && x < 1290 && w("Kearny Street") && !w("Powell Street") && w("Bush Street") && !w("Broadway")) return "chinatown";
   if (market && !w("Broadway") && (!w("Kearny Street") || (!w("Taylor Street") && !w("Bush Street")))) return "fidi";
   if (!market && !w("3rd Street") && w("Folsom Street")) return "fidi";
   if (!w("Van Ness Avenue") && w("Powell Street") && w("California Street")) return "hill";
+  return districtOuter(x, z);
+}
+/**
+ * The parts of town further out whose street floors differ (world x, z; the streets run nearly along the axes there): the Mission between Dolores and Potrero from 13th Street
+ * to Cesar Chavez, the Castro and Noe Valley west of it up to Diamond, Hayes Valley north of Market between Franklin and Webster, South of Market east of 11th Street up to
+ * Division and Townsend, the Marina and Cow Hollow north of Union Street, and the edge of the Richmond west of Masonic.
+ */
+const MARKET_SIDE = { soma: 0, hayes: 0 };
+function districtOuter(x: number, z: number): District | undefined {
+  if (!MARKET_SIDE.soma) { MARKET_SIDE.soma = streetSide("Market Street", 772, -575).s; MARKET_SIDE.hayes = streetSide("Market Street", -900, -330).s; }
+  const m = () => streetSide("Market Street", x, z).s;
+  if (x > -150 && x < 2300 && z > -1080 && z < 1300 && m() === MARKET_SIDE.soma) return "soma";
+  if (x > -1350 && x < -420 && z > -850 && z < 60 && m() === MARKET_SIDE.hayes) return "hayes";
+  if (x > -830 && x < 780 && z > -3360 && z < -1060 && m() === MARKET_SIDE.soma) return "mission";
+  if (x > -1990 && x <= -830 && z > -3360 && z < -880) return "castro";
+  if (x > -2850 && x < -700 && z > 2200) return "marina";
+  if (x < -2720 && z > -350 && z < 1450) return "richmond";
   return undefined;
 }
 const districtCount: Record<string, number> = {};
@@ -5909,6 +6127,16 @@ for (const w of want) {
   marquees.on = near ? (o) => marqueesNow.push({ o, ox, oz }) : null;
   openingsNow = [];
   openings.on = CELL ? (o) => openingsNow.push(o) : null;
+  // garage doors painted over: often along the Mission's painted alleys, now and then elsewhere in the Mission and South of Market
+  garageArtNow = [];
+  { const dst = json.buildings![i].district, gq = houseKeyNow;
+    garageArt.on = near && CELL && (dst === "mission" || dst === "soma") ? (F, u0, u1, v0, v1, w) => {
+      const cx = F.x((u0 + u1) / 2, 2) + ox - ORIGIN[0], cz = F.z((u0 + u1) / 2, 2) + oz - ORIGIN[2], q = fh(gq * 0.71 + u0 * 1.37 + v0 * 0.29);
+      const p = Math.max(alleyPaint(cx, cz), dst === "mission" ? 0.12 : 0.06);
+      if (fh(q * 9.1 + 0.33) >= p || u1 - u0 < 1.6) return false;
+      garageArtNow.push({ F, u0, u1, v0, v1, w, ox, oz, q });
+      return true;
+    } : null; }
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   if (CELL) reground(json.buildings![i], ox, oz);
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : farMiddle ? 1 : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
@@ -5962,6 +6190,7 @@ for (const w of want) {
   if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
   if (CELL) doorsOf(ox, oz);
   if (boards.length) tm("signs", () => { signs(out, boards, ring === "A"); boards.length = 0; });
+  if (garageArtNow.length) tm("garage murals", () => garageMurals(out));
   if (shopRoomsNow.length) tm("empty shops", () => { emptyShops(out); shopsForItems(); });
   if (near && districtNow === "chinatown" && !process.env.NO_CHINA) tm("chinatown", () => { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); });
   if (near && districtNow === "jackson" && !process.env.NO_DISTRICTS) jackson(out, f0, foot, hk, winStart, ring === "A");
@@ -5995,6 +6224,8 @@ console.log("blade signs:", blades.length, "triangles", bladeTris, "things of it
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
 if (TUNNEL) console.log("houses cut for the Broadway tunnel's bores:", JSON.stringify(tunnelStats));
 console.log("chinatown:", JSON.stringify(chinaStats), "jackson square and the financial district:", JSON.stringify(districtStats));
+console.log("shop names (asked, made, tries, none found):", JSON.stringify(nameStats), "on glass and small blades:", JSON.stringify(glassStats));
+console.log("street floors by part of town: roll-down shutters", JSON.stringify(shutStats), "murals on garage doors, alley walls, other Mission walls", JSON.stringify(artStats));
 if (CELL && !DRY && DATA && want.length) {
   const f = join(WORK, `doors@${CELL[0]}_${CELL[1]}.json`);
   mkdirSync(dirname(f), { recursive: true });
