@@ -5,15 +5,16 @@
  * It tells the traffic where it is (road.ts) and runs into the traffic's cars.
  * moves_coupe.json is small (layout, where it waits); the collision map and part ground's surface come in two files beside it (solid.ts unpack): the one
  * round where it waits right away, all of it after the first pictures. Until they are here it stands on the page's ground and bumps into nothing.
- * Over the whole city (where.ts on) it takes the tiles' ground and walls instead, waits until its own tile is there, and brakes before a tile that isn't.
+ * Over the whole city (where.ts on) it takes the tiles' ground and walls instead, waits until its own tile is there, and slows gently before a tile still on its way.
  * `coupe.wait(x, z, yaw)` (scene, radians clockwise from north) puts it somewhere else to wait (places.ts).
  */
-import { Drive, LAYOUT, SLOTS, type Controls, type Grid, type Layout } from "../drive";
+import { Drive, LAYOUT, SLOTS, type Grid, type Layout } from "../drive";
 import { Input } from "../input";
 import { road } from "../road";
 import { fetchPacked } from "../packed";
 import { Solid, grid, unpack, type Heights, type Pack } from "../solid";
 import { where } from "../where";
+import { short } from "./short";
 
 interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void }
@@ -23,7 +24,8 @@ interface Data { layout?: Layout; start?: { x: number; z: number; yaw: number };
 export const coupe = { car: null as Drive | null, hands: null as Input | null, ground: null as ((x: number, z: number) => number) | null, driving: false, /** what one runs into and stands on, for others too (her.ts) */ solid: null as Solid | null, floor: null as { grids: Grid[]; beyond: (x: number, z: number) => number } | null,
   /** puts it to wait at (x, z) heading yaw (scene, radians clockwise from north), now or as soon as it is there */
   wait: (x: number, z: number, yaw: number): void => { coupe.spot = { x, z, yaw }; coupe.car?.place(x, z, yaw); }, spot: null as { x: number; z: number; yaw: number } | null,
-  /** where it waits when nobody has put it elsewhere */ home: null as { x: number; z: number; yaw: number } | null };
+  /** where it waits when nobody has put it elsewhere */ home: null as { x: number; z: number; yaw: number } | null,
+  /** whether it slows, or stands, for a street ahead that is still on its way (the page says so) */ held: false };
 
 /** hours with the head lamps on whether switched or not */
 const DUSK = 19.6, DAWN = 6.6;
@@ -68,7 +70,9 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       car.blink = hands?.blink ?? 0;
       solid.carCount = Math.min(road.count, solid.cars.length / 8);
       solid.cars.set(road.cars.subarray(0, solid.carCount * 8));
-      car.step(dt, tiles && coupe.driving ? short(car, hands ?? IDLE) : hands ?? IDLE);
+      const held = tiles && coupe.driving ? short(car, hands ?? IDLE, ahead) : null;                   // slower before a street still on its way (short.ts)
+      coupe.held = held !== null;
+      car.step(dt, held ?? hands ?? IDLE);
       const p = car.pose, L = car.layout, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
       me.on = true; me.x = p.x + sy * L.centre; me.z = p.z + cy * L.centre; me.hx = sy; me.hz = cy; me.v = p.speed; me.vx = car.vx; me.vz = car.vz;
       me.hl = L.size[2]; me.hw = L.size[0]; me.horn = hands?.horn ?? false;
@@ -79,13 +83,4 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
 }
 
 const IDLE = { gas: 0, brake: 0, steer: 0, hand: 0 };
-
-/** Before a tile that isn't there yet (where.ts: the city's end, the bay, or what is still on its way) it brakes as a driver would, so that it stands at the edge
- *  and doesn't run into the wall there: no gas towards it, and the brake (in reverse the gas) as hard as the speed needs. */
-function short(car: Drive, c: Controls): Controls {
-  const p = car.pose, L = car.layout, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), v = Math.hypot(car.vx, car.vz), back = car.reversing ? -1 : 1;
-  const ux = v > 0.5 ? car.vx / v : sy * back, uz = v > 0.5 ? car.vz / v : cy * back, x = p.x + sy * L.centre, z = p.z + cy * L.centre, nose = L.size[2] + 1.5, stop = nose + (v * v) / 10;
-  if (where.open(x + ux * stop, z + uz * stop) && where.open(x + ux * nose, z + uz * nose)) return c;
-  const k = v > 0.3 ? Math.min(1, 0.3 + v / 12) : 0;
-  return car.reversing ? { gas: Math.max(c.gas, k), brake: 0, steer: c.steer, hand: c.hand } : { gas: 0, brake: Math.max(c.brake, k), steer: c.steer, hand: c.hand };
-}
+const ahead = (x: number, z: number, ux: number, uz: number, most: number) => where.loadingAhead(x, z, ux, uz, most);

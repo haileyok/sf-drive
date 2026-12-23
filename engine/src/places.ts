@@ -15,7 +15,7 @@ export const PLACES: Place[] = [
   { key: "castro", title: "Castro", x: -1675.92, z: -1849.28, yaw: 29.3, car: [-1661.58, -1847.99, 354.9] },                        // the theatre up Castro Street
   { key: "corona", title: "Corona Heights", x: -2210.67, z: -1445.27, yaw: 54.9, car: [-2202.56, -1453.49, 45.4] },                 // downtown far off
   { key: "twinpeaks", title: "Twin Peaks", x: -2771.44, z: -2507.73, yaw: 49.6, car: [-2696.24, -2445.61, 318.7] },                // over the whole city
-  { key: "dolores", title: "Mission Dolores", x: -882.53, z: -1562.34, yaw: 258.5, car: [-888.16, -1562.83, 355.0] },               // the basilica and the mission across Dolores
+  { key: "dolores", title: "Mission Dolores", x: -882.53, z: -1562.34, yaw: 258.5, car: [-890.15, -1563.0, 355.0] },                // the basilica and the mission across Dolores; the coupe beside the parked row
 ];
 
 export const placeOf = (key: string | null | undefined): Place | null => PLACES.find((p) => p.key === key) ?? null;

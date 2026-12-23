@@ -9,7 +9,8 @@
  *            east and north of it (parts ground@i_j, ground.bin or ground.pak); where that tile has no ground part, the round's 2 m heights (road level). So two
  *            neighbours have the same heights on their common border. Inside houses there is none, but for 3 rings of samples round what there is,
  *            which take the mean of their known neighbours, so that a foot or a wheel by a wall still finds the ground.
- *   kinds    of the 25 cm cell east and north of each sample: 0 other, 1 road, 2 kerb top, 3 walk, 255 none; 0 where the heights are the round's
+ *   kinds    of the 25 cm cell east and north of each sample: 0 other, 1 road, 2 kerb top, 3 walk, 4 water, 255 none; 0 where the heights are the round's
+ *            (the page makes walls of the water: engine/src/where_tiles.ts waterBoxes())
  *   solid    the collision map (engine/src/solid.ts reads it; SOL2 as engine/export/solid_file.mjs writes it), the rules of engine/export/coupe_solid.mjs:
  *            houses as their outlines (the round's buildings that part houses@i_j draws), landmarks as the hulls of their feet (landmarks@i_j, else
  *            the pieces of part landmarks whose hull's middle lies in the tile); what stands as a circle or a box from items@i_j, props@i_j and
