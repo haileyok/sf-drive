@@ -33,6 +33,9 @@ import numpy as np
 from PIL import Image
 from scipy.cluster.hierarchy import fcluster, linkage
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import art as ART_  # noqa: E402
+
 HOME = Path.home()
 SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
@@ -52,6 +55,15 @@ GROUND_OWNS = set()      # what GROUND would build itself in ring A: nothing now
 SET_IN = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights"}
 MADE_BYTES = 3_000_000_000   # meshes kept made in one process (a list of tiles) before they are made again
 FAR_SMALL = 0.5          # ring C: what is smaller than this (and does not shine) is not seen from 120 m on
+# Public art with a painted picture of its own (art.py), each one in the city another: the hearts (all looks: the painted ones are drawn as look 0,
+# with a picture; one is the gilt look 5) and the bears of facets (sculpture look 7).
+ART_KINDS = {"heart_sculpture": None, "sculpture": 7}
+# The bushes of the hills (group scrub): their solid body inside (the picture scrub_mass_*), in the finest form drawn smaller and darker, so that
+# it is the shade deep in the bush and no longer a smooth grey hull between the twigs. (lobe: share of its size, kept on the ground; tint)
+SCRUB_BODY = (.8, .8)
+# Forms built anew since the library (blender/items/build.py with ITEMS_BUILT): taken from here before --built, their meshes named with " e1"
+# so that no tile made before mixes them up. cable_coil: every cable clipped to the wall or into it (no loose ends that read as legs).
+NEW_FORMS = SF / "work/items/built_e1"
 
 # Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
 THIN = {"paper": .25, "canvas": .2, "film": .55, "fleece": .06, "quilt": .06, "leaf": .35, "blade": .3}
@@ -391,6 +403,12 @@ class Stage:
         return self.mat_of[key]
 
 
+def zlib_place(x, z):
+    """a number for a place, the same in every process"""
+    import zlib
+    return zlib.crc32(f"{round(x, 1)},{round(z, 1)}".encode())
+
+
 class Labels:
     """The labels of the library, each cut out of its sheet once, at full size (4096 sheets: up to 0.3 mm a pixel), into LIB/lab: the same
     picture for every tile (the city keeps pictures by their content)."""
@@ -586,12 +604,111 @@ class Export:
             return m
         return self.col.material(("G", label, n, kind, emit, str(when), lit), make)
 
+    def scrub_body(self, V, tint, T, tri_label):
+        """a bush's body (SCRUB_BODY): each lobe drawn towards its middle, its foot where it was; darker"""
+        body = np.isin(tri_label, [i for i, nm in enumerate(self.labels.names) if nm.startswith("scrub_mass_")])
+        if not body.any():
+            return V, tint
+        V, tint = V.copy(), tint.copy()
+        Tb = T[body]
+        comp = components(V.astype(np.float64), Tb)
+        f, dark = SCRUB_BODY
+        for c in range(comp.max() + 1):
+            v = np.unique(Tb[comp == c])
+            m = V[v].mean(0)
+            foot = V[v, 1].min()
+            V[v, 0] = m[0] + (V[v, 0] - m[0]) * f
+            V[v, 2] = m[2] + (V[v, 2] - m[2]) * f
+            V[v, 1] = foot + (V[v, 1] - foot) * f
+        v = np.unique(Tb)
+        tint[v, :3] = np.rint(tint[v, :3] * dark).astype(np.uint8)
+        self.n["bush bodies drawn smaller"] += int(comp.max()) + 1
+        return V, tint
+
+    # ------------------------------------------------------------ public art with pictures of its own
+    def art_of(self, kind, x, z):
+        """the design of the piece of `kind` at world x, z: from the whole city's list (every piece its own as long as there are designs), or for one
+        that isn't in it (placed by hand) by its place"""
+        if not hasattr(self, "arts"):
+            self.arts = {}
+        if kind not in self.arts:
+            pts = []
+            look = ART_KINDS[kind]
+            for f in sorted(Path(self.args.placed).glob("*_*.json")):
+                if not re.fullmatch(r"-?\d+_-?\d+\.json", f.name) or f'"{kind}"'.encode() not in f.read_bytes():
+                    continue
+                D = json.loads(f.read_text())
+                i, j = (int(v) for v in f.stem.split("_"))
+                pts += [(i * 256 + r[2], j * 256 + r[4]) for r in D["rows"] if D["kinds"][r[0]] == kind and look in (None, int(r[1]))]
+            names = ART_.PAINTED + [ART_.GOLD] if kind == "heart_sculpture" else ART_.BEAR
+            self.arts[kind] = (np.array(pts, float).reshape(-1, 2), ART_.assign(pts, names, kind), names)
+        P, got, names = self.arts[kind]
+        if len(P):
+            d = np.hypot(P[:, 0] - x, P[:, 1] - z)
+            if d.min() < .5:
+                return got[int(d.argmin())]
+        return names[zlib_place(x, z) % len(names)]
+
+    def art_picture(self, kind, art):
+        """-> (file, metres wide, high) of design `art` on `kind`, made from the finest form so that every form reads it alike"""
+        if kind == "heart_sculpture":
+            V, n, T = self.painted_tris(kind, 0)
+            return ART_.heart_picture(art, V, n, T), 4 * ART_.HALF, 2 * ART_.HALF
+        return ART_.bear_picture(art), 2 * ART_.BEAR_HALF, 2 * ART_.BEAR_HALF
+
+    def painted_tris(self, kind, look):
+        """the finest form of a look: corners, normals and its painted triangles (layer paint)"""
+        z = self.form(kind)
+        pre = f"{look}.0.item."
+        V, n, T, su = (z[pre + k] for k in ("position", "normal", "index", "isurf"))
+        n = n[:, :3].astype(np.float32) / 127
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
+        T = T.astype(np.int64)
+        return V.astype(np.float64), n, T[su[T[:, 0], 0] == self.paint_layer()]
+
+    def paint_layer(self):
+        return next(i for i, L in enumerate(self.layers) if L["name"] == "paint")
+
+    def art_material(self, kind, art):
+        file, mx, my = self.art_picture(kind, art)
+
+        def make():
+            p = [0, mx, my, 1, .58, .57, .54, 0, .7, .09, .078, .062]       # under the paint: the grey of a primed shell
+            return dict(name=f"art {kind} {art}", family="items", flags=[], color=str(file), base=[1, 1, 1], rough=1, metal=1, bump=1,
+                        emit=[0, 0, 0], p=[round(float(v), 4) for v in p])
+        return self.col.material(("A", kind, art), make)
+
+    def painted(self, kind, art, V, n, uv, tint, surf, T, tl, mats):
+        """the painted triangles of a form take the picture of design `art`: their corners doubled where two sides of the picture meet, uv in the
+        picture, the tint white (the picture has the colours); the rest stays"""
+        pt = np.nonzero(tl == self.paint_layer())[0]
+        if not len(pt):
+            return V, n, uv, tint, surf, T
+        if kind == "heart_sculpture":
+            V0, n0, T0 = self.painted_tris(kind, 0)
+            side, uvc = ART_.heart_uv(V.astype(np.float64), n, T[pt], ART_.heart_frame(V0, T0))
+        else:
+            side, uvc = ART_.bear_uv(V.astype(np.float64), T[pt])
+        pair = np.stack([T[pt].ravel(), np.repeat(side, 3)], 1)
+        upair, first, inv = np.unique(pair, axis=0, return_index=True, return_inverse=True)
+        src = upair[:, 0]
+        T = T.copy()
+        T[pt] = (len(V) + inv.ravel()).reshape(-1, 3)
+        white = tint[src].copy()
+        white[:, :3] = 255
+        V, n, surf = (np.concatenate([a, a[src]]) for a in (V, n, surf))
+        tint = np.concatenate([tint, white])
+        uv = np.concatenate([uv, uvc.reshape(-1, 2)[first]])
+        mats[pt] = self.art_material(kind, art)
+        self.n[f"painted triangles: {kind}"] += int(len(pt))
+        return V, n, uv, tint, surf, T
+
     # ------------------------------------------------------------ forms
     def form(self, kind):
         if kind not in self.npz:
             if len(self.npz) > 40:
                 self.npz.clear()
-            z = np.load(self.built / f"{kind}.npz", allow_pickle=True)
+            z = np.load(NEW_FORMS / f"{kind}.npz" if (NEW_FORMS / f"{kind}.npz").exists() else self.built / f"{kind}.npz", allow_pickle=True)
             self.npz[kind] = {k: z[k] for k in z.files}
         return self.npz[kind]
 
@@ -669,26 +786,28 @@ class Export:
                 break
         return remap, total, tot
 
-    def mesh(self, kind, look, lod):
-        """the mesh of a look in the stage: made once a process (made()), its materials numbered in the stage that takes it"""
-        key = (kind, look, lod)
+    def mesh(self, kind, look, lod, art=None):
+        """the mesh of a look in the stage: made once a process (made()), its materials numbered in the stage that takes it; `art`: the
+        design of a painted picture (art.py) that takes the place of the paint"""
+        key = (kind, look, lod, art)
         if key in self.mesh_of:
             return self.mesh_of[key]
-        m = self.make(kind, look, lod)
+        m = self.make(kind, look, lod, art)
         if m is None:
             self.mesh_of[key] = None
             return None
         st = self.st
         at = np.array([st.material(k, mk) for k, mk in zip(m["keys"], m["makes"])] or [0], np.uint16)
-        e = dict(name=f"{kind} {look} l{lod}", verts=len(m["P"]), tris=len(m["IDX"]), pos=st.put(m["P"]), nrm=st.put(m["N"]), uv=st.put(m["UV"]),
+        tag = (" e1" if (NEW_FORMS / f"{kind}.npz").exists() else "") + (" b1" if lod == 0 and self.cat[kind]["group"] == "scrub" else "")
+        e = dict(name=f"{kind} {look} l{lod}{tag}" + (f" {art}" if art else ""), verts=len(m["P"]), tris=len(m["IDX"]), pos=st.put(m["P"]), nrm=st.put(m["N"]), uv=st.put(m["UV"]),
                  col=st.put(m["COL"]), x=st.put(m["X"]), idx=st.put(m["IDX"]), mats=st.put(at[m["MATS"]]))
         self.mesh_of[key] = len(st.meshes)
         st.meshes.append(e)
-        self.lamps_of[key] = m["lamps"]
+        self.lamps_of[key[:3]] = m["lamps"]
         return self.mesh_of[key]
 
-    def make(self, kind, look, lod):
-        key = (kind, look, lod)
+    def make(self, kind, look, lod, art=None):
+        key = (kind, look, lod, art)
         if key in self.made:
             return self.made[key]
         if self.made_bytes > MADE_BYTES:                  # a long list of tiles: forget what was made, all at once
@@ -756,6 +875,10 @@ class Export:
                         smooth = on & (surf[T[:, 0], 2] < 26)
                         if smooth.any():
                             mats[smooth] = self.glass_material()
+            if art and part != "glow":
+                V, n, uv, tint, surf, T = self.painted(kind, art, V, n, uv, tint, surf, T, tl, mats)
+            if lod == 0 and self.cat[kind]["group"] == "scrub" and len(lt):
+                V, tint = self.scrub_body(V, tint, T, tri_label)
             # the vertex word: metal | roughness << 8 (on a label the metal byte marks a twig of a bush: 17 or 34)
             X.append(surf[:, 1].astype(np.uint32) | (surf[:, 2].astype(np.uint32) << 8))
             COL.append(np.column_stack([tint[:, :3], surf[:, 3]]).astype(np.uint8))      # a: 128 + dirt * 127, or 128 - wear * 128
@@ -924,7 +1047,15 @@ class Export:
                 self.n["small, in ring C"] += 1
                 continue
             look = remap.get((kind, int(r[1]), lod), int(r[1]))
-            mi = self.mesh(kind, look, lod)
+            art = None
+            if kind in ART_KINDS and ART_KINDS[kind] in (None, int(r[1])):
+                art = self.art_of(kind, X, Z)
+                if kind == "heart_sculpture":
+                    look, art = (5, None) if art == ART_.GOLD else (0, art)
+                elif look != ART_KINDS[kind]:          # drawn as another look of its kind (the budget): that one keeps its own paint
+                    art = None
+                self.n[f"painted pictures: {kind}"] += int(art is not None)
+            mi = self.mesh(kind, look, lod, art)
             if mi is None:
                 self.n["no form"] += 1
                 continue

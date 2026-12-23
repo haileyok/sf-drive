@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "pipeline")]
 SCRATCH = Path.home() / "scratch-ref/sf-drive"
-BUILT = SCRATCH / "work/items/built"
+BUILT = Path(os.environ.get("ITEMS_BUILT") or SCRATCH / "work/items/built")        # (a test builds elsewhere)
 OUT = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 BLENDER = SCRATCH / "tools/blender-5.3.1-linux-x64/blender"
 RUN = str(time.time())
