@@ -44,7 +44,7 @@ PEOPLE = People({
         # linear colours; dye: from fresh to worn; base: how worn the cloth is where nothing rubs; fade: more at knees, thighs, shoulders, elbows
         clothes=dict(
             # mid-blue denim, less saturated than a fresh dye (the weave's white weft makes it greyer where it shows), worn paler at the edges and folds
-            jacket=dict(dye=((.014, .021, .042), (.038, .060, .108), (.090, .132, .200), (.195, .250, .315), (.37, .41, .45)), base=.33, fade=.20, wear=.26, thread=(.36, .165, .045)),
+            jacket=dict(dye=((.014, .021, .042), (.038, .060, .108), (.090, .132, .200), (.195, .250, .315), (.37, .41, .45)), base=.33, fade=.20, wear=.26, thread=(.28, .095, .016)),
             jeans=dict(dye=((.008, .008, .010), (.017, .017, .019), (.036, .036, .039), (.080, .079, .080), (.17, .165, .16)), base=.30, fade=.20, thread=(.050, .048, .046)),
             tee=dict(color=(.62, .585, .52)),
         ),
