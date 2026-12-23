@@ -195,33 +195,69 @@ def fronts(rows, tile, cat):
     return keep, gone
 
 
+GRATE_OPEN = {2: .20, 6: .28, 3: .30, 0: .20, 1: .20, 4: .32, 5: .36}      # tree_grate's looks: the radius of the opening (trees.py GRATES)
+
+
 def grates(rows, tile, finish="fine"):
     """The iron grates round the street trees: where GROUND made wells (places.json of the tile) they lie on those, and the placement's grates
     near a well go (laid round round7's trunks before there were wells); where the trees' rows give a grate without a well (plain: a grate
-    on the walk round a disc of soil, trees.py) it lies there and the placement's grate within 1.3 m of that tree goes. The trees' rows say
-    which look, which way, and how far the tree is let down (trees.py grate()). -> (rows, [what was laid])"""
+    on the walk, trees_city.py pit()) it lies there and the placement's grate within 1.3 m of that tree goes; where they give a bordered bed
+    (no grate's opening fits the trunk) a tree_border lies there instead. A placement's grate on a tree's bed whose opening is narrower than
+    the trunk goes (the bed's soil stays), and so does a bordered bed round a trunk thicker than its plants leave room for. The trees' rows
+    say which look, which way, and how far the tree is let down (trees.py grate()). -> (rows, [what was laid])"""
     from scipy.spatial import cKDTree
     W = []
     f = ground_part(tile, "places.json")
     if f is not None:
         W = json.loads(f.read_text()).get("wells", [])
-    T = []
+    T, A = [], []
     f = TREES[finish] / f"trees@{tile[0]}_{tile[1]}/rows.json"
     if f.exists():
-        T = [r for r in json.loads(f.read_text()) if r.get("grate") and tile_of(r["x"], r["z"]) == tile]
+        A = [r for r in json.loads(f.read_text()) if tile_of(r["x"], r["z"]) == tile]
+        T = [r for r in A if r.get("grate") or r.get("border")]
     at = [[w["x"], w["z"]] for w in W] + [[r["x"], r["z"]] for r in T]
     if at:
         kw = cKDTree(np.array(at))
-        rows = [q for q in rows if q[0] != "tree_grate" or kw.query([q[1], q[3]])[0] > 1.3]
+        rows = [q for q in rows if q[0] not in ("tree_grate", "tree_border") or kw.query([q[1], q[3]])[0] > 1.3]
+    if A:                                                    # what the placement laid round round7's trunks, for the trunks there now
+        kt = cKDTree(np.array([[r["x"], r["z"]] for r in A]))
+        keep = []
+        for q in rows:
+            if q[0] in ("tree_grate", "tree_border"):
+                d, k = kt.query([q[1], q[3]])
+                if d < .6:
+                    tr = float(A[k].get("trunk", .1))
+                    if q[0] == "tree_grate" and GRATE_OPEN.get(int(q[4][1]), .2) < tr + .02:
+                        continue
+                    if q[0] == "tree_border" and tr > .2:
+                        continue
+            keep.append(q)
+        rows = keep
     laid = []
     for r in T:
-        g = r["grate"]
-        X, Z, Y = float(r["x"]), float(r["z"]), float(g["y"])
-        laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"],
-                         on=g.get("on", "well")))
-        # the row's 11th word: on a well (set into the ground as the lids are) or on the walk (lies on it)
-        rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, 0.0, 0.0, 0, g.get("on", "well")]))
+        X, Z = float(r["x"]), float(r["z"])
+        if r.get("grate"):
+            g = r["grate"]
+            Y = float(g["y"])
+            laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"],
+                             on=g.get("on", "well")))
+            # the row's 11th word: on a well (set into the ground as the lids are) or on the walk (lies on it)
+            rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, 0.0, 0.0, 0, g.get("on", "well")]))
+        else:
+            b = r["border"]
+            Y = float(b["y"])
+            look = int(hashed_place("border", X, Z) * 10)
+            laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=look, heading=b["heading"], tree=r["species"], border=b["scale"]))
+            rows.append(("tree_border", X, Y, Z, [None, look, X % 256, Y, Z % 256, b["heading"], b["scale"], 0.0, 0.0, 0, "walk"]))
     return rows, laid
+
+
+def hashed_place(*k):
+    """a number in [0, 1) that stays the same for the same key (trees.py hashed)"""
+    h = 2166136261
+    for c in repr(tuple(round(v, 1) if isinstance(v, float) else v for v in k)).encode():
+        h = ((h ^ c) * 16777619) % 2 ** 32
+    return h / 2 ** 32
 
 
 DOOR_FREE = 1.0          # metres before a door that stay clear (more where steps come out onto the walk)
