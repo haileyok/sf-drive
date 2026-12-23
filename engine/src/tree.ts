@@ -74,6 +74,8 @@ export function treeOfTwo(box: Float32Array, order: Uint32Array, from: number, t
 /** Where nodes lie in the tree over cells and things, counted from its top: 0 above all, 1 what stands still, 2 and 3 the two halves of what moves, then the 8 + 64 nodes of each (wgsl/place.wgsl), then
  * the rest of what stands still. */
 export const TOP_FREE = 148;
+/** numbers for each place in the list of what is drawn: thing (or -1 less the quarters a cell has given up), unit, first node, first triangle, the cell's middle */
+export const PLACE = 6;
 /**
  * The search tree over the instances with eight branches at each fork, compressed like those in the meshes (Ylitie, Karras and Laine 2017): 20 words a node. A leaf names one instance by way
  * of `table`, whose places go by eights, one for each node, so that a node's branch number is the place. `free`: first node after the fixed ones. `ids`: what the table says for each box; without

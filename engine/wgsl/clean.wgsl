@@ -90,13 +90,15 @@ fn ycc(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, 
 fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 // How a found point counts for a place in the finished picture: how narrow the kernel is while nothing moves and while something does (2.26 is a Gauss as wide as one finished pixel), and for
 // how many frames it is remembered. Measured against pictures traced at full size: the finest detail is twice as strong as with a kernel as wide as a traced pixel.
+// While something moves a place is hit only once in so many frames as pixels are left out; finer than this the gaps would show as grain.
+const KEENEST = 2.2;
 const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
 @group(0) @binding(11) var<storage, read_write> out_: array<vec4f>;
 @compute @workgroup_size(8, 8) fn gather(@builtin(global_invocation_id) g: vec3u) {
   let N = vec2u(S.w, S.h); if (any(g.xy >= N)) { return; } let n = vec2f(env.size.xy); let uv = (vec2f(g.xy) + 0.5) / vec2f(N); let ex = bitcast<f32>(S.last) * 0.2;      // little pressed together: dark leaves before a bright wall must not swallow its light
   let at = uv * n - env.shift.xy; let c0 = floor(at); 
   // how near a found point must lie to count: `wide` in traced pixels, `keen` in pixels of the finished picture (each goes by columns times rows). What the narrow one misses the wide one fills in
-  let e3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).x; let f3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).y; let ratio = f32(N.x) / n.x; let kw = exp(-2.9 * e3 * e3); let kv = exp(-2.9 * f3 * f3); let ks = max(2.9, KEEN.x * ratio * ratio); let km = max(2.9, KEEN.y * ratio * ratio);
+  let e3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).x; let f3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).y; let ratio = f32(N.x) / n.x; let kw = exp(-2.9 * e3 * e3); let kv = exp(-2.9 * f3 * f3); let ks = max(2.9, KEEN.x * ratio * ratio); let km = max(2.9, KEEN.y * min(ratio, KEENEST) * min(ratio, KEENEST));
   let sx = exp(-ks * e3 * e3); let sy = exp(-ks * f3 * f3); let mx_ = exp(-km * e3 * e3); let my = exp(-km * f3 * f3); var sumS = vec3f(0.0); var sumM = vec3f(0.0); var mostS = 0.0; var mostM = 0.0;
   var sum = vec3f(0.0); var w = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var near = 1e9; var np = vec2f(0.0); var most = 0.0; var calm = true; var open_ = true;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let k = kw[x + 1] * kv[y + 1]; let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; let k1 = sx[x + 1] * sy[y + 1]; let k2 = mx_[x + 1] * my[y + 1]; sumS += v * k1; sumM += v * k2; mostS += k1; mostM += k2; m1 += v; m2 += v * v; most = max(most, k); let far = abs(c.a); calm = calm && c.a > 0.0; open_ = open_ && far > 9e5; if (far < near) { near = far; np = q; } } }

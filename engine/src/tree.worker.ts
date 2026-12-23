@@ -1,6 +1,6 @@
 /** What takes a while and needs no card, away from the page's own thread: which things are drawn where, with the tree over them (src/stream.ts), and which lamps burn round here (src/renderer.ts). */
 import { burning } from "./burning";
-import { wideTree } from "./tree";
+import { PLACE, wideTree } from "./tree";
 
 /** `things`: 16 numbers each (place and turn in 12, kind, colours) | `boxes`: 6 a unit | `list`: thing or -1, unit, first node, first triangle of everything that is drawn | `lamps`: all there are | `tops`: the uppermost nodes of a unit (src/tree.ts) */
 export type Job = { things: Float32Array<ArrayBuffer>; boxes: Float32Array<ArrayBuffer> } | { unit: number; tops: Float32Array<ArrayBuffer> } | { list: Int32Array<ArrayBuffer>; most: number; eye: [number, number, number]; near: number } | { lamps: Float32Array<ArrayBuffer> } | { hour: number; night: number; eye: [number, number] };
@@ -25,7 +25,7 @@ function apart(n: number, box: Float32Array, inst: Float32Array, list: Int32Arra
   const enter = (e: number, i: number, k: number) => { const o = e * 6, x = out[o + 3] - out[o], y = out[o + 4] - out[o + 1], z = out[o + 5] - out[o + 2]; const a = Math.max(0, out[o] - eye[0], eye[0] - out[o + 3]), b = Math.max(0, out[o + 1] - eye[1], eye[1] - out[o + 4]), c = Math.max(0, out[o + 2] - eye[2], eye[2] - out[o + 5]); area[e] = (x * y + y * z + z * x) / (1 + (a * a + b * b + c * c) / (near * near)); from[e] = k; const t = upper.get(list[i * 4 + 1]); if (t && t[k * 10 + 7] > 0) up(e); };
   for (let i = 0; i < n; i++) { const e = count++; for (let c = 0; c < 6; c++) out[e * 6 + c] = box[i * 6 + c]; ids[e] = i; enter(e, i, 0); }
   while (size && count + 7 <= most) {
-    const e = pop(), i = ids[e] & 0x1ffff, t = upper.get(list[i * 4 + 1])!, k = from[e], first = t[k * 10 + 7], many = t[k * 10 + 8], m = i * 32 + 12; if (t[(first + many - 1) * 10] > 32767) continue;
+    const e = pop(), i = ids[e] & 0x1ffff, t = upper.get(list[i * PLACE + 1])!, k = from[e], first = t[k * 10 + 7], many = t[k * 10 + 8], m = i * 32 + 12; if (t[(first + many - 1) * 10] > 32767) continue;
     for (let q = 0; q < many; q++) {
       const at = q ? count++ : e, s = (first + q) * 10; ids[at] = (i | (t[s] << 17)) >>> 0;
       for (let g = 0; g < 3; g++) { const x = inst[m + g * 4], y = inst[m + g * 4 + 1], z = inst[m + g * 4 + 2], c = inst[m + g * 4 + 3] + (x * (t[s + 1] + t[s + 4]) + y * (t[s + 2] + t[s + 5]) + z * (t[s + 3] + t[s + 6])) / 2, h = (Math.abs(x) * (t[s + 4] - t[s + 1]) + Math.abs(y) * (t[s + 5] - t[s + 2]) + Math.abs(z) * (t[s + 6] - t[s + 3])) / 2 + 0.002; out[at * 6 + g] = c - h; out[at * 6 + 3 + g] = c + h; }
@@ -35,10 +35,10 @@ function apart(n: number, box: Float32Array, inst: Float32Array, list: Int32Arra
   return { box: out.subarray(0, count * 6), ids: ids.subarray(0, count) };
 }
 function lay(list: Int32Array, most: number, eye: number[], near: number): Laid {
-  const n = list.length / 4, box = new Float32Array(n * 6), inst = new Float32Array(n * 32), iu = new Uint32Array(inst.buffer);
+  const n = list.length / PLACE, box = new Float32Array(n * 6), inst = new Float32Array(n * 32), iu = new Uint32Array(inst.buffer);
   for (let i = 0; i < n; i++) {
-    const k = list[i * 4], b = list[i * 4 + 1] * 6, r = i * 32, w = i * 6; iu[r + 24] = list[i * 4 + 2]; iu[r + 25] = list[i * 4 + 3];
-    if (k < 0) { inst[r] = inst[r + 5] = inst[r + 10] = inst[r + 12] = inst[r + 17] = inst[r + 22] = 1; iu[r + 27] = 0xffffffff; for (let g = 0; g < 6; g++) box[w + g] = B[b + g]; continue; }
+    const o6 = i * PLACE, k = list[o6], b = list[o6 + 1] * 6, r = i * 32, w = i * 6; iu[r + 24] = list[o6 + 2]; iu[r + 25] = list[o6 + 3];
+    if (k < 0) { inst[r] = inst[r + 5] = inst[r + 10] = inst[r + 12] = inst[r + 17] = inst[r + 22] = 1; iu[r + 27] = 0xffffffff; if (k < -1) { iu[r + 29] = list[o6 + 4]; iu[r + 30] = list[o6 + 5]; iu[r + 31] = -1 - k; } for (let g = 0; g < 6; g++) box[w + g] = B[b + g]; continue; }
     const o = k * 16; for (let g = 0; g < 12; g++) { inst[r + g] = back[k * 12 + g]; inst[r + 12 + g] = T[o + g]; } iu[r + 26] = U[o + 13]; iu[r + 27] = U[o + 14];
     for (let g = 0; g < 3; g++) { const x = T[o + g * 4], y = T[o + g * 4 + 1], z = T[o + g * 4 + 2], m = T[o + g * 4 + 3] + (x * (B[b] + B[b + 3]) + y * (B[b + 1] + B[b + 4]) + z * (B[b + 2] + B[b + 5])) / 2, h = (Math.abs(x) * (B[b + 3] - B[b]) + Math.abs(y) * (B[b + 4] - B[b + 1]) + Math.abs(z) * (B[b + 5] - B[b + 2])) / 2 + 0.002; box[w + g] = m - h; box[w + 3 + g] = m + h; }
   }

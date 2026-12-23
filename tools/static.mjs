@@ -36,7 +36,7 @@ export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
       res.setHeader("Content-Type", TYPES[ext] ?? "application/octet-stream");
       res.setHeader("ETag", tag);
       // a name with a sum of its content never means anything else: such files are not even asked for again
-      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : fresh && ext !== ".html" ? `private, max-age=${fresh}` : "no-cache");
+      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|\/[0-9a-f]{32}\.avif$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : fresh && ext !== ".html" ? `private, max-age=${fresh}` : "no-cache");
       if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
       if (PACK.has(ext) && /\bbr\b/.test(req.headers["accept-encoding"] ?? "")) {              // packed beforehand (tools/brotli.mjs)
         const br = await fs.stat(file + ".br").catch(() => null);
@@ -48,7 +48,8 @@ export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
           return void createReadStream(file + ".br").on("error", next).pipe(res);
         }
       }
-      if (PACK.has(ext) && st.size > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
+      const piece = ext === ".bin" && /^bytes=\d+-\d+$/.test(req.headers.range ?? ""), packed = /\/packs\/|\/opening\w*\.bin$/.test(path);      // the engine's packs are small already, and it asks for the parts of them it needs
+      if (!piece && !packed && PACK.has(ext) && st.size > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
         const key = file + tag;
         let z = cache.get(key);
         if (!z) {
@@ -62,8 +63,8 @@ export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
         res.setHeader("Content-Length", z.length);
         return res.end(req.method === "HEAD" ? undefined : z);
       }
-      const part = ext === ".mp4" && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");          // players ask for films piece by piece
-      if (ext === ".mp4") res.setHeader("Accept-Ranges", "bytes");
+      const part = (ext === ".mp4" || piece) && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");          // players ask for films piece by piece
+      if (ext === ".mp4" || packed) res.setHeader("Accept-Ranges", "bytes");
       if (part && (part[1] || part[2])) {
         const from = part[1] ? Number(part[1]) : Math.max(0, st.size - Number(part[2])), to = part[1] && part[2] ? Math.min(st.size - 1, Number(part[2])) : st.size - 1;
         if (from > to) { res.statusCode = 416; res.setHeader("Content-Range", `bytes */${st.size}`); return res.end(); }

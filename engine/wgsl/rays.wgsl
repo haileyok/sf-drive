@@ -25,6 +25,7 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
   // first among cells and things (inst NONE), then in one of them, in its own space
   var O = o0; var D = d0; var R = r0; var neg = n0_; var octinv = oct0 * 0x01010101u; var len = 1.0; var base = vec2u(env.start, 0u); var inst = NONE;
   var sp = 0u; var ground_ = 0u; var parent = 0u; var ng = vec2u(0u, 0x80000000u); var tg = 0u; var tb = 0u;
+  var hole = 0u; var mid = vec2f(0.0);      // of a cell that has given way in part: the quarters where rays pass through it, and its middle
   var next = 32u;                        // above the things: the branch to go on with, the nearest of those just found (inside them, and for shadows, the ray's direction says enough)
   loop {
     if (ng.y > 0x00ffffffu) {
@@ -64,7 +65,7 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         if (ng.y > 0x00ffffffu && sp < 32u) { st[sp] = (parent << 8u) | (ng.y >> 24u); sp++; }
         if (tg != 0u && sp < 32u) { st[sp] = 0x80000000u | (parent << 8u) | tg; sp++; }
         let at = tb + k; let which = words[env.at1.x + (at >> 2u)][at & 3u]; inst = which & 0x1ffffu; let ii = env.at0.x + inst * 8u;
-        let m0 = bitcast<vec4f>(words[ii]); let m1 = bitcast<vec4f>(words[ii + 1u]); let m2 = bitcast<vec4f>(words[ii + 2u]); base = words[ii + 6u].xy;
+        let m0 = bitcast<vec4f>(words[ii]); let m1 = bitcast<vec4f>(words[ii + 1u]); let m2 = bitcast<vec4f>(words[ii + 2u]); base = words[ii + 6u].xy; let part = words[ii + 7u]; hole = part.w; mid = bitcast<vec2f>(part.yz);
         O = vec3f(dot(m0, vec4f(o0, 1.0)), dot(m1, vec4f(o0, 1.0)), dot(m2, vec4f(o0, 1.0))); D = vec3f(dot(m0.xyz, d0), dot(m1.xyz, d0), dot(m2.xyz, d0));
         R = inverse(D); neg = R < vec3f(0.0); len = length(D); octinv = (7u - (select(0u, 4u, neg.x) | select(0u, 2u, neg.y) | select(0u, 1u, neg.z))) * 0x01010101u;
         ground_ = sp; parent = 0u; ng = vec2u(which >> 17u, 0x80000000u); tg = 0u; next = 32u; continue;      // it goes on at the node in there which the tree above names
@@ -77,6 +78,7 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         let P = cross(D, e2); let det = dot(e1, P); let id = 1.0 / det; let T = O - bitcast<vec3f>(w2.xyz);
         let u = dot(T, P) * id; let Q = cross(T, e1); let v = dot(D, Q) * id; let t = dot(e2, Q) * id;
         if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < f.t)) { continue; }
+        if (hole != 0u && ((hole >> (select(0u, 1u, O.x + D.x * t > mid.x) | select(0u, 2u, O.z + D.z * t > mid.y))) & 1u) != 0u) { continue; }
         if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT)) != 0u) {
           if ((w0.w & CUTOUT) != 0u && !there(w2.w, w1.w, e1, e2, vec2f(u, v), t)) { continue; }
           if (!SHADOW && through_ && (w0.w & (GLASS | LIT)) == GLASS) {

@@ -8,6 +8,7 @@
 import { openSync, writeSync, closeSync, readSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync, copyFileSync, readdirSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { gzip, gzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
@@ -168,7 +169,7 @@ async function batch(ids: number[], no: number) {
   say(`batch ${no + 1} of ${batches.length}`);
 }
 { let next = 0; await Promise.all(Array.from({ length: Math.min(4, batches.length) }, async () => { while (next < batches.length) { const k = next++; await batch(batches[k], k); } })); }
-packs.forEach((p, i) => writeFileSync(join(tmp, `packs/${i}.bin`), Buffer.concat(p)));
+const names = packs.map((p) => { const b = Buffer.concat(p), n = `p-${createHash('sha256').update(b).digest('hex').slice(0, 8)}`; writeFileSync(join(tmp, `packs/${n}.bin`), b); return n; }); if (new Set(names).size < names.length) { const seen = new Map<string, number>(); names.forEach((n, i) => { const h = seen.get(n); if (h !== undefined && fill[h] !== fill[i]) throw new Error('two packs of one name'); seen.set(n, i); }); }
 
 // --- the description
 const cells: (number | number[])[][] = [], things: number[] = [], number2 = new Map<Cell, number>(), kinds2 = [...lib.keys()], kindAt = new Map(kinds2.map((m, i) => [m, i])), W = new Uint32Array(1), WF = new Float32Array(W.buffer); void WF;
@@ -180,7 +181,7 @@ const most = [0, 0, 0]; let mean = 0, places = 0; for (let x = BLOCK[0]; x <= BL
 }
 const levelBytes = LEVELS.map((_, l) => table.reduce((a, u, i) => a + (units[i].what.endsWith(` ${l}`) ? u[2] : 0), 0) / 1e6);
 writeFileSync(join(tmp, 'families.json'), JSON.stringify(json.families)); writeFileSync(join(tmp, 'things.bin'), new Uint8Array(Uint32Array.from(things).buffer));
-writeFileSync(join(tmp, 'cells.json'), JSON.stringify({ levels: LEVELS, first: FIRST, cells, units: table, packs: fill, kinds: kinds2.map((m) => lib.get(m)), moving: [...moves].map(([m, name]) => ({ name, kind: kindAt.get(m) })), ...(bending.size ? { tiers } : {}), most, block: BLOCK }));
+writeFileSync(join(tmp, 'cells.json'), JSON.stringify({ levels: LEVELS, first: FIRST, cells, units: table, packs: fill, names, kinds: kinds2.map((m) => lib.get(m)), moving: [...moves].map(([m, name]) => ({ name, kind: kindAt.get(m) })), ...(bending.size ? { tiers } : {}), most, block: BLOCK }));
 // lamps as numbers, by squares of 32 m, so that the page finds those round the eye
 const lamps = said.flatMap((j) => j.lights), lampBin = new Float32Array(lamps.length * LAMP); lamps.map((l) => ({ l, k: Math.floor(l.pos[2] / 32) * 4096 + Math.floor(l.pos[0] / 32) })).sort((a, b) => a.k - b.k).forEach(({ l }, i) => lampNumbers(l, lampBin, i * LAMP)); writeFileSync(join(tmp, 'lamps.bin'), new Uint8Array(lampBin.buffer));
 for (const f of ['mats', 'recs', 'texrefs']) copyFileSync(join(from, `${f}.bin`), join(tmp, `${f}.bin`)); const home = scenes.map((n) => join(BASE, 'scene', n)), movers = [...new Set(said.flatMap((j) => j.movers ?? []))]; copyFileSync(join(home[0], 'ground.bin'), join(tmp, 'ground.bin')); for (const m of movers) for (const d of home) if (existsSync(join(d, `moves_${m}.json`))) for (const f of readdirSync(d)) if (f.startsWith(`moves_${m}.`) && !f.endsWith('.gz')) copyFileSync(join(d, f), join(tmp, f));
