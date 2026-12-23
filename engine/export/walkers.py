@@ -308,10 +308,11 @@ def fabrics(name):
 HAIR_SHEET_P = [.38, .92, .34, .36, 0, 0, 0, 0, .14, 1, 0, 0]
 
 
-def hair_flow(look, size, colour_file, detail_file):
+def hair_flow(look, size, colour_file, detail_file, shell_file=None, cover=.5):
     """the way the look's hair runs, into the hair's texels of its detail picture (r, g: along u and v, unit, 0.5 + 0.5 x): along the strokes of its
     painted locks where there are clear ones (the picture's structure tensor), else away from the crown and, below it, down; the strokes' sign from that
-    too (root to tip). Returns the share of the hair's texels that follow strokes"""
+    too (root to tip). With shell_file: the picture of the shell over the hair (hair_shell) too, the colour of the hair a little lighter, cut out to
+    strands that cover `cover` of it. Returns the share of the hair's texels that follow strokes"""
     from PIL import Image, ImageDraw
     from scipy.ndimage import gaussian_filter, sobel, distance_transform_edt
     part = crowd.parts_map(look, size); hair = part == 1
@@ -356,10 +357,45 @@ def hair_flow(look, size, colour_file, detail_file):
     rgba[..., 3] = np.where(hair, np.clip((e - .5) * 2.5 + .5, 0, 1), a)
     rgba[..., :3] = np.where(hair[..., None], crowd.srgb(np.clip(crowd.linear_(rgba[..., :3]) * (1 + HAIR_STREAK * (lic - .5))[..., None], 0, 1)), rgba[..., :3])
     Image.fromarray(np.round(rgba * 255).astype(np.uint8), "RGBA").save(colour_file, quality=94, method=6, exact=True)
+    if shell_file is not None:
+        lic2 = streaks(flow, hair, np.random.default_rng(size + len(f) + 1), steps=14)
+        thr = np.quantile(lic2[hair], 1 - cover); sa = np.clip((lic2 - thr) * 10 + .5, 0, 1) * np.clip((rgba[..., 3] - .3) / .4, 0, 1) * hair
+        sh = np.dstack([crowd.srgb(np.clip(crowd.linear_(rgba[..., :3]) * SHELL_LIGHT, 0, 1)), sa])
+        Image.fromarray(np.round(sh * 255).astype(np.uint8), "RGBA").save(shell_file, quality=94, method=6, exact=True, alpha_quality=100)
     return float((w[..., 0] > .5)[hair].mean())
 
 
 HAIR_EDGE, HAIR_STREAK = .9, .35          # how much the streaks move the hair's edge (in alpha), and its brightness within
+# a shell over the crowd's hair (hair_shell): the hair's triangles again (thinned to `keep` of them), `off` metres further out along their normals
+# (varying 0.6 to 1.4 times that in locks, nothing at the hair's edge and growing over `edge` metres from it), cut out to strands covering `cover`
+# of it (hair_flow), a little lighter (SHELL_LIGHT): the hair has depth and its outline is strands, not a blob. By style (looks.py hair); none on
+# hair too short for it
+SHELL = dict(keep=.5, edge=.015)
+SHELL_STYLE = dict(short=(.003, .55), swept=(.003, .55), quiff=(.004, .55), pixie=(.003, .55), bob=(.004, .6), lob=(.004, .6), long=(.004, .6),
+                   tail=(.003, .55), curly=(.006, .6), crop=(.0025, .5), mid=(.003, .55), fringe=(.003, .55), low=(.003, .55), locs=(.005, .6),
+                   braids=(.003, .55))
+if os.environ.get("SF_SHELL") == "0":                                          # SF_SHELL=0: no shells, to compare
+    SHELL_STYLE = {}
+SHELL_LIGHT = 1.08
+
+
+def hair_shell(look, fh, off, seed):
+    """the shell over a look's hair (SHELL): of the head's triangles fh (numbers of the look's corners) those of hair, thinned; their corners
+    moved out. Returns (corners: numbers of the look's, positions, triangles as numbers into those corners)"""
+    import people_mesh
+    from scipy.spatial import cKDTree
+    v, n = look.v, look.n; hair = look.p[fh[:, 0]] == 1; f = fh[hair]
+    if len(f) < 64:
+        return None
+    f, _ = people_mesh.slim(f, np.zeros(len(f), int), int(len(f) * SHELL["keep"]), v)
+    c, inv = np.unique(f, return_inverse=True)
+    rim = np.intersect1d(np.unique(fh[hair]), np.unique(look.f[look.p[look.f[:, 0]] != 1]))       # where hair meets skin or cloth
+    d = cKDTree(v[rim]).query(v[c])[0] if len(rim) else np.full(len(c), 1.)
+    k = np.clip(d / SHELL["edge"], 0, 1); k = k * k * (3 - 2 * k)
+    rg = np.random.default_rng(seed); ctr = rg.uniform(-.15, .15, (40, 3)) + v[c].mean(0); r = rg.uniform(0, 1, 40)
+    w = np.exp(-(np.linalg.norm(v[c][:, None] - ctr[None], axis=2) / .04) ** 2) + 1e-9; lock = .6 + .8 * (w * r).sum(1) / w.sum(1)
+    nn = n[c] / np.maximum(np.linalg.norm(n[c], axis=1, keepdims=True), 1e-12)
+    return c, v[c] + nn * (off * k * lock)[:, None], inv.reshape(-1, 3)
 
 
 def streaks(flow, on, rg, steps=9, step=.8):
@@ -431,7 +467,10 @@ def body(src, name, out, skin=0):
     c, d = crowd.pictures(look, pal, out, f"walker_{name}")
     # how much of the palette's colour each garment takes (people.pictures: c * (1 + tint * (2 * colour - 1))), on the whole
     size = look.pics["colour"].shape[0]; part = crowd.parts_map(look, size); tm = look.pics["tint"]
-    strokes = hair_flow(look, size, out / c, out / d)
+    import looks
+    style = ({q["name"]: q for q in looks.LOOKS}[name].get("hair") or (None,))[0]; sh = SHELL_STYLE.get(style)
+    shell_pic = f"walker_{name}_shell_c.webp" if sh else None
+    strokes = hair_flow(look, size, out / c, out / d, out / shell_pic if sh else None, sh[1] if sh else .5)
     mult = np.ones((len(sets), len(GARMENTS), 3))
     for j, g in enumerate(GARMENTS):
         if g not in sets[0]:
@@ -466,6 +505,14 @@ def body(src, name, out, skin=0):
             m["x"] = (top[:, 0] | top[:, 1] << 6 | top[:, 2] << 12 | a << 18 | b << 25).astype(np.uint32)
             m["W"] = w
             m["col"] = np.c_[np.full((len(u_), 3), 255, np.uint8), vg[u_]]
+        elif sh:
+            got = hair_shell(look, ff, sh[0], len(name) * 7 + skin)
+            if got is not None:
+                cs, vs, fs = got; n0 = len(m["v"])
+                m.update(v=np.vstack([m["v"], vs + up]), n=np.vstack([m["n"], look.n[cs]]), u=np.vstack([m["u"], look.u[cs]]), f=np.vstack([m["f"], fs + n0]),
+                         mats=np.r_[m["mats"], np.full(len(fs), len(m["materials"]))], src=np.r_[m["src"], cs], edge=np.r_[m["edge"], np.zeros(len(cs), bool)])
+                m["materials"].append(dict(name=f"walker {name} hair shell", kind="hair", color=shell_pic, detail=d, **woven["hair"]))
+                m["shell"] = len(fs)
         meshes.append(m)
     C = L["clips"]; stands = list(C.get("stand", [])); talk = list(C.get("talk", []))
     return dict(name=name, body=k, J=J, J0=J0, lift=lift, hip=float(J[0, 1]), meshes=meshes, walk=C.get("walk", "walk_m"), stands=stands, talk=talk,
@@ -602,7 +649,7 @@ def main():
         q = body(src, name, out, CROWD.get(name, 0)); people.append(q)
         tri = {m["name"]: len(m["f"]) for m in q["meshes"]}
         print(f"{name}: body type {q['body']}, hips at {q['hip']:.3f} m, {tri}, colour sets {q['set_choice']}, woven {q['fabrics']}, "
-              f"hair following its strokes {q['strokes']:.0%}", flush=True)
+              f"hair following its strokes {q['strokes']:.0%}, shell over it {sum(m.get('shell', 0) for m in q['meshes'])} triangles", flush=True)
         # the clips as the crowd laid them on this body type: one of each for everybody of that type
         own = {}
         for role, names_ in (("walk", [q["walk"]]), ("stands", q["stands"]), ("talk", q["talk"])):

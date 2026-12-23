@@ -64,7 +64,7 @@ def near_line(p, line, reach):
     D[on] = np.where(ok, d * 1e3, 1e3); A[on] = i * L / (len(q) - 1) * 1e3; e = P - q[i]; Z[on] = np.sign(t[i, 0] * e[:, 1] - t[i, 1] * e[:, 0]); return D, A, Z
 
 
-def stitch(p, D, A, at, seed, long=3.1, gap=.75, thick=.42, high=.34, draw=.30):
+def stitch(p, D, A, at, seed, long=3.1, gap=.75, thick=.28, high=.26, draw=.30):
     """a row of thread `at` mm from the line: lies on the cloth, pulls it down beside itself"""
     ph = A / (long + gap); f = (ph - np.floor(ph)) * (long + gap) - long / 2; e = np.maximum(np.abs(f) - long / 2 + thick, 0); d = np.sqrt((D - at) ** 2 + e * e); m = np.clip((thick + .25 - d) / .5, 0, 1); p.thread = np.maximum(p.thread, m); g = np.exp(-((D - at) / 1.5) ** 2); p.h += -draw * g * (1 + .3 * noise1(A, 7, seed)) + high * np.sqrt(np.clip(1 - (d / (thick + .2)) ** 2, 0, 1)); return m
 

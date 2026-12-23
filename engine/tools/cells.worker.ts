@@ -59,8 +59,10 @@ parentPort!.on('message', (t: Task) => {
     if (kind === 4 && t.hairs > 1) {
       const up = new Map<number, number>(), root = (i: number) => { let r = i; while (up.get(r) !== r) r = up.get(r)!; while (up.get(i) !== r) { const k = up.get(i)!; up.set(i, r); i = k; } return r; }; for (const i of a) if (!up.has(i)) up.set(i, i); for (let i = 0; i < a.length; i += 3) { const r = root(a[i]); up.set(root(a[i + 1]), r); up.set(root(a[i + 2]), r); }
       const hairs = new Map<number, number[]>(); for (const i of up.keys()) { const r = root(i); (hairs.get(r) ?? hairs.set(r, []).get(r)!).push(i); } let number = 0;
+      // what is no ribbon (a triangle by itself, as in the layer under strands that hides the scalp) stays as it is
+      for (let i = 0; i < a.length; i += 3) if (hairs.get(root(a[i]))!.length < 4) { out.push(a[i], a[i + 1], a[i + 2]); om.push(m); }
       for (const h of hairs.values()) {
-        if (chance(number++ * 13 + hairs.size) * t.hairs > 1) continue; h.sort((x, y) => x - y); const steps: number[] = [], n2 = h.length >> 1; for (let k = 0; k < n2 - 1; k += t.skip) steps.push(k); steps.push(n2 - 1); let last = -1;
+        if (chance(number++ * 13 + hairs.size) * t.hairs > 1 || h.length < 4) continue; h.sort((x, y) => x - y); const steps: number[] = [], n2 = h.length >> 1; for (let k = 0; k < n2 - 1; k += t.skip) steps.push(k); steps.push(n2 - 1); let last = -1;
         for (const k of steps) { const p = h[k * 2], q = h[k * 2 + 1], here = nv; for (const [i, o] of [[p, q], [q, p]]) { nv++; for (let c = 0; c < 8; c++) { if (c < 3) { const mid = (P[i * 3 + c] + P[o * 3 + c]) / 2; asFloat[0] = mid + (P[i * 3 + c] - mid) * t.hairs; more.push(word[0]); } else more.push(v[i * 8 + c]); } } if (last >= 0) { out.push(last, last + 1, here, last + 1, here + 1, here); om.push(m, m); } last = here; }
       }
       continue;
