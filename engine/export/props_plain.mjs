@@ -135,7 +135,8 @@ function wish(n, x, z) {
   const boot = v(0) < BOOT + (BOOT_DOWNTOWN - BOOT) * districtOf('downtown', x, z);
   if (u(0) < COVER + (COVER_WEST - COVER) * west) return { key: draw(COVERED, u(10)), boot: false, why: 'under a cover' };
   // the district whose turn it is: each by its weight times how many of its cars change
-  const tries = [['downtown', districtOf('downtown', x, z)], ['mission', districtOf('mission', x, z)], ['flats', districtOf('flats', x, z)], ['steep', steep]].map(([d, w]) => [d, w * DISTRICTS[d].change]);
+  const low = Math.min(1, Math.max(0, (60 - (n[1] ?? 0)) / 30));     // the flats are low: Potrero Hill, in their circles, is not
+  const tries = [['downtown', districtOf('downtown', x, z)], ['mission', districtOf('mission', x, z)], ['flats', districtOf('flats', x, z) * low], ['steep', steep]].map(([d, w]) => [d, w * DISTRICTS[d].change]);
   let t = u(20) * 1.0;
   for (const [d, p] of tries) { if (t < p) return { key: draw(DISTRICTS[d].mix, v(10)), boot, why: d }; t -= p; }
   return { key: null, boot, why: '' };
@@ -168,7 +169,7 @@ function parkedPlan(rows, around, keyOf, bump) {
     const along = (o) => (o.x - r.x) * fx + (o.z - r.z) * fz, side = (o) => Math.abs((o.x - r.x) * fz - (o.z - r.z) * fx);
     const inRow = others.filter((o) => side(o) < 1.5), gap = (o) => Math.abs(along(o)) - own[2] / 2 - sizeOf(keyOf(o))[2] / 2;
     const lone = !inRow.some((o) => along(o) > 0 && gap(o) < 4) || !inRow.some((o) => along(o) < 0 && gap(o) < 4);
-    const busy = Math.max(...['downtown', 'mission', 'flats'].map((d) => districtOf(d, r.x, r.z) * DISTRICTS[d].moto)), hm = mix(placeHash(r.x, r.z) ^ 0x6d07a1);
+    const busy = Math.max(...['downtown', 'mission', 'flats'].map((d) => districtOf(d, r.x, r.z) * DISTRICTS[d].moto * (d === 'flats' ? Math.min(1, Math.max(0, (60 - r.n[1]) / 30)) : 1))), hm = mix(placeHash(r.x, r.z) ^ 0x6d07a1);
     const ok = lone && Math.abs(r.n[7] ?? 0) < 0.06 && !others.some((o) => side(o) > 1.5 && side(o) < 3.5 && Math.abs(along(o)) < 3) && (hm & 1023) / 1024 < busy;
     const out = ok ? { hm, count: 3 + ((hm >>> 10) % 3), fx, fz } : null;
     wants.set(r, out);
