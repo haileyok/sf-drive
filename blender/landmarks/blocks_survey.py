@@ -31,6 +31,16 @@ BLOCKS = {
     "moscone_north": ["Moscone Convention Center North"],
     "moscone_south": ["Moscone Convention Center South", "George R Moscone Convention Center"],
     "moscone_ballroom": ["Moscone Convention Center Ballroom"],
+    "yerba_buena_arts": ["Yerba Buena Center for the Arts"],
+    "yerba_buena_galleries": ["Yerba Buena Center for the Arts Gallery"],
+    "contemporary_jewish_museum": ["Contemporary Jewish Museum"],
+    "st_patrick_church": ["Saint Patrick Catholic Church"],
+    "federal_building": ["Phillip Burton Federal Building & United States Courthouse"],
+    "earl_warren": ["Earl Warren Building"],
+    "sf_federal_building": ["San Francisco Federal Building"],
+    "sf_federal_annex": ["San Francisco Federal Building Annex"],
+    "new_mint": ["San Francisco Mint"],
+    "caltrain_depot": ["San Francisco 4th & King Street"],
 }
 
 
