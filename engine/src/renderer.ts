@@ -38,6 +38,7 @@ export async function openCard(): Promise<{ device: GPUDevice; adapter: GPUAdapt
   if (!adapter.features.has("texture-compression-bc")) throw new Error("This card can't read packed pictures (BC).");
   const L = adapter.limits, want: Record<string, number> = {};
   for (const k of ["maxBufferSize", "maxStorageBufferBindingSize", "maxTextureArrayLayers", "maxSampledTexturesPerShaderStage", "maxStorageBuffersPerShaderStage", "maxComputeWorkgroupStorageSize"] as const) want[k] = L[k];
+  want.maxStorageBuffersPerShaderStage = Math.min(10, L.maxStorageBuffersPerShaderStage);      // what Apple's cards allow: with more here nobody would notice that a program can't run there
   const features = (["texture-compression-bc", "timestamp-query", "shader-f16", "subgroups", "float32-filterable"] as GPUFeatureName[]).filter((f) => adapter!.features.has(f));
   return { adapter, device: await adapter.requestDevice({ requiredFeatures: features, requiredLimits: want }) };
 }

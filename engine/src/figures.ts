@@ -15,7 +15,7 @@ export const MOST: number = 160, BONES: number = 64;
 export const /** room for the bent copies: corners, triangles, nodes */ ROOM: [number, number, number] = [520000, 560000, 170000];
 const WORDS = 76, ROUNDS = 12;
 export class Figures {
-  readonly names = new Map<string, number>(); private data = new Float32Array(MOST * WORDS); private u = new Uint32Array(this.data.buffer); private n = 0; private used = [0, 0, 0]; private frame = 1; private how: GPUBuffer; private figs: GPUBuffer; private group!: GPUBindGroup; private pipes!: GPUComputePipeline[];
+  readonly names = new Map<string, number>(); private data = new Float32Array(MOST * WORDS); private u = new Uint32Array(this.data.buffer); private n = 0; private used = [0, 0, 0]; private frame = 1; private how: GPUBuffer; private figs: GPUBuffer; private groups_!: GPUBindGroup[]; private pipes!: GPUComputePipeline[];
   private first = [0, 0, 0]; private clip: Uint32Array; private bones: number; private head = new Uint32Array(64 * (ROUNDS + 1)); private groups = new Uint32Array(2 + ROUNDS);
 
   private constructor(private readonly d: GPUDevice, readonly json: People, private readonly back: number, /** number of the first of our own places among the moving meshes */ private readonly mesh: number) {
@@ -28,9 +28,14 @@ export class Figures {
     const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, buf = (label: string, size: number, usage: number = S) => d.createBuffer({ label, size, usage }), people = new Float32Array(json.people.length * BONES * 2 * 4);
     json.people.forEach((p, i) => { const rest = [[0, p.hip, 0]]; json.bones.forEach((b, k) => { const o = (i * 2 * BONES + k) * 4, q = o + BONES * 4, own = [p.offsets[k * 3], p.offsets[k * 3 + 1], p.offsets[k * 3 + 2]], up = rest[b.parent]; if (k) rest[k] = [up[0] + own[0], up[1] + own[1], up[2] + own[2]]; people.set([...own, Math.max(0, b.parent)], o); people.set([...rest[k], k ? b.bend ?? 0 : p.hip], q); }); const sets = p.sets ?? [], B0 = json.bones.length; for (let r = 0; r * 3 + 2 < sets.length && B0 + r < BONES; r++) people.set([sets[r * 3], sets[r * 3 + 1], sets[r * 3 + 2], 1], (i * 2 * BONES + B0 + r) * 4); });
     const table = buf("people", people.byteLength, S | D), motion = buf("clips", clips.byteLength & ~3, S | D); d.queue.writeBuffer(table, 0, people); d.queue.writeBuffer(motion, 0, clips, 0, clips.byteLength & ~3);
-    const C = GPUShaderStage.COMPUTE, ro = [1, 2, 3], layout = d.createBindGroupLayout({ entries: Array.from({ length: 14 }, (_, binding) => ({ binding, visibility: C, buffer: { type: (binding ? (ro.includes(binding) ? "read-only-storage" : "storage") : "uniform") as GPUBufferBindingType, hasDynamicOffset: !binding } })) }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
-    f.pipes = await Promise.all(["pose", "skin", "faces", "fit", "stand"].map((e) => pipeline(d, e, code, e, pl)));
-    f.group = d.createBindGroup({ layout, entries: [f.how, f.figs, motion, table, buf("bones", MOST * BONES * 48), buf("bones before", MOST * 193 * 16), buffers.back, s.verts, s.tris, s.btris, s.nodes, buf("boxes of bodies", ROOM[2] * 32), buffers.meshes, buffers.now].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 32 } })) });
+    // each step has a layout of its own with only what it uses: Apple's cards allow ten lists at a time
+    const all: Record<number, GPUBuffer> = { 0: f.how, 1: f.figs, 2: motion, 3: table, 4: buf("bones", MOST * BONES * 48), 5: buf("bones before", MOST * 193 * 16), 6: buffers.back, 7: s.verts, 8: s.tris, 9: s.btris, 10: s.nodes, 11: buf("boxes of bodies", ROOM[2] * 32), 12: buffers.meshes, 13: buffers.now };
+    const steps: [string, number[]][] = [["pose", [0, 1, 2, 3, 4, 5, 6]], ["skin", [0, 1, 3, 4, 7]], ["faces", [0, 1, 7, 8, 9]], ["fit", [0, 1, 9, 10, 11]], ["stand", [0, 1, 4, 11, 12, 13]]];
+    const made = await Promise.all(steps.map(async ([e, uses]) => {
+      const layout = d.createBindGroupLayout({ entries: uses.map((binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: (binding ? (binding < 4 ? "read-only-storage" : "storage") : "uniform") as GPUBufferBindingType, hasDynamicOffset: !binding } })) });
+      return { pipe: await pipeline(d, e, code, e, d.createPipelineLayout({ bindGroupLayouts: [layout] })), group: d.createBindGroup({ layout, entries: uses.map((binding) => ({ binding, resource: binding ? { buffer: all[binding] } : { buffer: all[0], size: 32 } })) }) };
+    }));
+    f.pipes = made.map((m) => m.pipe); f.groups_ = made.map((m) => m.group);
     return f;
   }
   begin() { this.n = 0; this.used[0] = this.used[1] = this.used[2] = 0; this.groups.fill(0); }
@@ -47,7 +52,7 @@ export class Figures {
   /** Bends them all; to be sent before what moves gets its places. */
   draw(e: GPUComputePassEncoder) {
     this.frame++; if (!this.n) return; const { head, groups, d } = this; let rounds = 0; while (rounds < ROUNDS && groups[2 + rounds]) rounds++; for (let k = 0; k < rounds; k++) head.set([this.bones, this.frame, this.n, this.json.head, k, this.first[2], this.back, 0], k * 64);
-    d.queue.writeBuffer(this.how, 0, head, 0, rounds * 64); d.queue.writeBuffer(this.figs, 0, this.data, 0, this.n * WORDS); const go = (p: number, k: number, n: number) => { e.setPipeline(this.pipes[p]); e.setBindGroup(0, this.group, [k * 256]); e.dispatchWorkgroups(n); };
+    d.queue.writeBuffer(this.how, 0, head, 0, rounds * 64); d.queue.writeBuffer(this.figs, 0, this.data, 0, this.n * WORDS); const go = (p: number, k: number, n: number) => { e.setPipeline(this.pipes[p]); e.setBindGroup(0, this.groups_[p], [k * 256]); e.dispatchWorkgroups(n); };
     go(0, 0, this.n); go(1, 0, groups[0]); go(2, 0, groups[1]); for (let k = 0; k < rounds; k++) go(3, k, groups[2 + k]); go(4, 0, (this.n + 15) >> 4);
   }
   /** how many bent this frame, with how many triangles, for the reports */ get now(): [number, number] { return [this.n, this.used[1]]; }
