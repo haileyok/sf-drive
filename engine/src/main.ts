@@ -125,7 +125,7 @@ async function main() {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
-    if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
+    if (!reference) { road.view.dx = Math.sin((v.yaw * Math.PI) / 180); road.view.dz = Math.cos((v.yaw * Math.PI) / 180); timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
     if (stream) stream.spare = Math.min(3.5, 12 - cost());      // a card with time to spare takes in more
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (sound.on) timed("sound", () => sound.step(dt, [v.x, v.y, v.z], v.yaw, coupe.driving ? coupe.car : null, road, { hour: v.hour, mist: v.mist, rain: v.wet, wind: 3, foot: onFoot() ? her!.foot : 0 }));

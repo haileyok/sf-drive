@@ -1,7 +1,8 @@
 /** The part `walkers` (engine/CONTRACT.md) out of what walkers.py staged: node engine/export/walkers.mjs [stage folder]
  * Every mesh moves (`moving`): per person `<name> body`, bent by the card from the bones in its corner words, and `<name> head`, rigid on the head
- * bone. moves.json and moves.bin go beside it (moves_walkers.json and moves_walkers.bin in the scene) for src/moves/walkers.ts and the card. */
-import { readFileSync, copyFileSync } from 'node:fs';
+ * bone. moves.json and moves.bin go beside it (moves_walkers.json and moves_walkers.bin in the scene) for src/moves/walkers.ts and the card, and walks.bin
+ * of walkers_net.mjs (moves_walkers.walks.bin), where the crowd walks. */
+import { readFileSync, copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Part } from './part.mjs';
@@ -41,4 +42,7 @@ part.json.data = 'moves.json';
 part.json.files = ['moves.bin'];
 copyFileSync(join(STAGE, 'moves.json'), join(part.dir, 'moves.json'));
 copyFileSync(join(STAGE, 'moves.bin'), join(part.dir, 'moves.bin'));
+// where the crowd walks (walkers_net.mjs): moves_walkers.walks.bin in the scene
+if (existsSync(join(STAGE, 'walks.bin'))) { copyFileSync(join(STAGE, 'walks.bin'), join(part.dir, 'moves.walks.bin')); part.json.files.push('moves.walks.bin'); }
+else console.log(`no ${join(STAGE, 'walks.bin')}: the crowd has nowhere to walk (run walkers_net.mjs)`);
 part.done();
