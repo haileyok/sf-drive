@@ -41,6 +41,15 @@ BLOCKS = {
     "sf_federal_annex": ["San Francisco Federal Building Annex"],
     "new_mint": ["San Francisco Mint"],
     "caltrain_depot": ["San Francisco 4th & King Street"],
+    # towers of the skyline as seen from Twin Peaks and Corona Heights
+    "345_california": ["w588355355"],
+    "one_rincon_hill": ["w260320982"],
+    "marriott_marquis": ["r6483285"],
+    "1550_mission": ["w693627612"],
+    "fox_plaza": ["w33790323"],
+    "one_maritime_plaza": ["w28240176"],
+    "50_fremont": ["w288716396"],
+    "park_tower": ["w611390934"],
 }
 
 
