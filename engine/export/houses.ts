@@ -12,26 +12,47 @@
  * in front of shops are left out: the engine makes its own light. Houses that a landmark of part `landmarks` replaces are left out.
  * No baked occlusion: the vertex colour's alpha is the wear, not shade.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { buildTile } from "../../src/buildings/index";
 import { escapeLook, shopProbe, type ShopSpot } from "../../src/buildings/parts";
-import { escapes, doorways, type Doorway } from "../../src/buildings/facade";
+import { escapes, doorways, probe as openings, type Doorway, type Opening } from "../../src/buildings/facade";
 import { Sink, SHADE, SLIM, type Frame } from "../../src/buildings/sink";
 import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } from "../../src/buildings/layers";
 import type { Building, District, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
 import { bare, plates, type Anchor, type BareWall } from "../../src/buildings/building";
-import { ORIGIN, PARTS, Part } from "./part.mjs";
+import { ORIGIN, PARTS, FINE_PARTS, PLAIN_PARTS, FINISH, Part } from "./part.mjs";
 import earcut from "earcut";
+import { spawnSync } from "node:child_process";
+import { gunzipSync } from "node:zlib";
+
+/**
+ * SF_TILES="i,j i,j ...": the tiles one after the other, each in a process of its own (loading takes a second or two; what one tile leaves in memory is gone before the next).
+ * The exit status is 1 when any tile failed; the others are made all the same.
+ */
+if (process.env.SF_TILES?.trim() && !process.env.SF_TILE) {
+  const failed: string[] = [];
+  for (const t of process.env.SF_TILES.trim().split(/\s+/)) {
+    const env: NodeJS.ProcessEnv = { ...process.env, SF_TILE: t };
+    delete env.SF_TILES;
+    const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1], ...process.argv.slice(2)], { stdio: "inherit", env });
+    if (r.status !== 0) failed.push(`${t} (${r.status ?? r.signal})`);
+  }
+  if (failed.length) console.warn("warning: tiles that failed:", failed.join(", "));
+  process.exit(failed.length ? 1 : 0);
+}
 
 /**
  * SINK_PROFILE=1: which calls of the generator make the triangles one sees (not those for the sun alone), by layer, primitive and the three functions above it.
  * Printed at the end, the largest first. Only for looking; it slows the export down.
  */
 const sinkProfile = new Map<string, number>();
+/** Triangles by what made them (TRI_PROFILE=1): to see where a finish spends them. */
+const triBy: Record<string, number> = {};
+const tb = (k: string, n: number) => { triBy[k] = (triBy[k] ?? 0) + n; };
 // NO_SLIM=1: the trim as it was before SLIM, to compare
 if (process.env.NO_SLIM) SLIM.on = false;
 if (process.env.SINK_PROFILE) {
@@ -92,6 +113,10 @@ const NORTH = join(HOME, "scratch-ref/sf-drive/work/houses/ringc/out");
 const HGT = grid(join(R7, "data")), HGT_N = existsSync(join(NORTH, "height.json")) ? grid(NORTH) : null;
 function pavement(x: number, z: number) {
   if (GTILES.length) { const g = groundBin(x + ORIGIN[0], z + ORIGIN[2]); if (g) return g.y - ORIGIN[1]; }
+  return pavementR7(x, z);
+}
+/** round7's pavement alone (the same for every tile made). */
+function pavementR7(x: number, z: number) {
   const xw = x + ORIGIN[0], zw = z + ORIGIN[2];
   const G = HGT_N && zw > HGT.z0 + (HGT.nz - 2) * HGT.step && xw >= HGT_N.x0 && zw >= HGT_N.z0 && xw <= HGT_N.x0 + (HGT_N.nx - 1) * HGT_N.step ? HGT_N : HGT;
   const fx = Math.min(G.nx - 1.001, Math.max(0, (xw - G.x0) / G.step)), fz = Math.min(G.nz - 1.001, Math.max(0, (zw - G.z0) / G.step));
@@ -113,29 +138,77 @@ const ROOMS_TILES = args.includes("--rooms-tiles"), DRY = args.includes("--dry")
  */
 const TILE_MODE = process.env.SF_TILE ?? "", FAR_MODE = TILE_MODE === "far";
 const CELL = TILE_MODE && !FAR_MODE ? TILE_MODE.split(",").map(Number) : null;
-if (CELL && (CELL.length !== 2 || !CELL.every((v) => Number.isInteger(v) && Math.abs(v) <= 1))) throw new Error(`SF_TILE=${TILE_MODE}: i,j with i and j from -1 to 1, or far`);
+/** The whole map (CONTRACT.md, "The whole map"): tiles i -17..5, j -21..1. */
+const MAP_I = [-17, 5], MAP_J = [-21, 1];
+if (CELL && (CELL.length !== 2 || !CELL.every(Number.isInteger) || CELL[0] < MAP_I[0] || CELL[0] > MAP_I[1] || CELL[1] < MAP_J[0] || CELL[1] > MAP_J[1]))
+  throw new Error(`SF_TILE=${TILE_MODE}: i,j with i from ${MAP_I[0]} to ${MAP_I[1]} and j from ${MAP_J[0]} to ${MAP_J[1]}, or far`);
+/**
+ * SF_FINISH (part.mjs): fine (the default, what the first nine tiles have: every house as ring A's) or plain (good from 6 m on: ring B's near forms without the finest joinery,
+ * rooms behind the street's windows, few triangles on sides and backs). Fine parts go to parts/, plain ones to parts_plain/ (SF_PARTS names one folder for both).
+ */
+const PLAIN = FINISH === "plain";
+if (process.env.SF_FINISH && process.env.SF_FINISH !== "fine" && process.env.SF_FINISH !== "plain") throw new Error(`SF_FINISH=${process.env.SF_FINISH}: fine or plain`);
 const PART_NAME = CELL ? `houses@${CELL[0]}_${CELL[1]}` : FAR_MODE ? "houses@far" : "houses";
+/** The tile's square, world x0, z0, x1, z1 (null when not a tile). */
+const TILE_BOX = CELL ? [ORIGIN[0] + 256 * CELL[0] - 128, ORIGIN[2] + 256 * CELL[1] - 128, ORIGIN[0] + 256 * CELL[0] + 128, ORIGIN[2] + 256 * CELL[1] + 128] : null;
+/** Whether world x, z lies within m of the tile's square (always, when not a tile). */
+const nearTile = (x: number, z: number, m: number) => !TILE_BOX || (x > TILE_BOX[0] - m && x < TILE_BOX[2] + m && z > TILE_BOX[1] - m && z < TILE_BOX[3] + m);
+/**
+ * Where other parts are read from (LANDMARKS', ITEMS'): fine first, then plain, as the build takes them; then the real folders, where SF_PARTS names one of its own for a trial.
+ */
+const ROOTS = [...new Set([FINE_PARTS, PLAIN_PARTS, join(HOME, "scratch-ref/sf-drive/engine/parts"), join(HOME, "scratch-ref/sf-drive/engine/parts_plain")])];
+/** Where the data for other tracks goes (rooms and doors for items, lantern hooks): work/houses, or SF_HOUSES_WORK for a trial. */
+const WORK = process.env.SF_HOUSES_WORK ?? join(HOME, "scratch-ref/sf-drive/work/houses");
+/** A plain tile writes that data only where the tile has no fine houses (the build takes the fine part, and its data stands). */
+const DATA = !PLAIN || !CELL || !!process.env.SF_HOUSES_WORK || ![FINE_PARTS, join(HOME, "scratch-ref/sf-drive/engine/parts")].some((r) => existsSync(join(r, PART_NAME, "part.json")));
 /** The tiles: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order they are made. */
 const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
 const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
+/** Whether tile "i_j" is one of the map's. */
+const inMap = (t: string) => { const [i, j] = t.split("_").map(Number); return i >= MAP_I[0] && i <= MAP_I[1] && j >= MAP_J[0] && j <= MAP_J[1]; };
 /**
  * In the city's tiles the ground is GROUND's: parts/ground@i_j/ground.bin (25 cm cells, the highest flat ground in each, NaN in buildings, and its kind: 0 other ground, 1 road,
  * 2 kerb top, 3 walk, 255 none), read from SF_GROUND_PARTS or the real parts. A height is bilinear between the four nearest cells of the kind the point lies in, as GROUND's
  * groundAt (props_ground.mjs) has it.
  */
 type GTile = { x0: number; z0: number; step: number; n: number; size: number; h: Float32Array; k: Uint8Array };
+/** GROUND's fine tiles: n * n f32 heights, then n * n u8 kinds. */
+function groundFile(f: string, g: { x0: number; z0: number; step: number; n: number }): GTile | null {
+  const b = readFileSync(f), N = g.n * g.n;
+  if (b.byteLength < N * 5) return null;
+  const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  return { x0: g.x0, z0: g.z0, step: g.step, n: g.n, size: g.step * g.n, h: new Float32Array(ab, 0, N), k: new Uint8Array(ab, N * 4, N) };
+}
+/** GROUND's plain tiles (ground.pak, as engine/src/groundpak.ts reads it): gzip of a header (SFG1, n, cell, x0, z0 in the scene, base, step), the kinds, then the heights in steps as a
+ * predictor (left + below - below-left) leaves them, zigzagged, low bytes then high bytes. x0, z0: the world corner part.json gives. */
+function groundPak(f: string, x0: number, z0: number): GTile | null {
+  let raw: Buffer;
+  try { raw = gunzipSync(readFileSync(f)); } catch { return null; }
+  if (raw.length < 32 || raw.toString("latin1", 0, 4) !== "SFG1") return null;
+  const n = raw.readUInt32LE(4), cell = raw.readFloatLE(8), base = raw.readFloatLE(20), step = raw.readFloatLE(24), N = n * n;
+  if (raw.length < 32 + 3 * N) return null;
+  const k = new Uint8Array(raw.subarray(32, 32 + N)), lo = raw.subarray(32 + N, 32 + 2 * N), hi = raw.subarray(32 + 2 * N, 32 + 3 * N), q = new Uint16Array(N), h = new Float32Array(N);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) {
+    const p = y === 0 ? (x === 0 ? 0 : q[i - 1]) : x === 0 ? q[i - n] : q[i - 1] + q[i - n] - q[i - n - 1], z = lo[i] | (hi[i] << 8), r = z & 1 ? -((z + 1) >> 1) : z >> 1;
+    q[i] = (p + r) & 0xffff;
+    h[i] = k[i] === 255 ? NaN : base + step * q[i];
+  }
+  return { x0, z0, step: cell, n, size: cell * n, h, k };
+}
 const GTILES: GTile[] = (() => {
-  const out: GTile[] = [], dir = process.env.SF_GROUND_PARTS ?? join(HOME, "scratch-ref/sf-drive/engine/parts");
-  if (!TILE_MODE || FAR_MODE) return out;
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-    const d = join(dir, `ground@${i}_${j}`);
-    if (!existsSync(join(d, "part.json"))) continue;
+  const out: GTile[] = [], dirs = process.env.SF_GROUND_PARTS ? [process.env.SF_GROUND_PARTS] : [join(HOME, "scratch-ref/sf-drive/engine/parts"), join(HOME, "scratch-ref/sf-drive/engine/parts_plain")];
+  if (!CELL) return out;
+  // the tile and its neighbours (houses hang over the border), each of either finish
+  for (let i = CELL[0] - 1; i <= CELL[0] + 1; i++) for (let j = CELL[1] - 1; j <= CELL[1] + 1; j++) {
+    const d = dirs.map((r) => join(r, `ground@${i}_${j}`)).find((q) => existsSync(join(q, "part.json")));
+    if (!d) continue;
     const g = JSON.parse(readFileSync(join(d, "part.json"), "utf8")).ground;
     if (!g || !existsSync(join(d, g.file))) continue;
-    const b = readFileSync(join(d, g.file)), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
-    out.push({ x0: g.x0, z0: g.z0, step: g.step, n: g.n, size: g.step * g.n, h: new Float32Array(ab, 0, g.n * g.n), k: new Uint8Array(ab, g.n * g.n * 4, g.n * g.n) });
+    const t = g.file.endsWith(".pak") ? groundPak(join(d, g.file), g.x0, g.z0) : groundFile(join(d, g.file), g);
+    if (t) out.push(t); else console.warn(`warning: ${join(d, g.file)} can't be read (short, or not what part.json says): left out`);
   }
-  if (CELL && !out.length) throw new Error("no ground@i_j/ground.bin found: GROUND's tiles are needed for SF_TILE");
+  if (CELL && !out.some((g) => g.x0 <= TILE_BOX![0] + 1 && g.z0 <= TILE_BOX![1] + 1 && g.x0 + g.size >= TILE_BOX![2] - 1 && g.z0 + g.size >= TILE_BOX![3] - 1))
+    console.warn(`warning: no ground@${CELL[0]}_${CELL[1]} of GROUND's (parts or parts_plain): the houses stand on round7's heights`);
   return out;
 })();
 /** GROUND's ground at world (x, z): its height and kind, or null outside the tiles or in a building. */
@@ -913,6 +986,8 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const p = pt(xm, ops[q][2] - cas * 0.8, 0);
       return (wallX | (hagByte(p[1] - pavement(p[0], p[2])) << 16) | 0x80000000) >>> 0;
     };
+    let qm = out.idx.n;
+    const mk = (k2: string) => { tb(`${shop ? "shop " : curtain ? "curtain " : ""}${k2}`, (out.idx.n - qm) / 3); qm = out.idx.n; };
     for (let j = 0; j + 1 < ys.length; j++) {
       const ym = (ys[j] + ys[j + 1]) / 2;
       let run = -1, owner = -1;
@@ -923,6 +998,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       }
       if (run >= 0) sided(() => flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size));
     }
+    mk("wall");
     for (const [x0, x1, y0, y1, hh] of ops) {
       const R = rev > 0 ? rev : shop ? 0.02 : 0.05;
       // casing: a flat frame standing 2.5 cm out
@@ -936,6 +1012,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         box(x0 - cas, x0, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m); box(x1, x1 + cas, y0 - cas * 0.8, y1 + cas * 1.5, 0, 0.025, trimC, m);
         box(x0, x1, y0 - cas * 0.8, y0, 0, 0.025, trimC, m); box(x0, x1, y1, y1 + cas * 1.5, 0, 0.025, trimC, m);
       }
+      mk("casing");
       // hairline cracks from the corners of the opening, out and up from the head or down from the sill, in stucco and concrete; more on worn houses. Laid once the house
       // is whole (cracks), where the wall is there to hold them
       if (fine && !shop && !curtain && (layer === STUCCO || layer === CONCRETE) && fh(hh * 7.31 + seed * 0.13) < 0.04 + 0.42 * condNow.cond) {
@@ -961,6 +1038,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       if (!fine) {
         flat(x0, x1, y0, y1, -0.06, [255, 255, 255, 255], M.glass(), 0, 1);
         flat(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3, -1.3, [255, 255, 255, 255], M.behind(), 0, 1);
+        mk("glass and behind");
         continue;
       }
       // reveal: the sides of the hole, to the pane
@@ -969,6 +1047,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       out.quad([pt(x1, y0, -R), pt(x1, y0, 0), pt(x1, y1, 0), pt(x1, y1, -R)], [-t[0], 0, -t[2]], [0, 0, R, 0, R, (y1 - y0), 0, (y1 - y0)], rc, wallX, rm);
       out.quad([pt(x0, y1, 0), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y1, 0)], [0, -1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
       out.quad([pt(x0, y0, -R), pt(x0, y0, 0), pt(x1, y0, 0), pt(x1, y0, -R)], [0, 1, 0], [0, 0, R, 0, R, (x1 - x0), 0, (x1 - x0)], rc, wallX, rm);
+      mk("reveal");
       // sash and bars in front of the panes, unless the generator made them (BARE) or it is a shop or curtain wall
       const S = SASH_TABLE[k] ?? SASH_TABLE[0], drawSash = fine && !bare && !shop && !curtain, sm = M.sash(), d0 = -R, d1 = -R + 0.045;
       const fw = drawSash ? Math.min(S[5], (x1 - x0) / 4, (y1 - y0) / 4) : 0, mw = S[6], ym = drawSash && S[4] > 0 && S[4] < 1 ? y0 + (y1 - y0) * S[4] : -1;
@@ -1032,6 +1111,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
           panesOf(S[0], S[1], ym, y1, ym + fw / 2, y1 - fw, d0); panesOf(S[2], S[3], y0, ym, y0 + fw, ym - fw / 2, d0);
         } else { bars(S[0], S[1], y0 + fw, y1 - fw, d0); panesOf(S[0], S[1], y0, y1, y0 + fw, y1 - fw, d0); }
       }
+      mk("sash and panes");
       // behind it: a room
       const i = Math.floor(((x0 + x1) / 2) / cw), j = Math.floor(((y0 + y1) / 2) / ch);
       let ry0 = Math.min(j * ch + 0.02, y0 - 0.02), ry1 = Math.max(j * ch + ch - 0.32, y1 + 0.05);
@@ -1051,6 +1131,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         const o = pt((x0 + x1) / 2, 0, -R), hw = (x1 - x0) / 2;
         coveredNow = false;
         const got = was ? null : room(out, foot, [o[0], o[2]], t, n, lo - (x0 + x1) / 2 + 0.03, hi - (x0 + x1) / 2 - 0.03, -0.12, look, probe, -hw, hw, [pt(x0, y0, 0)[1], pt(x0, y1, 0)[1]]), made = !!got;
+        mk("room");
         if (got && lastFront) lastFront.panes.push(glassAt);
         if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, fr: got ? lastFront : null, k: got && shop && !coveredNow && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [], inside: lastInside, fr: lastFront }) - 1 : undefined });
         // the shop's first pane, for items: where its glass runs
@@ -1059,9 +1140,11 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         // what hangs behind it
         const Pw = (q: number, y: number, w: number) => [o[0] + t[0] * q + n[0] * w, y, o[2] + t[2] * q + n[2] * w];
         if (!shop) dress(out, Pw, t, n, hw, pt(x0, y0, 0)[1], pt(x0, y1, 0)[1], got, use, seed, j, hh, !got, lift > 0);
+        mk("dress");
         if (made) continue;
         if (!was) roomsLeft++;
         dark(out, [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], n);
+        mk("dark");
       } else {
         // a bay, or a shop pane at an angle: the room stands square to the outer wall nearest to it, and the bay's floor and ceiling close the space in front of that wall
         const e = foot.nearest(C[0], C[2], -1, n, shop);
@@ -1665,9 +1748,9 @@ let quadsTurned = 0;
  */
 const theirLamps = new Map<string, number[][]>();
 {
-  // part items, and in the city's tiles theirs per tile too (items@i_j)
-  const dirs = ["items", ...(TILE_MODE && existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^items@-?\d+_-?\d+$/.test(d)) : [])];
-  for (const f of dirs.map((d) => join(PARTS, d, "part.json"))) if (existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
+  // part items, or in a tile theirs of the tile and its neighbours (items@i_j, fine where there is one, else plain)
+  const files = !CELL ? [join(PARTS, "items", "part.json")] : [-1, 0, 1].flatMap((di) => [-1, 0, 1].map((dj) => ROOTS.map((r) => join(r, `items@${CELL[0] + di}_${CELL[1] + dj}`, "part.json")).find((f) => existsSync(f)) ?? ""));
+  for (const f of files) if (f && existsSync(f)) for (const l of (JSON.parse(readFileSync(f, "utf8")).lights ?? []) as { pos: number[]; lumens: number }[]) {
     if (!(l.lumens > 0)) continue;
     const key = `${Math.floor(l.pos[0] / 4)},${Math.floor(l.pos[2] / 4)}`;
     theirLamps.set(key, [...(theirLamps.get(key) ?? []), [...l.pos, l.lumens]]);
@@ -3009,6 +3092,24 @@ function entrances(out: Mesh, f0: number, fine: boolean) {
   entStats.tris += out.idx.n / 3 - t0;
 }
 
+/** The tile's doors for items and the crowd (doors@i_j.json): street doors, shop doors and garages, in the scene's coordinates. */
+type DoorOut = { from: number[]; to: number[]; n: number[]; y: number; out: number; kind: "house" | "shop" | "garage" };
+const DOORS: DoorOut[] = [], doorSeen = new Set<string>();
+let openingsNow: Opening[] = [];
+/** The doors of the house just made: the generator's openings at the foot of its street walls (doors, stoops, lobbies, garages) and its shops' doors. */
+function doorsOf(ox: number, oz: number) {
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const add = (F: Frame, u0: number, u1: number, y: number, out: number, kind: DoorOut["kind"]) => {
+    const at = (u: number) => [r3(F.x(u, 0) + ox - ORIGIN[0]), r3(F.z(u, 0) + oz - ORIGIN[2])], um = (u0 + u1) / 2;
+    const nx = F.x(um, 1) - F.x(um, 0), nz = F.z(um, 1) - F.z(um, 0), l = Math.hypot(nx, nz) || 1, d: DoorOut = { from: at(u0), to: at(u1), n: [r3(nx / l), r3(nz / l)], y: r3(y), out: r3(Math.max(0, out)), kind };
+    const key = [...d.from, ...d.to].map((v) => Math.round(v * 10)).join(",");
+    if (!doorSeen.has(key)) { doorSeen.add(key); DOORS.push(d); }
+  };
+  for (const o of openingsNow) add(o.F, o.u0, o.u1, o.y, o.out, o.kind === "garage" ? "garage" : "house");
+  for (const { spot: sp } of spotsNow) if (sp.door > 0) { const dw = sp.dw ?? 1.05; add(sp.F, sp.door - dw / 2, sp.door + dw / 2, sp.floor, 0, "shop"); }
+  openingsNow = [];
+}
+
 /** What is behind a shop's glass (SHOP_ROOMS in layers.ts). */
 const SHOP_KIND_NAMES = ["shelves", "clothes", "cafe", "restaurant", "laundromat", "barber", "gallery", "corner store", "bar", "records and books", "empty"];
 /** The shop rooms of this house as entries for items: the room as a box, its glass, its door from the generator's shop front nearest to it. */
@@ -3040,11 +3141,11 @@ const STREETS: Street[] = (JSON.parse(readFileSync(join(R7, "data/roadgraph.json
   .filter((e) => e.name === "Columbus Avenue" || e.name === "Broadway")
   .map((e) => ({ name: e.name!, w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }))
   .filter((q) => q.p.some((v, i) => i % 2 === 0 && Math.hypot(v - CROSS[0], q.p[i + 1] - CROSS[1]) < 500));
-/** In the city's tiles every street, lane and alley of the nine tiles and 50 m round them: wires run along all of them. */
-const ALL_STREETS: Street[] = !TILE_MODE ? [] : (JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; width: number; points: number[][] }[])
-  .filter((e) => e.points.some(([x, z]) => x > 396 && x < 1264 && z > 1701 && z < 2569))
+/** In a tile every street, lane and alley of it and 100 m round it: wires run along all of them. */
+const ALL_STREETS: Street[] = !CELL ? [] : (JSON.parse(readFileSync(join(R7, "data/roadgraph.json"), "utf8")).edges as { name?: string; width: number; points: number[][] }[])
+  .filter((e) => e.points.some(([x, z]) => nearTile(x, z, 100)))
   .map((e) => ({ name: e.name ?? "", w: e.width, p: e.points.flatMap(([x, z]) => [x - ORIGIN[0], z - ORIGIN[2]]) }));
-const WIRE_STREETS = TILE_MODE ? ALL_STREETS : STREETS;
+const WIRE_STREETS = CELL ? ALL_STREETS : STREETS;
 /** The nearest piece of either street (or of the list given): how far, along which way, which street. */
 function street(x: number, z: number, list = STREETS) {
   let best = { d: Infinity, t: [1, 0], q: [x, z], s: list[0] };
@@ -3059,6 +3160,8 @@ function street(x: number, z: number, list = STREETS) {
 /** Boxes round what the parts items and props stand near the corner (scene coordinates, x0 y0 z0 x1 y1 z1): awnings, their own small signs, lamps, trees. Read from the real parts, never written. */
 const OBST: number[][] = (() => {
   const out: number[][] = [], dir = join(HOME, "scratch-ref/sf-drive/engine/parts");
+  // (only round the corner: elsewhere there is nothing to read)
+  if (!nearTile(CROSS[0] + ORIGIN[0], CROSS[1] + ORIGIN[2], 300)) return out;
   for (const name of ["items", "props"]) {
     const f = join(dir, name, "part.json");
     if (!existsSync(f)) continue;
@@ -4690,7 +4793,12 @@ function carveTunnel(out: Mesh, f0: number) {
 /** The tiles of houses: round7's, and ring C's northern rows where round7 has none. */
 const tileDir = (d: string) => (existsSync(d) ? readdirSync(d).filter((f) => /^-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(0, -5)) : []);
 const R7_TILES = new Set(tileDir(join(R7, "data/buildings")));
-const tiles = [...R7_TILES, ...tileDir(join(NORTH, "buildings")).filter((t) => !R7_TILES.has(t))];
+/** In a tile only round7's tiles (256 m from world 0, 0) that come within 64 m of it: a house is the tile's whose middle lies in it, and few lie further outside their own. */
+const tiles = [...R7_TILES, ...tileDir(join(NORTH, "buildings")).filter((t) => !R7_TILES.has(t))].filter((t) => {
+  if (!TILE_BOX) return true;
+  const [ti, tj] = t.split("_").map(Number);
+  return ti * 256 + 256 > TILE_BOX[0] - 64 && ti * 256 < TILE_BOX[2] + 64 && tj * 256 + 256 > TILE_BOX[1] - 64 && tj * 256 < TILE_BOX[3] + 64;
+});
 const tileFile = (t: string) => (R7_TILES.has(t) ? join(R7, "data/buildings", `${t}.json`) : join(NORTH, "buildings", `${t}.json`));
 
 /**
@@ -4704,7 +4812,8 @@ const tileFile = (t: string) => (R7_TILES.has(t) ? join(R7, "data/buildings", `$
 function underLandmarks() {
   const gone = new Map<string, { name: string; parts: Set<number>; all: boolean }>();
   // part landmarks, and LANDMARKS' parts of the city's tiles and beyond them (landmarks@i_j, landmarks@far); a mesh once, by its name
-  const dirs = existsSync(PARTS) ? readdirSync(PARTS).filter((d) => /^landmarks(@(-?\d+_-?\d+|far))?$/.test(d) && existsSync(join(PARTS, d, "part.json"))) : [], seenMesh = new Set<string>();
+  // (fine parts first, then plain ones; one list for all tiles, kept in work/houses/landmark_outlines.json until a part of LANDMARKS' changes)
+  const dirs = ROOTS.flatMap((r) => (existsSync(r) ? readdirSync(r).filter((d) => /^landmarks(@(-?\d+_-?\d+|far))?$/.test(d) && existsSync(join(r, d, "part.json"))).map((d) => join(r, d)) : [])), seenMesh = new Set<string>();
   if (!dirs.length) return gone;
   const inPoly = (r: number[][], x: number, z: number) => { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; };
   const near = (r: number[][], x: number, z: number, d: number) => {
@@ -4723,8 +4832,12 @@ function underLandmarks() {
     return lo.slice(0, -1).concat(up.slice(0, -1));
   };
   const area = (h: number[][]) => Math.abs(h.reduce((s, p, i) => s + p[0] * h[(i + 1) % h.length][1] - h[(i + 1) % h.length][0] * p[1], 0)) / 2;
-  const hulls: { name: string; h: number[][]; box: number[]; top: number }[] = [];
-  for (const D of dirs.map((d) => join(PARTS, d))) {
+  const cacheFile = join(HOME, "scratch-ref/sf-drive/work/houses/landmark_outlines.json");
+  const stamp = JSON.stringify(dirs.map((D) => { const a = statSync(join(D, "part.json")), b = statSync(join(D, "part.bin")); return [D, a.mtimeMs, a.size, b.mtimeMs, b.size]; }));
+  const cached = existsSync(cacheFile) ? (JSON.parse(readFileSync(cacheFile, "utf8")) as { stamp: string; hulls: typeof hulls }) : null;
+  const hulls: { name: string; h: number[][]; box: number[]; top: number }[] = cached?.stamp === stamp ? cached.hulls : [];
+  if (cached?.stamp !== stamp) {
+  for (const D of dirs) {
   const j = JSON.parse(readFileSync(join(D, "part.json"), "utf8")), bin = readFileSync(join(D, "part.bin"));
   for (const m of j.meshes as { name: string; verts: number; tris: number; pos: number; idx: number }[]) {
     if (/far land|^bay$|^bridge|tunnel|sutro_tower|emporium_dome/.test(m.name) || seenMesh.has(m.name)) continue;
@@ -4754,7 +4867,7 @@ function underLandmarks() {
     for (let v = 0; v < m.verts; v++) {
       const g = root(v);
       top.set(g, Math.max(top.get(g) ?? -Infinity, f[v * 3 + 1] + ORIGIN[1]));
-      if (f[v * 3 + 1] > low.get(g)! + 3 && f[v * 3 + 1] > pavement(f[v * 3], f[v * 3 + 2]) + 0.5) (pts.get(g) ?? pts.set(g, []).get(g)!).push([f[v * 3] + ORIGIN[0], f[v * 3 + 2] + ORIGIN[2]]);
+      if (f[v * 3 + 1] > low.get(g)! + 3 && f[v * 3 + 1] > pavementR7(f[v * 3], f[v * 3 + 2]) + 0.5) (pts.get(g) ?? pts.set(g, []).get(g)!).push([f[v * 3] + ORIGIN[0], f[v * 3 + 2] + ORIGIN[2]]);
     }
     for (const [g, P] of pts) {
       if (P.length < 3) continue;
@@ -4763,6 +4876,11 @@ function underLandmarks() {
       hulls.push({ name: m.name, h, box: [Math.min(...h.map((p) => p[0])) - 1, Math.min(...h.map((p) => p[1])) - 1, Math.max(...h.map((p) => p[0])) + 1, Math.max(...h.map((p) => p[1])) + 1], top: top.get(g)! });
     }
   }
+  }
+  mkdirSync(dirname(cacheFile), { recursive: true });
+  const tmp = `${cacheFile}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify({ about: "outlines of LANDMARKS' buildings that houses.ts leaves houses out under (underLandmarks), for the parts named in stamp", stamp, hulls }));
+  renameSync(tmp, cacheFile);
   }
   console.log("landmark outlines:", Object.entries(hulls.reduce((o, L) => ((o[L.name] = (o[L.name] ?? 0) + 1), o), {} as Record<string, number>)).map(([n, k]) => (k > 1 ? `${n} ${k}` : n)).join(", "));
   for (const tile of tiles) {
@@ -4915,8 +5033,8 @@ const districtCount: Record<string, number> = {};
 
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
 const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string; out: number }[] = [];
-/** The nine tiles one drives in, world x0, z0, x1, z1; and how far outside them (m) a house of houses@far is still made in full (ring C's level), beyond that in middle forms. */
-const NINE = [ORIGIN[0] - 384, ORIGIN[2] - 384, ORIGIN[0] + 384, ORIGIN[2] + 384], FAR_FULL = Number(process.env.FAR_FULL ?? 40);
+/** The map's tiles, world x0, z0, x1, z1; and how far outside them (m) a house of houses@far is still made in full (ring C's level), beyond that in middle forms. */
+const NINE = [ORIGIN[0] + 256 * MAP_I[0] - 128, ORIGIN[2] + 256 * MAP_J[0] - 128, ORIGIN[0] + 256 * MAP_I[1] + 128, ORIGIN[2] + 256 * MAP_J[1] + 128], FAR_FULL = Number(process.env.FAR_FULL ?? 40);
 const farLevels = { full: [0, 0], middle: [0, 0] };
 
 let northCount = 0;
@@ -4935,9 +5053,9 @@ for (const tile of tiles) {
     if (CELL) {
       // a tile: all of its houses as ring A's, but what LANDMARKS makes
       if (it !== `${CELL[0]}_${CELL[1]}` || LANDMARK_HOUSES.has(String(b.id)) || LANDMARK_LOTS.some((r) => inLot(r, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2))) return;
-      ring = "A";
+      ring = PLAIN ? "B" : "A";
     } else if (FAR_MODE) {
-      if (ITEM_TILES.includes(it) || LANDMARK_HOUSES.has(String(b.id))) return;
+      if (inMap(it) || LANDMARK_HOUSES.has(String(b.id))) return;
       if (ring === "A" || ring === "B") ring = "C";
     }
     if (ring === "D" && !north) {
@@ -4970,7 +5088,8 @@ let tileNow: string | null = null;
 const tilesDone = new Set<string>();
 function flushTile() {
   if (!(ROOMS_TILES || CELL) || tileNow === null) return;
-  const [i, j] = tileNow.split("_").map(Number), f = join(HOME, `scratch-ref/sf-drive/work/houses/rooms_for_items@${tileNow}.json`);
+  if (CELL && (!DATA || !want.length)) { FOR_ITEMS.shops.length = 0; FOR_ITEMS.windows.length = 0; tilesDone.add(tileNow); return; }
+  const [i, j] = tileNow.split("_").map(Number), f = join(WORK, `rooms_for_items@${tileNow}.json`);
   // what ring C draws (windows(), not near): the glass flat 6 cm behind the face of the wall, a dark plane 1.3 m behind it and 0.3 m wider all round; no ledge, nothing hung
   const asC = { glass: 0.06, backing: 1.3, backingWider: 0.3, room: false };
   for (const q of FOR_ITEMS.shops) if (q.ring === "C") q.ringC = asC;
@@ -5002,13 +5121,15 @@ for (const w of want) {
   houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; frontsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
-  escapeLook.plain = ring === "C";
+  escapeLook.plain = ring === "C" || PLAIN;
   baresNow = [];
   bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
   platesNow = [];
   plates.on = near ? (o) => platesNow.push(o) : null;
   doorsNow = [];
   doorways.on = near ? (o) => doorsNow.push({ o, ox, oz }) : null;
+  openingsNow = [];
+  openings.on = CELL ? (o) => openingsNow.push(o) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   if (CELL) reground(json.buildings![i], ox, oz);
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : farMiddle ? 1 : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
@@ -5027,19 +5148,20 @@ for (const w of want) {
     const w0 = out.idx.n;
     if (g.name.startsWith("facade_glass")) windows(out, g, ox, oz, near, false, seen, foot, ring === "D");
     else if (g.name.startsWith("facade_panes")) windows(out, g, ox, oz, near, true, seen, foot, ring === "D");
-    else solid(out, g, ox, oz, near ? boards : null);
+    else { solid(out, g, ox, oz, near ? boards : null); tb(`solid ${g.name.replace(/[ _]\d.*$/, "")}`, (out.idx.n - w0) / 3); }
     if (!g.name.startsWith("facade ") && g.name !== "facade") glassTris[ring] += (out.idx.n - w0) / 3;
   }
-  bayRooms(out, foot, probe);
-  closeFront(out, frontsNow);
+  const tm = (k: string, f: () => void) => { const a = out.idx.n; f(); tb(k, (out.idx.n - a) / 3); };
+  tm("bay rooms", () => bayRooms(out, foot, probe));
+  tm("close fronts", () => closeFront(out, frontsNow));
   frontsNow = [];
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
-  if (!process.env.NO_BARE) { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); }
-  if (near && !process.env.NO_YEARS) { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); }
+  if (!process.env.NO_BARE) tm("bare walls", () => { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); });
+  if (near && !process.env.NO_YEARS) tm("rust tags cracks", () => { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); });
   cracksNow = [];
   grounded(out, f0);
-  if (near && !process.env.NO_YEARS) years(out, f0, hk);
-  if (near && !process.env.NO_DOORS) entrances(out, f0, ring === "A");
+  if (near && !process.env.NO_YEARS) tm("years", () => years(out, f0, hk));
+  if (near && !process.env.NO_DOORS) tm("entrances", () => entrances(out, f0, ring === "A"));
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
     const P = out.pos.a, N = out.nrm.a, I = out.idx.a, C = out.col.a, X = out.x.a, groups = new Map<string, { n: number; box: number[]; col: number[]; nrm: number[]; out: number; x: number }>();
@@ -5057,13 +5179,14 @@ for (const w of want) {
     for (const [k, g] of [...groups].sort((a, b) => b[1].out - a[1].out).slice(0, 40)) console.log("out:", k, g.n, g.box.map((x) => x.toFixed(2)).join(" "), "col", g.col.join(","), "n", g.nrm.join(","), "x", g.x & 255, g.x >> 8);
   }
   if (process.env.ROOMCHECK && near) roomCheck(out, f0, json.buildings![i], ox, oz);
-  if (boards.length) { signs(out, boards, ring === "A"); boards.length = 0; }
-  if (shopRoomsNow.length) { emptyShops(out); shopsForItems(); }
-  if (near && districtNow === "chinatown" && !process.env.NO_CHINA) { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); }
+  if (CELL) doorsOf(ox, oz);
+  if (boards.length) tm("signs", () => { signs(out, boards, ring === "A"); boards.length = 0; });
+  if (shopRoomsNow.length) tm("empty shops", () => { emptyShops(out); shopsForItems(); });
+  if (near && districtNow === "chinatown" && !process.env.NO_CHINA) tm("chinatown", () => { chinatown(out, f0, foot, hk, winStart, ring === "A"); chinaSigns(out, foot, seen, hk, ring === "A"); });
   if (near && districtNow === "jackson" && !process.env.NO_DISTRICTS) jackson(out, f0, foot, hk, winStart, ring === "A");
   if (near && districtNow === "fidi" && !process.env.NO_DISTRICTS) fidi(out, f0, foot, hk);
   if (ring === "A" && STREETS.length && !process.env.NO_WIRES) wiring(out, f0, foot, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i);
-  if (near && STREETS.length) bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A");
+  if (near && STREETS.length) tm("blade signs", () => bladeSigns(out, foot, seen, Number(String(json.buildings![i].id).replace(/\D/g, "")) || i, ring === "A"));
   if (probe) {
     const b = json.buildings![i], outside = probe;
     if (outside.length) console.log("rooms outside", b.id, b.style, `${outside.length}/${probe.length}`, JSON.stringify(outside.slice(0, 2).map((q) => q.map((v) => +v.toFixed(2)))));
@@ -5091,8 +5214,17 @@ console.log("blade signs:", blades.length, "triangles", bladeTris, "things of it
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
 if (TUNNEL) console.log("houses cut for the Broadway tunnel's bores:", JSON.stringify(tunnelStats));
 console.log("chinatown:", JSON.stringify(chinaStats), "jackson square and the financial district:", JSON.stringify(districtStats));
-if (CELL && !DRY) {
-  const f = join(HOME, `scratch-ref/sf-drive/work/houses/lantern_hooks@${CELL[0]}_${CELL[1]}.json`);
+if (CELL && !DRY && DATA && want.length) {
+  const f = join(WORK, `doors@${CELL[0]}_${CELL[1]}.json`);
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({
+    about: "street doors, shop doors and garages of the houses of one tile (houses.ts): from and to the ends of the opening along the wall, n its outward normal, y the floor at the door, out how far steps or a stoop reach onto the walk (0: none)",
+    coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: `${CELL[0]}_${CELL[1]}`, finish: FINISH, doors: DOORS,
+  }));
+  console.log("doors:", JSON.stringify(DOORS.reduce((o, d) => ((o[d.kind] = (o[d.kind] ?? 0) + 1), o), {} as Record<string, number>)), f);
+}
+if (CELL && !DRY && DATA && want.length) {
+  const f = join(WORK, `lantern_hooks@${CELL[0]}_${CELL[1]}.json`);
   writeFileSync(f, JSON.stringify({ about: "eye bolts on Chinatown's fronts along Grant Avenue for lanterns strung across the street (houses.ts, chinatown): the eye's middle, the wall's outward normal", coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: `${CELL[0]}_${CELL[1]}`, hooks: HOOKS }));
   console.log("lantern hooks:", HOOKS.length, f);
 }
@@ -5116,6 +5248,7 @@ console.log("shop fronts closed down to their panes:", closedFronts, "panes part
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
+if (process.env.TRI_PROFILE) console.log("triangles by what made them:", JSON.stringify(Object.entries(triBy).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, Math.round(v)])));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 console.log("of them in ring C's northern rows (vertices, triangles)", JSON.stringify(northTally));
 if (sinkProfile.size) {
@@ -5125,7 +5258,11 @@ if (sinkProfile.size) {
   console.log("generator triangles drawn, by layer:", JSON.stringify([...by].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([l, v]) => [l, Math.round(v)])), "of", Math.round(tot));
   for (const [k, v] of rows.slice(0, Number(process.env.SINK_PROFILE) > 1 ? Number(process.env.SINK_PROFILE) : 80)) console.log("profile", Math.round(v), k);
 }
-if (part) {
+if (part && !part.json.meshes.length) {
+  // a tile without houses gets no part (CONTRACT.md, "The whole map"); one made before stays where it is
+  closeSync(part.fd); rmSync(part.dir, { recursive: true, force: true });
+  console.log(`${PART_NAME}: no houses, no part`);
+} else if (part) {
   for (const { m } of mats) part.material(m);
   part.json.meshes.forEach((_m: unknown, k: number) => part.instance(k));
   part.done();
