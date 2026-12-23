@@ -190,3 +190,12 @@ The first goal is 3 x 3 tiles, i and j from -1 to 1: world x 446 to 1214, z 1751
 
 `node engine/tools/check.mjs <part>`: sizes, offsets, normals, values out of range, lights inside walls; writes `check.txt`. `node engine/tools/look.mjs <part> --at x,z --yaw … --hour …`:
 a small picture traced on the CPU (slow, a few minutes). The graphics card belongs to the lead for now.
+
+## Drawing and tracing
+
+What a pixel shows is drawn, what lights it is traced. `src/raster.ts` draws every pixel of the finished picture: blocks of 128 triangles (their boxes are made when a unit is unpacked, `bound` in `wgsl/unit.wgsl`), without
+those outside the picture or behind others (`wgsl/cull.wgsl`, in two rounds), into one number a pixel: which triangle (`wgsl/draw.wgsl`). `wgsl/fill.wgsl` then gives each pixel its own surface program, in the light that
+the traced pixels round it found; these begin at what was drawn, too (`wgsl/drawn.wgsl`). `join` in `wgsl/clean.wgsl` gathers the edges over time. `?splat` goes back to tracing everything.
+
+- Triangles that lie side by side in a part should lie side by side in space: a block whose triangles are strewn about is never hidden.
+- No ray looks at more than 4,000 nodes, and one with numbers that are none ends at once (`wgsl/rays.wgsl`). A sliver without a normal once held up the whole card.

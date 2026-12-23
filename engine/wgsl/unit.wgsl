@@ -7,6 +7,7 @@ struct How { nc: u32, nt: u32, nn: u32, mats: u32, toC: u32, toT: u32, toN: u32,
 @group(0) @binding(4) var<storage, read_write> nodes: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> btris: array<vec4u>;
 @group(0) @binding(6) var<storage, read> words: array<vec4u>;
+@group(0) @binding(8) var<storage, read_write> clusters: array<vec4f>;   // two for every 128 triangles, by where they lie in `tris`: low corner and what kinds are among them, high corner (wgsl/cull.wgsl)
 @group(0) @binding(7) var<storage, read_write> boxes: array<vec4f>;      // two for each node of this unit, while its tree is worked out
 const HEAD = 48u; const NONE = 0xffffffffu;
 fn byte(i: u32) -> u32 { return (raw[i >> 2u] >> ((i & 3u) * 8u)) & 255u; }
@@ -53,6 +54,12 @@ fn corner(i: u32) -> vec3f { return bitcast<vec3f>(verts[i * 2u].xyz); }
 @compute @workgroup_size(256) fn edges(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x + H.begin; if (i >= H.nt) { return; } let q = tris[H.toT + i]; let A = corner(q.x); let o = (H.toT + i) * 3u;
   btris[o] = vec4u(bitcast<vec3u>(corner(q.y) - A), words[H.mats + q.w * 8u].y); btris[o + 1u] = vec4u(bitcast<vec3u>(corner(q.z) - A), q.w); btris[o + 2u] = vec4u(bitcast<vec3u>(A), H.toT + i);
+}
+/** The box round 128 triangles in a row, and whether some of them are solid (1), cut out (2) or glass (4). */
+@compute @workgroup_size(32) fn bound(@builtin(global_invocation_id) g: vec3u) {
+  let i = g.x + H.begin; let a = i * 128u; if (a >= H.nt) { return; } var lo = vec3f(1e30); var hi = vec3f(-1e30); var kinds = 0u;
+  for (var t = a; t < min(a + 128u, H.nt); t++) { let o = (H.toT + t) * 3u; let A = bitcast<vec3f>(btris[o + 2u].xyz); let B = A + bitcast<vec3f>(btris[o].xyz); let C = A + bitcast<vec3f>(btris[o + 1u].xyz); lo = min(lo, min(A, min(B, C))); hi = max(hi, max(A, max(B, C))); let f = btris[o].w; kinds |= select(select(1u, 2u, (f & 1u) != 0u), 4u, (f & 4u) != 0u); }
+  let at = ((H.toT >> 7u) + i) * 2u; clusters[at] = vec4f(lo, f32(kinds)); clusters[at + 1u] = vec4f(hi, 0.0);
 }
 /** The boxes of one tier of the tree, the lowest first: round a node's triangles, or round what the nodes below it have. */
 @compute @workgroup_size(64) fn grow(@builtin(global_invocation_id) g: vec3u) {

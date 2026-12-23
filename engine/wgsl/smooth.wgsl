@@ -3,7 +3,7 @@
 //   tight: packs what `settle` left | first: round 0, which is also what the next frame remembers | next_: rounds 1 to 4
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
-  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f,
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32, mist: vec4f, skyMix: vec4f, skyLayer: vec4u, full: vec4f,
 }
 struct Step { step_: u32, w: u32, h: u32, scale: f32 }                    // scale: light is kept times this, near 1 in the finished picture, so that it fits into 16 bits by day and by night
 @group(0) @binding(0) var<uniform> env: Env;
@@ -21,7 +21,9 @@ struct Step { step_: u32, w: u32, h: u32, scale: f32 }                    // sca
 @group(0) @binding(12) var toGuide: texture_storage_2d<rg32uint, write>;
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
-fn way(px: vec2f) -> vec3f { let q = (px + 0.5 + env.shift.xy) / vec2f(env.size.xy) * 2.0 - 1.0; return env.ahead.xyz + env.right.xyz * q.x - env.up.xyz * q.y; }
+/** Where a traced pixel looks, -1..1: the middle of the drawn pixel it lies in, so that both see the same. */
+fn looks(px: vec2f) -> vec2f { let u = (px + 0.5 + env.shift.xy) / vec2f(env.size.xy); if (env.full.x < 1.0) { return u * 2.0 - 1.0; } return (floor(u * env.full.xy - env.full.zw) + 0.5 + env.full.zw) / env.full.xy * 2.0 - 1.0; }
+fn way(px: vec2f) -> vec3f { let q = looks(px); return env.ahead.xyz + env.right.xyz * q.x - env.up.xyz * q.y; }
 fn fit(c: vec3f) -> vec3f { return min(c * S.scale, vec3f(60000.0)); }
 
 @compute @workgroup_size(8, 8) fn tight(@builtin(global_invocation_id) g: vec3u) {

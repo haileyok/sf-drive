@@ -174,7 +174,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   }
 
   // patches of other paint up to 2.6 m: tags painted over, repairs. In cells 2.3 m along the wall, more of them where the house is worn
-  if (wall > 0.5 && hag < 2.6 && hag > 0.04 && !fresh) {
+  if (layer != 3u && wall > 0.5 && hag < 2.6 && hag > 0.04 && !fresh) {                     // nobody rolls over the panels of a shop front
     let al = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
     let sa = dot(P.xz, al);
     let cell = floor(sa / 2.3);
@@ -204,8 +204,9 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
     let k = ((0.5 + 0.3 * wear) * band * (0.65 + 0.7 * noise3(P * 4.0)) + 0.3 * foot) * (1.0 + 0.6 * hollow);
     base *= 1.0 - clamp(k, 0.0, 0.85) * vec3f(0.6, 0.63, 0.68);
     rough = mix(rough, 1.0, band * 0.5);
-    let sp = smoothstep(0.69, 0.75, noise3(P * 41.0)) * (1.0 - smoothstep(0.05, 0.6 + 0.25 * noise3(hz * 3.0), hag)) * wall * fine;
-    base *= 1.0 - 0.5 * sp;
+    // drops of a few millimetres, many at the bottom and hardly any above the knee: from three sizes of noise, for one alone shows its squares
+    let sp = smoothstep(0.6, 0.78, noise3(P * 137.0) * 0.5 + noise3(P.zxy * 71.0) * 0.3 + noise3(P.yzx * 263.0) * 0.2) * (1.0 - smoothstep(0.02, 0.3 + 0.2 * noise3(hz * 3.0), hag)) * wall * clamp(1.0 - h.px * 300.0, 0.0, 1.0);
+    base *= 1.0 - 0.3 * sp;
   }
 
   // the street's soot and the dust of tyres, up to a metre or two, fading upwards

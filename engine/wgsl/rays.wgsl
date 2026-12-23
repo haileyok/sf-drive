@@ -20,14 +20,19 @@ fn there(prim: u32, mat: u32, E1: vec3f, E2: vec3f, uv: vec2f, t: f32) -> bool {
 }
 fn inverse(d: vec3f) -> vec3f { return 1.0 / select(d, select(vec3f(-1e-12), vec3f(1e-12), d >= vec3f(0.0)), abs(d) < vec3f(1e-12)); }
 
+/** No ray looks at more nodes than this: the longest honest ones need some hundreds, and one that goes astray must not hold up the card. */
+const STEPS = 4000u;
 fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
+  if (bad(o0) || bad(d0) || dot(d0, d0) < 1e-12) { if (!SHADOW) { paned = 0u; } return Found(far, 0.0, 0.0, NONE, 0u); }      // with numbers that are none every box seems to be hit
   var f = Found(far, 0.0, 0.0, NONE, 0u); if (!SHADOW) { paned = 0u; } let r0 = inverse(d0); let n0_ = r0 < vec3f(0.0); let oct0 = 7u - (select(0u, 4u, n0_.x) | select(0u, 2u, n0_.y) | select(0u, 1u, n0_.z));
   // first among cells and things (inst NONE), then in one of them, in its own space
   var O = o0; var D = d0; var R = r0; var neg = n0_; var octinv = oct0 * 0x01010101u; var len = 1.0; var base = vec2u(env.start, 0u); var inst = NONE;
   var sp = 0u; var ground_ = 0u; var parent = 0u; var ng = vec2u(0u, 0x80000000u); var tg = 0u; var tb = 0u;
   var hole = 0u; var mid = vec2f(0.0);      // of a cell that has given way in part: the quarters where rays pass through it, and its middle
+  var fuel = STEPS;
   var next = 32u;                        // above the things: the branch to go on with, the nearest of those just found (inside them, and for shadows, the ray's direction says enough)
   loop {
+    fuel--; if (fuel == 0u) { break; }
     if (ng.y > 0x00ffffffu) {
       let imask = ng.y; var bit = firstLeadingBit(ng.y); if (!SHADOW && next < 32u) { bit = next; next = 32u; } let cbase = ng.x;
       ng.y &= ~(1u << bit);

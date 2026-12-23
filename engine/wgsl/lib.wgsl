@@ -27,6 +27,7 @@ struct Env {
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
   skyLayer: vec4u,     // x the older map's layer, y the newer's
+  full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;

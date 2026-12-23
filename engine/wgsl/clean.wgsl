@@ -1,7 +1,7 @@
 // The live picture, second half: remembers what the last frames found (settle), smooths what is still rough (smooth.wgsl), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
-  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32, mist: vec4f,
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f, start: u32, moving: u32, lampsMoving: u32, firstLamp: u32, mist: vec4f, skyMix: vec4f, skyLayer: vec4u, full: vec4f,
 }
 struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(0) var<uniform> env: Env;
@@ -19,7 +19,9 @@ struct Step { step_: u32, w: u32, h: u32, last: u32 }
 const PI = 3.14159265359;
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn from_oct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
-fn ray(px: vec2f) -> vec3f { let q = (px + 0.5 + env.shift.xy) / vec2f(env.size.xy) * 2.0 - 1.0; return normalize(env.ahead.xyz + env.right.xyz * q.x - env.up.xyz * q.y); }
+/** Where a traced pixel looks, -1..1: the middle of the drawn pixel it lies in, so that both see the same. */
+fn looks(px: vec2f) -> vec2f { let u = (px + 0.5 + env.shift.xy) / vec2f(env.size.xy); if (env.full.x < 1.0) { return u * 2.0 - 1.0; } return (floor(u * env.full.xy - env.full.zw) + 0.5 + env.full.zw) / env.full.xy * 2.0 - 1.0; }
+fn ray(px: vec2f) -> vec3f { let q = looks(px); return normalize(env.ahead.xyz + env.right.xyz * q.x - env.up.xyz * q.y); }
 /** Where a point of moving thing `id` (1..; 0: nothing moves) was one frame ago. */
 fn moved_back(p: vec3f, id: u32) -> vec3f { if (id == 0u) { return p; } let k = (id - 1u) * 3u; let q = vec4f(p, 1.0); return vec3f(dot(back[k], q), dot(back[k + 1u], q), dot(back[k + 2u], q)); }
 /** Where this place stood in the last picture, in its pixels; z: its distance then. */
@@ -129,4 +131,25 @@ const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
     if (!still || moves) { k = max(k, smoothstep(1.6, 3.0, mx) * 0.8); } if (left_) { k = 1.0; } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(select(had, had * (1.0 - k), k > 0.3) + gain, 63.0) + 64.0 * g15));
   } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 0.3)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
+}
+
+// The same for a picture whose every pixel has been drawn (wgsl/fill.wgsl): each frame shows it whole, shifted by a part of a pixel, so only the edges have to be gathered.
+@group(0) @binding(13) var full: texture_2d<f32>;
+@group(0) @binding(14) var way: texture_2d<f32>;
+@group(0) @binding(15) var wayWas: texture_2d<f32>;
+@compute @workgroup_size(8, 8) fn join(@builtin(global_invocation_id) g: vec3u) {
+  let N = vec2i(i32(S.w), i32(S.h)); let me = vec2i(g.xy); if (any(me >= N)) { return; } let ex = bitcast<f32>(S.last) * 0.2; let f0 = textureLoad(full, me, 0);
+  let w = textureLoad(way, me, 0); let still = dot(w.xy, w.xy) < 4e-4; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var moves = false; let now = ycc(soft(f0.rgb, ex));
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = textureLoad(full, clamp(me + vec2i(x, y), vec2i(0), N - 1), 0); let v = ycc(soft(q.rgb, ex)); m1 += v; m2 += v * v; moves = moves || q.a > 0.5; } }
+  let P = vec2f(me) + 0.5 + w.xy; var c = now; var had = 0.0;
+  if (env.live.y < 0.5 && all(P > vec2f(0.0)) && all(P < vec2f(N))) {
+    var fits = 1e9; let q0 = vec2i(floor(P - 0.5)); for (var k = 0; k < 4; k++) { let z = textureLoad(wayWas, clamp(q0 + vec2i(k & 1, k >> 1), vec2i(0), N - 1), 0).z; fits = min(fits, abs(z - w.w)); }
+    if (fits < 0.02 * w.w + 0.03) {
+      let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let F = vec2f(N); let a = f * (-0.5 + f * (1.0 - 0.5 * f)); let b = 1.0 + f * f * (-2.5 + 1.5 * f); let e = f * (0.5 + f * (2.0 - 1.5 * f)); let d = f * f * (-0.5 + 0.5 * f); let be = b + e; let p0 = (t1 - 1.0) / F; let p3 = (t1 + 2.0) / F; let p1 = (t1 + e / be) / F;
+      var h = past(vec2f(p1.x, p0.y), ex) * (be.x * a.y) + past(vec2f(p0.x, p1.y), ex) * (a.x * be.y) + past(p1, ex) * (be.x * be.y) + past(vec2f(p3.x, p1.y), ex) * (d.x * be.y) + past(vec2f(p1.x, p3.y), ex) * (be.x * d.y); h /= (be.x * a.y + a.x * be.y + be.x * be.y + d.x * be.y + be.x * d.y);
+      had = min(textureLoad(old, clamp(vec2i(P), vec2i(0), N - 1), 0).a % 64.0, select(10.0, 40.0, still && !moves)); let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let hy = ycc(max(h.rgb, vec3f(0.0)));
+      let box = sd * select(1.15, 2.6, still && !moves) + 1e-4; let v = hy - mean; let r = abs(v) / box; let o = max(r.x, max(r.y, r.z)); let hc = select(hy, mean + v / o, o > 1.0); had *= select(1.0, 0.6, o > 1.5 && !still); c = mix(hc, now, 1.0 / (had + 1.0));
+    }
+  }
+  let r = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0); textureStore(to, me, vec4f(r.rgb, min(had + 1.0, 63.0))); out_[g.y * S.w + g.x] = r;
 }

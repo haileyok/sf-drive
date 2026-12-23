@@ -24,7 +24,7 @@ export class Movers {
     const r = this.r, d = r.device, s = r.scene, json = s.json, S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST;
     this.back = d.createBuffer({ label: "back", size: (SLOTS + MOST * BONES) * 48, usage: S }); if (!json.movers?.length || new URLSearchParams(location.search).has("nomove")) return;
     const goes = json.moving ?? [], at = new Uint32Array((goes.length * LEVELS + MOST) * 12), f = new Float32Array(at.buffer); this.ready = new Uint8Array(Math.max(1, goes.length) * LEVELS);
-    const set = (i: number, l: number, node: number, tri: number, box: number[]) => { const o = (i * LEVELS + l) * 12; at[o] = node; at[o + 1] = tri; f.set(box.slice(0, 3), o + 4); f.set(box.slice(3, 6), o + 8); this.ready[i * LEVELS + l] = 1; };
+    const set = (i: number, l: number, node: number, tri: number, box: number[], count = 0) => { const o = (i * LEVELS + l) * 12; at[o] = node; at[o + 1] = tri; at[o + 2] = count; f.set(box.slice(0, 3), o + 4); f.set(box.slice(3, 6), o + 8); this.ready[i * LEVELS + l] = 1; };
     goes.forEach((g, i) => { this.meshes.set(g.name, i); if (!s.stream) set(i, 0, g.node, g.tri, g.box); });
     let first = 0;
     const datas = json.movers.map((name) => fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null));   // all at once
@@ -35,7 +35,7 @@ export class Movers {
     }
     if (!this.list.length) return; this.any = true;
     const buf = (label: string, size: number, usage: number) => d.createBuffer({ label, size, usage }), how = buf("how", 32, GPUBufferUsage.UNIFORM | D), meshes = buf("moving meshes", at.byteLength, S | D); this.now = buf("places", SLOTS * 64, S | D);
-    d.queue.writeBuffer(meshes, 0, at); if (s.stream) s.stream.watch((name, l, node, tri, box, body) => { const i = this.meshes.get(name); if (i === undefined || l >= LEVELS) return; if (body) this.bodies[i * LEVELS + l] = body; set(i, l, node, tri, box); d.queue.writeBuffer(meshes, (i * LEVELS + l) * 48, at, (i * LEVELS + l) * 12, 12); });
+    d.queue.writeBuffer(meshes, 0, at); if (s.stream) s.stream.watch((name, l, node, tri, box, body, count) => { const i = this.meshes.get(name); if (i === undefined || l >= LEVELS) return; if (body) this.bodies[i * LEVELS + l] = body; set(i, l, node, tri, box, count); d.queue.writeBuffer(meshes, (i * LEVELS + l) * 48, at, (i * LEVELS + l) * 12, 12); });
     d.queue.writeBuffer(how, 0, new Uint32Array([SLOTS, s.at.inst + json.instances * 8, s.moves, json.instances, s.top, s.at.tlas, 0, 0])); r.begin = [s.top, json.instances, 0, MOST_LIGHTS - MOVING_LIGHTS];
     const code = placeCode, C = GPUShaderStage.COMPUTE, type = (t: GPUBufferBindingType, binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type: t } });
     const layout = d.createBindGroupLayout({ entries: [type("uniform", 0), type("read-only-storage", 1), type("storage", 2), type("read-only-storage", 3), type("storage", 4), type("storage", 5), type("storage", 6), type("storage", 7)] }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });

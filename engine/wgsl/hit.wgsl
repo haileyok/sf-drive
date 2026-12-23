@@ -11,7 +11,7 @@ fn hit_of(f: Found, o: vec3f, d: vec3f, width: f32) -> Hit {
   let back = mat3x3f(r0.xyz, r1.xyz, r2.xyz);
   var h: Hit;
   let po = pa + e1 * f.u + e2 * f.v; h.p = vec3f(dot(m0, vec4f(po, 1.0)), dot(m1, vec4f(po, 1.0)), dot(m2, vec4f(po, 1.0)));
-  h.v = -d; var ng = normalize(back * go); var ns = normalize(back * no); if (bad(ns)) { ns = ng; }
+  h.v = -d; let g_ = back * go; var ng = g_ / max(max(abs(g_.x), max(abs(g_.y), abs(g_.z))), 1e-37); ng = select(-d, normalize(ng), dot(ng, ng) > 1e-6); var ns = normalize(back * no); if (bad(ns)) { ns = ng; }      // a sliver has no normal to speak of
   if (dot(ng, ns) < 0.0) { ng = -ng; }
   h.front = dot(ng, h.v) > 0.0; if (!h.front) { ng = -ng; ns = -ns; }
   let bend = dot(ns, h.v); if (bend < 0.02) { ns = normalize(ns + h.v * (0.02 - bend)); }

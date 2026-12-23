@@ -19,7 +19,7 @@ type Cell = [number, number, number, number, number, number, number, number, num
 type Unit = [number, number, number, number, number, number, number, number, number, number, number, number];
 interface CellsJson { levels: { size: number; from: number }[]; /** the level that does for a first picture of what is near */ first: number; cells: Cell[]; units: Unit[]; packs: number[]; /** the packs' files */ names?: string[]; kinds: number[][]; moving: { name: string; kind: number }[]; /** of units that bend: the first node of each tier of their tree */ tiers?: Record<string, number[]>; most: [number, number, number]; /** where the eye may be: x, z, x, z */ block?: number[] }
 /** What one sees from where one starts, in one small file (engine/tools/opening.mjs): place and compass | its units: place in the file, bytes, corners, triangles, nodes, box | thing or -1 and unit | pictures: number, size, place, bytes */
-type Tell = (name: string, level: number, node: number, tri: number, box: number[], body?: Body) => void;
+type Tell = (name: string, level: number, node: number, tri: number, box: number[], body?: Body, count?: number) => void;
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
 /** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
 export const GENTLE = 1.5;
@@ -29,6 +29,8 @@ const STEP = 8000;
 const HANDED = 4e6;
 /** So many nodes the tree over cells and things may have, and places in the list of what its leaves name. */
 const PIECES = 16384, TABLE = PIECES * 8;
+/** Triangles go by blocks of 128, so that each has its own box (`clusters`, wgsl/cull.wgsl). */
+const whole = (n: number, k: number) => (k === 1 ? Math.ceil(n / 128) * 128 : n);
 const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, the car before it */ LEAVE = 22, /** and what makes the near things as good as the opening shows them: levels 0 to 3 of what one sees within some 15 to 20 m */ FINE = 180;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
@@ -46,7 +48,7 @@ export class Stream {
 
   static async open(device: GPUDevice, base: string, json: SceneJson, eye: [number, number, number], yaw: number): Promise<Stream> {
     const s = new Stream(), file = (f: string) => fetchPacked(`${base}/${f}`); s.base = base; s.device = device; s.gauge = new Gauge(device);
-    const [cells, things, mats, recs, refs, sight, means] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer())), ...["sight.bin", "means.bin"].map((f) => file(f).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0)))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
+    const [cells, things, mats, recs, refs, sight, means] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer())), ...["sight.bin", "means.bin"].map((f) => file(f).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0)))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); json.materials?.forEach((m, i) => { if (/^wires\/(contact|span|power|cable)/.test(m)) s.mats[i * 32 + 1] |= 64; }); s.refs = new Uint32Array(refs);
     if (!new URLSearchParams(location.search).has("noopening")) { const o = await fetch(`${base}/opening.json`).then((r) => (r.ok ? r.json() as Promise<Opening> : null)).catch(() => null); if (o && Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]) < 0.5 && Math.abs(((yaw - o.at[3] + 540) % 360) - 180) < 8) { s.opening = o; s.extra = cells.units.length; for (const u of o.units) cells.units.push([cells.packs.length, ...u] as Unit); } }
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);
     const child = new Set(cells.cells.flatMap((c) => c[8])); cells.cells.forEach((_, i) => { if (!child.has(i)) s.roots.push(i); });
@@ -59,8 +61,8 @@ export class Stream {
     w = Math.ceil(w / 16) * 16; part("masks", Math.ceil(count / 64) * 16); part("mask", (of.size * MASK) / 16); part("means", Math.ceil(pic.size / 4)); s.means = means.byteLength === pic.size * 4 && pic.size ? off.means * 4 : 0; s.masks = { at: off.masks * 16, first: off.mask * 16, of };
     const words = buf("words", w * 16); device.queue.writeBuffer(words, off.masks * 16, new Uint32Array(Math.ceil(count / 64) * 64).fill(0xffffffff)); if (s.means) device.queue.writeBuffer(words, off.means * 16, means); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
     s.scene = { lamps: new Float32Array(0), json: { ...json, instances: s.most, tris: 0, moving: cells.moving.map((m) => ({ name: m.name, node: 0, tri: 0, box: [] })) }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", (R2 + TOP_FREE + PIECES) * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air, masks: off.masks }, textures: [], bytes: 0, top: R2, moves: TABLE, stream: s };
-    s.boxes = buf("boxes of a unit", cells.units.reduce((a, u) => Math.max(a, u[5]), 1) * 32); const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage", "storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type, hasDynamicOffset: !binding } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
-    s.pipes = await Promise.all(["corners", "triangles", "branches", "edges", "grow"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
+    s.clusters = buf("clusters", Math.ceil(R1 / 128) * 32); s.boxes = buf("boxes of a unit", cells.units.reduce((a, u) => Math.max(a, u[5]), 1) * 32); const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage", "storage", "storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type, hasDynamicOffset: !binding } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
+    s.pipes = await Promise.all(["corners", "triangles", "branches", "edges", "grow", "bound"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
     s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) { s.got.push(m); s.waiting += s.j.units[m.unit][2]; } else if ("bytes" in m) { s.bytes += m.bytes; s.clock(m.bytes); } else if ("line" in m) { s.clock(0); s.lines_ += m.line; } else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.asked--; s.way.delete(u); s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
     s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Laid>) => s.show(e.data); { const boxes = new Float32Array(n * 6); cells.units.forEach((u, i) => { for (let k = 0; k < 6; k++) boxes[i * 6 + k] = u[6 + k]; }); s.trees.postMessage({ things: s.things, boxes } satisfies Job, [boxes.buffer]); }
     for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, /^(coupe\/|walkers\/her )/.test(m.name) ? 2 : m.name.startsWith("walkers/") ? 1 : 0]); });
@@ -69,7 +71,7 @@ export class Stream {
   private base = ""; private tell: Tell | null = null;
   /** Calls back for every level of a moving thing that is on the card, now and later. */
   watch(f: Tell) { this.tell = f; for (const m of this.j.moving) this.j.kinds[m.kind].forEach((u, l) => { if (u >= 0 && this.state[u] === HERE) this.told(m.name, l, u); }); }
-  private told(name: string, l: number, u: number) { const p = this.place, q = this.j.units[u], t = this.j.tiers?.[u]; this.tell?.(name, l, p[u * 3 + 2], p[u * 3 + 1], q.slice(6), t && { at: [p[u * 3], p[u * 3 + 1], p[u * 3 + 2]], n: [q[3], q[4], q[5]], tiers: t }); }
+  private told(name: string, l: number, u: number) { const p = this.place, q = this.j.units[u], t = this.j.tiers?.[u]; this.tell?.(name, l, p[u * 3 + 2], p[u * 3 + 1], q.slice(6), t && { at: [p[u * 3], p[u * 3 + 1], p[u * 3 + 2]], n: [q[3], q[4], q[5]], tiers: t }, q[4]); }
   /** Room in the big lists for corners, triangles and nodes that are made on the card. */
   reserve(n: [number, number, number]): [number, number, number] | null { return this.fit(n) as [number, number, number] | null; }
 
@@ -159,7 +161,7 @@ export class Stream {
     this.loaders[p % this.loaders.length].postMessage({ url: new URL(p === this.j.packs.length ? `${this.base}/opening.bin` : `${this.base}/packs/${this.j.names?.[p] ?? p}.bin`, location.href).href, keep: p < this.j.packs.length && this.j.packs[p] < 1.05e6, size: this.j.packs[p] ?? 0, parts: us.map((unit) => { const q = this.j.units[unit]; return { unit, at: q[1], bytes: q[2], n: [q[3], q[4], q[5]] as [number, number, number] }; }) } satisfies Ask);
   }
   /** the unit that is just going onto the card: its bytes, how many of them are there, and the pieces of the work that gives it its full size (step, first, how many, what it costs, how many are left of the step) */
-  /** two for each node of a unit whose tree is being worked out */ private boxes!: GPUBuffer;
+  /** two for each node of a unit whose tree is being worked out */ private boxes!: GPUBuffer; /** boxes round 128 triangles each, for drawing (src/raster.ts) */ clusters!: GPUBuffer; /** triangles of everything that is drawn, in the order of the list, and another number whenever that is another */ counts = new Uint32Array(0); edition = 0;
   private now_: { unit: number; data: ArrayBuffer; raw: GPUBuffer; how: GPUBuffer; group: GPUBindGroup; place: number[]; sent: number; todo: [number, number, number, number, number][]; k: number } | null = null;
   private tookAt = 0;
   /** Puts what has come onto the card, `most` bytes at once, so that no picture comes late for it: large units go in pieces, over several pictures. */
@@ -176,12 +178,12 @@ export class Stream {
         // corners and triangles by blocks of 256, nodes by blocks of 64, what the rays test, then the boxes of the tree from its lowest tier up; what each writes is its cost. Each piece says how much of its
         // step is left from there on, so that pieces side by side can go as one: one after the other they keep only a sliver of the card busy
         const todo: [number, number, number, number, number][] = [], head = new Uint32Array(c.data, 0, 48), piece = (step: number, from: number, all: number, some: number, bytes: number) => { for (let k = 0; k < all; k += some) { const m = Math.min(some, all - k); todo.push([step, from + k, m, (m * bytes) / 4 + (k ? 0 : STEP), all - k]); } };
-        piece(0, 0, n[0], 8192, 32); piece(1, 0, n[1], 8192, 16); piece(2, 0, n[2], 2048, 32); piece(3, 0, n[1], 32768, 48); for (let t = head[1] - 1; t >= 0; t--) piece(4, head[2 + t], (t + 1 < head[1] ? head[3 + t] : n[2]) - head[2 + t], 8192, 128);
+        piece(0, 0, n[0], 8192, 32); piece(1, 0, n[1], 8192, 16); piece(2, 0, n[2], 2048, 32); piece(3, 0, n[1], 32768, 48); piece(5, 0, Math.ceil(n[1] / 128), 1024, 1024); for (let t = head[1] - 1; t >= 0; t--) piece(4, head[2 + t], (t + 1 < head[1] ? head[3 + t] : n[2]) - head[2 + t], 8192, 128);
         const how = d.createBuffer({ size: Math.max(1, todo.length) * 256, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }), h = new Uint32Array(how.getMappedRange()); todo.forEach((t, k) => h.set([...n, S.at.mats, ...place, t[1], t[4]], k * 64)); how.unmap(); const raw = d.createBuffer({ size: c.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-        this.now_ = g = { unit: u, data: c.data, raw, how, place, sent: 0, todo, k: 0, group: d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words, this.boxes].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 48 } })) }) };
+        this.now_ = g = { unit: u, data: c.data, raw, how, place, sent: 0, todo, k: 0, group: d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words, this.boxes, this.clusters].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 48 } })) }) };
       }
       const left = g.data.byteLength - g.sent; if (left) { const n = Math.min(left, Math.max(65536, Math.ceil(Math.min(bytes, most * 8) / 4) * 4)); d.queue.writeBuffer(g.raw, g.sent, g.data, g.sent, n); g.sent += n; most -= n / 8; bytes -= n; if (n < left) break; }
-      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const first = g.k, [step] = g.todo[first]; let n = 0, more = true; while (more && most > 0) { const q = g.todo[g.k]; n += q[2]; most -= q[3]; more = q[2] < q[4]; g.k++; } pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [first * 256]); pass.dispatchWorkgroups(Math.ceil(n / [8192, 8192, 2048, 256, 64][step])); } pass.end(); }
+      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const first = g.k, [step] = g.todo[first]; let n = 0, more = true; while (more && most > 0) { const q = g.todo[g.k]; n += q[2]; most -= q[3]; more = q[2] < q[4]; g.k++; } pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [first * 256]); pass.dispatchWorkgroups(Math.ceil(n / [8192, 8192, 2048, 256, 64, 32][step])); } pass.end(); }
       if (g.k < g.todo.length) break;
       const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.waiting -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.told(m.name, l, u); }
     }
@@ -190,13 +192,13 @@ export class Stream {
   private fit(n: number[]): number[] | null {
     let old: number[] | null = null;
     for (;;) {
-      const p = this.rooms.map((r, k) => r.take(n[k])); if (p.every((v) => v >= 0)) return p; p.forEach((v, k) => { if (v >= 0) this.rooms[k].give(v, n[k]); });
+      const p = this.rooms.map((r, k) => r.take(whole(n[k], k))); if (p.every((v) => v >= 0)) return p; p.forEach((v, k) => { if (v >= 0) this.rooms[k].give(v, whole(n[k], k)); });
       old ??= [...this.onCard].filter((u) => !this.shown.has(u) && !this.building?.units.has(u) && this.used[u] < this.now - 400).sort((a, b) => this.used[b] - this.used[a]); const u = old.pop(); if (u === undefined) return null; this.drop(u);
     }
   }
   /** Where a unit's triangles lie on the card, and how many. */
   triangles(u: number): [number, number] { return [this.place[u * 3 + 1], this.j.units[u][4]]; }
-  private drop(u: number) { const q = this.j.units[u]; this.rooms.forEach((r, k) => r.give(this.place[u * 3 + k], q[3 + k])); this.state[u] = NOT; this.onCard.delete(u); }
+  private drop(u: number) { const q = this.j.units[u]; this.rooms.forEach((r, k) => r.give(this.place[u * 3 + k], whole(q[3 + k], k))); this.state[u] = NOT; this.onCard.delete(u); }
   private shown = new Set<number>();
 
   /** The opening goes when the cells are as good: all there, or one has left the spot and at least the coarse ones near by are there. */
@@ -223,5 +225,5 @@ export class Stream {
     }
     if (!n) return; this.building = { units, triangles, list }; this.drawn.things = count; const b = ask.slice(0, n * PLACE); this.trees.postMessage({ list: b } satisfies Job, [b.buffer]);
   }
-  private show(tree: Laid) { const b = this.building!, S = this.scene, q = this.device.queue; if (tree.nodes.length / 20 > TOP_FREE + PIECES || tree.table.length > S.moves) { console.warn("the tree over the city is too large:", tree.nodes.length / 20, tree.table.length); this.building = null; return; } q.writeBuffer(S.words, S.at.inst * 16, tree.inst); q.writeBuffer(S.words, S.at.tlas * 16, tree.table); q.writeBuffer(S.nodes, S.top * 80, tree.nodes); this.shown = b.units; this.list = b.list; this.drawn.units = b.units.size; this.drawn.triangles = b.triangles; this.building = null; this.shows++; }
+  private show(tree: Laid) { const b = this.building!, S = this.scene, q = this.device.queue; if (tree.nodes.length / 20 > TOP_FREE + PIECES || tree.table.length > S.moves) { console.warn("the tree over the city is too large:", tree.nodes.length / 20, tree.table.length); this.building = null; return; } q.writeBuffer(S.words, S.at.inst * 16, tree.inst); q.writeBuffer(S.words, S.at.tlas * 16, tree.table); q.writeBuffer(S.nodes, S.top * 80, tree.nodes); this.shown = b.units; this.list = b.list; this.counts = Uint32Array.from(b.list, (l) => this.j.units[l[2]][4]); this.edition++; this.drawn.units = b.units.size; this.drawn.triangles = b.triangles; this.building = null; this.shows++; }
 }

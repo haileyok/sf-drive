@@ -53,7 +53,7 @@ const q = new URLSearchParams(location.search);
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(96); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(100); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyMaps?: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private skyNoise!: GPUComputePipeline; private skyWeather!: GPUComputePipeline;
   private skyDraw: GPUBindGroup[] = []; private skyWeatherGroup!: GPUBindGroup; private skyNoiseGroup!: GPUBindGroup; private skyU = new Float32Array(28); private skyCur = 0; private skyTile = 0; private skyTimes = [0, 0, 0]; private skyClock = 0; private skyDt = 1 / 60; private skyWeatherKey = ""; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
@@ -65,8 +65,8 @@ export class Renderer {
   scene!: Scene;
   constructor(readonly device: GPUDevice, readonly families: string[]) {
     const d = device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
-    const l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))] });
-    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] });
+    const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))].map((e) => ({ ...e, visibility: C | V | F })) });
+    const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
     const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
   }
 

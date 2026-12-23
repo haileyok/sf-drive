@@ -112,7 +112,7 @@ fn corner(i: u32) -> vec3f { return bitcast<vec3f>(verts[i * 2u].xyz); }
 }
 @compute @workgroup_size(16) fn stand(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x; if (i >= H.figures) { return; } let f = figs[i]; let o = (f.dst.z - H.firstNode) * 2u; let e = f.dst.w * 3u;
-  meshes[e] = vec4u(f.dst.z, f.dst.y, 0u, 0u); meshes[e + 1u] = bitcast<vec4u>(boxes[o]); meshes[e + 2u] = bitcast<vec4u>(boxes[o + 1u]);
+  meshes[e] = vec4u(f.dst.z, f.dst.y, f.num.y, 0u); meshes[e + 1u] = bitcast<vec4u>(boxes[o]); meshes[e + 2u] = bitcast<vec4u>(boxes[o + 1u]);
   let bone = H.back + f.slot.w * B + 1u; now[f.slot.x] = Slot(f.m, vec4u(f.dst.w + 1u, 0u, 0xffffffffu, select(bone, 0x80000000u | (bone + ((f.first.w - 1u) & 63u)), f.first.w != 0u)));
   if (f.slot.z != 0u) { let h = (i * B + H.head) * 3u; var W: array<vec4f, 3>; let a = bones[h]; let b = bones[h + 1u]; let c = bones[h + 2u]; for (var r = 0u; r < 3u; r++) { let m = f.m[r]; W[r] = m.x * a + m.y * b + m.z * c + vec4f(0.0, 0.0, 0.0, m.w); } now[f.slot.y] = Slot(W, vec4u(f.slot.z, 0u, 0xffffffffu, 0u)); }
 }
