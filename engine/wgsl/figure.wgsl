@@ -16,8 +16,8 @@ struct Fig {
   dst: vec4u,                   // the copy's first corner, triangle, node; w: number among the moving meshes
   slot: vec4u,                  // places of body and head among what moves; the head's mesh + 1; number of the figure, the same from frame to frame
   first: vec4u,                 // first group of 64 corners and of 64 triangles; number of the entry whose bones it hangs on; 1 + three bones by eights of bits: it is a tail (long hair), whose corners say how far down it they are
-  tier: array<vec4u, 3>,        // first node of each tier, from the root on
-  fit: array<vec4u, 3>,         // first group of 64 nodes in each round
+  tier: array<vec4u, 4>,        // first node of each tier, from the root on
+  fit: array<vec4u, 4>,         // first group of 64 nodes in each round
   ground: vec4f,                // the ground under it in its own space: how it rises along x and along z, its height under the origin, how much the legs follow it (0: as the clips have them)
 }
 struct Slot { m: array<vec4f, 3>, what: vec4u }

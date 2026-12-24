@@ -5,7 +5,7 @@ import { LAMP, lampNumbers, type LightJson } from "./lamp";
 import type { Burning } from "./burning";
 import { fetchPacked } from "./packed";
 import { wideTree } from "./tree";
-import { MOST_LIGHTS, MOVING_LIGHTS } from "./most";
+import { BACKS, MOST_LIGHTS, MOVING_LIGHTS } from "./most";
 
 /** Loads a packed scene (engine/tools/pack.ts) into the card's memory. */
 export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; /** in a scene in cells they come as numbers instead (lamps.bin) */ lights?: LightJson[]; movers?: string[]; moving?: { name: string; node: number; tri: number; box: number[] }[] }
@@ -62,7 +62,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
   const small = ["inst", "mats", "recs", "texrefs"], off: Record<string, number> = {}; let w = 0;
   for (const n of small) { off[n] = w; w += Math.ceil(sizes[n] / 16) + spare(n); } const tlas = w; w += moves / 4 + SPARE / 4;
   const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4; const air = w; w += AIR * 2;
-  const words = device.createBuffer({ label: "words", size: w * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const words = device.createBuffer({ label: "words", size: w * 16 + BACKS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   for (const n of small) await pour(`${base}/${n}.bin`, (p, at) => device.queue.writeBuffer(words, off[n] * 16 + at, p), step("shapes"));
   device.queue.writeBuffer(words, tlas * 16, wide.table); const textures: GPUTexture[] = [];
   for (let c = 0; c < json.classes.length; c++) {

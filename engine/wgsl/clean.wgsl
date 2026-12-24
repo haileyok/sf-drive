@@ -43,6 +43,11 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   } }
   // a rare bright find is real light when it keeps coming: the more this place remembers, the more of it is believed
   if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, h0.w / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
+  // And a matt find that lies far outside of what this place has met so far is luck: one ray lights sixteen pixels, and a red lamp found once in a thousand looks stood as a red blot on a face for a second. What comes
+  // again and again widens its own limit: only light met less than about once in forty looks is held back at first (a limit by the mean alone took a third of the light from shady places).
+  // A place without memory takes the measure from four places six pixels off, whose light other rays have found.
+  if (w <= 0.02 || hx.z / w < 4.0) { var ring = 0.0; var some = 0.0; for (var k = 0; k < 4; k++) { let q = vec2u(clamp(vec2i(g.xy) + select(vec2i(0, select(-6, 6, k == 0)), vec2i(select(-6, 6, k == 2), 0), k > 1), vec2i(0), vec2i(n) - 1)); let k3 = (q.y * n.x + q.x) * 3u; if (abs(bitcast<f32>(seen[k3].x) - t) > 0.05 * t) { continue; } ring = max(ring, a[nv + k3].w); some += 1.0; } if (some > 1.0) { hiD = min(hiD, ring * 3.0 + 1e-6); } }
+  if (w > 0.02 && hx.z / w > 6.0) { let m = hx.x / w; hiD = min(hiD, m * 1.5 + 5.0 * sqrt(max(0.0, hx.y / w - m * m))); }
   { let k = min(1.0, (hiD + 1e-6) / max(V0.w, 1e-9)); V0 *= k; V1 = vec4f(V1.xyz * k, V1.w); V2 *= k; } M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
   // sixteen pixels share a ray, so a lucky mirrored find has neighbours as bright as itself: it is measured by those six pixels away, and by what this place remembers
   if (lum(M.rgb) > 0.0) { var ring = 0.0; let odd = i32(env.frame) & 1; for (var k = 0; k < 4; k++) { let e = select(-6, 6, (k & 1) == 1); let o6 = select(select(vec2i(0, e), vec2i(e, 0), k > 1), vec2i(e, select(-6, 6, k > 1)), odd == 1); let q = vec2u(clamp(vec2i(g.xy) + o6, vec2i(0), vec2i(n) - 1)); ring = max(ring, lum(a[(q.y * n.x + q.x) * 3u + 1u].rgb)); }

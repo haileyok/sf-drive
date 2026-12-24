@@ -10,6 +10,7 @@ import { fetchPacked } from "./packed";
 import { TOP_FREE } from "./tree";
 import { ROOM, type Body } from "./figures";
 import { PLACE } from "./tree";
+import { BACKS } from "./most";
 import { MASK, type Masks, type Pic } from "./pictures";
 import { AIR, MOST_LIGHTS, TREE_WORDS, SPARE, type Scene, type SceneJson } from "./scene";
 
@@ -66,7 +67,7 @@ export class Stream {
     // cut-out materials by their picture (the first of a material's 32 words are family, flags, colour), and room for a mask for each such picture
     const of = new Map<number, number[]>(), pic = new Map(((json as SceneJson & { pics?: Pic[] }).pics ?? []).map((p, i) => [((p.class << 16) | p.layer) >>> 0, i])), count = s.mats.length / 32; for (let i = 0; i < count; i++) { const p = s.mats[i * 32 + 1] & 1 ? pic.get(s.mats[i * 32 + 2]) : undefined; if (p !== undefined) (of.get(p) ?? of.set(p, []).get(p)!).push(i); }
     w = Math.ceil(w / 16) * 16; part("masks", Math.ceil(count / 64) * 16); part("mask", (of.size * MASK) / 16); part("means", Math.ceil(pic.size / 4)); s.means = means.byteLength === pic.size * 4 && pic.size ? off.means * 4 : 0; s.masks = { at: off.masks * 16, first: off.mask * 16, of };
-    const words = buf("words", w * 16, GPUBufferUsage.COPY_SRC); device.queue.writeBuffer(words, off.masks * 16, new Uint32Array(Math.ceil(count / 64) * 64).fill(0xffffffff)); if (s.means) device.queue.writeBuffer(words, off.means * 16, means); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
+    const words = buf("words", w * 16 + BACKS, GPUBufferUsage.COPY_SRC); device.queue.writeBuffer(words, off.masks * 16, new Uint32Array(Math.ceil(count / 64) * 64).fill(0xffffffff)); if (s.means) device.queue.writeBuffer(words, off.means * 16, means); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
     s.scene = { lamps: new Float32Array(0), json: { ...json, instances: s.most, tris: 0, moving: cells.moving.map((m) => ({ name: m.name, node: 0, tri: 0, box: [] })) }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", (R2 + TOP_FREE + PIECES) * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air, masks: off.masks }, textures: [], bytes: 0, top: R2, moves: TABLE, stream: s };
     s.clusters = buf("clusters", Math.ceil(R1 / 128) * 32); s.boxes = buf("boxes of a unit", cells.units.reduce((a, u) => Math.max(a, u[5]), 200000) * 32); const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage", "storage", "storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type, hasDynamicOffset: !binding } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges", "grow", "bound"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));

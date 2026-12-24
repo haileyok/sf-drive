@@ -53,6 +53,9 @@ fn learn(p: vec3f, n: vec3f, u: vec2f, e: vec3f, most: u32) {
 var<private> stirred: bool = false;
 /** Which row of what moves tells where this place was one frame ago (+ 1; 0: it stands still): the thing's own, or that of the bone it hangs on most (wgsl/figure.wgsl). */
 fn who_moves(inst: u32, x: u32) -> u32 { if (inst < env.moving) { return 0u; } let b = words[env.at0.x + inst * 8u + 7u].y; return select(select(inst + 1u - env.moving, b + (x & 63u), b != 0u), b & 0x7fffffffu, b >= 0x80000000u); }
+/** Where a point of moving thing `id` (1..; 0: nothing moves) was one frame ago: those rows lie at the end of `words`, copied there in every frame, for a program may read no more than ten lists (src/live.ts). */
+const BACKS = 12288u;
+fn moved_back(p: vec3f, id: u32) -> vec3f { if (id == 0u) { return p; } let k = arrayLength(&words) - BACKS * 3u + (id - 1u) * 3u; let q = vec4f(p, 1.0); return vec3f(dot(bitcast<vec4f>(words[k]), q), dot(bitcast<vec4f>(words[k + 1u]), q), dot(bitcast<vec4f>(words[k + 2u]), q)); }
 fn stirs(inst: u32) -> bool { return inst >= env.moving && words[env.at0.x + inst * 8u + 7u].x != 0u; }
 struct Far { L: vec3f, t: f32, p: vec3f, n: vec3f, some: bool, base: vec3f }
 /** What comes along a ray, with one ray to the sun where it ends and the cell's memory for the rest. `sharp`: the reflection itself will be seen. */
@@ -187,7 +190,7 @@ fn lamps_kept(px: vec2u, x: Spot, S: ptr<function, vec3f>) {
   let mine = kept_at(px, false); noisy[mine] = vec4f(0.0); if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; } let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; }
   let both = x.thin > 0.0 || x.hair;
   // where did this place stand in the last frame, and what did it keep?
-  var own = vec4f(0.0); var known = false; let still = env.live.y < 0.5 && env.more.y < 0.5 && seen[seen_at(px) + 1u].w == 0u; let to = x.p - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); let R = env.wasRight.xyz; let U = env.wasUp.xyz; let c = (vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / max(z, 1e-3) * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw; let far = length(to);
+  var own = vec4f(0.0); var known = false; let id_ = seen[seen_at(px) + 1u].w; let still = env.live.y < 0.5 && env.more.y < 0.5; let long = select(200.0, 40.0, id_ != 0u); let to = moved_back(x.p, id_) - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); let R = env.wasRight.xyz; let U = env.wasUp.xyz; let c = (vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / max(z, 1e-3) * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw; let far = length(to);
   let some = still && z > 0.0; if (some) { let q = vec2i(floor(c)); if (all(q >= vec2i(0)) && all(q < vec2i(env.size.xy)) && same_as(seen_was(vec2u(q)), far, x, 0.02)) { own = noisy[kept_at(vec2u(q), true)]; known = own.w > 0.0; } }
   let phase = (px.x + px.y * 3u + (px.y >> 1u) + u32(env.frame)) & 3u; let anew = !known || (phase & 1u) == 0u; let again = !anew && phase == 1u && own.z > 0.0;
   // the lamp to be asked: v what it weighs, n how many it stands for
@@ -198,7 +201,7 @@ fn lamps_kept(px: vec2u, x: Spot, S: ptr<function, vec3f>) {
       let c = draw_from(tree, x.p, x.ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } let e = worth(u32(c.x), u, x, both); let q = e.l * tree.y / c.y; if (!(q > 0.0)) { continue; }
       v += q; let p = q / v; if (pick < p) { w = e; id = u32(c.x); pick /= p; } else { pick = (pick - p) / (1.0 - p); }
     }
-  } else if (again) { n = min(own.w, 200.0); u = unpacked(own.y); id = u32(own.x); w = worth(id, u, x, both); v = w.l * own.z * n; own = vec4f(0.0); }
+  } else if (again) { n = min(own.w, long); u = unpacked(own.y); id = u32(own.x); w = worth(id, u, x, both); v = w.l * own.z * n; own = vec4f(0.0); }
   else {
     let e = rnd2(); let q = vec2i(floor(c + vec2f(cos(e.x * 2.0 * PI), sin(e.x * 2.0 * PI)) * (2.0 + 18.0 * sqrt(e.y))));
     if (all(q >= vec2i(0)) && all(q < vec2i(env.size.xy)) && same_as(seen_was(vec2u(q)), far, x, 0.05)) { let k = noisy[kept_at(vec2u(q), true)]; n = min(k.w, 40.0); if (k.z > 0.0) { u = unpacked(k.y); id = u32(k.x); w = worth(id, u, x, both); v = w.l * k.z * n; } }
@@ -206,7 +209,7 @@ fn lamps_kept(px: vec2u, x: Spot, S: ptr<function, vec3f>) {
   // what is blocked counts as looked at, but gives nothing
   if (v > 0.0) { if (free(x, w.to)) { w.d *= passed; w.s *= passed; } else { v = 0.0; w.l = 0.0; if (again) { n = 0.0; } } }
   if (own.w > 0.0) {
-    let m = min(own.w, 200.0); n += m;
+    let m = min(own.w, long); n += m;
     if (own.z > 0.0) { let uo = unpacked(own.y); let e = worth(u32(own.x), uo, x, both); let q = e.l * own.z * m; if (q > 0.0) { v += q; if (pick < q / v) { w = e; id = u32(own.x); u = uo; } } }
   }
   if (!(w.l > 0.0) || !(v > 0.0)) { noisy[mine] = vec4f(0.0, 0.0, 0.0, min(n, 200.0)); return; } let W = v / (n * w.l);

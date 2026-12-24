@@ -3,6 +3,7 @@ import placeCode from "../wgsl/place.wgsl?raw";
 import { fetchPacked } from "./packed";
 import { pipeline, type Renderer } from "./renderer";
 import { MOST_LIGHTS, MOVING_LIGHTS } from "./scene";
+import { BACKS } from "./most";
 import { BONES, Figures, MOST, type Body, type People, type Pose } from "./figures";
 
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void; /** somebody whose body bends; `slot` counts figures by themselves, below figures.ts MOST */ figure(slot: number, person: string, m: ArrayLike<number>, tint: number, pose: Pose, /** another head of theirs (a mesh's name; a helmet on) */ head?: string): void }
@@ -22,7 +23,8 @@ export class Movers {
 
   async start(base: string, clock: () => number) {
     const r = this.r, d = r.device, s = r.scene, json = s.json, S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST;
-    this.back = d.createBuffer({ label: "back", size: (SLOTS + MOST * BONES) * 48, usage: S }); if (!json.movers?.length || new URLSearchParams(location.search).has("nomove")) return;
+    if (BACKS !== (SLOTS + MOST * BONES) * 48) throw new Error("most.ts and wgsl/live.wgsl don't know how many things can move");
+    this.back = d.createBuffer({ label: "back", size: BACKS, usage: S | GPUBufferUsage.COPY_SRC }); if (!json.movers?.length || new URLSearchParams(location.search).has("nomove")) return;
     const goes = json.moving ?? [], at = new Uint32Array((goes.length * LEVELS + MOST) * 12), f = new Float32Array(at.buffer); this.ready = new Uint8Array(Math.max(1, goes.length) * LEVELS);
     const set = (i: number, l: number, node: number, tri: number, box: number[], count = 0) => { const o = (i * LEVELS + l) * 12; at[o] = node; at[o + 1] = tri; at[o + 2] = count; f.set(box.slice(0, 3), o + 4); f.set(box.slice(3, 6), o + 8); this.ready[i * LEVELS + l] = 1; };
     goes.forEach((g, i) => { this.meshes.set(g.name, i); if (!s.stream) set(i, 0, g.node, g.tri, g.box); });

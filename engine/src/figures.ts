@@ -15,7 +15,7 @@ export interface Body { at: [number, number, number]; n: [number, number, number
 
 export const MOST: number = 176, BONES: number = 64;
 export const /** room for the bent copies: corners, triangles, nodes */ ROOM: [number, number, number] = [520000, 560000, 170000];
-const WORDS = 80, ROUNDS = 12;
+const WORDS = 88, /** tiers a body's tree may have: her long hair has thirteen, and with room for twelve no ray ever met it */ ROUNDS = 16;
 export class Figures {
   readonly names = new Map<string, number>(); private data = new Float32Array(MOST * WORDS); private u = new Uint32Array(this.data.buffer); private n = 0; private used = [0, 0, 0]; private frame = 1; private how: GPUBuffer; private figs: GPUBuffer; private groups_!: GPUBindGroup[]; private pipes!: GPUComputePipeline[];
   private first = [0, 0, 0]; private clip: Uint32Array; private bones: number; /** thighs and the cloth between the legs for legs() in wgsl/figure.wgsl, by eights of bits */ private legs = 0xffffffff; private head = new Uint32Array(64 * (ROUNDS + 1)); private groups = new Uint32Array(2 + ROUNDS);
@@ -44,14 +44,14 @@ export class Figures {
   }
   begin() { this.n = 0; this.used[0] = this.used[1] = this.used[2] = 0; this.groups.fill(0); }
   /** Is there still room for a copy of this body? */
-  fits(b: Body): boolean { return this.n < MOST && this.used[0] + b.n[0] <= ROOM[0] && this.used[1] + b.n[1] <= ROOM[1] && this.used[2] + b.n[2] <= ROOM[2]; }
+  fits(b: Body): boolean { return this.n < MOST && b.tiers.length <= ROUNDS && this.used[0] + b.n[0] <= ROOM[0] && this.used[1] + b.n[1] <= ROOM[1] && this.used[2] + b.n[2] <= ROOM[2]; }
   /** One figure of this frame (`tint`: its colour set, a number below 16; the person's sets beyond theirs leave its colours as they are). `slot`: its number, the same from frame to frame; `places`: of body and head among what moves; `head`: the head's mesh + 1, 0: none. */
   add(slot: number, person: number, m: ArrayLike<number>, tint: number, p: Pose, b: Body, places: number, head: number, /** entry of the figure whose tail this is */ of = -1): number {
     const i = this.n++, o = i * WORDS, { data, u, clip, groups, used, first } = this; for (let k = 0; k < 12; k++) data[o + k] = m[k]; let round = 0;
     for (let k = 0; k < 3; k++) { const c = (p.clip[k] ?? 0) * 3, s = p.share[k] ?? 0; u[o + 12 + k] = clip[c]; u[o + 16 + k] = clip[c + 1]; if (clip[c + 2]) round |= 1 << k; data[o + 20 + k] = p.at[k] ?? 0; data[o + 24 + k] = s; } u[o + 15] = round; u[o + 19] = person; data[o + 28] = p.lean[0]; data[o + 29] = p.lean[1]; data[o + 30] = p.look[0]; data[o + 31] = p.look[1];
     for (let k = 0; k < 3; k++) { u[o + 32 + k] = b.at[k]; u[o + 36 + k] = b.n[k]; u[o + 40 + k] = first[k] + used[k]; used[k] += b.n[k]; } const t = b.tiers, T = t.length; u[o + 35] = tint; u[o + 39] = T; u[o + 43] = this.mesh + i; u[o + 44] = places; u[o + 45] = places + 1; u[o + 46] = head; u[o + 47] = slot;
-    const g = p.ground; if (g && g[3] > 0) { const s = Math.hypot(m[0], m[4], m[8]) || 1, ux = m[0] / s, uz = m[8] / s, wx = m[2] / s, wz = m[10] / s; data[o + 76] = g[0] * ux + g[1] * uz; data[o + 77] = g[0] * wx + g[1] * wz; data[o + 78] = g[2] / s; data[o + 79] = Math.min(1, g[3]); } else data[o + 76] = data[o + 77] = data[o + 78] = data[o + 79] = 0;
-    const q = this.json.tail; u[o + 50] = of < 0 ? i : of; u[o + 51] = of < 0 || !q ? 0 : 1 + (q[0] | (q[1] << 8) | (q[2] << 16)); u[o + 48] = groups[0]; u[o + 49] = groups[1]; groups[0] += (b.n[0] + 63) >> 6; groups[1] += (b.n[1] + 63) >> 6; for (let k = 0; k < ROUNDS; k++) { u[o + 52 + k] = k < T ? t[k] : 0; u[o + 64 + k] = groups[2 + k]; if (k < T) { const q = T - 1 - k; groups[2 + k] += ((q + 1 < T ? t[q + 1] : b.n[2]) - t[q] + 31) >> 5; } }
+    const g = p.ground; if (g && g[3] > 0) { const s = Math.hypot(m[0], m[4], m[8]) || 1, ux = m[0] / s, uz = m[8] / s, wx = m[2] / s, wz = m[10] / s; data[o + 84] = g[0] * ux + g[1] * uz; data[o + 85] = g[0] * wx + g[1] * wz; data[o + 86] = g[2] / s; data[o + 87] = Math.min(1, g[3]); } else data[o + 84] = data[o + 85] = data[o + 86] = data[o + 87] = 0;
+    const q = this.json.tail; u[o + 50] = of < 0 ? i : of; u[o + 51] = of < 0 || !q ? 0 : 1 + (q[0] | (q[1] << 8) | (q[2] << 16)); u[o + 48] = groups[0]; u[o + 49] = groups[1]; groups[0] += (b.n[0] + 63) >> 6; groups[1] += (b.n[1] + 63) >> 6; for (let k = 0; k < ROUNDS; k++) { u[o + 52 + k] = k < T ? t[k] : 0; u[o + 68 + k] = groups[2 + k]; if (k < T) { const q = T - 1 - k; groups[2 + k] += ((q + 1 < T ? t[q + 1] : b.n[2]) - t[q] + 31) >> 5; } }
     return i;
   }
   /** Bends them all; to be sent before what moves gets its places. */
