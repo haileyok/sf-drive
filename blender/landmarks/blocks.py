@@ -86,8 +86,9 @@ class Block:
             top(kind, r, z)
         core = self.core if core is None else core
         if core:
-            core_body(B, [(P, z) for P, z, _ in parts], core, core_tint or self.core_tint)
+            core_body(B, [(P, z) for P, z, _ in parts], core, core_tint or self.core_tint, hollow=self.hollow)
 
+    hollow = None                       # (height, inset) of the core behind display windows
     core, core_tint = .65, None         # a script may set D.core = 0 (none) or another inset, D.core_tint the wall's colour
 
 
@@ -95,16 +96,19 @@ CORE = lambda: plain("lm_core", "#ffffff", .85, 0)
 SHADE = raw("#59646f")          # glass in shade, linear (0.10, 0.13, 0.16)
 
 
-def core_body(B, parts, inset=.65, tint=None, low=-.25, mat=None):
+def core_body(B, parts, inset=.65, tint=None, low=-.25, mat=None, hollow=None):
     """the closed body behind the fronts: a prism per setback, `inset` behind the outer face (30 cm behind the deepest glass), closed on top just under
     each roof. Near by nothing sees it; from 400 m on, when the panes are gone, it is what stays (lumps.ts makes far shapes coarse)"""
     from shapely.ops import unary_union
     from shapely.geometry.polygon import orient
     mat = mat or CORE()
     hs = sorted({round(z, 2) for _, z in parts})
-    below = low
+    if hollow and hollow[0] < hs[0] - .5:                 # (height, inset): up to there further in, behind the boxes of the display windows (vitrines.py)
+        hs = [hollow[0]] + hs
+    below, usual = low, inset
     with B.paint(tint or SHADE, 0):
         for h in hs:
+            inset = hollow[1] if hollow and h == hollow[0] else usual
             R = unary_union([P.buffer(.02, join_style=2) for P, z in parts if z >= h - .01])
             Q = R.buffer(-inset - .02, join_style=2).simplify(.15)
             top = h - .12

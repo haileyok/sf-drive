@@ -10,6 +10,7 @@ from blocks import *  # noqa
 from vitrines import vitrine
 
 D = block("post_powell_store")
+D.hollow = (6.1, 1.8)          # behind the display windows, 1.4 m deep
 S = D.site
 PARTS = layered(D, least=60.0, names=["store", "plant"])
 PALE = col("#d6cfc2")

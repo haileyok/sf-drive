@@ -11,6 +11,7 @@ from blocks import *  # noqa
 from vitrines import vitrine
 
 D = block("o_farrell_store")
+D.hollow = (6.1, 1.8)          # behind the display windows, 1.4 m deep
 S = D.site
 PARTS = layered(D, least=80.0, names=["store", "step1", "step2", "step3", "plant", "plant"])
 CREAM = col("#d9d0bd")
