@@ -535,7 +535,7 @@ fn alto_at(q: vec2f) -> f32 {                                            // alto
     let li = sun_through(RB + 9.0, sun.y); let cv = li * (0.7 * hg(c, 0.8) + 0.3 * hg(c, 0.3) + 0.02) + many(9.0, sun.y) * 1.4;
     L = mix(L, L * 0.85 + late * cv * exp(-0.35 / max(d.y, 0.05) * vec3f(0.10, 0.18, 0.38)), clamp(a, 0.0, 0.6));
   }
-  let alto = S.cloud.x * (1.1 * K.z + 0.25 * K.y);
+  let alto = S.cloud.x * (1.1 * K.z + 0.25 * K.y + 0.75 * high_only());      // beside the veil alone, too: rippled patches, without the afternoon's heaps
   if (d.y > 0.01 && alto > 0.0) {                                        // altocumulus, 4 km up: thicker, so lit on the side towards the sun and grey behind
     let t = (sqrt(r * r * d.y * d.y + 2.0 * r * 4.0) - r * d.y); let q = d.xz * t + S.cloud.w * 3.0 + drift() * 1.4;
     let fw = smoothstep(4.0, 1.5, t * PX / 0.15);                         // the cloudlets blur into a sheet where a texel is near their size
