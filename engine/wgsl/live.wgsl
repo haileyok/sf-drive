@@ -111,6 +111,13 @@ fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside:
 /** On a slow card (`env.mode` above 1) what panes and lacquer mirror faintly is asked by every other pixel only, the black squares of a board in one frame, the white ones in the next: on Apple's cards rays are
  *  more than half of all work, and half of them went there. The neighbours that did ask stand in (fill.wgsl). */
 fn rests(px: vec2u) -> bool { return env.mode > 1.5 && env.live.y < 0.5 && ((px.x + px.y + u32(env.frame)) & 1u) == 1u; }
+/** For how many frames more a place that has just come into sight (behind a car that drives on, somebody who walks by, at the picture's edge) sends a ray of its own in every frame, 3 at first: one for sixteen pixels in
+ *  every second frame said too little, the smoothing filled it with what was round it, and a driving car hovered over a bright road. */
+fn newness(t: f32, d: vec3f, ng: vec3f, id: u32) -> u32 {
+  if (env.live.y > 0.5) { return 3u; } let to = moved_back(env.eye.xyz + d * t, id) - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); if (z <= 1e-3) { return 3u; } let R = env.wasRight.xyz; let U = env.wasUp.xyz; let far = length(to);
+  let q = vec2i(floor((vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / z * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw)); if (any(q < vec2i(0)) || any(q >= vec2i(env.size.xy))) { return 3u; }
+  let j = seen_was(vec2u(q)); let g = seen[j]; let w = seen[j + 1u]; if (abs(bitcast<f32>(g.x) - far) > 0.04 * far + 0.02 || (w.w != 0u) != (id != 0u) || dot(from_oct(g.z), ng) < select(0.8, 0.2, id != 0u)) { return 3u; } let age = (w.z >> 6u) & 3u; return select(age - 1u, 0u, age == 0u);
+}
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = seen_at(g.xy); sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
   telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var inside = false; var glows = false; var under = 0.0;
@@ -129,7 +136,7 @@ fn rests(px: vec2u) -> bool { return env.mode > 1.5 && env.live.y < 0.5 && ((px.
     if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { if (rest && lum(T) * Fc < 0.3) { unasked = true; } else { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
     A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
-    B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | select(0u, 4u, s.through.b * s.base.g < s.through.g * s.base.b * 0.8) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), who_moves(f.inst, h.x));
+    B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | select(0u, 4u, s.through.b * s.base.g < s.through.g * s.base.b * 0.8) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), who_moves(f.inst, h.x)); B.z |= newness(t, d, h.ng, B.w) << 6u;
     break;
   }
   through_ = false; if (tolds > 0u) { note(); }
@@ -170,7 +177,7 @@ fn spot(px: vec2u) -> Spot {
   let s1 = seen[at + 1u]; let a = unpack4x8unorm(s0.w); let f0 = unpack4x8unorm(s1.x); x.thin = unpack4x8unorm(s1.y).w; x.p = env.eye.xyz + x.d * x.t; x.ng = from_oct(s0.z); x.s = surface_of(a.rgb * a.rgb, from_oct(s0.y), a.w); x.hair = (s1.z & 2u) != 0u; if (x.hair) { x.s.hair = x.s.n; x.s.n = x.ng; }
   let ar = max(x.s.rough * x.s.rough, 0.002); x.k.a2 = ar * ar; x.k.f0 = f0.rgb * f0.rgb; let ab = env_ab(x.s.rough, max(dot(x.s.n, -x.d), 1e-3)); x.k.comp = 1.0 + x.k.f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); x.k.sigma = x.s.rough * 0.5; x.to_spec = select(1.0 / max(x.k.f0 * ab.x + ab.y * edge(x.k.f0), vec3f(0.002)) / x.k.comp, vec3f(1.0), x.hair);
   x.tint = select(vec3f(1.0), LEAF, (s1.z & 4u) != 0u); x.inside = (s1.z & 1u) != 0u; x.o = away(x.p + x.ng * f32((s1.z >> 17u) & 0x3fffu) * 1e-5, x.ng);
-  x.own = x.hair || x.thin > 0.0 || x.s.rough < 0.3 || env.live.y > 0.5;                              // smooth, thin and new things get a ray of their own
+  x.own = x.hair || x.thin > 0.0 || x.s.rough < 0.3 || (s1.z & 0xc0u) != 0u;                              // smooth, thin and new things get a ray of their own
   return x;
 }
 // --- lamps that are remembered (after Bitterli et al. 2020, "Spatiotemporal Reservoir Resampling"): a pixel keeps the lamp that reached it, with how much it stood for; in the next frame

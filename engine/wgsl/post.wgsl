@@ -64,7 +64,7 @@ fn eased(g: vec2u, c0: vec3f) -> vec3f {
 /** about how bright the eye finds it */
 fn eye(c: vec3f) -> f32 { let l = lum(c); return sqrt(l / (1.0 + l)); }
 fn calm(u: vec2f) -> vec4f { let c = textureSampleLevel(from_, smp, u, 0.0).rgb; return vec4f(c, 1.0) / (1.0 + lum(c)); }
-/** What the film sees while the shutter is open, a hundred and tenth of a second and at most half of a frame (P.mode, thousandths of a frame): along the way each place has gone. She, whom the camera follows, stays sharp, and what runs past behind her takes nothing from her. */
+/** What the film sees while the shutter is open, a two hundredth of a second and at most a third of a frame, for more hides what there is to see (P.mode, thousandths of a frame): along the way each place has gone. She, whom the camera follows, stays sharp, and what runs past behind her takes nothing from her. */
 fn smeared(g: vec2u) -> vec3f {
   let c0 = eased(g, textureLoad(from_, g, 0).rgb); let D = textureDimensions(way); if (D.x < 2u) { return c0; } let me = textureLoad(way, g, 0); let l0 = length(me.xy) * f32(P.mode) * 0.001; if (!(l0 > 1.2)) { return c0; }
   let l = min(l0, f32(D.x) * 0.03); let m = me.xy * (f32(P.mode) * 0.001) * (l / l0); let n = i32(clamp(l / 3.0, 4.0, 14.0)); let r = fract(52.9829189 * fract(dot(vec2f(g), vec2f(0.06711056, 0.00583715)))); let F = vec2f(D); var c = c0; var w = 1.0;
