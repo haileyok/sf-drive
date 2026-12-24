@@ -280,8 +280,8 @@ export class Stream {
     // Near by it goes first; what it shows from 150 m on stays until the real distance has come: on a slow line the whole skyline was gone for ten seconds.
     if (left.all || this.coming) { if (away && !left.near && (left.soon < 5e5 || way > (this.slow ? 14 : 7))) this.leaving = true; if (this.leaving && (!this.lacks || way > 90)) this.opening = null; } else if (!this.asked && !this.got.length) this.opening = null;
   }
-  /** Is a cell there as it should look from here, with all that stands on it but the heaviest? */
-  private whole(i: number): boolean { const c = this.j.cells[i]; if (c[0] > 2 || (c[0] === 2 && this.away(c) < this.straight)) return false; for (let k = c[6]; k < c[6] + c[7]; k++) { const l = this.j.kinds[this.thingsU[k * 16 + 12]], u = l[c[0]]; if (u >= 0 && this.state[u] !== HERE && this.j.units[u][2] < 6e5 && !l.some((q, m) => m < c[0] && q >= 0 && this.state[q] === HERE)) return false; } return true; }
+  /** May a cell take the place of the opening's copy of it? Its walls, ground and letters do at once; what stands on it does so one by one (build). */
+  private whole(i: number): boolean { const c = this.j.cells[i]; return c[0] < 2 || (c[0] === 2 && this.away(c) >= this.straight); }
   /** Does a cell lie aside of what the opening shows? */
   private aside(c: Cell): boolean { const o = this.opening!, a = [Math.sin((o.at[3] * Math.PI) / 180), Math.cos((o.at[3] * Math.PI) / 180)]; for (const x of [c[1], c[3]]) for (const z of [c[2], c[4]]) { const dx = x - o.at[0], dz = z - o.at[2]; if (dx * a[0] + dz * a[1] > 0.62 * Math.hypot(dx, dz)) return false; } return !(o.at[0] > c[1] - 8 && o.at[0] < c[3] + 8 && o.at[2] > c[2] - 8 && o.at[2] < c[4] + 8); }
 
@@ -289,9 +289,9 @@ export class Stream {
   private build(cells: number[]) {
     const U = this.thingsU, T = this.things, ask = new Int32Array(this.most * PLACE), at = new Float32Array(ask.buffer), units = new Set<number>(), list: [number, number, number][] = []; let n = 0, triangles = 0, count = 0;
     const put = (k: number, u: number, i: number, x = 0, z = 0) => { const o = n * PLACE; ask[o] = k; ask[o + 1] = u; ask[o + 2] = this.place[u * 3 + 2]; ask[o + 3] = this.place[u * 3 + 1]; at[o + 4] = x; at[o + 5] = z; units.add(u); triangles += this.j.units[u][4]; list.push([i, k, u]); n++; if (k >= 0) count++; };
-    // The opening holds only what one sees from where one stands at first: from further on its cars are shards. So each stretch of street that is there itself takes the place of its copy.
+    // The opening holds only what one sees from where one stands at first: from further on its cars and letters are shards. So each stretch of street that is there itself takes the place of its copy, and then
+    // each car and plant that has come the place of its own.
     const own = this.opening ? cells.filter((i) => !this.aside(this.j.cells[i]) && ((this.leaving && this.away(this.j.cells[i]) < 150) || this.whole(i))) : [], real = new Set(own), inside = (x: number, z: number) => own.some((i) => { const c = this.j.cells[i]; return x >= c[1] && x < c[3] && z >= c[2] && z < c[4]; });
-    if (this.opening) for (const [k, u] of this.opening.list) { const q = this.j.units[this.extra + u]; if (!own.length || !(k < 0 ? inside((q[6] + q[9]) / 2, (q[8] + q[11]) / 2) : inside(T[k * 16 + 3], T[k * 16 + 11]))) put(k < 0 ? -1 : k, this.extra + u, -1); }
     // What isn't there yet hides what stands on the same spot and is smaller: a parked car's wheels are kinds of their own, shared by many cars, and stood in the street without a car.
     const some: [number, number, number][] = [], gaps = new Map<number, number[]>(), size = (l: number[]) => { for (const u of l) if (u >= 0) return this.j.units[u][4]; return 0; }, spot = (x: number, z: number) => Math.floor(x / 4) * 65536 + Math.floor(z / 4);
     for (const i of cells) {
@@ -305,6 +305,12 @@ export class Stream {
         if (l[c[0]] === -1) continue; if (u >= 0) { some.push([k, u, i]); continue; }
         if (c[0] < 4) { const X = T[k * 16 + 3], Z = T[k * 16 + 11], s = spot(X, Z), g = gaps.get(s); if (g) g.push(X, Z, size(l)); else gaps.set(s, [X, Z, size(l)]); }
       }
+    }
+    if (this.opening) {
+      const place = (k: number) => `${Math.round(T[k * 16 + 3] * 20)} ${Math.round(T[k * 16 + 7] * 20)} ${Math.round(T[k * 16 + 11] * 20)}`, come = new Set(own.length ? some.map(([k]) => place(k)) : []), o = this.opening.at;
+      // a copy has only the sides one saw from the first spot: whoever has gone more than some twelve degrees round it sees shards, and then rather nothing till the thing itself is there
+      const round = (x: number, z: number) => { const ax = o[0] - x, az = o[2] - z, bx = this.at[0] - x, bz = this.at[2] - z; return ax * bx + az * bz < 0.978 * Math.hypot(ax, az) * Math.hypot(bx, bz); };
+      for (const [k, u] of this.opening.list) { const q = this.j.units[this.extra + u]; if (k < 0 ? !own.length || !inside((q[6] + q[9]) / 2, (q[8] + q[11]) / 2) : !come.has(place(k)) && !((this.leaving || round(T[k * 16 + 3], T[k * 16 + 11])) && inside(T[k * 16 + 3], T[k * 16 + 11]))) { if (n >= this.most) break; put(k < 0 ? -1 : k, this.extra + u, -1); } }
     }
     for (const [k, u, i] of some) {
       if (n >= this.most) break;
