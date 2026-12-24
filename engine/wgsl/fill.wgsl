@@ -44,6 +44,16 @@ fn nook(g: vec2u, p: vec3f, n: vec3f, one: f32) -> f32 {
   for (var k = 0; k < 10; k++) { let a = (f32(k) + r) * 2.3999632 + r * 6.2831853; let q = vec2i(g) + vec2i(round(vec2f(cos(a), sin(a)) * (1.0 + (most - 1.0) * pow((f32(k) + r) * 0.1, 1.6)))); if (any(q < vec2i(0)) || any(q > last)) { continue; } let d = stands(q) - p; let l2 = dot(d, d); let f = max(0.0, 1.0 - l2 / R2); o += f * max(0.0, dot(d, n) * inverseSqrt(l2 + 1e-8) - 0.12); }
   return clamp(1.0 - o * 0.27, 0.12, 1.0);
 }
+/** No edge that was built is razor sharp: within half a centimetre of one the surface leans over towards where it falls away, and catches the light there that neither of its two faces has. Looks at eight
+ *  places round this one; xyz: how far to lean, w: how much of an edge it is. */
+const ROUND = 0.0055;
+fn edge_of(g: vec2u, p: vec3f, n: vec3f, one: f32) -> vec4f {
+  let r = ROUND / one; if (r < 0.8) { return vec4f(0.0); } let last = vec2i(env.full.xy) - 1; let some = smoothstep(0.8, 1.6, r); let far = min(r, 14.0); let turn = dither(g) * 0.785398; var o = vec4f(0.0);
+  for (var k = 0; k < 8; k++) { let a = f32(k) * 0.785398 + turn; let q = vec2i(g) + vec2i(round(vec2f(cos(a), sin(a)) * max(far, 1.0))); if (any(q < vec2i(0)) || any(q > last)) { continue; } let d = stands(q) - p; let h = dot(d, n); let side = d - n * h; let l = length(side); if (l < 1e-6) { continue; }
+    // falls away: another face of the same thing, or its rim before something further off
+    let fall = clamp((-h - 0.12 * l) / (l + 1e-5), 0.0, 1.0); o += vec4f(side / l * fall, fall); }
+  return o * (some / 8.0);
+}
 /** Does something close by stand before the sun? The traced shadow is as wide as a traced pixel at its edge, and gone where a chair's foot meets the ground. */
 fn sun_free(g: vec2u, p: vec3f, n: vec3f, one: f32) -> f32 {
   let L = env.sun.xyz; if (dot(n, L) <= 0.02 || one > 0.03) { return 1.0; } let long = min(0.45, one * 90.0); let r = dither(g + 17u); let last = vec2i(env.full.xy) - 1; let o = p + n * (one * 1.5 + 0.002); let R = env.right.xyz / dot(env.right.xyz, env.right.xyz); let U = env.up.xyz / dot(env.up.xyz, env.up.xyz);
@@ -66,7 +76,11 @@ const PART = 0u; const GROUND = 1u; const BULBS = false;
   // the triangle, and where in it this pixel's ray meets it
   let f = drawn(v0, eye, d);
   if (PART != 0u && (words[env.at0.y + tris[f.tri].w * 8u].x == GROUND) != (PART == 1u)) { return; }
-  let t = f.t; let h = hit_of(f, eye, d, env.up.w * env.more.x * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let hair = is_hair(s); let nn = select(s.n, s.hair, hair); let p = eye + d * t; let own = env.up.w * t;
+  let t = f.t; let h = hit_of(f, eye, d, env.up.w * env.more.x * t); let m = material(h.mat); var s = surface(h, m); let v = h.v; let hair = is_hair(s); var nn = select(s.n, s.hair, hair); let p = eye + d * t; let own = env.up.w * t; let m1 = own * env.more.x; let ns = select(-h.ns, h.ns, dot(h.ns, d) < 0.0); let solid = !glass && !hair && lum(s.through) <= 0.0;
+  if (solid && m1 < ROUND * 1.25 && f.inst < env.moving) {
+    let e = edge_of(g.xy, p - eye, select(-h.ng, h.ng, dot(h.ng, d) < 0.0), m1); if (e.w > 0.0) { nn = normalize(nn + e.xyz * 1.5);
+      // there paint is rubbed off first, and stone is chipped: in places, not all along
+      let w0 = (p + ORIGIN) * 9.0; let rub = smoothstep(0.1, 0.32, e.w) * smoothstep(0.5, 0.72, noise3(w0) * 0.65 + noise3(w0 * 5.3) * 0.35) * smoothstep(0.25, 0.5, s.rough) * (1.0 - s.metal); s.base = mix(s.base, mix(s.base, vec3f(lum(s.base)), 0.45) * 1.25 + 0.03, rub * 0.7); s.rough = mix(s.rough, max(s.rough, 0.8), rub); } }
   let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y * edge(f0); let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   // light: from the nine traced pixels round it, as far as they lie on the same surface; where hardly one does (the edge of a board, a window bar) from all of them, those that face the same way most: from the
   // nearest alone such edges came out dotted, light and dark
@@ -84,7 +98,7 @@ const PART = 0u; const GROUND = 1u; const BULBS = false;
   if (ws > 0.05) { D *= 1.0 / ws; M /= ws; } else if (w2 > 1e-6) { let k = ws / 0.05; D = D2 * ((1.0 - k) / w2) + D * (k / max(ws, 1e-9)); M = mix(M2 / w2, M / max(ws, 1e-9), k); } else { D = nd; M = nm; } if (wa > 1e-6) { add /= wa; T /= wa; } else { add = na * select(0.0, 1.0, near < 1e8); T = select(vec3f(1.0), nT, glass); } stirred = stirred || M.w > 0.015; var sunny = D[1].w; let face = select(-h.ng, h.ng, dot(h.ng, d) < 0.0);
   // light goes into skin and comes out beside, red the furthest: red sees less of its pores and folds, blue the most
   let round_ = select(-h.ns, h.ns, dot(h.ns, d) < 0.0); let k_ = clamp(s.skin, 0.0, 1.0) * 0.6; var dl = falls_on(D, normalize(mix(nn, round_, k_)), normalize(mix(nn, round_, k_ * 0.5)), nn, face) * one; var ml = M.rgb * one; if (hair && hw > 0.0) { ml = hl / hw * one * clamp(s.base / max(hb / hw, vec3f(1e-3)), vec3f(0.35), vec3f(2.6)); }      // the traced hairs' light has their colours in it: this one has its own, or a head of hair is a smear
-  if (!glass && !hair && t < 90.0) { let m1 = own * env.more.x; let ns = select(-h.ns, h.ns, dot(h.ns, d) < 0.0); let o = mix(nook(g.xy, p - eye, ns, m1), 1.0, thin * 0.5);
+  if (!glass && !hair && t < 90.0) { let o = mix(nook(g.xy, p - eye, ns, m1), 1.0, thin * 0.5);
     // what is shut in gets some light back from its own walls, the more the lighter they are (Jimenez et al. 2016)
     let b1 = s.base; dl *= max(vec3f(o), ((o * (2.0404 * b1 - 0.3324) + (-4.7951 * b1 + 0.6417)) * o + (2.7552 * b1 + 0.6903)) * o); ml *= mix(1.0, o, 0.35 + 0.5 * s.rough); if (sunny > 0.02) { sunny *= sun_free(g.xy, p - eye, ns, m1); } }
   let matt = dl / PI * base * (1.0 - all) + ml * all * comp; var c = select(matt + far_lamps(p, h.ng) / PI * base * (1.0 - all), select(dl / PI * s.base, ml, someHair), hair);      // a hair whose neighbours were all something else has at least their light

@@ -133,7 +133,7 @@ fn ground_wet(s0: Surface, h: Hit, soak: f32, depth: f32) -> Surface {
 // (a factor, mean 1), h height (0 in the gaps), v how much of it the pixel sees (fp: its footprint, metres)
 struct GroundGrit { f: vec3f, n: vec2f, r: f32, h: f32, v: f32 }
 fn ground_grit(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
-  let vis = 1.0 - smoothstep(0.003, 0.009, fp);
+  let vis = 1.0 - smoothstep(0.003, 0.0085, fp);            // fp: along its longer side, or a low look at the road draws ripples
   if (vis <= 0.0) { return GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, 0.0); }
   let C = 0.0095; let P = 4096.0 * C;                       // a cell per stone; the pattern repeats after 39 m, in whole cells
   let q = (uv - P * floor(uv / P)) / C; let i = floor(q);
@@ -187,7 +187,7 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   var rough = l.r * m.rough;
   // close up the stones themselves: more of them bare where the road is old and in the wheel paths, fewer in fresh patches
   let fp = sqrt(length(h.ddx) * length(h.ddy));
-  let g = ground_grit(h.uv, fp, clamp(0.25 + 0.4 * age + 0.6 * mp.r - 0.2 * fresh, 0.1, 0.9));
+  let g = ground_grit(h.uv, max(length(h.ddx), length(h.ddy)), clamp(0.25 + 0.4 * age + 0.6 * mp.r - 0.2 * fresh, 0.1, 0.9));
   col *= g.f; l.n = l.n * (1.0 - 0.5 * g.v) + g.n; rough *= g.r; l.h = mix(l.h, g.h, 0.25 * g.v);
   // tyre polish: lighter, smoother; grime: browner, darker, rougher
   col *= 1.0 + 0.18 * mp.r;
@@ -801,11 +801,17 @@ fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
   return ground_wet(s, h, m.p[11], depth);
 }
 
+// A steep face (the side of a slab, the edge of a tree's bed): the plan's pictures would be drawn out down it like a bar code. It gets them along itself and upwards.
+fn ground_upright(h0: Hit) -> Hit {
+  var h = h0; let a = normalize(vec3f(-h.ng.z, 0.0, h.ng.x)); let w = ground_world(h); h.uv = vec2f(dot(w, a), w.y); h.ddx = vec2f(h.px, 0.0); h.ddy = vec2f(0.0, h.px / max(abs(dot(h.ng, h.v)), 0.2)); h.t = a; h.b = vec3f(0.0, 1.0, 0.0); return h;
+}
 fn surface_ground(h0: Hit, m: Material) -> Surface {
-  let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; if (kind == 7u || kind >= 10u) { h = ground_plan_hit(h0); }
+  let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; let own = kind == 4u || kind == 8u || kind == 9u;
+  // where a picture lies follows from the place itself: at rounded edges the corners' own numbers were half plan, half wall, and drew the picture out into streaks
+  var laid = h0; if (abs(h0.ng.y) < 0.5) { laid = ground_upright(h0); } else { laid = ground_plan_hit(h0); } if (!own) { h = laid; }
   // units: each lays its own piece of the scans (moved by its number, 37 m apart)
   var unit: GroundUnit; if (kind == 12u) { unit = ground_units(h, h0.uv); h.uv += (hash2(vec3f(unit.id, 3.0)) - 0.5) * 74.0; }
-  ground_layers(h, m, select(kind, 2u, kind == 10u || kind == 12u || kind == 13u));
+  if (kind == 8u) { laid = h; } else if (!own) { laid = h; } ground_layers(laid, m, select(kind, 2u, kind == 10u || kind == 12u || kind == 13u));
   let none = GroundJoint(0.0, 0.0, 1.0, 0.0);
   if (kind == 1u || kind == 3u || kind == 7u) {
     // under paint and tar lies the asphalt exactly as the road beside it is laid: where the paint has gone it is that asphalt
