@@ -57,7 +57,7 @@ const kinds: Kind[] = [], kindOf = new Map<number, number>(), things: { k: numbe
 for (let i = still ? 1 : 0; i < P.length / 16; i++) { const m = P[i * 16 + 12]; largest.set(m, Math.max(largest.get(m) ?? 0, scaleOf(i * 16))); }
 for (let i = still ? 1 : 0; i < P.length / 16; i++) {
   const o = i * 16, m = P[o + 12]; let k = kindOf.get(m);
-  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp('kind 6', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, size: across(l), shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
+  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp(l.mats.some((m) => K.mid[m] === 2 || K.mid[m] === 5) ? 'kind 7' : 'kind 6', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, size: across(l), shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
   kinds[k].uses++; find(PF[o + 3], PF[o + 11]).things.push(things.length); things.push({ k, at: PF.slice(o, o + 12), x: P[o + 13], tint: P[o + 14] });
 }
 say(`${(still / 1e6).toFixed(2)} M triangles that stand still, ${things.length} things of ${kinds.length} kinds`);
