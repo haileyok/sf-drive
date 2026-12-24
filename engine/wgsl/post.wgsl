@@ -49,7 +49,7 @@ var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 2
 /** Film: colours lean on each other a little, then every layer answers for itself, softly at both ends; so very bright colours run to white by themselves. Gives linear light. */
 fn film(c0: vec3f) -> vec3f {
   let c1 = max(c0, vec3f(0.0)); let c = c1 * 0.925 + vec3f(c1.r + c1.g + c1.b) * 0.025; const N = 1.52; const K = 0.266;       // steepness, and where the middle lies: 0.18 becomes 0.23
-  let p = pow(c, vec3f(N)); let o = p / (p + K); let l = lum(o); return max(vec3f(0.0), l + (o - l) * mix(1.42, 1.12, smoothstep(0.5, 0.98, l)));
+  let p = pow(c, vec3f(N)); let o = p / (p + K); let l = lum(o); return max(vec3f(0.0), l + (o - l) * mix(1.24, 1.08, smoothstep(0.5, 0.98, l)));
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
@@ -66,7 +66,9 @@ const LOCAL = 0.44;
   if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = smeared(g.xy);
   let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2;
   // the eye takes in a sunny wall and the shade beside it at once: what is bright all round is printed a little darker, what lies in shade a little lighter, by how bright it is thereabouts (the lens's glare is that already)
-  c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.26), -2.6, 3.0)); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
-  let f = film(c); let k = smoothstep(0.0, 0.75, lum(f)); /* warm where it is bright, cool where it is dark, as prints are made */ var o = shown(min(f * mix(vec3f(0.94, 0.99, 1.09), vec3f(1.045, 1.0, 0.925), k), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
+  c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.26), -2.6, 3.0));
+  // and it gets used to the colour of the shade it looks into, which only the blue sky lights, though the street beside it lies in the sun
+  let cool = max(b, vec3f(1e-5)); c *= pow(vec3f(lum(cool)) / cool, vec3f(0.42 * smoothstep(1.0, 1.7, cool.b / cool.r))); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
+  let f = film(c); let k = smoothstep(0.0, 0.75, lum(f)); /* warm where it is bright, cool where it is dark, as prints are made */ var o = shown(min(f * mix(vec3f(0.97, 0.985, 1.05), vec3f(1.035, 0.985, 0.955), k), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
   textureStore(done, g.xy, vec4f(clamp(o, vec3f(0.0), vec3f(1.0)), 1.0));
 }
