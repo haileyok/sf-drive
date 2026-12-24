@@ -94,7 +94,7 @@ const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d
 export const FAR = 120, SOON = 70;
 const CELL = 2.5, CELLS = 4096;
 /** Metres that two people keep between their middles at the least, and that each keeps from her and from the camera behind her. */
-const APART = 0.46, FROM_HER = 0.52, FROM_LENS = 0.42;
+const APART = 0.46, FROM_HER = 0.75, FROM_LENS = 1.05;
 /** Metres from one friend to the other, side by side. */
 const BESIDE = 0.64;
 /**
@@ -109,7 +109,7 @@ const NARROW = 3.2, WALL = 6;
 /** Metres within which nobody should look like somebody else. */
 const ALIKE = 40;
 /** how many of the game's people are out here (its rates are those of a busy day in the busiest streets; the crowd spreads over more ground with fewer) */
-const DENSITY = 0.6;
+const DENSITY = 0.3;
 /** the fastest anybody goes, fleeing from a car (the walk can't look like more) */
 const FLEE = 2.4;
 /**

@@ -51,7 +51,7 @@ const ARM = 2.5, AIM = 1.42, CAM_UP = 1.6, FOV = 50, PAST = 0.42;
 /** her size round the middle, to keep out of walls and poles */
 const RADIUS = 0.25;
 /** how near the middle of one of the crowd (road.folk) she comes, and the camera: the camera's arm is shorter while somebody stands where it would be */
-const FOLK = 0.5, FOLK_LENS = 0.42;
+const FOLK = 0.5, FOLK_LENS = 0.5;
 /** her_start: the frame where its first foot leaves the ground, the one where it hands over to the walk (its right foot down, the left one just
  * off the ground), and where that is in the walk's cycle. her_stop: where it begins against the walk's cycle (its left foot down where the walk's
  * is; her_stop_r with the right one, which the walk puts down at 0.485 of its cycle), the frame where it stands, frames of the walk's cycle */

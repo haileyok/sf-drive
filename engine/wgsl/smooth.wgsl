@@ -41,12 +41,16 @@ fn round(g: vec2u, i: u32, t: f32, sunToo: bool) -> Two {
   var m1 = m0; if (fresh > 0.0) { var c = 0.0; var k = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(vec2i(g) + vec2i(x, y) * st, vec2i(0), n - 1); if (abs(bitcast<f32>(textureLoad(guide, q, 0).x) - t) < 0.03 * t) { c += lum(textureLoad(mirror, q, 0).rgb); k += 1.0; } } } m1 = mix(m0, max(m0, c / max(k, 1.0)), fresh); }
   const dark = 0.2; let little = 1e-4 * S.scale;                             // what is hardly lighter than black in the picture is no edge for a new place
   let l1 = mix(l0, max(l0, x0.z), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + little + dark * fresh); let sm = 1.0 / (m1 * mix(0.25, 1.2, fresh) + sd * 2.0 + little + 2.0 * dark * fresh);
-  let sv = 1.0 / (sqrt(max(0.0, x0.w - me.w * me.w)) * 1.2 + 0.02); let flat = 1.0 / (env.up.w * t * f32(st) * 0.7 + 0.004); let tight_ = 48.0 * (1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)));
+  let sv = 1.0 / (sqrt(max(0.0, x0.w - me.w * me.w)) * 1.2 + 0.02); 
+  // a place that remembers little and finds hardly anything of its own kind round it (a chair's leg, the edge of a board) takes the light of what is round it: its own one ray would stand there as a dot
+  var kin = 0.0; if (fresh > 0.0) { for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(vec2i(g) + vec2i(x, y), vec2i(0), n - 1); let z = textureLoad(guide, q, 0).xy; if (abs(bitcast<f32>(z.x) - t) < 0.03 * t && dot(nn, from_oct(z.y)) > 0.85) { kin += 1.0; } } } }
+  let lone = fresh * (1.0 - smoothstep(3.0, 7.0, kin)); let turned = mix(48.0, 3.0, lone);
+  let flat = mix(1.0, 0.06, lone) / (env.up.w * t * f32(st) * 0.7 + 0.004); let tight_ = 48.0 * (1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)));
   var D = vec4f(me.rgb, 1.0); var M = vec4f(mm.rgb, 1.0); var V = vec2f(me.w, 1.0); const K = array<f32, 3>(0.0, -0.405465, -1.791759);      // logarithms of 1, 2/3, 1/6
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
     if ((x == 0 && y == 0) || (S.step_ > 0u && abs(x) + abs(y) > 2)) { continue; } let q = vec2i(g) + vec2i(x, y) * st; if (any(q < vec2i(0)) || any(q >= n)) { continue; } let z = textureLoad(guide, q, 0).xy; let tz = bitcast<f32>(z.x); if (tz > 9e5) { continue; }
-    let nz = dot(nn, from_oct(z.y)); if (nz < 0.6) { continue; } let r = way(vec2f(q)); let off = abs(dot(r * (tz * inverseSqrt(dot(r, r))) - p, ng)); let e = K[abs(x)] + K[abs(y)] - off * flat; if (e < -12.0) { continue; } let u = log(min(nz, 1.0));
-    let c = textureLoad(matt, q, 0); let cm = textureLoad(mirror, q, 0); D += vec4f(c.rgb, 1.0) * exp(e + 48.0 * u - abs(lum(c.rgb) - l0) * sl); M += vec4f(cm.rgb, 1.0) * exp(e + tight_ * u - abs(lum(cm.rgb) - m0) * sm);
+    let nz = dot(nn, from_oct(z.y)); if (nz < mix(0.6, 0.05, lone)) { continue; } let r = way(vec2f(q)); let off = abs(dot(r * (tz * inverseSqrt(dot(r, r))) - p, ng)); let e = K[abs(x)] + K[abs(y)] - off * flat; if (e < -12.0) { continue; } let u = log(min(nz, 1.0));
+    let c = textureLoad(matt, q, 0); let cm = textureLoad(mirror, q, 0); D += vec4f(c.rgb, 1.0) * exp(e + turned * u - abs(lum(c.rgb) - l0) * sl * mix(1.0, 0.25, lone)); M += vec4f(cm.rgb, 1.0) * exp(e + tight_ * u - abs(lum(cm.rgb) - m0) * sm);
     if (sunToo) { V += vec2f(c.w, 1.0) * exp(e + 16.0 * u - abs(c.w - me.w) * sv); }
   } }
   return Two(vec4f(D.rgb / D.w, V.x / V.y), vec4f(M.rgb / M.w, mm.w));

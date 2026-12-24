@@ -39,7 +39,7 @@ export interface Bike { wheel_r: number; axles: number[]; bb: number[]; crank: n
 export interface Data { bones: { name: string; parent: number }[]; head: number; people: PersonJ[]; clips: ClipJ[]; bike?: Bike }
 
 /** At most so many people (figures.ts MOST less her and the riders). */
-const MOST_PEOPLE = 140;
+const MOST_PEOPLE = 110;
 /** Riders on the traffic's bicycles in figures from MOST_PEOPLE on (figures.ts MOST 176 less her, in the last); the share of them in helmets */
 const RIDER_SLOTS = 30, HELMETS = 0.85;
 /** Metres from the eye within which their feet follow sloping ground (all of it to the first, none beyond the second), and the slope (metres a metre) from which it
