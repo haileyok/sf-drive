@@ -76,7 +76,9 @@ const LOCAL = 0.44;
   if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = smeared(g.xy);
   let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2;
   // the eye takes in a sunny wall and the shade beside it at once: what is bright all round is printed a little darker, what lies in shade a little lighter, by how bright it is thereabouts (the lens's glare is that already)
-  c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.26), -2.6, 3.0));
+  let far = log2(max(lum(b), 1e-4) / 0.26); c *= exp2(-LOCAL * clamp(far, -2.6, 3.0));
+  // by day what lies deeper still is lifted further: a lawn against the morning sky is green to whoever stands on it, and to any phone; at night the dark stays dark
+  c *= exp2(0.6 * clamp(-far - 2.6, 0.0, 2.6) * smoothstep(5.0, 8.0, meter[1]));
   // and it gets used to the colour of the shade it looks into, which only the blue sky lights, though the street beside it lies in the sun
   let cool = max(b, vec3f(1e-5)); c *= pow(vec3f(lum(cool)) / cool, vec3f(0.42 * smoothstep(1.0, 1.7, cool.b / cool.r))); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
   let f = film(c); let k = smoothstep(0.0, 0.75, lum(f)); /* warm where it is bright, cool where it is dark, as prints are made */ var o = shown(min(f * mix(vec3f(0.97, 0.985, 1.05), vec3f(1.035, 0.985, 0.955), k), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
