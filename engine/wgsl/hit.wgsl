@@ -6,7 +6,11 @@ fn hit_of(f: Found, o: vec3f, d: vec3f, width: f32) -> Hit {
   let r0 = bitcast<vec4f>(words[i]); let r1 = bitcast<vec4f>(words[i + 1u]); let r2 = bitcast<vec4f>(words[i + 2u]);      // world to mesh
   let m0 = bitcast<vec4f>(words[i + 3u]); let m1 = bitcast<vec4f>(words[i + 4u]); let m2 = bitcast<vec4f>(words[i + 5u]); let info = words[i + 6u];
   let pa = bitcast<vec3f>(a0.xyz); let e1 = bitcast<vec3f>(b0.xyz) - pa; let e2 = bitcast<vec3f>(c0.xyz) - pa;
-  let go = cross(e1, e2); let no = from_oct(a0.w) * w.x + from_oct(b0.w) * w.y + from_oct(c0.w) * w.z;
+  let go = cross(e1, e2); var na = from_oct(a0.w); var nb = from_oct(b0.w); var nc = from_oct(c0.w);
+  // A corner whose normal stands more than some forty degrees off its triangle has it from something that is no longer there: a joint, a frame, a crease that was thinned out of the mesh. It drew dark
+  // wedges over whole walls and blots over car doors. Such a corner takes the triangle's own.
+  let gl = length(go); if (gl > 1e-12) { let g1 = go * (select(-1.0, 1.0, dot(na + nb + nc, go) >= 0.0) / gl); na = select(g1, na, dot(na, g1) > 0.78); nb = select(g1, nb, dot(nb, g1) > 0.78); nc = select(g1, nc, dot(nc, g1) > 0.78); }
+  let no = na * w.x + nb * w.y + nc * w.z;
   let world = mat3x3f(m0.xyz, m1.xyz, m2.xyz);                   // rows as columns: vector * world = matrix * vector
   let back = mat3x3f(r0.xyz, r1.xyz, r2.xyz);
   var h: Hit;
@@ -31,7 +35,7 @@ fn hit_of(f: Found, o: vec3f, d: vec3f, width: f32) -> Hit {
   h.x = a1.w; h.ix = info.z; h.mat = q.w;
   // Rays that leave from a flat triangle of something round see its neighbours, and the edge of the light becomes a staircase. So they leave from where the round thing would be
   // (Hanika 2021, "Hacking the Shadow Terminator").
-  let na = from_oct(a0.w); let nb = from_oct(b0.w); let nc = from_oct(c0.w); let pb = pa + e1; let pc = pa + e2; let da = po - pa; let db = po - pb; let dc = po - pc; let side = select(-1.0, 1.0, dot(no, go) >= 0.0);
+  let pb = pa + e1; let pc = pa + e2; let da = po - pa; let db = po - pb; let dc = po - pc; let side = select(-1.0, 1.0, dot(no, go) >= 0.0);
   let up = -(na * min(0.0, dot(da, na)) * w.x + nb * min(0.0, dot(db, nb)) * w.y + nc * min(0.0, dot(dc, nc)) * w.z) * side; h.lift = select(0.0, clamp(dot(up * world, h.ng), 0.0, 0.1), h.front);
   return h;
 }
