@@ -132,32 +132,40 @@ fn ground_wet(s0: Surface, h: Hit, soak: f32, depth: f32) -> Surface {
 // few with a face that catches the sun. f colours (its mean 1, so that the road's tone is the same near and far), n slope in uv, r roughness
 // (a factor, mean 1), h height (0 in the gaps), v how much of it the pixel sees (fp: its footprint, metres)
 struct GroundGrit { f: vec3f, n: vec2f, r: f32, h: f32, v: f32 }
-fn ground_grit(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
-  let vis = 1.0 - smoothstep(0.003, 0.0085, fp);            // fp: along its longer side, or a low look at the road draws ripples
-  if (vis <= 0.0) { return GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, 0.0); }
-  let C = 0.0095; let P = 4096.0 * C;                       // a cell per stone; the pattern repeats after 39 m, in whole cells
-  let q = (uv - P * floor(uv / P)) / C; let i = floor(q);
+// --- also baked into a map by src/grit.ts, up to the line below: only hash2 and hash3 from outside
+const GRIT_CELL = 0.0095; const GRIT_CELLS = 432.0;         // metres a stone has; the pattern repeats after so many (4.1 m)
+fn ground_stones(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
+  let q = (uv / GRIT_CELL) - GRIT_CELLS * floor(uv / (GRIT_CELL * GRIT_CELLS)); let i = floor(q);
   var d1 = 9.0; var d2 = 9.0; var o1 = vec2f(0.0); var c1 = vec2f(0.0);
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      let c = i + vec2f(f32(x), f32(y)); let cw = c - 4096.0 * floor(c / 4096.0);
+      let c = i + vec2f(f32(x), f32(y)); let cw = c - GRIT_CELLS * floor(c / GRIT_CELLS);
       let o = c + 0.1 + 0.8 * hash2(vec3f(cw, 21.0)); let d = length(q - o);
       if (d < d1) { d2 = d1; d1 = d; o1 = o; c1 = cw; } else if (d < d2) { d2 = d; }
     }
   }
   let e = 0.5 * (d2 - d1);                                  // how far in from the stone's edge, in cells
   let r = hash3(vec3f(c1, 23.0)); let t = hash2(vec3f(c1, 29.0)) - 0.5;
-  let gap = 0.02 + 0.05 * r.y; let px = max(fp / C, 0.02);
+  let gap = 0.02 + 0.05 * r.y; let px = max(fp / GRIT_CELL, 0.02);
   let stone = smoothstep(gap - px, gap + px, e);
   let rim = smoothstep(gap, gap + 0.18, e);
   let b = select(0.0, 1.0, r.x < bare);
   var tint = vec3f(0.98, 1.0, 1.03);
   if (r.z < 0.16) { tint = vec3f(1.14, 0.96, 0.8); } else if (r.z > 0.96) { tint = vec3f(1.22); }
   let fs = mix(vec3f(0.86 + 0.14 * r.y), tint * (1.0 + 0.45 * r.y * r.y), b) * (0.88 + 0.12 * rim);
-  let f = mix(vec3f(0.62 * (0.8 + 0.4 * noise2(q * 3.7))), fs, stone) / (0.83 + 0.166 * bare);     // (means from a count over many stones)
+  let f = mix(vec3f(0.62 * (0.8 + 0.4 * hash2(vec3f(floor(q * 3.7), 41.0)).x)), fs, stone) / (0.83 + 0.166 * bare);     // (means from a count over many stones)
   let n = (normalize(q - o1 + vec2f(1e-4)) * (1.0 - rim) * mix(0.3, 0.42, b) + t * 0.5 * b * rim) * stone;
   let rr = mix(0.95, mix(0.8, select(0.45 + 0.3 * t.x, 0.22, r.z > 0.85), b), stone) / (0.833 - 0.298 * bare);
-  return GroundGrit(mix(vec3f(1.0), f, vis), n * vis, mix(1.0, rr, vis), stone * (0.4 + 0.6 * rim), vis);
+  return GroundGrit(f, n, rr, stone * (0.4 + 0.6 * rim), 1.0);
+}
+// --- baked up to here
+// Close up stone by stone; from where the pixels grow longer than half a stone (they lie flat on the road: at 8 m ten times as long as wide) from the map, which the card reads along the pixel's whole length.
+// Worked out here for one point of it that would draw ripples, so the road used to go soft and smeared from 4 m on.
+fn ground_grit(uv: vec2f, fp: f32, bare: f32, dx: vec2f, dy: vec2f) -> GroundGrit {
+  let vis = 1.0 - smoothstep(0.003, 0.0085, fp); var g = GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, vis);
+  if (vis < 1.0) { let k = 1.0 / (GRIT_CELL * GRIT_CELLS); let t = textureSampleGrad(gritMap, smp, uv * k, dx * k, dy * k); let much = 0.3 + 0.85 * bare; g.f = vec3f(1.0 + (t.r * 2.0 - 1.0) * much); g.n = (t.gb * 2.0 - 1.0) * much; g.r = 1.0 + (t.a * 2.0 - 1.0) * much; }
+  if (vis > 0.0) { let c = ground_stones(uv, fp, bare); g.f = mix(g.f, c.f, vis); g.n = mix(g.n, c.n, vis); g.r = mix(g.r, c.r, vis); g.h = c.h; }
+  return g;
 }
 
 // the asphalt before water: its surface and the height of its stones (0..1), for paint and for where water stands
@@ -187,7 +195,7 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   var rough = l.r * m.rough;
   // close up the stones themselves: more of them bare where the road is old and in the wheel paths, fewer in fresh patches
   let fp = sqrt(length(h.ddx) * length(h.ddy));
-  let g = ground_grit(h.uv, max(length(h.ddx), length(h.ddy)), clamp(0.25 + 0.4 * age + 0.6 * mp.r - 0.2 * fresh, 0.1, 0.9));
+  let g = ground_grit(h.uv, max(length(h.ddx), length(h.ddy)), clamp(0.25 + 0.4 * age + 0.6 * mp.r - 0.2 * fresh, 0.1, 0.9), h.ddx, h.ddy);
   col *= g.f; l.n = l.n * (1.0 - 0.5 * g.v) + g.n; rough *= g.r; l.h = mix(l.h, g.h, 0.25 * g.v);
   // tyre polish: lighter, smoother; grime: browner, darker, rougher
   col *= 1.0 + 0.18 * mp.r;
