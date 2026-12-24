@@ -796,7 +796,7 @@ const data = {
   /** the flash at the streetcar's shoe (bodies[].pole) */
   spark: spark.name,
   /** people on bicycles: their lanes' tiles (moves.bikes.<i>_<j>.json), their bodies, how many ride near the eye by day and from midnight to five */
-  ...(riders.length ? { bikes: { tiles: bikeList(names), bodies: riders, cars: 30, night: 5, bike: BIKE } } : {}),
+  ...(riders.length ? { bikes: { tiles: bikeList(names), bodies: riders, cars: 20, night: 4, bike: BIKE } } : {}),
   /** the tiles that have a file moves.<i>_<j>.json (the page asks for no others) */
   tiles: tileList(names),
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
