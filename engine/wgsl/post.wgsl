@@ -23,11 +23,14 @@ var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 2
   var acc = 0.0; var m = 0.0; var t = 0.0; let lo = all * 0.35; let hi = all * 0.92;
   for (var i = 0; i < 64; i++) { let a = max(lo, acc); acc += bins[i]; let b = min(hi, acc); if (b > a) { m += (b - a) * ((f32(i) + 0.5) / 2.0 - 16.0); t += b - a; } }
   let mean = m / max(t, 1e-6);
+  // and how bright the bright tenth is: a photographer sees to it that a sunny wall keeps its colour, and lets the shade be shade
+  var past = 0.0; var high = mean; for (var i = 0; i < 64; i++) { past += bins[i]; if (past >= all * 0.86) { high = (f32(i) + 0.5) / 2.0 - 16.0; break; } }
+  let day = smoothstep(4.0, 9.0, mean);
   // the eye leaves evenings darker than noon
   let key = 0.27 * exp2(clamp((mean - 10.0) * 0.19, -2.7, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
-  // a camera takes some of the light's own colour for white, not all: evenings stay warm, lamps golden
-  let tinge = max(hue / max(hw, 1e-9), vec3f(0.05)); let gain = pow(tinge, vec3f(-0.42)); let even = gain / lum(gain); meter[4] = clamp(even.r, 0.6, 1.6); meter[5] = clamp(even.g, 0.6, 1.6); meter[6] = clamp(even.b, 0.6, 1.8);
-  meter[2] = select(exp2(-P.ev) / 1.2, key / exp2(mean) * exp2(-P.ev), P.auto_ > 0.5);
+  // a camera takes some of the light's own colour for white, not all: evenings stay warm, lamps golden; by day it is set for daylight, so that the sun is warm and the shade blue
+  let tinge = max(hue / max(hw, 1e-9), vec3f(0.05)); let gain = pow(tinge, vec3f(-mix(0.42, 0.1, day))); let even = gain / lum(gain); meter[4] = clamp(even.r, 0.6, 1.6); meter[5] = clamp(even.g, 0.6, 1.6); meter[6] = clamp(even.b, 0.6, 1.8);
+  meter[2] = select(exp2(-P.ev) / 1.2, min(key / exp2(mean), mix(1e9, 0.52 / exp2(high), step(0.01, day))) * exp2(-P.ev), P.auto_ > 0.5);
 }
 @compute @workgroup_size(8, 8) fn expose(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= P.size)) { return; } let s = sum[g.y * P.size.x + g.x]; textureStore(to, g.xy, vec4f(min(s.rgb / max(s.w, 1.0) * meter[2] * vec3f(meter[4], meter[5], meter[6]), vec3f(900.0)), 1.0));
@@ -44,17 +47,17 @@ var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 2
 }
 /** Film: colours lean on each other a little, then every layer answers for itself, softly at both ends; so very bright colours run to white by themselves. Gives linear light. */
 fn film(c0: vec3f) -> vec3f {
-  let c1 = max(c0, vec3f(0.0)); let c = c1 * 0.925 + vec3f(c1.r + c1.g + c1.b) * 0.025; const N = 1.28; const K = 0.42;       // steepness, and where the middle lies: 0.18 becomes 0.21
-  let p = pow(c, vec3f(N)); let o = p / (p + K); let l = lum(o); return max(vec3f(0.0), l + (o - l) * mix(1.26, 1.0, smoothstep(0.45, 0.97, l)));
+  let c1 = max(c0, vec3f(0.0)); let c = c1 * 0.925 + vec3f(c1.r + c1.g + c1.b) * 0.025; const N = 1.46; const K = 0.27;       // steepness, and where the middle lies: 0.18 becomes 0.23
+  let p = pow(c, vec3f(N)); let o = p / (p + K); let l = lum(o); return max(vec3f(0.0), l + (o - l) * mix(1.42, 1.12, smoothstep(0.5, 0.98, l)));
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
-const LOCAL = 0.25;
+const LOCAL = 0.36;
 @compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = textureLoad(from_, g.xy, 0).rgb;
   let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2;
   // the eye takes in a sunny wall and the shade beside it at once: what is bright all round is printed a little darker, what lies in shade a little lighter, by how bright it is thereabouts (the lens's glare is that already)
   c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.3), -2.0, 3.0)); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
-  var o = shown(min(film(c), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
+  let f = film(c); let k = smoothstep(0.0, 0.75, lum(f)); /* warm where it is bright, cool where it is dark, as prints are made */ var o = shown(min(f * mix(vec3f(0.94, 0.99, 1.09), vec3f(1.045, 1.0, 0.925), k), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
   textureStore(done, g.xy, vec4f(clamp(o, vec3f(0.0), vec3f(1.0)), 1.0));
 }
