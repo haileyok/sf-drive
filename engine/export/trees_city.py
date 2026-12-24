@@ -448,7 +448,7 @@ def plain_species(name):
     return v
 
 
-FINE_CLUSTER = 16.0                                            # m: a wild tree this tall has cluster cards in the fine finish too (its crown out of reach)
+FINE_CLUSTER = {"redwood": 10.0, "pine": 10.0, "cypress": 10.0, "eucalyptus": 16.0, "poplar": 16.0}                                            # m: a wild tree this tall has cluster cards in the fine finish too (its crown out of reach)
 CVERSION = "c1"                                                # of such looks (their cache and their meshes' names)
 CLUSTER_SIZE = 2048                                            # px of their sheet (the plain one's 512)
 
@@ -474,11 +474,38 @@ def cluster_species(name):
     return TG.SPECIES[key]
 
 
+# The crowns were thin: one saw every branch through them, where a street's evergreens are closed bowls of leaves. In among the leaves of a fine tree sit cards with a
+# sprig on each, as many as carry this share of the tree's own leaf area once more (two triangles for some twenty leaves)
+FILL_SIZE = .66
+FILL = {"metrosideros": 1.0, "olive": 1.1, "pittosporum": .7, "ficus": .5, "brisbane": .7, "magnolia": .6, "plum": .7, "cherry": .6, "elm": .6, "plane": .45, "ginkgo": .4,
+        "eucalyptus": 1.0, "pine": 1.7, "cypress": 1.7, "redwood": 1.5, "poplar": .5}
+
+
+def fill_species(name):
+    """the species of those cards: trees_grow.SPECIES[name + '_fill']"""
+    key = f"{name}_fill"
+    if key in TG.SPECIES:
+        return TG.SPECIES[key]
+    f, c = TEX / f"leaf_{name}_fill.json", TEX / f"leaf_{name}_fill_c.png"
+    L, W, nb, ang, gap = PLAIN_CARD[name]                      # smaller than the plain finish's cards: a twig's end each
+    L, W = round(L * FILL_SIZE, 3), round(W * FILL_SIZE, 3)
+    card = (L, W, max(2, nb - 1), ang, round(gap * 1.5, 3))
+    ok = lambda: f.exists() and c.exists() and json.loads(f.read_text()).get("card") == list(card)
+    if not ok():
+        with locked(f"sheet_{name}_fill"):
+            if not ok():
+                TT.cluster_sheet(name, TEX, card, size=1024, tag="fill")
+    sp, info = TG.SPECIES[name], json.loads(f.read_text())
+    TG.SPECIES[key] = dataclasses.replace(plain_species(name), name=key, leaf_len=L, leaf_wid=W, leaves=int(sp.leaves * info["leaf_area"] / (info["cover"] * (L + .01) * W) * PLAIN_DENSE.get(name, 1.0)),
+                                          under_mix=sp.under_mix * .4, fold=.3, per_shoot=(2, 3))
+    return TG.SPECIES[key]
+
+
 def is_cluster(look):
-    return look[2] in T.WILD and look[3] >= FINE_CLUSTER and not look[4]
+    return look[2] in T.WILD and look[3] >= FINE_CLUSTER[look[2]] and not look[4]
 
 
-FORKS = "k3"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
+FORKS = "k5"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
 FINE_TAG = {"palm_fan": "p2", "tree_young": "y2"}            # a species (or a key) whose fine looks changed after the nine tiles: its cache and meshes' names
                                                                # (y2: the young trees' stakes of weathered pine)
 
@@ -556,12 +583,16 @@ def grown_fine(look):
                 TG.CELLS[s] = (TT.leaf_strips if sp.spray else TT.leaf_outlines)(s, TEX, T.FAST[s][1])
         k, seed, as_tpl = 1.0, 1000 + 37 * v + len(key), T.as_template(s)
         for _ in range(3):                                     # at most trees.py BUDGET triangles a tree (cards as the template's)
-            _, pieces = TG.grow(s, h, seed=seed, young=young, leaf_k=k, park=s in T.WILD)
+            tree, pieces = TG.grow(s, h, seed=seed, young=young, leaf_k=k, park=s in T.WILD)
             n = sum(len(d["idx"]) for d in pieces.values())
             lr = sum(len(d["idx"]) for mt, d in pieces.items() if mt.endswith("leaves"))
             if n - lr + lr * as_tpl <= T.BUDGET or not lr:
                 break
             k *= max(.3, (T.BUDGET * .97 - (n - lr)) / (lr * as_tpl))
+        if s in FILL and not young:
+            m = TG.Mesher(tree)
+            m.plain, m.leaf_k, m.leaf_scale = fill_species(s), FILL[s], crown_scale(s, h) if s in T.WILD else 1.0
+            pieces.update({mt: d for mt, d in m.build().items() if mt.endswith("_fill leaves")})
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_name(f".{f.stem}.{os.getpid()}.npz")
         np.savez(tmp, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
@@ -605,7 +636,7 @@ def grown_cluster(look):
         return pieces
 
 
-FINE_DENSE = {"cypress": 1.0, "pine": 1.0, "eucalyptus": 1.0, "redwood": 1.0, "poplar": 1.0}   # more cards than the plain finish's
+FINE_DENSE = {"cypress": 1.4, "pine": 1.9, "eucalyptus": 1.0, "redwood": 1.0, "poplar": 1.0}   # more cards than the plain finish's
 
 
 def grown_look(look, finish):
@@ -733,7 +764,7 @@ def pit(r, trunk):
 
 
 def level_enough(G, r, extra, pits):
-    """a grate lies on ground that is even, a planted border on ground that is nearly level: on a bank or over a step they hung in the air"""
+    """a grate or a planted border follows the slope of the ground round its tree; where that is uneven or a bank there is none (they were laid level and hung in the air)"""
     if not extra or G.HG is None:
         return extra
     k = next(iter(extra))
@@ -744,10 +775,11 @@ def level_enough(G, r, extra, pits):
         A = np.column_stack([np.ones(9), gx, gz])
         c, *_ = np.linalg.lstsq(A, y, rcond=None)
         off, steep = float(np.abs(A @ c - y).max()), float(np.hypot(c[1], c[2]))
-        if off < .05 and steep < (.3 if k == "grate" else .14):
+        if off < (.08 if k == "grate" else .11) and steep < .55:
+            extra[k].update(y=round(float(c[0]), 3), slope=[round(float(c[1]), 4), round(float(c[2]), 4)])
             return extra
     pits["none, too steep"] = pits.get("none, too steep", 0) + 1
-    return {}
+    return dict(no_pit=True)
 
 
 # ------------------------------------------------------------------ wells (fine)
@@ -962,7 +994,7 @@ def make_tile(i, j, finish, bark):
     def cost(p):                                           # fine: as the template's cards would have it (trees.py, the nine tiles' count)
         if p not in tris:
             P = grown_look(p, finish)
-            lr = sum(len(d["idx"]) for m, d in P.items() if m.endswith("leaves")) if finish == "fine" else 0
+            lr = sum(len(d["idx"]) for m, d in P.items() if m.endswith("leaves") and not m.endswith("_fill leaves")) if finish == "fine" else 0
             tris[p] = sum(len(d["idx"]) for d in P.values()) + lr * ((1.0 if is_cluster(p) else T.as_template(p[2])) - 1)
         return tris[p]
     budget = PLAIN_TILE if finish == "plain" else T.TILE_TRIS
@@ -986,6 +1018,8 @@ def make_tile(i, j, finish, bark):
             plain_species(p[2])
         elif finish == "fine" and is_cluster(p):
             cluster_species(p[2])
+        elif finish == "fine" and p[2] in FILL and not p[4]:
+            fill_species(p[2])
     st = Stage(out)
     st.tex = TEX
     st.bark = bark
@@ -1030,7 +1064,8 @@ def make_tile(i, j, finish, bark):
         else:
             extra = level_enough(G, r, pit(r, tr) or {}, pits)
         for k in extra:
-            pits[k] += 1
+            if k in pits:
+                pits[k] += 1
         placed.append(dict(kind=r["kind"], species=r["species"], look=p[1], mesh=mesh_of[p], x=round(r["x"], 3), y=r["y"], z=round(r["z"], 3), heading=r["heading"],
                            scale=round(sc, 3), park=bool(r.get("park") or r.get("in_park")), ground="tile", kerb=r["kerb"], on=r["on"], trunk=tr, **extra))
     st.f.close()

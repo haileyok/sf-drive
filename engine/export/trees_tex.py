@@ -686,6 +686,8 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
             p, d, sz = leaves[li]
             # a card of the fine finish stands for a whole sprig, and one looks right at it: what lies underneath is in the shade of the rest. All needles as bright as each other were one solid leaf half a metre wide
             deep = (.5 + .6 * (rank / max(1, len(leaves) - 1)) ** 1.1) * np.exp(rng.normal(0, .08)) if tag == "cluster" else 1.0
+            if tag == "fill":                                      # broad leaves close by: without light and dark between them the card was one great leaf
+                deep = (.36 + .8 * (rank / max(1, len(leaves) - 1)) ** 1.2) * np.exp(rng.normal(0, .17))
             r = np.array([d[1], -d[0]])
             for _ in range(8):                                     # smaller until it lies inside the card
                 L_, W_ = lcell * sz, wcell * sz
@@ -734,6 +736,8 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
             nx = smp[..., 4] * (-1 if flip else 1)
             ny = smp[..., 5]
             ncard = nx[..., None] * r + ny[..., None] * d
+            if tag == "fill":                                      # each leaf held its own way: the sun picks out some
+                ncard = np.clip(ncard + rng.normal(0, .42, 2), -.9, .9)
             # a little shade from this leaf on those under it, to one side
             sh = np.zeros_like(a)
             o = max(1, int(round(.004 / px)))

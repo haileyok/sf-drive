@@ -282,6 +282,8 @@ def grates(rows, tile, finish="fine"):
             if q[0] in ("tree_grate", "tree_border"):
                 d, k = kt.query([q[1], q[3]])
                 if d < .6:
+                    if A[k].get("no_pit"):                        # too steep there (trees_city.py level_enough())
+                        continue
                     tr = float(A[k].get("trunk", .1))
                     if q[0] == "tree_grate" and GRATE_OPEN.get(int(q[4][1]), .2) < tr + .02:
                         continue
@@ -301,13 +303,13 @@ def grates(rows, tile, finish="fine"):
             laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=g["look"], heading=g["heading"], tree=r["species"], sink=g["sink"],
                              on=g.get("on", "well")))
             # the row's 11th word: on a well (set into the ground as the lids are) or on the walk (lies on it)
-            rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, 0.0, 0.0, 0, g.get("on", "well")]))
+            rows.append(("tree_grate", X, Y, Z, [None, g["look"], X % 256, Y, Z % 256, g["heading"], 1.0, *g.get("slope", (0.0, 0.0)), 0, g.get("on", "well")]))
         else:
             b = r["border"]
             Y = float(b["y"])
             look = int(hashed_place("border", X, Z) * 10)
             laid.append(dict(x=round(X, 3), z=round(Z, 3), y=round(Y, 3), look=look, heading=b["heading"], tree=r["species"], border=b["scale"]))
-            rows.append(("tree_border", X, Y, Z, [None, look, X % 256, Y, Z % 256, b["heading"], b["scale"], 0.0, 0.0, 0, "walk"]))
+            rows.append(("tree_border", X, Y, Z, [None, look, X % 256, Y, Z % 256, b["heading"], b["scale"], *b.get("slope", (0.0, 0.0)), 0, "walk"]))
     return rows, laid
 
 
