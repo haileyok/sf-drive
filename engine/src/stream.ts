@@ -123,18 +123,28 @@ export class Stream {
   /** `over`, `seen`: how near the cell above is and whether one sees it: it can only give way when all below it are there, so none of them may be asked for later than it deserves. */
   /** What is to be drawn of a cell: itself or its children. False: something of it is still missing; then what is there is drawn. */
   private cut(i: number, out: number[], coarse: boolean, over = Infinity, seen = false): boolean {
-    const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])) * this.bias * this.ease, from = this.j.levels[c[0]].from; if (this.tiles.size && this.tiles.has(i)) this.approach(i, d); let kids = c[8]; const near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.rough) && d < from * (this.open.has(i) ? 1.12 : 1)));
+    const c = this.j.cells[i], real = this.away(c),
+      // what stands behind the houses, whichever way one looks, needn't be fine: from a street that is most of the city, and was two thirds of all that had to come
+      hidden = this.playing && !this.high && real > 60 && !this.visible(c), d = real * this.bias * this.ease * (hidden ? 4 : 1), from = this.j.levels[c[0]].from; if (this.tiles.size && this.tiles.has(i)) this.approach(i, d); const kids = c[8]; const near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.rough) && d * (c[0] <= 2 ? this.haste : 1) < from * (this.open.has(i) ? 1.12 : 1)));
     if (near) {
       if (c[5] >= -1 && !this.playing && c[0] === this.j.first) this.ask(c, d);                              // the coarse picture of what is near comes first
-      // a level of the same size in between that isn't there steps aside, so that those below it can come in one by one
-      if (this.playing && kids.length === 1) { const k = this.j.cells[kids[0]]; if (k[8].length > 1 && k[5] >= 0 && this.state[k[5]] !== HERE && d < this.j.levels[k[0]].from) kids = k[8]; }
-      const n = out.length; let all = true; const gives = this.playing && c[5] >= 0 && this.state[c[5]] === HERE, see = gives && (seen || this.sees(c, d)); const own = c[5] >= 0 && this.state[c[5]] === HERE; let gone = 0; for (const k of kids) { const m = out.length; if (this.cut(k, out, coarse, gives ? d : Infinity, see)) gone |= 1 << this.quarter(c, this.j.cells[k]); else { all = false; if (own) out.length = m; } } if (all) { this.open.add(i); return true; } if (c[5] >= -1 && this.playing && !((c[0] <= 2 || (c[0] > ROUGH && d < from / 2)) && c[5] >= 0 && this.state[c[5]] !== HERE)) this.ask(c, Math.min(d, over), seen); /* levels 1 and 2 would come just before those they stand in for, and a large coarse cell round the eye after its better children. Until the finer ones are all there, this one is good enough */ if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false;
+      const n = out.length; let all = true; const gives = this.playing && c[5] >= 0 && this.state[c[5]] === HERE, see = gives && (seen || this.sees(c, d)); const own = c[5] >= 0 && this.state[c[5]] === HERE; let gone = 0; for (const k of kids) { const m = out.length; if (this.cut(k, out, coarse, gives ? d : Infinity, see)) gone |= 1 << this.quarter(c, this.j.cells[k]); else { all = false; if (own) out.length = m; } } if (all) { this.open.add(i); return true; } if (c[5] >= -1 && this.playing && (c[5] < 0 || this.state[c[5]] === HERE || this.stands(c[0], d))) this.ask(c, Math.min(d, over), seen); /* until the finer ones are all there, this one stands in for them */ if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false;
       // it gives way quarter by quarter: rays pass through those of it whose finer cells are there (wgsl/rays.wgsl)
       if (gone && kids.length <= 4 && this.j.levels[this.j.cells[kids[0]][0]].size * 2 === this.j.levels[c[0]].size) this.holes.set(i, gone); else out.length = n; out.push(i); return true;
     }
     if (this.ask(c, Math.min(d, over), seen)) { this.open.delete(i); out.push(i); return true; }
     if (!kids.length || coarse) return false; const n = out.length; for (const k of kids) if (!this.there(k, out)) { out.length = n; return false; } return true;
   }
+  /** How far off a cell is, or will be within the next two seconds: what lies ahead of a car has to be there before it. */
+  private away(c: Cell): number {
+    let best = Infinity; const [x, , z] = this.at, [vx, vz] = this.pace, n = vx * vx + vz * vz > 9 ? 3 : 1;
+    for (let k = 0; k < n; k++) { const X = x + vx * k, Z = z + vz * k, a = Math.hypot(Math.max(0, c[1] - X, X - c[3]), Math.max(0, c[2] - Z, Z - c[4])); if (a < best) best = a; } return best;
+  }
+  /** metres a second, east and north */ private pace = [0, 0]; private paceAt = 0; private wasAt = [NaN, 0];
+  /** May a cell of this level stand in at this distance (of its nearest place) for finer ones still to come? Level 2 does for all that is near; a coarser one right before one's eyes is a heap of shards, and would
+   *  come before what one needs. Level 1 has the size of level 0 and would only delay it. */
+  private stands(level: number, d: number): boolean { const from = this.j.levels; let want = 0; while (want + 1 < from.length && d >= from[want + 1].from) want++; return level >= 2 && level - want <= (want < 2 ? 2 - want : 1); }
+  /** how much sooner the finest two levels end while one goes fast: at the wheel they would come when one has passed */ haste = 1; /** the eye is over the roofs, where one sees more than from the street */ high = false;
   /** of cells that have given way in part: which quarters */ private holes = new Map<number, number>();
   /** Which quarter of a cell another lies in: 1 further east, 2 further north. */
   private quarter(c: Cell, k: Cell): number { return (k[1] + k[3] > c[1] + c[3] ? 1 : 0) | (k[2] + k[4] > c[2] + c[4] ? 2 : 0); }
@@ -148,7 +158,9 @@ export class Stream {
   private ask(c: Cell, d: number, seen = false): boolean {
     const sees = seen || this.sees(c, d);
     // rough and near: 10..22 | what is near and fine: 120.., by distance, level 3 first, for it stands in for the finer | rough and near behind one: 170..180 | the far city one looks at by distance: 170 (160 m), 230 (400 m) .. | what lies behind one: 300 more
-    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? (sees || d < 40 ? 10 : 170) + d / 10 : Math.min(BEFORE - 100, (L >= ROUGH ? 130 + d / 4 : 120 + d * 3 + (this.j.first - L) * 10) + (sees ? 0 : 300))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + (L < ROUGH && this.playing ? 8 : 40)); return here; }
+    const L = c[0], r = this.away(c), first = this.playing ?
+      // first a whole picture of what is near: level 2 to some 70 m, level 3 round it (under LEAVE: the opening waits for them), then the finest from near to far, then the streets further on, the skyline, and the far city
+      Math.min(BEFORE - 100, (L === 2 ? (r < 60 ? 10 + r / 6 : 60 + r) : L === 3 ? (r < 110 ? 16 + r / 25 : 100 + r) : L < 2 ? 120 + r * 5 + (1 - L) * 4 : L === 4 ? 185 + r / 8 : L === 5 ? 260 + r / 8 : 215 + r / 200) + (sees || r < 12 ? 0 : L >= 4 && !this.high && !this.visible(c) ? 900 : 300)) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + (L < ROUGH && this.playing ? (L < 2 ? 8 : 1) : 40)); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(4e5, Math.min(24e6, this.gauge.room("unpack", Math.max(GENTLE, this.spare), 5e5))); }
@@ -156,20 +168,20 @@ export class Stream {
   /** bytes a second that the line brings, measured only while something is on its way over it; 0: not known yet */ rate = 0; private clockAt = 0;
   /** what is on its way over the line just now, since when, and what came in how many milliseconds of that */ private lines_ = 0; private lineAt = 0; private lineMs = 0; private lineBytes = 0; /** bytes that are here and wait for the card */ private waiting = 0;
   private clock(bytes: number) { const t = performance.now(); if (this.lines_ > 0) this.lineMs += t - this.lineAt; this.lineAt = t; this.lineBytes += bytes; }
-  /** lines traced (main.ts): the levels were made for 1440, and what is gathered over time shows some 1.6 times as many as are traced */ lines = 900; private ease = 1.25; private slowly = 1.4;
+  /** lines of the picture (main.ts): every one of its pixels is drawn, and the levels were made for 1440 */ lines = 900; private ease = 1.25; private slowly = 1.4;
   /** Once a second: how fast is the line, and how much detail fits it and the picture. On a slow one everything gets fairly good first, then finer. */
   private weigh() {
     if (this.now - this.clockAt < 1000) return; for (const [u, t] of this.refused) if (t < this.now) { this.refused.delete(u); this.changed = true; }      // they are asked for again, also while one stands still
     this.clockAt = this.now; this.clock(0); if (this.lineMs > 600 || (this.lineBytes > 1e6 && this.lineMs > 20)) { const r = (this.lineBytes * 1000) / this.lineMs; this.rate = this.rate ? this.rate * 0.7 + r * 0.3 : r; this.lineMs = this.lineBytes = 0; }
     if (this.playing && this.rate && this.slowly > 1 && (this.rate > 6e6 || this.left().all < 3e6)) { this.slowly = Math.max(1, this.slowly - 0.1); this.changed = true; }
-    const e = Math.max(1, Math.min(2, 1440 / (this.lines * 1.6))) * this.slowly; if (Math.abs(e - this.ease) > 0.08) { this.ease = e; this.changed = true; }
+    const e = Math.max(1, Math.min(1.3, 1440 / this.lines)) * this.slowly; if (Math.abs(e - this.ease) > 0.08) { this.ease = e; this.changed = true; }
   }
   /** Bytes that are here and wait for the card, for the reports. */ get backlog() { return this.waiting; }
   /** Is the line so slow that one has to choose? */ get slow() { return this.rate > 0 && this.rate < 4e6; }
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
     const a = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; if (a[0] * this.ahead[0] + a[1] * this.ahead[1] < 0.85) { this.ahead = a; if (this.want.size) this.changed = true; }
-    this.now = performance.now(); this.weigh(); this.forget(); if (this.bias > 1 && this.now - this.tight > 8000 && this.now - this.since > 4000) { this.bias = Math.max(1, this.bias / 1.15); this.since = this.now; this.changed = true; } this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
+    this.now = performance.now(); this.weigh(); this.forget(); { const t = (this.now - this.paceAt) / 1000; if (t > 0.25) { const v = [(eye[0] - this.wasAt[0]) / t, (eye[2] - this.wasAt[1]) / t]; this.pace = Number.isNaN(v[0]) || Math.hypot(v[0], v[1]) > 60 ? [0, 0] : [this.pace[0] * 0.5 + v[0] * 0.5, this.pace[1] * 0.5 + v[1] * 0.5]; this.paceAt = this.now; this.wasAt = [eye[0], eye[2]]; } } if (this.bias > 1 && this.now - this.tight > 8000 && this.now - this.since > 4000) { this.bias = Math.max(1, this.bias / 1.15); this.since = this.now; this.changed = true; } this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
     if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); this.holes.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l, mine] of this.pinned) this.need(u, mine === 2 ? 2 - l : mine && this.playing ? 25 - l :      /* people: some 5 MB, and they stand before one's eyes */ this.playing ? (l === 2 ? 125 : BEFORE + 1000 - l) : BEFORE + 3 + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
   }
   /** the opening, while it is what one sees */ opening: Opening | null = null; private extra = 0;
@@ -196,7 +208,7 @@ export class Stream {
   private way = new Map<number, number>(); private ahead = [0, 0];
 
   private send() {
-    const most = this.rate ? Math.max(2.5e6, Math.min(40e6, this.rate * 3)) : 8e6;      // no more on its way than comes in three seconds, or what is wanted now waits behind what was wanted then
+    const most = this.rate ? Math.max(1.5e6, Math.min(40e6, this.rate * (this.rate < 2e7 ? 1.2 : 3))) : 5e6;      // no more on its way than comes in three seconds, or what is wanted now waits behind what was wanted then
     const way = () => this.flying - this.waiting; if (!this.want.size || way() > most || this.waiting > 40e6 || this.asked > 1500) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
     for (const [u, p] of list) { if (way() > most) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
     for (const [p, us] of packs) this.fetchPack(p, us);
@@ -267,7 +279,10 @@ export class Stream {
       const c = this.j.cells[i]; if (this.opening && !this.aside(c)) continue; if (n >= this.most) break; const hole = this.holes.get(i) ?? 0, x = (c[1] + c[3]) / 2, z = (c[2] + c[4]) / 2; if (c[5] >= 0) put(-1 - hole, c[5], i, x, z);
       for (let k = c[6]; k < c[6] + c[7] && n < this.most; k++) {
         if (hole && (hole >> ((T[k * 16 + 3] > x ? 1 : 0) | (T[k * 16 + 11] > z ? 2 : 0))) & 1) continue;
-        const l = this.j.kinds[U[k * 16 + 12]]; let u = -1; for (let q = c[0]; q < l.length && u < 0; q++) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q]; for (let q = c[0] - 1; q >= 0 && u < 0; q--) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q]; if (u < 0 || l[c[0]] === -1) continue; this.used[u] = this.now;
+        const l = this.j.kinds[U[k * 16 + 12]]; let u = -1; if (l[c[0]] >= 0 && this.state[l[c[0]]] === HERE) u = l[c[0]];
+        // its own form isn't there yet: a finer one, else a coarser one, but none made for further off than twice as far as it stands (a car of thirty triangles right beside one is a heap of shards); rather nothing for a moment
+        for (let q = c[0] - 1; q >= 0 && u < 0; q--) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q];
+        if (u < 0) { const near = Math.max(33, Math.hypot(T[k * 16 + 3] - this.at[0], T[k * 16 + 11] - this.at[2]) * this.ease * 1.25); for (let q = c[0] + 1; q < l.length && u < 0 && this.j.levels[q].from <= near; q++) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q]; } if (u < 0 || l[c[0]] === -1) continue; this.used[u] = this.now;
         put(k, u, i);
       }
     }

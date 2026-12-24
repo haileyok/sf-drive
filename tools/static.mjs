@@ -36,7 +36,7 @@ export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
       res.setHeader("Content-Type", TYPES[ext] ?? "application/octet-stream");
       res.setHeader("ETag", tag);
       // a name with a sum of its content never means anything else: such files are not even asked for again
-      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|\/[0-9a-f]{32}\.avif$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : fresh && ext !== ".html" ? `private, max-age=${fresh}` : "no-cache");
+      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|\/packs\/p-[0-9a-f]{12}\.bin$|\/tiles\/-?\d+_-?\d+\.[0-9a-f]{12}\.[\w.]+$|\/[0-9a-f]{32}\.avif$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : fresh && ext !== ".html" ? `private, max-age=${fresh}` : "no-cache");
       if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
       if (PACK.has(ext) && /\bbr\b/.test(req.headers["accept-encoding"] ?? "")) {              // packed beforehand (tools/brotli.mjs)
         const br = await fs.stat(file + ".br").catch(() => null);
