@@ -148,6 +148,13 @@ fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D
   let g = ws / f32(M) * passed * tree.y; *D += bd * g; *S += bs * g;
 }
 
+// Matt light is kept as a vector for each colour: the sum over all light that falls in of how much times whence, over the half space above the *triangle* (`ng`), not above the surface that
+// its pictures bend. How bright a surface is that leans any way n is then just n times that vector, so every pixel of the finished picture works it out for its own joint, dent or thread
+// (wgsl/fill.wgsl), though rays are only sent for every eighth of them; and smoothing need not stop at what is only painted relief. Beside it `flood`: how much light in all, from wherever.
+// Kept in three places a pixel behind the ten others of `noisy`: red's vector, flood | green's, share of the sun | blue's, whether a lamp hangs right beside it (wgsl/light.wgsl `close_lamps`).
+var<private> inR: vec3f; var<private> inG: vec3f; var<private> inB: vec3f; var<private> flood: f32;
+fn vectors(px: vec2u) -> u32 { return env.size.x * env.size.y * 8u + (px.y * env.size.x + px.x) * 3u; }
+fn fall(x: Spot, l0: vec3f, e0: vec3f) { var l = l0; var e = e0; let d = dot(l, x.ng); if (d < 0.0) { if (x.thin <= 0.0) { return; } l -= x.ng * (2.0 * d); e *= x.thin * x.tint; } inR += l * e.r; inG += l * e.g; inB += l * e.b; flood += lum(e); }
 /** Light that has gone through a leaf (surfaces/tree.wgsl), without making it more or less. */
 const LEAF = vec3f(0.97, 1.05, 0.6);
 /** What a pixel of `seen` says about its surface, ready for light. */
@@ -165,7 +172,7 @@ fn spot(px: vec2u) -> Spot {
 fn kept_at(px: vec2u, old: bool) -> u32 { let n = env.size.x * env.size.y; return n * 3u + select(0u, n, ((u32(env.frame) & 1u) == 1u) != old) + px.y * env.size.x + px.x; }
 struct Worth { d: vec3f, s: vec3f, to: vec4f, l: f32 }
 fn worth(id: u32, u: vec2f, x: Spot, both: bool) -> Worth {
-  var w: Worth; let e = lamp_light(lamp(id), x.p, u, &w.to); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); w.d = e * f.matt; if (dot(x.s.n, w.to.xyz) < 0.0) { w.d *= x.tint; } w.s = e * f.mirror; w.l = lum(x.s.base * w.d + w.s); return w;
+  var w: Worth; let la = lamp(id); let e = lamp_light(la, x.p, u, &w.to) * select(1.0, 1.0 - close_part(la, x.p), env.full.x > 0.5 && !x.hair); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); let c = dot(x.ng, w.to.xyz); w.d = e; w.s = e * f.mirror; w.l = lum(x.s.base * e) * select((0.15 + 0.85 * abs(c)) / PI * select(x.thin, 1.0, c > 0.0), 0.0, x.hair) + lum(w.s); return w;
 }
 fn packed(u: vec2f) -> f32 { return floor(u.x * 255.99) * 256.0 + floor(u.y * 255.99); }
 fn unpacked(f: f32) -> vec2f { return (vec2f(floor(f / 256.0), f % 256.0) + 0.5) / 256.0; }
@@ -173,7 +180,7 @@ fn unpacked(f: f32) -> vec2f { return (vec2f(floor(f / 256.0), f % 256.0) + 0.5)
 fn same_as(j: u32, far: f32, x: Spot, loose: f32) -> bool { let g = seen[j]; return abs(bitcast<f32>(g.x) - far) <= loose * far && dot(from_oct(g.z), x.ng) >= 0.9 && ((seen[j + 1u].z & 1u) != 0u) == x.inside; }
 // One ray a pixel and frame, whatever it is for, at one place in the program, so that the card's threads walk together: in every second frame to the best of four lamps drawn anew,
 // in the others in turn to the lamp the pixel has kept (something may have come between) and to one a neighbour has kept. What has no memory yet draws sixteen.
-fn lamps_kept(px: vec2u, x: Spot, D: ptr<function, vec3f>, S: ptr<function, vec3f>) {
+fn lamps_kept(px: vec2u, x: Spot, S: ptr<function, vec3f>) {
   let mine = kept_at(px, false); noisy[mine] = vec4f(0.0); if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; } let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; }
   let both = x.thin > 0.0 || x.hair;
   // where did this place stand in the last frame, and what did it keep?
@@ -200,31 +207,34 @@ fn lamps_kept(px: vec2u, x: Spot, D: ptr<function, vec3f>, S: ptr<function, vec3
     if (own.z > 0.0) { let uo = unpacked(own.y); let e = worth(u32(own.x), uo, x, both); let q = e.l * own.z * m; if (q > 0.0) { v += q; if (pick < q / v) { w = e; id = u32(own.x); u = uo; } } }
   }
   if (!(w.l > 0.0) || !(v > 0.0)) { noisy[mine] = vec4f(0.0, 0.0, 0.0, min(n, 200.0)); return; } let W = v / (n * w.l);
-  if (env.lampsMoving > 0u && id >= env.firstLamp) { stirred = true; } noisy[mine] = vec4f(f32(id), packed(u), W, min(n, 200.0)); *D += w.d * W; *S += w.s * W;
+  if (env.lampsMoving > 0u && id >= env.firstLamp) { stirred = true; } noisy[mine] = vec4f(f32(id), packed(u), W, min(n, 200.0)); if (!x.hair) { fall(x, w.to.xyz, w.d * W); } *S += w.s * W;
 }
 fn free(x: Spot, to: vec4f) -> bool { passed = vec3f(1.0); spread = vec2f(0.01, 0.005); let f = shadow(select(away(x.p, -x.ng), x.o, dot(x.ng, to.xyz) > 0.0), to.xyz, to.w - 0.02); if (f.tri != NONE && stirs(f.inst)) { stirred = true; } return f.tri == NONE; }
 
 struct Ray { l: vec3f, pdf: f32, back: bool }
+const EVENLY = 0.3;
 /** One ray for all the rest of the light: by the cosine, or towards the mirrored side for smoother things. */
 fn ray_from(x: Spot) -> Ray {
   let s = x.s; let k = x.k; let v = -x.d; let nv = max(dot(s.n, v), 1e-3); let B = basis(s.n); let pick = rnd1(); let q = rnd2(); let pm = clamp(select(0.35, 0.5, s.rough < 0.35) * select(1.0, 1.6, lum(k.f0) > 0.2), 0.0, 0.9) * select(1.0, 0.0, s.rough > 0.85); var r: Ray;
   if (x.hair) { let z = 1.0 - 2.0 * q.x; let w = sqrt(max(0.0, 1.0 - z * z)); r.l = vec3f(w * cos(q.y * 2.0 * PI), w * sin(q.y * 2.0 * PI), z); r.back = dot(r.l, x.ng) <= 0.0; r.pdf = 0.25 / PI; return r; }
-  if (pick < pm) { r.l = reflect(-v, B * ggx_normal(v * B, sqrt(k.a2), q)); } else { r.l = B * cosine(q); if (x.thin > 0.0 && fract(pick * 97.0) < x.thin * 0.5) { r.l = -r.l; r.back = true; } }
+  if (pick < pm) { r.l = reflect(-v, B * ggx_normal(v * B, sqrt(k.a2), q)); } else {
+    // for matt light by the cosine to the triangle, three in ten evenly: a vector wants what comes from the side as well
+    let C = basis(x.ng); if ((pick - pm) / (1.0 - pm) < EVENLY) { let w = sqrt(max(0.0, 1.0 - q.x * q.x)); r.l = C * vec3f(w * cos(q.y * 2.0 * PI), w * sin(q.y * 2.0 * PI), q.x); } else { r.l = C * cosine(q); } if (x.thin > 0.0 && fract(pick * 97.0) < x.thin * 0.5) { r.l = -r.l; r.back = true; } }
   let nl = dot(s.n, r.l); if ((dot(x.ng, r.l) > 0.0) == r.back) { return r; }
-  r.pdf = (1.0 - pm) * abs(nl) / PI; if (x.thin > 0.0) { r.pdf *= select(1.0 - x.thin * 0.5, x.thin * 0.5, r.back); }
+  r.pdf = (1.0 - pm) * ((1.0 - EVENLY) * abs(dot(x.ng, r.l)) + EVENLY * 0.5) / PI; if (x.thin > 0.0) { r.pdf *= select(1.0 - x.thin * 0.5, x.thin * 0.5, r.back); }
   if (!r.back && nl > 0.0) { let h = normalize(v + r.l); let lam = 2.0 * nv / (nv + sqrt(k.a2 + (1.0 - k.a2) * nv * nv)); r.pdf += pm * ggx_d(k.a2, dot(s.n, h)) * lam / max(4.0 * nv, 1e-6); }
   return r;
 }
 fn tame(L: vec3f) -> vec3f { return L * min(1.0, env.clamp_ / max(lum(L), 1e-9)); }
 
 @compute @workgroup_size(8, 8) fn lit(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; let x = spot(g.xy); if (x.t > 9e5) { noisy[at] = vec4f(0.0); noisy[at + 1u] = vec4f(0.0); noisy[kept_at(g.xy, false)] = vec4f(0.0); let q = g.xy / 2u; if (all(q * 2u + 1u < env.size.xy) && all(of_four(q) == g.xy)) { noisy[third(q * 2u + vec2u(0u, 1u))] = vec4f(0.0); } return; }
-  sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 40u; indoors = x.inside; var D = vec3f(0.0); var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * x.t; let ls = sun_way(rnd2()); let toward = dot(x.ng, ls) > 0.0;
+  if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; let x = spot(g.xy); if (x.t > 9e5) { let va = vectors(g.xy); noisy[va] = vec4f(0.0); noisy[va + 1u] = vec4f(0.0); noisy[va + 2u] = vec4f(0.0); noisy[at] = vec4f(0.0); noisy[at + 1u] = vec4f(0.0); noisy[kept_at(g.xy, false)] = vec4f(0.0); let q = g.xy / 2u; if (all(q * 2u + 1u < env.size.xy) && all(of_four(q) == g.xy)) { noisy[third(q * 2u + vec2u(0u, 1u))] = vec4f(0.0); } return; }
+  sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 40u; indoors = x.inside; var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * x.t; let ls = sun_way(rnd2()); let toward = dot(x.ng, ls) > 0.0;
   if (env.sunLight.y > 1e-6 && ((toward && dot(x.s.n, ls) > 0.0) || x.thin > 0.0 || x.hair)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(x.p, -x.ng), x.o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
-  lamps_kept(g.xy, x, &D, &S);
+  lamps_kept(g.xy, x, &S);
   let four = g.xy / 2u; if (x.own || (all(four * 2u + 1u < env.size.xy) && all(of_four(four) == g.xy) && turn(four))) { enlist(1u, g.y * env.size.x + g.x); }
-  if (bad(D)) { D = vec3f(0.0); } if (bad(S)) { S = vec3f(0.0); }
-  noisy[at] = vec4f(D * PI, sun); noisy[at + 1u] = vec4f(S * x.to_spec, select(0.0, 1.0, stirred));
+  if (bad(inR + inG + inB) || bad(vec3f(flood))) { inR = vec3f(0.0); inG = inR; inB = inR; flood = 0.0; } if (bad(S)) { S = vec3f(0.0); }
+  let va = vectors(g.xy); noisy[va] = vec4f(inR, flood); noisy[va + 1u] = vec4f(inG, sun); let night = env.full.x > 0.5 && !x.hair && (indoors || env.sunLight.y * env.sun.y <= 800.0); noisy[va + 2u] = vec4f(inB, select(0.0, 1.0, night && close_lamps(x.p, x.ng, x.ng, -x.d, 1.0, vec3f(0.0), false).some)); noisy[at + 1u] = vec4f(S * x.to_spec, select(0.0, 1.0, stirred));
 }
 
 // One ray for four pixels, another of them in every frame. What it found lies in the third places of the four: 0 the place that was hit, its normal and side | 1 light, chance |
@@ -235,17 +245,17 @@ fn of_four(q: vec2u) -> vec2u { let k = (hashu(q.x + q.y * 4099u) + u32(env.fram
 fn turn(q: vec2u) -> bool { let n = u32(env.mode); return n < 2u || (q.x + q.y * (n / 2u) + u32(env.frame)) % n == 0u; }
 /** Every pixel takes what the rays of its own four and of the three nearest fours found, as seen from its own place and by its own surface. */
 @compute @workgroup_size(8, 8) fn share(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= env.size.xy)) { return; } let x = spot(g.xy); if (x.t > 9e5 || x.own) { return; } let at = (g.y * env.size.x + g.x) * 3u; let v = -x.d; var D = vec3f(0.0); var S = vec3f(0.0); var w = 0.0; var stir = 0.0; let side = vec2i(select(-1, 1, (g.x & 1u) == 1u), select(-1, 1, (g.y & 1u) == 1u)); let q0 = vec2i(g.xy / 2u); let n = vec2i(env.size.xy);
+  if (any(g.xy >= env.size.xy)) { return; } let x = spot(g.xy); if (x.t > 9e5 || x.own) { return; } let at = (g.y * env.size.x + g.x) * 3u; let v = -x.d; var S = vec3f(0.0); var w = 0.0; var stir = 0.0; let side = vec2i(select(-1, 1, (g.x & 1u) == 1u), select(-1, 1, (g.y & 1u) == 1u)); let q0 = vec2i(g.xy / 2u); let n = vec2i(env.size.xy);
   for (var i = 0; i < 4; i++) {
     let q = q0 + vec2i(i & 1, i >> 1) * side; let b = q * 2; if (any(q < vec2i(0)) || any(b + 1 >= n)) { continue; } let bu = vec2u(b); let c = noisy[third(bu + vec2u(0u, 1u))]; if (c.x == 0.0) { continue; }
     let k1 = u32(c.x) - 1u; let px = bu + vec2u(k1 & 1u, k1 >> 1u); let z = seen[seen_at(px)]; let tc = bitcast<f32>(z.x); let pc = env.eye.xyz + eye_ray(px) * tc; let same = max(0.0, dot(from_oct(z.z), x.ng)); var k = exp(-abs(dot(pc - x.p, x.ng)) / (env.up.w * x.t * 1.5 + 0.002)) * pow(same, 8.0) * select(0.6, 1.0, i == 0); if (tc > 9e5 || k < 0.02) { continue; }
     w += k; let e = noisy[third(bu + vec2u(1u, 0u))]; if (e.w <= 0.0) { continue; } let h = noisy[third(bu)]; var l = h.xyz; var J = 1.0;
     if (c.z > 0.5) { let to = h.xyz - x.p; let d2 = max(dot(to, to), 1e-6); l = to / sqrt(d2); let hn = from_oct(bitcast<u32>(h.w)); let tc2 = pc - h.xyz; let dc2 = max(dot(tc2, tc2), 1e-6); J = clamp(dc2 / d2 * abs(dot(hn, l)) / max(abs(dot(hn, tc2 / sqrt(dc2))), 0.05), 0.1, 4.0); }
-    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); D += e.rgb * f.matt * J / e.w * k; let m = f.mirror * (J / e.w) * x.to_spec; S += e.rgb * m * min(1.0, 3.5 / max(lum(m), 1e-9)) * k; stir += c.w * k;      // at its own place a ray counts at most some three times; a neighbour's, seen from here, could count for a hundred
+    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); fall(x, l, e.rgb * (J / e.w * k)); let m = f.mirror * (J / e.w) * x.to_spec; S += e.rgb * m * min(1.0, 3.5 / max(lum(m), 1e-9)) * k; stir += c.w * k;      // at its own place a ray counts at most some three times; a neighbour's, seen from here, could count for a hundred
   }
   // no find is cut back to what the others found, though a lucky one lights sixteen pixels at once: that took a third of the light from shady places, where it comes from a few bright ones
   if (!(w > 0.0)) { return; }
-  D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S, stir / w);
+  S /= w; let q1 = 1.0 / w; if (bad(inR + inG + inB) || bad(S) || bad(vec3f(flood))) { return; } let va = vectors(g.xy); noisy[va] += vec4f(inR, flood) * q1; noisy[va + 1u] += vec4f(inG * q1, 0.0); noisy[va + 2u] += vec4f(inB * q1, 0.0); noisy[at + 1u] += vec4f(S, stir / w);
 }
 
 /** Counts how many groups `send` needs in all, behind the two lists' numbers. */
@@ -278,7 +288,7 @@ fn send_(what0: u32) -> bool { return true; }
     indoors = room; let c = come(o, l, width, fan, what == 0u); var L = c.L; if (bad(L)) { L = vec3f(0.0); }
     if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); if (stirred) { seen[i - 1u].z |= 8u; } return; }      // 8: what one sees mirrored here moves
     if (what == 1u) {
-      L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let D = L * f.matt / r.pdf * PI * select(vec3f(1.0), x.tint, dot(x.s.n, l) < 0.0); let S = L * f.mirror / r.pdf * x.to_spec; if (!bad(D) && !bad(S)) { noisy[at] += vec4f(D, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
+      L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let S = L * f.mirror / r.pdf * x.to_spec; if (!x.hair) { fall(x, l, L / r.pdf); } if (!bad(inR + inG + inB) && !bad(S)) { let va = vectors(px); noisy[va] += vec4f(inR, flood); noisy[va + 1u] += vec4f(inG, 0.0); noisy[va + 2u] += vec4f(inB, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
       if (mine) { noisy[third(b)] = select(vec4f(l, 0.0), vec4f(c.p, bitcast<f32>((to_oct(c.n) & 0xfffffffeu) | select(0u, 1u, indoors))), c.some); noisy[third(b + vec2u(1u, 0u))] = vec4f(L, r.pdf); noisy[third(b + vec2u(0u, 1u))] = vec4f(1.0 + f32((px.x & 1u) + (px.y & 1u) * 2u), c.t, select(0.0, 1.0, c.some), select(0.0, 1.0, stirred)); }
       return;
     }

@@ -8,7 +8,9 @@ struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(1) var<uniform> S: Step;
 @group(0) @binding(2) var<storage, read> seen: array<vec4u>;
 @group(0) @binding(3) var<storage, read> seenWas: array<vec4u>;
-@group(0) @binding(4) var<storage, read> a: array<vec4f>;                 // three per pixel: matt light, sun | mirrored light, share of rays that met something that moves | mean and mean square of brightness, frames, sun's
+// settle: `a` is `noisy` of live.wgsl; `was` and `o` keep five places a pixel: matt light's vectors for red, green and blue, with how much light in all and the share of the sun | mirrored
+// light, share of rays that met something that moves | mean and mean square of brightness, frames, sun's
+@group(0) @binding(4) var<storage, read> a: array<vec4f>;
 @group(0) @binding(5) var<storage, read> was: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> o: array<vec4f>;
 @group(0) @binding(7) var from_: texture_2d<f32>;
@@ -28,50 +30,50 @@ fn moved_back(p: vec3f, id: u32) -> vec3f { if (id == 0u) { return p; } let k = 
 fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, far); let z = dot(v, env.wasAhead.xyz); if (z <= 1e-3) { return vec3f(-1e6); } let R = env.wasRight.xyz; let U = env.wasUp.xyz; let x = dot(v, R) / dot(R, R) / z; let y = -dot(v, U) / dot(U, U) / z; return vec3f((vec2f(x, y) * 0.5 + 0.5) * vec2f(env.size.xy), length(v)); }
 
 @compute @workgroup_size(8, 8) fn settle(@builtin(global_invocation_id) g: vec3u) {
-  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); var D = a[i]; var M = a[i + 1u];
-  if (t > 9e5) { o[i] = vec4f(0.0); o[i + 1u] = vec4f(0.0); o[i + 2u] = vec4f(0.0); return; }
+  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let i5 = (g.y * n.x + g.x) * 5u; let nv = n.x * n.y * 8u; let s = seen[i]; let t = bitcast<f32>(s.x); var V0 = a[nv + i]; var V1 = a[nv + i + 1u]; var V2 = a[nv + i + 2u]; var M = a[i + 1u];
+  if (t > 9e5) { for (var k = 0u; k < 5u; k++) { o[i5 + k] = vec4f(0.0); } return; }
   // sparks: nothing may outshine all its neighbours by far
-  var hiD = 0.0; var hiM = 0.0; var like = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; let tk = bitcast<f32>(seen[k].x); if (abs(tk - t) > 0.03 * t || dot(from_oct(seen[k].z), from_oct(s.z)) < 0.7) { continue; } like += 1.0; hiD = max(hiD, lum(a[k].rgb)); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
+  var hiD = 0.0; var hiM = 0.0; var like = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; let tk = bitcast<f32>(seen[k].x); if (abs(tk - t) > 0.03 * t || dot(from_oct(seen[k].z), from_oct(s.z)) < 0.7) { continue; } like += 1.0; hiD = max(hiD, a[nv + k].w); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
   if (like < 3.0) { hiD = 1e9; hiM = 1e9; }                             // a lit window far away has no neighbours of its kind: nothing to measure it by
-  let nn = from_oct(s.y); let id = seen[i + 1u].w; let p = moved_back(env.eye.xyz + ray(vec2f(g.xy)) * t, id); let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
-  var hd = vec4f(0.0); var hm = vec4f(0.0); var hx = vec4f(0.0); var w = 0.0;
+  let ng = from_oct(s.z); let hair = seen[i + 1u].z & 2u; let id = seen[i + 1u].w; let p = moved_back(env.eye.xyz + ray(vec2f(g.xy)) * t, id); let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
+  var h0 = vec4f(0.0); var h1 = vec4f(0.0); var h2 = vec4f(0.0); var hm = vec4f(0.0); var hx = vec4f(0.0); var w = 0.0;
   if (env.live.y < 0.5) { for (var k = 0; k < 4; k++) {
-    let q = vec2i(c0) + vec2i(k & 1, k >> 1); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let j = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seenWas[j]; let tz = bitcast<f32>(z.x);
-    if (seenWas[j + 1u].w != id || abs(tz - b.z) > 0.04 * b.z + 0.02 || dot(from_oct(z.y), nn) < select(0.8, 0.2, id != 0u)) { continue; } let k2 = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, k > 1); hd += was[j] * k2; hm += was[j + 1u] * k2; hx += was[j + 2u] * k2; w += k2;
+    let q = vec2i(c0) + vec2i(k & 1, k >> 1); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let j = (u32(q.y) * n.x + u32(q.x)) * 3u; let j5 = (u32(q.y) * n.x + u32(q.x)) * 5u; let z = seenWas[j]; let tz = bitcast<f32>(z.x);
+    if (seenWas[j + 1u].w != id || (seenWas[j + 1u].z & 2u) != hair || abs(tz - b.z) > 0.04 * b.z + 0.02 || dot(from_oct(z.z), ng) < select(0.8, 0.2, id != 0u)) { continue; } let k2 = select(1.0 - f.x, f.x, (k & 1) == 1) * select(1.0 - f.y, f.y, k > 1); h0 += was[j5] * k2; h1 += was[j5 + 1u] * k2; h2 += was[j5 + 2u] * k2; hm += was[j5 + 3u] * k2; hx += was[j5 + 4u] * k2; w += k2;
   } }
   // a rare bright find is real light when it keeps coming: the more this place remembers, the more of it is believed
-  if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, lum(hd.rgb) / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
-  D = vec4f(D.rgb * min(1.0, (hiD + 1e-6) / max(lum(D.rgb), 1e-9)), D.w); M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
+  if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, h0.w / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
+  { let k = min(1.0, (hiD + 1e-6) / max(V0.w, 1e-9)); V0 *= k; V1 = vec4f(V1.xyz * k, V1.w); V2 *= k; } M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
   // sixteen pixels share a ray, so a lucky mirrored find has neighbours as bright as itself: it is measured by those six pixels away, and by what this place remembers
   if (lum(M.rgb) > 0.0) { var ring = 0.0; let odd = i32(env.frame) & 1; for (var k = 0; k < 4; k++) { let e = select(-6, 6, (k & 1) == 1); let o6 = select(select(vec2i(0, e), vec2i(e, 0), k > 1), vec2i(e, select(-6, 6, k > 1)), odd == 1); let q = vec2u(clamp(vec2i(g.xy) + o6, vec2i(0), vec2i(n) - 1)); ring = max(ring, lum(a[(q.y * n.x + q.x) * 3u + 1u].rgb)); }
     let most = max(ring * 4.0, select(0.0, lum(hm.rgb) / max(w, 1e-6) * 10.0, w > 0.02)); if (most > 0.0) { M = vec4f(M.rgb * min(1.0, most / lum(M.rgb)), M.w); } }
-  let l1 = vec2f(lum(D.rgb), lum(M.rgb)); var len = 1.0;
-  if (w > 0.02) { hd /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { hd = D; hm = M; hx = vec4f(l1.x, l1.x * l1.x, 1.0, D.w); }
+  let l1 = V0.w; let sun = V1.w; var len = 1.0;
+  if (w > 0.02) { h0 /= w; h1 /= w; h2 /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { h0 = V0; h1 = V1; h2 = V2; hm = M; hx = vec4f(l1, l1 * l1, 1.0, sun); }
   // has the light itself changed? What the neighbourhood finds now against what the same neighbourhood remembers; if they differ by more than chance, forget faster (head lamps, shadows
   // of cars). Neighbours share their rays (share in live.wgsl), so 25 of them are no more than about five finds. A new place has only its neighbours to tell how rough the picture is.
   let there = vec2i(floor(b.xy - env.shift.zw)) - vec2i(g.xy); let young = len < 6.0; var stir = 0.0; var sum = 0.0; var sq = 0.0; var past_ = 0.0; var pn = 0.0; var cn = 0.0; var vs = 0.0; var vq = 0.0;
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
-    let q = vec2i(g.xy) + vec2i(x, y); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let k = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seen[k]; if (abs(bitcast<f32>(z.x) - t) > 0.03 * t || dot(from_oct(z.y), nn) < 0.9 || seen[k + 1u].w != id) { continue; }
-    let l = min(lum(a[k].rgb), hiD * 4.0 + 1e-6); sum += l; sq += l * l; cn += 1.0; vs += a[k].w; vq += a[k].w * a[k].w; stir += a[k + 1u].w; if (young) { continue; } let qw = q + there; if (any(qw < vec2i(0)) || any(qw >= vec2i(n))) { continue; } let kw = (u32(qw.y) * n.x + u32(qw.x)) * 3u; if (was[kw + 2u].z > 3.0 && seenWas[kw + 1u].w == id) { past_ += lum(was[kw].rgb); pn += 1.0; }
+    let q = vec2i(g.xy) + vec2i(x, y); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let k = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seen[k]; if (abs(bitcast<f32>(z.x) - t) > 0.03 * t || dot(from_oct(z.z), ng) < 0.9 || seen[k + 1u].w != id || (seen[k + 1u].z & 2u) != hair) { continue; }
+    let l = min(a[nv + k].w, hiD * 4.0 + 1e-6); let su = a[nv + k + 1u].w; sum += l; sq += l * l; cn += 1.0; vs += su; vq += su * su; stir += a[k + 1u].w; if (young) { continue; } let qw = q + there; if (any(qw < vec2i(0)) || any(qw >= vec2i(n))) { continue; } let kw = u32(qw.y) * n.x + u32(qw.x); if (was[kw * 5u + 4u].z > 3.0 && seenWas[kw * 3u + 1u].w == id) { past_ += was[kw * 5u].w; pn += 1.0; }
   } }
   let mean = sum / max(cn, 1.0); let vary = max(0.0, sq / max(cn, 1.0) - mean * mean);
   if (len > 6.0 && cn > 8.0 && pn > 8.0) { let h = past_ / pn; let off = abs(mean - h); len = mix(len, 2.0, smoothstep(3.0, 6.0, off / (sqrt(vary / cn) * select(2.8, 1.2, rough < 0.3) + 0.03 * h + 1e-6))); }
   // whether the sun reaches this place: what is remembered must fit what is found all round, or the shadows of those who walk are wiped away
-  if (cn > 5.0) { let m = vs / cn; let e = sqrt(max(0.0, vq / cn - m * m)); hd.w = clamp(hd.w, m - e, m + e); }
+  if (cn > 5.0) { let m = vs / cn; let e = sqrt(max(0.0, vq / cn - m * m)); h1.w = clamp(h1.w, m - e, m + e); }
   // light that comes from things that move, or is taken away by them, is remembered for a shorter time (M.w: the share of rays that met such things)
   M.w = mix(hm.w, min(1.0, stir / max(cn, 1.0)), 0.25); len = min(len, mix(env.live.x, 5.0, clamp(M.w * 3.0, 0.0, 1.0) * select(0.6, 1.0, id == 0u)));
   // mirrored light moves with the eye, so it may remember less the smoother the surface and the faster the eye
   let moved = length(env.eye.xyz - env.wasEye.xyz) / max(t, 0.5); let ls = min(len, mix(4.0, env.live.x, clamp(rough * 1.6 - 0.1 + select(0.6, 0.0, moved > 1e-5), 0.0, 1.0)));
   let kd = max(1.0 / len, 1.0 / env.live.x); let ks = 1.0 / max(1.0, ls); let kv = max(1.0 / len, 0.12);
-  o[i] = vec4f(mix(hd.rgb, D.rgb, kd), mix(hd.w, D.w, kv)); o[i + 1u] = vec4f(mix(hm.rgb, M.rgb, ks), M.w); var m1 = mix(hx.x, l1.x, kd); var m2 = mix(hx.y, l1.x * l1.x, kd); if (young && cn > 3.0) { m1 = mean; m2 = mean * mean + vary; }
-  o[i + 2u] = vec4f(m1, m2, len, mix(hx.w, D.w * D.w, kv));
+  o[i5] = mix(h0, V0, kd); o[i5 + 1u] = vec4f(mix(h1.xyz, V1.xyz, kd), mix(h1.w, sun, kv)); o[i5 + 2u] = mix(h2, V2, kd); o[i5 + 3u] = vec4f(mix(hm.rgb, M.rgb, ks), M.w); var m1 = mix(hx.x, l1, kd); var m2 = mix(hx.y, l1 * l1, kd); if (young && cn > 3.0) { m1 = mean; m2 = mean * mean + vary; }
+  o[i5 + 4u] = vec4f(m1, m2, len, mix(hx.w, sun * sun, kv));
 }
 
 fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let q = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return vec2f(-1.04, 1.04) * q + r.zw; }
 @compute @workgroup_size(8, 8) fn compose(@builtin(global_invocation_id) g: vec3u) {
   let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let s = seen[i]; let t = bitcast<f32>(s.x); let add = bitcast<vec4f>(seen[i + 2u]); if (t > 9e5) { textureStore(to, g.xy, vec4f(add.rgb, 1e6)); return; }
   let s1 = seen[i + 1u]; let b = unpack4x8unorm(s.w); let base = b.rgb * b.rgb; let q = unpack4x8unorm(s1.x); let f0 = q.rgb * q.rgb; let tt = unpack4x8unorm(s1.y); let T = tt.rgb * tt.rgb; let nn = from_oct(s.y); let v = -ray(vec2f(g.xy)); let nv = max(dot(nn, v), 1e-3); let L = env.sun.xyz; let nl = dot(nn, L);
-  let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let view = u32(env.live.z); var D = textureLoad(from_, g.xy, 0); var M = textureLoad(old, g.xy, 0); D = vec4f(D.rgb / bitcast<f32>(S.last), D.w); M = vec4f(M.rgb / bitcast<f32>(S.last), M.w); if (view == 7u) { D = a[i]; M = a[i + 1u]; }      // smooth.wgsl keeps light times S.last
+  let ab = env_ab(b.w, nv); let all = f0 * ab.x + ab.y; let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0); let view = u32(env.live.z); let i5 = (g.y * n.x + g.x) * 5u; let v0 = a[i5]; let v1 = a[i5 + 1u]; let v2 = a[i5 + 2u]; let D = vec4f(max(vec3f(dot(v0.xyz, nn), dot(v1.xyz, nn), dot(v2.xyz, nn)), vec3f(0.0)), v1.w); let M = a[i5 + 3u];      // only where nothing can be drawn: after the first round of smoothing
   var c = D.rgb / PI * base * (1.0 - all) + M.rgb * all * comp; var sun = vec3f(0.0);
   let hair = (s1.z & 2u) != 0u; if (hair) { c = M.rgb; }                 // hair has no one mirror colour, so its light comes as it is
   let skin = f32((s1.z >> 8u) & 255u) / 255.0;
@@ -80,7 +82,7 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
     let lv = dot(L, v); let sg = b.w * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let matt = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; sun = base * (1.0 - all) * matt * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl; }
   else if (tt.w > 0.0) { sun = base * tt.w * -nl / PI * select(vec3f(1.0), vec3f(0.97, 1.05, 0.6), (s1.z & 4u) != 0u); }
   c += sun * env.sunLight.rgb * D.w; c = add.rgb + T * c * add.w;
-  if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i + 2u].z / 32.0) * 5000.0; }
+  if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i5 + 4u].z / 32.0) * 5000.0; }
   if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; } else if (view == 10u) { c = add.rgb; }
   textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), select(t, -t, M.w > 0.015 || (s1.z & 8u) != 0u)));      // a minus: something that moves has a part in its light
 }

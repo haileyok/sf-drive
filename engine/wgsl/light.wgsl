@@ -62,6 +62,23 @@ fn lamp_light(l: Lamp, at: vec3f, u: vec2f, to: ptr<function, vec4f>) -> vec3f {
   }
   return l.c * k;
 }
+// --- lamps right beside what they light: bulbs under a canopy, neon letters on their board, a lamp on its wall. Their pools of light are smaller than the smoothing is wide, so rays leave them to
+// each pixel of the finished picture (wgsl/fill.wgsl), which works them out exactly: all of it up to 30 cm, less and less of it up to 90, and the rays find the rest.
+const CLOSE = 0.9;
+fn close_part(l: Lamp, at: vec3f) -> f32 { return select(0.0, 1.0 - smoothstep(0.3, CLOSE, distance(l.p, at)), l.kind < 1.5 && l.radius < 0.25 && (l.kind < 0.5 || l.hw <= 0.0)); }
+struct Close { matt: vec3f, mirror: vec3f, some: bool }
+/** `all`: what they give there; else only whether there are any. */
+fn close_lamps(at: vec3f, n: vec3f, face: vec3f, v: vec3f, a2: f32, f0: vec3f, all: bool) -> Close {
+  var o = Close(vec3f(0.0), vec3f(0.0), false); var st: array<u32, 24>; var sp = 0u; if (env.trees.y > 0u) { st[0] = (env.trees.x - env.at1.z) / 2u; sp = 1u; } if (env.trees.w > 0u) { st[sp] = (env.trees.z - env.at1.z) / 2u; sp++; }
+  for (var i = 0; i < 160 && sp > 0u; i++) {
+    sp--; let k = st[sp]; let a = bitcast<vec4f>(words[env.at1.z + k * 2u]); let bw = words[env.at1.z + k * 2u + 1u]; let d = max(max(a.xyz - at, at - bitcast<vec3f>(bw.xyz)), vec3f(0.0)); if (dot(d, d) > CLOSE * CLOSE) { continue; }
+    if ((bw.w & 0x80000000u) == 0u) { if (sp < 22u) { st[sp] = bw.w; st[sp + 1u] = bw.w + 1u; sp += 2u; } continue; }
+    let l = lamp(bw.w & 0x7fffffffu); let part = close_part(l, at); if (part <= 0.0) { continue; } let w = l.p - at; let d2 = dot(w, w); let to = w * inverseSqrt(max(d2, 1e-8)); if (dot(to, face) <= 0.0) { continue; } o.some = true; if (!all) { return o; }
+    var e = l.c * (part / (d2 + l.radius * l.radius + 1e-5)); if (l.kind > 0.5) { e *= smoothstep(l.cout, l.cin, dot(-to, l.d)); } let nl = dot(n, to); if (nl <= 0.0) { continue; } o.matt += e * nl;
+    let h = normalize(to + v); let nv = max(dot(n, v), 1e-3); let r = sqrt(a2) + l.radius * inverseSqrt(max(d2, 1e-6)) * 0.5; let wide = min(r * r, 1.0); o.mirror += e * fresnel(f0, max(dot(v, h), 0.0)) * (ggx_d(wide, dot(n, h)) * ggx_v(wide, nl, nv) * nl);
+  }
+  return o;
+}
 /** Draws one lamp of all by its strength and distance, walking down their tree. x: its number, y: the chance it had. */
 fn draw_lamp(root: u32, at: vec3f, n: vec3f, both: bool, r0: f32) -> vec2f {
   var k = (root - env.at1.z) / 2u; var r = r0; var chance = 1.0;
