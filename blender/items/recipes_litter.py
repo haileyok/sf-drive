@@ -3,7 +3,7 @@ and what people drop. Hundreds of small pieces are one part each, with a colour 
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, circle, kind, lin, rrect, spline, vnoise
+from itemkit import LABELS, TAU, Mat, circle, kind, lin, rrect, spline, vnoise
 from itemparts import crumple, lump
 from recipes_home import _boot
 from recipes_life import shoe
@@ -180,6 +180,87 @@ def bark(k, x, y, L, w, tint, inside, rz, roll=2.4, seed=0, r=None):
             return np.column_stack([q * np.sin(a) * wv + .05 * L * np.sin(v * 3 + sd), (v - .5) * L, .003 + q * (1 - np.cos(a)) * wv + .04 * L * np.clip(np.abs(2 * v - 1) - .4, 0, 1) ** 2 * (sd % 3 == 0) - (.0007 if s < 0 else 0)])
         with k.at(x, y, 0, rz=rz):
             k.grid(fn if s > 0 else (lambda u, v: fn(1 - u, v)), 4, 9, Mat("wood", c, .85, wear=0, dirt=.3, cut=False, scale=.6), sharp=60, solid=False, uvfn=None)
+
+
+# ------------------------------------------------------------------ leaves from the photographs
+TIP = {"leaf_": (0, 0), "litter_": (0, 1), "laurel_": (1, 1)}      # where the tip of the leaf is on its picture: (0 along u, 1 along v; at 0 or at 1)
+FILL = {"leaf_": .95, "litter_": 1.0, "laurel_": .92}             # how much of the long side of the picture the leaf takes
+DRYING = ["#d8c8b0", "#c9b9a0", "#b8ac98", "#cdbfa6"]             # what the street does to a leaf: greyer, browner, dustier (it multiplies the picture)
+
+
+def scanned(k, P, L, names, tints=DRYING, size=.28, curl=.3, cup=.3, crumple=.35, wet=.12, grime=.3, torn=.12, narrow=1.0, z=.0012, heap=0.0, yaw=None, tilt=None, seed=11,
+            rough=.8, light=(.6, 1.05), bigger=.1, bound=None):
+    """fallen leaves from the photographs (labels leaf_, litter_, laurel_) at P (n x 2, or n x 3 with a height), each a card of 3 x 2 cells: curled along (curl > 0: the ends up),
+    cupped across (cup > 0: a boat, < 0: a roof), crumpled, a share torn short; wet ones dark and glossy, grimy ones trodden. L: the usual length, size: how much it varies (log),
+    bigger: a share half as long again; tints multiply the picture (near white keeps it); yaw: the direction of each in radians (None: any); tilt: degrees by which each leans up
+    on its +y side (against a kerb); bound: no leaf goes beyond this y (the kerb's face)"""
+    g = np.random.default_rng((k.seed, seed))
+    P = np.asarray(P, float)
+    n = len(P)
+    if not n:
+        return
+    P = np.column_stack([P, np.zeros(n)]) if P.shape[1] == 2 else P
+    ln = L * np.clip(np.exp(g.normal(0, size, n)), .5, 1.5) * np.where(g.random(n) < bigger, g.uniform(1.15, 1.35, n), 1)
+    lab = g.integers(0, len(names), n)
+    pre = [next(p for p in TIP if q.startswith(p)) for q in names]
+    asp = np.array([min(LABELS[q]["m"]) / max(LABELS[q]["m"]) for q in names])[lab]
+    fill = np.array([FILL[p] for p in pre])[lab]
+    Lc = ln / fill
+    Wc = Lc * asp * narrow * g.uniform(.88, 1.12, n)
+    cut = np.where(g.random(n) < torn, g.uniform(.45, .8, n), 1.0)                          # torn off at the tip
+    slant = g.uniform(-.14, .14, n) * (cut < 1)
+    cu, cp = curl * g.normal(.45, .7, n), cup * g.normal(.4, .8, n)
+    tw, cr = g.normal(0, .35, n), crumple * g.uniform(.15, 1, n)
+    nu, nv = 3, 2
+    s = np.linspace(0, 1, nu + 1)[None, None, :]                                           # along the card, 0 at the stalk's end
+    t = np.linspace(0, 1, nv + 1)[None, :, None]                                           # across
+    a = np.clip(s * cut[:, None, None] + slant[:, None, None] * (t - .5) * s, 0, 1)        # how far along the picture each point is, the tear a little askew
+    x = (a - .5 * cut[:, None, None]) * Lc[:, None, None]
+    y = (t - .5) * Wc[:, None, None] + 0 * s
+    e, f = 2 * (a - .5), 2 * (t - .5)
+    zz = (cu[:, None, None] * .34 * e ** 2 * Lc[:, None, None] + cp[:, None, None] * .45 * np.abs(f) * Wc[:, None, None] + tw[:, None, None] * .10 * e * f * Lc[:, None, None]
+          + cr[:, None, None] * .30 * Wc[:, None, None] * g.normal(0, 1, (n, nv + 1, nu + 1)) * (.35 + .65 * np.abs(f)))
+    V = np.stack(np.broadcast_arrays(x, y, zz), -1)
+    if tilt is not None:                                                                   # leaning on its long side, its upper edge 6 cm up at most
+        q = np.minimum(np.radians(np.broadcast_to(np.asarray(tilt, float), n)), np.arcsin(np.clip(.06 / Wc, 0, 1)))[:, None, None]
+        V = np.stack([V[..., 0], V[..., 1] * np.cos(q) - V[..., 2] * np.sin(q), V[..., 1] * np.sin(q) + V[..., 2] * np.cos(q)], -1)
+    ya = g.uniform(0, TAU, n) if yaw is None else np.asarray(yaw, float)
+    c, sn = np.cos(ya)[:, None, None], np.sin(ya)[:, None, None]
+    ds = np.hypot(*(P[:, :2] - P[:, :2].mean(0)).T)
+    up = g.uniform(0, .003, n) + heap * np.exp(-(ds / max(ds.max() * .35, 1e-6)) ** 2) * g.uniform(0, 1, n)
+    V = np.stack([V[..., 0] * c - V[..., 1] * sn + P[:, 0, None, None], V[..., 0] * sn + V[..., 1] * c + P[:, 1, None, None], V[..., 2]], -1)
+    V[..., 2] += (z + up + P[:, 2])[:, None, None] - V[..., 2].min((1, 2))[:, None, None]
+    if bound is not None:
+        V[..., 1] -= np.maximum(V[..., 1].max((1, 2)) - bound, 0)[:, None, None]
+    col = np.array([lin(q) for q in tints])[g.integers(0, len(tints), n)] * g.uniform(*light, (n, 1)) * g.uniform(.95, 1.05, (n, 3))
+    state = np.where(g.random(n) < wet, 2, np.where(g.random(n) < grime, 1, 0))           # 0 dry, 1 trodden, 2 wet
+    col = col * np.array([1, .82, .5])[state][:, None]
+    tip = np.array([TIP[p] for p in pre])[lab]
+    al = np.broadcast_to(np.where(tip[:, 1, None, None] == 1, a, 1 - a), (n, nv + 1, nu + 1))       # along the picture, from the stalk's end
+    tt = np.broadcast_to(t, al.shape)
+    UV = np.where((tip[:, 0] == 0)[:, None, None, None], np.stack([al, tt], -1), np.stack([tt, al], -1))
+    i, j = np.meshgrid(np.arange(nv), np.arange(nu), indexing="ij")
+    F = np.stack([i * (nu + 1) + j, i * (nu + 1) + j + 1, (i + 1) * (nu + 1) + j + 1, (i + 1) * (nu + 1) + j], -1).reshape(-1, 4)
+    m = (nu + 1) * (nv + 1)
+    for li in range(len(names)):
+        for st in (0, 1, 2):
+            w = np.nonzero((lab == li) & (state == st))[0]
+            if not len(w):
+                continue
+            mat = Mat(label=names[li], rough=(rough, rough, .3)[st], wear=0, dirt=(.22, .5, .3)[st], var=.08, dust=.1, cut=True)
+            k.add(V[w].reshape(-1, 3), (F[None] + (np.arange(len(w)) * m)[:, None, None]).reshape(-1, 4), mat, UV[w].reshape(-1, m, 2)[:, F].reshape(-1, 2),
+                  tint=np.repeat(col[w], m, 0), sharp=70, solid=False)
+
+
+def drifts(g, n, X, kerb, spread, piles, share=.65, out=.05):
+    """n places along a kerb at y = kerb, x within +-X: most in a few drifts where the water left them, the rest strewn; spread: how far out from the kerb the strewn ones go"""
+    m = int(n * share)
+    c = g.uniform(-X * .8, X * .8, piles)
+    w = g.uniform(.10, .28, piles)
+    j = g.integers(0, piles, m)
+    x = np.concatenate([c[j] + g.normal(0, 1, m) * w[j], g.uniform(-X, X, n - m)])
+    y = kerb - np.concatenate([np.abs(g.normal(0, out, m)) * (1 + .6 * np.abs(x[:m] - c[j]) / w[j]), np.abs(g.normal(0, spread, n - m))])
+    return np.column_stack([np.clip(x, -X, X), y]), np.r_[np.ones(m, bool), np.zeros(n - m, bool)]
 
 
 # ------------------------------------------------------------------ what each tree drops
@@ -460,28 +541,56 @@ def palm_frond(k):
         frond_feather(k, k.each([2.3, 1.9, 2.6] * 3), .52, c, 74, arch=k.each([.16, -.12, .24] * 3), droop=1.0)
 
 
+# the colour of each look of gutter_leaves is that of a tree (pipeline/items_place.py FALL): what pictures, how long, which tints, how many
+GUTTER = [(("leaf_1", "leaf_2", "leaf_3", "litter_0", "litter_1"), .10, ("#c8bcae", "#b8ad9e", "#d0c4b0", "#a89c8c"), 52),                 # plane
+          (("litter_0", "leaf_6", "leaf_8", "litter_1", "litter_0"), .12, ("#a8987c", "#94866c", "#b8a88c", "#c8bca4"), 44),               # magnolia, metrosideros
+          (("litter_3", "litter_2", "litter_0", "leaf_9", "litter_3"), .075, ("#e0d4bc", "#d0c4a8", "#c8bca4", "#b8ae98"), 62),            # ginkgo, pittosporum
+          (("litter_1", "litter_2", "leaf_4", "leaf_5", "litter_0"), .08, ("#d8c4b4", "#c8b4a4", "#d0c0b0", "#b0a090"), 64),               # cherry, brisbane box
+          (("leaf_6", "leaf_7", "laurel_0", "litter_0", "litter_3"), .065, ("#c8b890", "#b4a478", "#c0b494", "#a89c80"), 72),              # ficus, olive
+          (("litter_0", "laurel_1", "litter_1"), .08, ("#b8ac98", "#a89c88"), 14),                                                         # pine and gum: needles
+          (("litter_3", "litter_1", "litter_0", "leaf_9"), .05, ("#d8ccb4", "#c8bca4", "#b8ac98"), 80),                                    # elm
+          (("litter_0", "leaf_4", "litter_1", "litter_0"), .062, ("#b8a0a4", "#a48c90", "#c0acac", "#988488"), 72)]                       # plum
+KERB = .13
+
+
 @kind("gutter_leaves", 8, {}, "nature", far=False, scale=(.85, 1.25), budget=1500, coarse=170)
 def gutter_leaves(k):
-    """what lies along the kerb, 1.9 m of it, the kerb at +y: leaves, grit, stalks, an end of a cigarette. 5-7 with needles, small leaves and petals"""
+    """what lies along the kerb, 1.9 m of it, the kerb's face at y = +0.13: leaves the water left in drifts against it, some leaning on it, most of them dull, a few fresh,
+    some torn, some dark and wet; grit and silt in the corner, stalks, an end of a cigarette. Each look has the colour of a tree (GUTTER); 5 with needles"""
+    k.centre = (0, 0)                                                                      # the kerb stays where the placement puts it
     g = np.random.default_rng((k.seed, 1))
-    n = k.each([60, 90, 44, 70, 110, 60, 120, 80])
-    along = lambda m: np.column_stack([g.uniform(-.95, .95, m) * g.uniform(.5, 1, m), .13 - np.abs(g.normal(0, .075, m))])  # noqa: E731
-    dirt = lin("#4a4036")
-    m = 40 if k.lod else 150                                                               # grit: a thin band of dark crumbs
-    rods(k, along(m), g.uniform(.006, .022, m) * (2 if k.lod else 1), g.uniform(0, TAU, m), .003 * (1.8 if k.lod else 1), dirt * g.uniform(.5, 1.6, (m, 1)), mat=Mat("soil", "#ffffff", .95, wear=0, dirt=.2, cut=True), seed=8)
-    pal = k.each([("#a5753f", "#8a5c30", "#b5973f"), ("#6f4c2c", "#8a6234", "#553a24"), ("#c9a43a", "#b88a3a", "#8f9a42"), ("#a03f26", "#c06a2c", "#7a3426"), ("#8a6a34", "#6a4a2a", "#a08a3c"), ("#8a5a30", "#a06c3a", "#74492a"), ("#c9a43a", "#8a6234", "#a5803f"), ("#6a2a34", "#8a5230", "#b8862f")])
+    names, L, tints, n = GUTTER[k.n]
+    piles = k.each([2, 3, 2, 4, 3, 2, 3, 2])
+    P, drift = drifts(g, n, .92, KERB - .012, .10, piles, out=.035)
+    lean = drift & (g.random(n) < .12) & (P[:, 1] > KERB - .05)                            # some stand up against the kerb's face
+    yaw = np.where(lean | (g.random(n) < .4), np.where(g.random(n) < .5, 0, math.pi) + g.normal(0, .3, n), g.uniform(0, TAU, n))      # the water lays many along the kerb
+    tilt = np.where(lean, g.uniform(30, 70, n), 0)
+    P = np.column_stack([P, np.where(drift, g.uniform(0, .006, n), 0)])                    # in a drift they lie on one another
+    order = np.argsort(-P[:, 1] + g.normal(0, .02, n))
+    P, yaw, tilt, drift = P[order], yaw[order], tilt[order], drift[order]
+    P[:, 2] += np.where(drift, np.arange(n) / n * .004, 0)
+    scanned(k, P, L, names, tints, curl=.35, cup=.32, crumple=.45, wet=.22, grime=.35, torn=.16, yaw=yaw, tilt=tilt, bound=KERB, z=.0015, seed=2)
+    silt, sand = lin("#3a332c"), lin("#8a7f70")
+    m = 70 if k.lod else 260                                                               # grit: crumbs, thickest in the corner and in the drifts
+    Q, _ = drifts(g, m, .95, KERB - .004, .05, piles + 1, share=.5, out=.018)
+    c = np.where(g.random((m, 1)) < .7, silt, sand) * g.uniform(.55, 1.4, (m, 1))
+    rods(k, Q, g.uniform(.005, .016, m) * (2 if k.lod else 1), g.uniform(0, TAU, m), .0035 * (1.8 if k.lod else 1), c, mat=Mat("soil", "#ffffff", .95, wear=0, dirt=.2, cut=True), seed=8)
     if k.n == 5:
-        q = 50 if k.lod else 190
-        rods(k, along(q), g.uniform(.07, .13, q), math.pi / 2 + g.normal(0, .5, q), .0015 * (2.2 if k.lod else 1), np.array([lin(c) for c in pal])[g.integers(0, 3, q)], lift=.006)
-        n = 14
-    leaves(k, along(n), k.each([.085, .10, .07, .09, .06, .08, .044, .055]), .25, pal, k.each([OVAL, EGG, SPOON, EGG, OVAL, LANCE, EGG, EGG]), curl=.35, fold=.3, tilt=16, nt=3, mat=DRY, share=.35)
+        q = 50 if k.lod else 170
+        Q, _ = drifts(g, q, .9, KERB - .01, .06, piles, out=.03)
+        rods(k, Q, g.uniform(.07, .13, q), math.pi / 2 + g.normal(0, .5, q), .0015 * (2.2 if k.lod else 1), np.array([lin(c) for c in ("#8a6a48", "#74583c", "#9a8462", "#5a4a36")])[g.integers(0, 4, q)], lift=.006)
     if k.n in (0, 3, 4, 6) and not k.lod:
         for i in range(3):
-            x, y, a = k.u(-.8, .8), k.u(.02, .1), k.u(0, TAU)
-            k.tube([(x, y, .004), (x + .026 * math.cos(a), y + .026 * math.sin(a), .004)], .0036, Mat("paper", k.pick("#b8843f #dcd8cd"), .8, wear=0, dirt=.4), 6, flat=.8)
-    twigs(k, 4, .7, "#5a4a38", 4, flat=.12)
+            x, y, a = k.u(-.8, .8), k.u(.04, .11), k.u(0, TAU)
+            k.tube([(x, y, .004), (x + .026 * math.cos(a), y + .026 * math.sin(a), .004)], .0036, Mat("paper", k.pick("#b8843f #dcd8cd"), .8, wear=0, dirt=.6), 6, flat=.8)
+    for i in range(4):                                                                     # stalks and twigs, most along the kerb
+        x, y, a, l = k.u(-.8, .8), KERB - k.u(.01, .12), k.u(-.5, .5) + math.pi * (i % 2), k.u(.05, .18)
+        b = k.u(-.12, .12) * l
+        P = np.array([(x, y, .0018), (x + l * .45 * math.cos(a) - b * math.sin(a), y + l * .45 * math.sin(a) + b * math.cos(a), .0058), (x + l * math.cos(a), y + l * math.sin(a), .0018)])
+        P[:, 1] = np.minimum(P[:, 1], KERB - .004)
+        k.tube(P, [.0024, .0018, .0009], Mat("straw", "#5a4a38", .9, wear=0, dirt=.3), 4, detail=i % 2 == 1)
     if k.n in (1, 6):
-        crumple(k, (k.u(-.6, .6), .07, .018), .022, "#d8d4c8")
+        crumple(k, (k.u(-.6, .6), .08, .018), .022, "#d8d4c8")
 
 
 # ------------------------------------------------------------------ what people drop

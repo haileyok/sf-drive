@@ -38,9 +38,10 @@ def few(k, g, n, share):
     return np.sort(g.permutation(n)[:m]), min(2.6, (n / m) ** .5)
 
 
-def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, share=.3, mat=LEAF, seed=1, light=None, tip=None):
+def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, share=.3, mat=LEAF, seed=1, light=None, tip=None, under=0.0, dead=0.0, sear=None, mid=(0, 0)):
     """leaves from P along D: L long, w = half the width as part of the length; they bend down by curl and rise at the edges by fold; light: how bright each is; tip: colour of the end;
-    share: how many stay in the coarse form, there with 2 or 3 triangles each"""
+    share: how many stay in the coarse form, there with 2 or 3 triangles each. under: leaves that show their back to someone on the walk take the paler, greyer colour of it
+    (a card has one colour for both sides); dead: the share of yellowed and brown ones, most of them low down, in the colours `sear`; mid: where the plant stands"""
     g = np.random.default_rng((k.seed, seed))
     P, D = np.asarray(P, float), unit(np.asarray(D, float))
     n = len(P)
@@ -49,10 +50,12 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
     col = np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.78, 1.2, (n, 1)) * g.uniform(.95, 1.05, (n, 3))
     if mat is not PETAL:
         col = (col * .8 + .2 * (col @ [.2126, .7152, .0722])[:, None]) * LIVING
-    if light is not None:
-        col = col * np.asarray(light, float).reshape(-1, 1)
     U = unit(np.asarray(up, float) + g.normal(0, .25, (n, 3)))
     wide, cu = g.uniform(.85, 1.15, n), curl * g.uniform(.4, 1.5, n)
+    if under or dead:
+        col, cu = aged(k, seed, P, D, U, col, cu, under, dead, sear, mid, mat is not PETAL)
+    if light is not None:
+        col = col * np.asarray(light, float).reshape(-1, 1)
     if k.lod:
         q, f = few(k, g, n, share)
         thin = np.mean(w) < .07                                                            # blades get wider, leaves larger
@@ -83,6 +86,105 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
         e = np.clip(t * 2.2 - 1.1, 0, 1)[None, :, None] * (.5 if k.lod else 1)      # there it runs down half of the leaf
         T = T * (1 - e) + lin(tip) * e
     k.add(V.reshape(-1, 3), (F[None] + (np.arange(n) * len(t))[:, None, None]).reshape(-1, F.shape[1]), mat, np.tile(uv[F].reshape(-1, 2), (n, 1)), tint=T.reshape(-1, 3), sharp=70)
+
+
+SEAR = ("#b4a44c", "#c0a448", "#9a7a40", "#7a5c36", "#5e4830", "#b89c6c")       # yellowing, then brown and dry
+DRY = ("#e8c070", "#d8a060", "#b08858", "#c8b088")                                  # the same as tints of a green picture
+
+
+def backs(N, P, mid=(0, 0)):
+    """how much of its back one sees of a leaf with the face N at P, 0..1: from the walk, at the height of the eyes, at a metre or two"""
+    o = np.asarray(P, float) - [mid[0], mid[1], 0]
+    o[:, 2] = 0
+    v = unit(unit(o) * .75 + [0, 0, .66])
+    return np.clip(.42 - 1.9 * np.einsum("ij,ij->i", unit(np.asarray(N, float)), v), 0, 1)
+
+
+def pale(col):
+    """the back of a leaf: paler, greyer, a little blue"""
+    y = col @ [.2126, .7152, .0722]
+    return (col * .42 + y[:, None] * .58) * [1.34, 1.38, 1.52]
+
+
+def aged(k, seed, P, D, U, col, cu, under, dead, sear, mid, leafy):
+    """fol(): backs and dead leaves, from random numbers of their own so that the rest stays as it was"""
+    g = np.random.default_rng((k.seed, seed, 77))
+    n = len(P)
+    col = col.copy()
+    if under:
+        S = unit(np.cross(D, U))
+        q = backs(np.cross(S, D), P, mid)[:, None] * under
+        col = col * (1 - q) + pale(col) * q
+    if dead:
+        z = P[:, 2]
+        low = 1 - (z - z.min()) / max(float(np.ptp(z)), 1e-6)
+        m = g.random(n) < dead * (.35 + 1.3 * low)                                       # the lowest and oldest go first
+        s = np.array([lin(c) for c in (sear or SEAR)])[g.integers(0, len(sear or SEAR), n)] * g.uniform(.75, 1.15, (n, 1))
+        if leafy:
+            s = (s * .8 + .2 * (s @ [.2126, .7152, .0722])[:, None]) * LIVING
+        col[m] = s[m]
+        cu = cu.copy()
+        cu[m] = cu[m] * 1.7 + .12                                                          # they hang and curl
+    return col, cu
+
+
+def litter(k, R, n, L, w=.3, shape=OVAL, seed=90, tints=None, mid=(0, 0), q0=.15, q1=1.05, mat=None):
+    """dead leaves of the plant itself on the ground round its foot: n of them, L long, from q0 to q1 of R out"""
+    g = np.random.default_rng((k.seed, seed))
+    a, q = g.uniform(0, TAU, n), R * np.sqrt(g.uniform(q0 ** 2, q1 ** 2, n))
+    P = np.column_stack([mid[0] + q * np.cos(a), mid[1] + q * np.sin(a), g.uniform(.002, .006, n)])
+    D = np.column_stack([g.normal(0, 1, (n, 2)), g.uniform(-.05, .12, n)])
+    fol(k, P, D, L, w, tints or ("#8a6c44", "#6e5636", "#a08a5a", "#5a4630", "#9a8450"), up=(0, 0, 1), curl=-.05, fold=.45, shape=shape, nt=2, share=.25, seed=seed + 1, light=g.uniform(.55, .85, n), mat=mat or LEAF)
+
+
+def pics(k, label, P, N, w, tints, up=None, cup=.25, share=.4, seed=3, under=1.0, dead=0.0, sear=None, mid=(0, 0), light=None, stalk=False, droop=0.0, rough=.6, fine=2):
+    """printed leaves, card() for many at once: the picture `label` at P facing N, w high; tints multiply the picture. stalk: P is the lower edge;
+    under, dead, sear, mid as in fol() (a dead one is the green picture made brown); light: how bright each is; fine: rows of the sheet near by"""
+    g = np.random.default_rng((k.seed, seed))
+    P, N = np.asarray(P, float).reshape(-1, 3), unit(np.asarray(N, float).reshape(-1, 3))
+    n = len(P)
+    if not n:
+        return
+    w = np.broadcast_to(np.asarray(w, float), n) * g.uniform(.8, 1.2, n)
+    col = np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.82, 1.15, (n, 1)) * g.uniform(.96, 1.04, (n, 3))
+    U = (g.normal(0, 1, (n, 3)) if up is None else np.asarray(up, float) + g.normal(0, .3, (n, 3)))
+    cu = cup * g.uniform(.6, 1.4, n)
+    if under:
+        q = backs(N, P, mid)[:, None] * under
+        col = col * (1 - q) + pale(col) * q
+    if dead:
+        h = np.random.default_rng((k.seed, seed, 77))
+        z = P[:, 2]
+        low = 1 - (z - z.min()) / max(float(np.ptp(z)), 1e-6)
+        m = h.random(n) < dead * (.35 + 1.3 * low)
+        s = np.array([lin(c) for c in (sear or DRY)])[h.integers(0, len(sear or DRY), n)] * h.uniform(.8, 1.1, (n, 1))
+        col[m], cu[m] = s[m], cu[m] * 1.6 + .2
+    if light is not None:
+        col = col * np.asarray(light, float).reshape(-1, 1)
+    col = np.clip(col, 0, 1)
+    if k.lod:
+        q, f = few(k, g, n, share)
+        P, N, w, col, U, cu = P[q], N[q], w[q] * min(f, 1.9), col[q], U[q], cu[q]
+        n = len(P)
+    U = U - N * np.einsum("ij,ij->i", U, N)[:, None]
+    bad = np.linalg.norm(U, axis=1) < 1e-3
+    U[bad] = np.cross(N[bad], (1, .3, 0))
+    U = unit(U)
+    S = np.cross(U, N)
+    s = fine if not k.lod else 1
+    u, v = (a.ravel() for a in np.meshgrid(np.linspace(0, 1, s + 1), np.linspace(0, 1, s + 1)))
+    x, y = u * 2 - 1, v * 2 - 1
+    bow = x ** 2 + (y ** 2 if not stalk else .3 - .8 * v ** 2)
+    O = P + (U * w[:, None] / 2 if stalk else 0)
+    ax = LABELS[label]["m"][0] / LABELS[label]["m"][1]                                   # w is the height of the picture, its width keeps the picture's shape
+    V = (O[:, None] + (S[:, None] * (x * ax)[None, :, None] + U[:, None] * y[None, :, None]) * (w / 2)[:, None, None] + N[:, None] * (bow[None] * (cu * w / 2)[:, None])[..., None]
+         - np.array([0, 0, 1.0]) * (droop * w[:, None] * (v[None] if stalk else (y[None] + 1) / 2) ** 2)[..., None])
+    i, j = np.meshgrid(np.arange(s), np.arange(s), indexing="ij")
+    a = (i * (s + 1) + j).ravel()
+    F = np.stack([a, a + 1, a + s + 2, a + s + 1], -1)
+    uv = np.column_stack([u, v])[F].reshape(-1, 2)
+    k.add(V.reshape(-1, 3), (F[None] + (np.arange(n) * (s + 1) ** 2)[:, None, None]).reshape(-1, 4), Mat(label=label, rough=rough, wear=0, dirt=.05, var=.06, dust=0, cut=True), np.tile(uv, (n, 1)),
+          tint=np.repeat(col, (s + 1) ** 2, 0), sharp=70)
 
 
 def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, eye_r=.22, dark=.8, fine=True):

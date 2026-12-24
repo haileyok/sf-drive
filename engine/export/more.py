@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = "more1"
+VERSION = "more2"
 SF = Path.home() / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 TILE = 256.0
@@ -77,6 +77,7 @@ SEPT = {"plane": (2.0, "plane_litter"), "elm": (1.6, "elm_litter"), "eucalyptus"
 # shelf, painted scallops) and flower_box's five (painted white, terracotta, painted green, brown plastic, black), by the district's taste
 WG = [(1.00, .185), (1.06, .20), (.96, .17), (.82, .17), (.92, .165), (1.08, .22), (.92, .13), (.98, .19)]       # width, height of each sort's box
 FB = [(.9, .19), (.7, .17), (1.1, .2), (.8, .18), (.6, .16)]
+WG_MORE = {0: 16, 5: 17, 4: 18}  # looks made later of sorts 0, 5 and 4 (ivy geraniums, a box left to itself, white petunias): a third of such houses take them
 TASTE = {"posh": [.5, 2.0, .3, .5, 1.5, 1.6, .6, 1.4, 1.0, .2, 1.2, .1, .6],
          "warm": [1.5, .5, 1.2, 1.5, .6, .4, 1.4, .8, .4, 1.2, .5, .6, .3],
          "dense": [.6, .4, .5, .8, .5, .3, 1.2, .4, .6, 1.2, .4, 1.4, .8],
@@ -828,6 +829,8 @@ class More:
         else:
             kind, (bw, bh) = "flower_box", FB[sort - 8]
             looks = [sort - 8, sort - 8 + 5]
+        if kind == "window_garden" and sort in WG_MORE and WG_MORE[sort] < int(self.cat[kind]["looks"]) and hashed("box later look", house) < 1 / 3:
+            looks = [WG_MORE[sort]] * 2
         two = ww >= 1.75
         if two:
             k = float(np.clip((ww - .18) / 2 / bw, .8, 1.15))

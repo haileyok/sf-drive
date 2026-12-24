@@ -102,6 +102,11 @@ class Stage:
             m = dict(name=f"trees/{name}", rough=.45, metal=0, p=[0, .2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         elif name == "stake":
             m = dict(name="trees/stake", rough=.8, metal=0)
+        elif name == "stake w":                                # fine: weathered pine (trees_tex.stake_pictures, from moss_wood's grain)
+            c, h = TT.stake_pictures(tex)
+            raw = TT.RAW / "moss_wood"
+            m = dict(name="trees/stake w", color=str(c), detail=dict(normal=str(raw / "moss_wood_nor_gl_2k.jpg"), gl=True, rough=[str(raw / "moss_wood_rough_2k.jpg"), 0]),
+                     height=str(h), base=TT.STAKE_BASE, rough=1, metal=0, bump=1)
         else:  # tie
             m = dict(name="trees/tie", rough=.6, metal=0)
         m.setdefault("family", "pbr")
