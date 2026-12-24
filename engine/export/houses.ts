@@ -1167,8 +1167,18 @@ const FLOOR = [[0.32, 0.2, 0.12], [0.42, 0.3, 0.18], [0.22, 0.15, 0.1], [0.35, 0
  * street's middle within half the street's width and PLAIN_REACH m, and its sill is at most PLAIN_LOW m over the pavement in front. 1: a street sees it, higher up: reveal, the
  * sash's face, one pane, a closed box behind that glows when its lamps would burn. 2: what no street sees (yards, light wells, walls towards neighbours) and what is over
  * PLAIN_HIGH m: as ring C (the glass, a sheet behind it), the sheet glowing the same way.
+ * Its outward line alone isn't enough: whoever walks by sees the walls beside a house's front at an angle, at every corner and through every gap, and their windows were flat pictures without a frame. So a window
+ * that no street lies straight before looks out itself (glimpsed): where road, kerb or walk comes within GLIMPSE m on some line that no house stands in, it is a 1.
  */
-const PLAIN_REACH = 22, PLAIN_LOW = 12, PLAIN_HIGH = 40;
+const PLAIN_REACH = 22, PLAIN_LOW = 12, PLAIN_HIGH = 40, GLIMPSE = 45;
+function glimpsed(c: number[], n: number[]): boolean {
+  const x0 = c[0] + ORIGIN[0], z0 = c[2] + ORIGIN[2];
+  for (let k = -10; k <= 10; k++) {
+    const a = (k * 7.8 * Math.PI) / 180, dx = n[0] * Math.cos(a) - n[2] * Math.sin(a), dz = n[0] * Math.sin(a) + n[2] * Math.cos(a);
+    for (let d = 0.7; d < GLIMPSE; d += d < 6 ? 0.5 : 0.9) { const g = groundBin(x0 + dx * d, z0 + dz * d); if (!g) break; if (g.kind >= 1 && g.kind <= 3) return true; }
+  }
+  return false;
+}
 let streetSegs: Float64Array | null = null;
 const plainCount = [0, 0, 0];
 function plainLevel(c: number[], n: number[], sill: number): number {
@@ -1191,6 +1201,7 @@ function plainLevel(c: number[], n: number[], sill: number): number {
       lvl = over <= PLAIN_LOW ? 0 : 1;
       break;
     }
+    if (lvl === 2 && glimpsed(c, n)) lvl = 1;
   }
   plainCount[lvl]++;
   return lvl;
