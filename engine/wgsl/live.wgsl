@@ -215,7 +215,7 @@ struct Ray { l: vec3f, pdf: f32, back: bool }
 const EVENLY = 0.3;
 /** One ray for all the rest of the light: by the cosine, or towards the mirrored side for smoother things. */
 fn ray_from(x: Spot) -> Ray {
-  let s = x.s; let k = x.k; let v = -x.d; let nv = max(dot(s.n, v), 1e-3); let B = basis(s.n); let pick = rnd1(); let q = rnd2(); let pm = clamp(select(0.35, 0.5, s.rough < 0.35) * select(1.0, 1.6, lum(k.f0) > 0.2), 0.0, 0.9) * select(1.0, 0.0, s.rough > 0.85); var r: Ray;
+  let s = x.s; let k = x.k; let v = -x.d; let nv = max(dot(s.n, v), 1e-3); let B = basis(s.n); let pick = rnd1(); let q = rnd2(); var pm = clamp(select(0.35, 0.5, s.rough < 0.35) * select(1.0, 1.6, lum(k.f0) > 0.2), 0.0, 0.9) * select(1.0, 0.0, s.rough > 0.85); if (lum(s.base) < 0.012 && lum(k.f0) > 0.2 && s.rough <= 0.85) { pm = 0.86; } var r: Ray;      // bare metal has no matt light to look for
   if (x.hair) { let z = 1.0 - 2.0 * q.x; let w = sqrt(max(0.0, 1.0 - z * z)); r.l = vec3f(w * cos(q.y * 2.0 * PI), w * sin(q.y * 2.0 * PI), z); r.back = dot(r.l, x.ng) <= 0.0; r.pdf = 0.25 / PI; return r; }
   if (pick < pm) { r.l = reflect(-v, B * ggx_normal(v * B, sqrt(k.a2), q)); } else {
     // for matt light by the cosine to the triangle, three in ten evenly: a vector wants what comes from the side as well
