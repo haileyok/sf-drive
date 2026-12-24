@@ -1,7 +1,8 @@
 """Blender, CPU: the Transamerica Pyramid for the engine. The script's own building (blender/landmarks/transamerica.py): the precast frames, the 3,300 windows
-in their sloped reveals, the wings and the spire, here with tinted glass in bronze frames and the offices behind it on every floor: carpet, a ceiling
-of tiles with rows of lit troffers (lit surfaces; one rect light per side and floor stands for them, on the floor's hours), the core, low partitions and
-desks, some blinds down. The lobby and the three floors in the base the same. The crown of bare aluminium (no glow: floodlights on the top
+in their sloped reveals, the wings and the spire, here with tinted glass in bronze frames, some blinds down. Behind the glass of the lobby and the three
+floors in the base the offices: carpet, a ceiling of tiles with rows of lit troffers (lit surfaces; one rect light per side and floor stands for them,
+on the floor's hours), the core, low partitions and desks. From the fifth floor up (nobody looks into an office that high from the street) an opaque
+skin 0.3 m behind the glass, its floors lit on the hours of BUILDINGS' offices (lm_skin). The crown of bare aluminium (no glow: floodlights on the top
 cornice light it), the lamps under the frames of the arcade and the beacon on the tip are lights.
 Round it the script's plaza and Redwood Park (transamerica.grounds): granite paving, beds with ferns, sorrel and rhododendrons, the fountain
 (its water real glass over the pebbles, the jets thin), benches, lanterns (lights), fences and the annex.
@@ -14,6 +15,7 @@ import zlib
 from mathutils import Vector
 
 import landmarks_engine as LE
+import lm_skin as SK
 import transamerica as TA
 from lkit import plain
 
@@ -90,21 +92,22 @@ def build(B):
     lights(B)
 
 
-def body(B, deep=4.5):
-    """a closed body behind the offices, `deep` in from the faces, from the fifth floor to the top of the last: near by only seen far back
-    through a window, far off (tools/lumps.ts drops the frames and windows first) what keeps the pyramid whole"""
-    z0, z1 = TA.S0 + 5 * TA.FL - .7, TA.S0 + 48 * TA.FL
-    a, b = hw(z0) - deep, hw(z1) - deep
-    sq = lambda h, z: [(h, h, z), (-h, h, z), (-h, -h, z), (h, -h, z)]
-    V = sq(a, z0) + sq(b, z1)
-    F = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7], [3, 2, 1, 0]]
-    U = [[(V[i][0] + V[i][1], V[i][2]) for i in f] for f in F]
-    with B.paint((.10, .13, .16), 0):
-        B.raw(V, F, U, plain("lm_core", "#ffffff", .85, 0))
+def body(B):
+    """the opaque skin 0.3 m behind the glass of the tower's floors (5 to 47), their lit hours on it (lm_skin): from the street nobody looks into
+    an office that high, far off (tools/lumps.ts drops the frames and panes first) it keeps the pyramid whole"""
+    def ring(z):
+        h = hw(z) - .55 - SK.GAP
+        return [(h, h), (-h, h), (-h, -h), (h, -h)]
+    floors = []
+    for f in range(5, 48):
+        zs, zh = TA.S0 + f * TA.FL, TA.S0 + f * TA.FL + 2.35
+        zn = TA.S0 + (f + 1) * TA.FL if f < 47 else TA.Z_SPIRE - .1
+        floors.append((zs, zh, zn, ring, None))
+    SK.skin(B, "transamerica", floors)
 
 
 def tower(B, M):
-    """the script's floors (transamerica.build) with glass and frames, then the offices behind"""
+    """the script's floors (transamerica.build) with glass, frames and blinds; behind them the skin (body)"""
     C, G = TA.M.smooth, tinted()
     q, FL, S0, BAY = TA.q, TA.FL, TA.S0, TA.BAY
     for f in range(5, 48):
@@ -154,8 +157,6 @@ def tower(B, M):
                 p = [(s * (e + .13), zs, -.2), (s * (e + .13), zs, .04), (s * (e + .13), zt, .04), (s * (e + .13), zt, -.2)]
                 q(B, k, p if s > 0 else p[::-1], C)
             blinds(B, k, n, e, zs, zh, M, random.Random(H("blind", f, k)))
-        r = random.Random(H("floor", f))
-        office(B, M, hw(zs - .75) - .62, hw(zh + .1) - .62, zs - .75, zh + .1, r, ("tower", f), core=min(7.5, max(2.2, hw(zh) - 9.5)))
     B.tint = TA.CONC2
     rr = hw(TA.Z_SPIRE) + .04
     B.flat([TA.rect_ring(-rr, -rr, rr, rr), TA.rect_ring(-TA.hs(TA.Z_SPIRE) + .1, -TA.hs(TA.Z_SPIRE) + .1, TA.hs(TA.Z_SPIRE) - .1, TA.hs(TA.Z_SPIRE) - .1)], TA.Z_SPIRE, C)

@@ -22,14 +22,16 @@ STONE = [0.42, 0.39, 0.34]
 # dump name: inset behind the outermost face (m), tint, lowest cut (m above the model's zero), down: the lowest band on down to the model's foot,
 # rect: a box of its own instead (x0, y0, x1, y1)
 CORES = {
-    "embarcadero_one": dict(inset=.6), "embarcadero_two": dict(inset=.6), "embarcadero_three": dict(inset=.6), "embarcadero_four": dict(inset=.6),
+    # Embarcadero Center: behind the offices of its four lowest floors over the promenade (hero_embarcadero.py, desks 4.6 m deep), higher up
+    # behind the skin 0.7 m in
+    "embarcadero_one": dict(inset=5.0), "embarcadero_two": dict(inset=5.0), "embarcadero_three": dict(inset=5.0), "embarcadero_four": dict(inset=5.0),
     "millennium_tower": dict(inset=.55), "hyatt_regency": dict(inset=.6), "salesforce_tower": dict(inset=.6),
     "city_hall": dict(inset=.8, tint=[0.47, 0.45, 0.40], low=2.0), "fairmont": dict(inset=.7, tint=[0.50, 0.46, 0.40], down=True),
     "st_francis": dict(inset=.7, tint=[0.48, 0.44, 0.38]), "flood_building": dict(inset=.7, tint=[0.46, 0.42, 0.36]),
     "palace_hotel": dict(inset=.7, tint=[0.44, 0.37, 0.30]), "sfmoma": dict(inset=.6, tint=[0.38, 0.22, 0.15]),
     "ferry_building": dict(inset=.7, tint=[0.58, 0.55, 0.49], low=5.0),
     "russian_hill": dict(inset=4.6, down=True),          # behind the back walls of its flats (hero_russian_hill.py: 4.2 m in)
-    "555_california": dict(inset=4.6),         # its offices (hero_555.py) stay open 4 m deep behind the glass
+    "555_california": dict(inset=4.6),         # the offices of its lowest row (hero_555.py) stay open 4 m deep behind the glass, the skin above
 }
 RES, STEP = .25, .5
 

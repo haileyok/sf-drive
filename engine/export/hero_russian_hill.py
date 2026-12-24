@@ -1,14 +1,18 @@
-"""Blender, CPU: the towers of Russian Hill for the engine (blender/landmarks/russian_hill.py), with tinted glass where photos show it and a flat
-behind every stretch of windows: a floor of boards, a painted ceiling and back wall 4.2 m in, a lamp on the ceiling that burns on the hours
-of whoever lives there (a fifth of the flats dark at any hour, some only early in the morning), one point light inside for each flat."""
+"""Blender, CPU: the towers of Russian Hill for the engine (blender/landmarks/russian_hill.py), with tinted glass where photos show it. On the four
+floors over the ground floor a flat behind every stretch of windows: a floor of boards, a painted ceiling and back wall 4.2 m in, a lamp on the
+ceiling that burns on the hours of whoever lives there (a fifth of the flats dark at any hour, some only early in the morning), one point light
+inside for each flat. From the fifth floor up (nobody looks into a flat that high from the street) an opaque skin 0.3 m behind the glass, each
+stretch of a flat lit on its hours, warm (lm_skin)."""
 import random
 
 import landmarks_engine as LE
 import lkit
 import lm_offices as LO
+import lm_skin as SK
 import russian_hill as RH
 
 FLAT = 11.0          # metres of window to a flat
+LOW = 4              # floors over the ground floor with flats behind the glass, the skin above
 
 
 def home_hours(r):
@@ -30,7 +34,7 @@ def flats(B, M, T, r):
     depth = {"punch": T.get("depth", .25) + .1, "ribbon": T.get("rec", 1.2) + .1, "piers": 1.4}[T["style"]]
     inner, back = RH.inset(T["ring"], depth), RH.inset(T["ring"], depth + 4.2)
     paints = ((.80, .78, .72), (.86, .84, .80), (.74, .70, .62), (.70, .74, .72), (.82, .76, .66), (.62, .60, .58))
-    for k, (z0, z1) in enumerate(RH.floors(T)):
+    for k, (z0, z1) in enumerate(RH.floors(T)[:LOW]):
         zc = z1 - .32
         with B.paint((.42, .30, .20), .05):
             B.flat([inner, back], z0 + .02, M["floor"])
@@ -61,3 +65,24 @@ def build(B):
     M = mats()
     for T in RH.TOWERS:
         flats(B, M, T, random.Random(T["key"]))
+        skin(B, T)
+
+
+def skin(B, T):
+    """the skin 0.3 m behind the glass of each side (punched windows: the frame's depth; ribbons and balconies: set back by `rec`)"""
+    ring = SK.ccw(T["ring"])
+    n = len(ring)
+    ds = []
+    for i in range(n):
+        a, b = ring[i], ring[(i + 1) % n]
+        if T["style"] == "punch":
+            d = T.get("depth", .25) + .05
+        elif T["style"] == "ribbon":
+            d = T.get("rec", 1.2)
+        else:
+            bal = T.get("balcony")
+            d = 1.3 if bal and bal(a, b) else T["rec"]
+        ds.append(d + SK.GAP)
+    R = SK.inset_edges(ring, ds)
+    floors = [(z0, z1 - .3, z1, lambda z: R, "home", k) for k, (z0, z1) in enumerate(RH.floors(T)) if k >= LOW]
+    SK.skin(B, T["key"], floors, kind="home")
