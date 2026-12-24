@@ -255,7 +255,7 @@ for f in sorted(DUMP.glob("*.json")):
     mi_of = [material(mi["name"], mi) for mi in j["mats"]]
     gm = np.array(mi_of, np.uint16)[M]
     for L in landmarks_glow.glow(j["name"], W, gm, MATS, {k: mi for k, mi in zip(mi_of, j["mats"])}, FRESH, UV):      # light at night (landmarks_glow.py)
-        L["inside"] = False
+        L["inside"] = L.get("why", "").startswith("store_ceiling_glow")       # behind the glass of a shop window (the engine asks the lamps on this side of the glass first)
         LIGHTS.append(L)
     Xc = np.repeat(X, 3)
     key = np.ascontiguousarray(np.concatenate([a.astype(np.float32).view(np.uint8).reshape(len(W), -1) for a in (W, N, UV)] + [col, Xc.view(np.uint8).reshape(-1, 4)], axis=1))

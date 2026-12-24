@@ -172,10 +172,17 @@ def glow(name, W, gm, MATS, infos, fresh, uv=None):
             a_ = a_ * em[np.clip((q[:, 1] * hh).astype(int), 0, hh - 1), np.clip((q[:, 0] * ww).astype(int), 0, ww - 1)]
         if not (a_ > 1e-4).any():
             continue
-        for c, a, n in clusters(cen[sel][a_ > 1e-4], a_[a_ > 1e-4], (cr[sel] / 2)[a_ > 1e-4]):
+        # the ceiling of a shop window's box: a lamp for each box, in its middle and bright, or it hangs in the pillar between two of them and lights neither
+        box = "ceiling_glow" in m["name"]
+        if box:
+            lab = pieces(tri[sel])
+            groups = [(np.average(cen[sel][lab == q], axis=0, weights=a_[lab == q]), a_[lab == q].sum() * 2.5, (cr[sel] / 2)[lab == q].sum(0) * 2.5) for q in np.unique(lab) if a_[lab == q].sum() > 1e-3]
+        else:
+            groups = clusters(cen[sel][a_ > 1e-4], a_[a_ > 1e-4], (cr[sel] / 2)[a_ > 1e-4])
+        for c, a, n in groups:
             ln = np.linalg.norm(n)
             off = n / ln * 0.25 if ln > 0.5 * a else np.zeros(3)          # a flat sign: the lamp a little in front of it; a globe: in its middle
-            lights.append(dict(kind="point", pos=[round(float(v), 3) for v in c + off], radius=round(float(np.clip(np.sqrt(a / (4 * np.pi)), 0.03, 0.5)), 3),
+            lights.append(dict(kind="point", pos=[round(float(v), 3) for v in c + off], radius=round(float(np.clip(np.sqrt(a / (4 * np.pi)), 0.03, 0.15 if box else 0.5)), 3),
                                lumens=round(float(np.clip(np.pi * lum * a * share, 30, 40000))), color=[round(float(v), 4) for v in rgb], when="night",
                                why=f"{m['name']} of {name}"))
     return lights + floods(name, W)
