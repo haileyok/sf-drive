@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u; const INWARD = 128u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u; const INWARD = 128u; /* a card with a whole sprig of small leaves on it */ const SPRIG = 256u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres
@@ -122,6 +122,9 @@ fn tex_detail(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
 fn tex_part(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_color(texref(m, n), uv, dx, dy); }
 fn tex_part_detail(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_detail(texref(m, n), uv, dx, dy); }
 /** Only the opacity, for rays that ask in passing. `w`: width of the ray there in uv. */
+/** Tufts of needles on a card with a sprig on it, two to three centimetres wide, 0..1, a half on the whole: where it is low one sees through, and what is there is light and dark in turn. The sprays of its picture are so
+ *  dense that from some metres off each was one solid leaf, a hand or two wide. */
+fn tufts(uv: vec2f) -> f32 { return noise2(uv * 92.0) * 0.62 + noise2(uv * 211.0 + 17.0) * 0.38; }
 fn tex_alpha(r: u32, uv: vec2f, w: f32) -> f32 {
   if (r >= 0x80000000u) { if (r == NONE) { return 1.0; } return mean_of(r).a; }
   let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> min(c, 5u))));

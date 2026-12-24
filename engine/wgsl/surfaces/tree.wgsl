@@ -10,7 +10,7 @@
 // leaves keep their colour behind.
 fn surface_tree(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);
-  let c = tex_color(m.color, h.uv, h.ddx, h.ddy);
+  let c = tex_color(m.color, h.uv, h.ddx, h.ddy); if ((m.flags & SPRIG) != 0u && m.color < 0x80000000u) { tell(m.color, h.ddx * 0.25, h.ddy * 0.25); }      // its outline is looked at more finely (wgsl/draw.wgsl)
   let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
   var tint = h.col.rgb;
   if (!h.front) {
@@ -18,6 +18,7 @@ fn surface_tree(h: Hit, m: Material) -> Surface {
     let green = clamp((1.0 - tint.r / max(tint.g, 1e-4)) * 4.0, 0.0, 1.0);
     tint = mix(tint, vec3f(m.p[4], m.p[5], m.p[6]) * k, m.p[7] * green);
   }
+  if ((m.flags & SPRIG) != 0u) { tint *= mix(1.0, 0.35 + 1.9 * (tufts(h.uv) - 0.2), 1.0 - smoothstep(0.012, 0.04, h.px)); }
   s.base = clamp(c.rgb * 2.0 * tint * m.base, vec3f(0.02), vec3f(0.85));
   s.rough = clamp(select(m.p[2], m.p[1], h.front) * (0.6 + 0.8 * d.z), 0.05, 1.0);
   s.metal = 0.0;

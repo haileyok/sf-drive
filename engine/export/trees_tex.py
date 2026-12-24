@@ -682,8 +682,10 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
                 leaves.append((p, d, sz))
         order = rng.permutation(len(leaves))
         n_on = 0
-        for li in order:
+        for rank, li in enumerate(order):
             p, d, sz = leaves[li]
+            # a card of the fine finish stands for a whole sprig, and one looks right at it: what lies underneath is in the shade of the rest. All needles as bright as each other were one solid leaf half a metre wide
+            deep = (.5 + .6 * (rank / max(1, len(leaves) - 1)) ** 1.1) * np.exp(rng.normal(0, .08)) if tag == "cluster" else 1.0
             r = np.array([d[1], -d[0]])
             for _ in range(8):                                     # smaller until it lies inside the card
                 L_, W_ = lcell * sz, wcell * sz
@@ -726,7 +728,7 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
             n_on += 1
             rgb = smp[..., :3]
             if k < 14:
-                rgb = rgb * np.exp(rng.normal(0, .09)) * np.exp(rng.normal(0, .035, 3))
+                rgb = rgb * np.exp(rng.normal(0, .09)) * np.exp(rng.normal(0, .035, 3)) * deep
                 if kind in ("yellow", "dry"):                       # a sound leaf in a cell that carries its own colour: its green in it
                     rgb = rgb * top * 2
             nx = smp[..., 4] * (-1 if flip else 1)
@@ -763,7 +765,7 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
         return (q[:, :3] * q[:, 3:4]).sum(0) / max(q[:, 3].sum(), 1e-6)
     gain = np.clip(mean_of(src[..., :4], S) / np.maximum(mean_of(sheet[..., :4] / np.maximum(sheet[..., 3:4], 1e-4) * (sheet[..., 3:4] > 0) *
                                                                    np.array([1, 1, 1, 0]) + np.concatenate([np.zeros_like(sheet[..., :3]), sheet[..., 3:4]], -1), N), 1e-4),
-                   1.0, 1.4)
+                   1.0, 1.9 if tag == "cluster" else 1.4)
     sheet[..., :3] *= gain
     # the colour bleeds out under the outline, so that the edge never shows black
     a = sheet[..., 3:4]

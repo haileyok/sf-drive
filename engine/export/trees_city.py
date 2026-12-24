@@ -63,6 +63,9 @@ PLAIN_CARD = {
     "elm": (.55, .44, 4, 50, .25), "redwood": (.75, .42, 4, 62, .20), "cypress": (.60, .45, 4, 50, .22), "pine": (.70, .55, 3, 45, .30),
 }
 
+# the same for the cluster cards of the fine finish (cluster_species): more air between the leaves, for there one sees it
+CLUSTER_CARD = {k: (*v[:4], round(v[4] * {"cypress": 1.7, "redwood": 1.55, "eucalyptus": 1.35, "pine": 1.35}.get(k, 1.5), 3)) for k, v in PLAIN_CARD.items()}
+
 
 # the big park trees' crowns are denser than their fine looks have them (Monterey cypress above all): more leaf area for the plain cards
 PLAIN_DENSE = {"cypress": 2.2, "pine": 1.7, "eucalyptus": 1.6, "redwood": 1.3}
@@ -462,11 +465,11 @@ def cluster_species(name):
     if key in TG.SPECIES:
         return TG.SPECIES[key]
     f, c = TEX / f"leaf_{name}_cluster.json", TEX / f"leaf_{name}_cluster_c.png"
-    ok = lambda: f.exists() and c.exists() and json.loads(f.read_text()).get("card") == list(PLAIN_CARD[name])
+    ok = lambda: f.exists() and c.exists() and json.loads(f.read_text()).get("card") == list(CLUSTER_CARD[name])
     if not ok():
         with locked(f"sheet_{name}_cluster"):
             if not ok():
-                TT.cluster_sheet(name, TEX, PLAIN_CARD[name], size=CLUSTER_SIZE, tag="cluster")
+                TT.cluster_sheet(name, TEX, CLUSTER_CARD[name], size=CLUSTER_SIZE, tag="cluster")
     TG.SPECIES[key] = dataclasses.replace(plain_species(name), name=key)
     return TG.SPECIES[key]
 

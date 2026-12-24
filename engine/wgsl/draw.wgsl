@@ -25,8 +25,11 @@ fn placed(p: vec3f, ii: u32) -> vec4f {
 @fragment fn trim(i: Cut) -> @location(0) u32 {
   let w = max(length(dpdx(i.uv)), length(dpdy(i.uv))); if (i.part.z != 0u) { let m = bitcast<vec2f>(i.part.xy); if (((i.part.z >> (select(0u, 1u, i.own.x > m.x) | select(0u, 2u, i.own.y > m.y))) & 1u) != 0u) { discard; } }
   if (i.mat != NONE) {
-    let M = bitcast<u32>(env.mist.w); var is = true; var known = false; if (M != 0u && w > 1.0 / 128.0) { let k = words[M + (i.mat >> 2u)][i.mat & 3u]; if (k != NONE) { let x = min(vec2u(fract(i.uv) * 128.0), vec2u(127u)); is = ((words[M + k + x.y][x.x >> 5u] >> (x.x & 31u)) & 1u) != 0u; known = true; } }
-    if (!known) { is = tex_alpha(words[env.at0.y + i.mat * 8u].z, i.uv, w) >= 0.5; } if (!is) { discard; }
+    // A sprig is lace: averaged over a pixel and cut at a half it becomes a solid blot, and whole crowns hung full of leaves half a metre wide. So it is looked at four times as finely as the pixel is wide: one point of
+    // it in every picture, another in the next, and together they are as thin as the sprig.
+    let sprig = (words[env.at0.y + i.mat * 8u].y & SPRIG) != 0u;
+    let M = bitcast<u32>(env.mist.w); var is = true; var known = false; if (!sprig && M != 0u && w > 1.0 / 128.0) { let k = words[M + (i.mat >> 2u)][i.mat & 3u]; if (k != NONE) { let x = min(vec2u(fract(i.uv) * 128.0), vec2u(127u)); is = ((words[M + k + x.y][x.x >> 5u] >> (x.x & 31u)) & 1u) != 0u; known = true; } }
+    if (!known) { is = tex_alpha(words[env.at0.y + i.mat * 8u].z, i.uv, select(w, w * 0.25, sprig)) >= 0.5; } if (!is || (sprig && tufts(i.uv) < 0.43)) { discard; }
   }
   return i.id;
 }
