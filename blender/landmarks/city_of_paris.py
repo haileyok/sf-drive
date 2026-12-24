@@ -13,6 +13,7 @@ from shapely.geometry import Point
 from shapely.geometry import Polygon as SP
 
 D = block("city_of_paris")
+D.hollow = (6.1, 1.8)          # behind the display windows, 1.4 m deep
 S = D.site
 CORNER, _GEARY, _STOCKTON = ((-(x - D.cx), -(z - D.cz)) for x, z in [(836.0, 1027.1), (927.6, 1042.4), (842.8, 985.4)])   # Geary and Stockton's corner
 R = 9.0
