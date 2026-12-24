@@ -167,8 +167,8 @@ export class Network {
   private readonly freeways: boolean;
 
   /** what the graph has under ground and cars drive through all the same, by its edges: Geary under Masonic and under Fillmore, the Stockton tunnel (engine/export/tunnels.py), 1st and
-   *  Fremont Street under the ramps of the bus station. Broadway's tunnel is one way of two lanes in it, but two bores in the city: there cars still go at the front */
-  static readonly THROUGH = new Set([1481, 1482, 5760, 5444, 5445, 3738, 6820, 6826, 6830, 6831, 7552]);
+   *  Fremont Street under the ramps of the bus station, and Broadway's tunnel */
+  static readonly THROUGH = new Set([1227, 1481, 1482, 5760, 5444, 5445, 3738, 6820, 6826, 6830, 6831, 7552]);
 
   /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go. `slowly`: it's empty until `work` has been gone through.
    *  `freeways`: the freeways and their ramps too, and whatever runs on a deck (level 1); where lanes of these part and meet, each goes on into the lane beside it or the

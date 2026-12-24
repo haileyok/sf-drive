@@ -26,14 +26,18 @@ export function lonLatToWorld(lon, lat) {
 
 /**
  * The streets in the tunnels run where the tunnels were built (tunnels.py, tunnels.json: from front to front), not where the map's line has them, and their lanes keep clear of the walls:
- * edge -> [which bore, whether it goes the other way, its lanes' offsets to the right].
+ * edge -> [which bore (all: the middle between them), whether it goes the other way, its lanes' offsets to the right]. Broadway is one street in the map and two bores in the city: its lanes
+ * part before the fronts, for which the street's own lanes end APART metres earlier.
  */
-const LAID = { 5760: ['stockton', 0, false, [-2.6, 1.6, 4.5]], 1481: ['geary', 0, false, [-1.45, 1.45]], 1482: ['geary', 1, true, [-1.45, 1.45]] };
+const LAID = { 5760: ['stockton', 0, false, [-2.6, 1.6, 4.5]], 1481: ['geary', 0, false, [-1.45, 1.45]], 1482: ['geary', 1, true, [-1.45, 1.45]], 1227: ['broadway', 'all', true, [-5.3, 5.3]] };
+const APART = { 1763: [18, 0], 3228: [0, 18] };
 function layTunnels(graph) {
   const ways = JSON.parse(readFileSync(new URL('./tunnels.json', import.meta.url), 'utf8'));
   for (const e of graph.edges) {
+    if (APART[e.id]) e.trim = e.trim.map((t, k) => Math.max(t, APART[e.id][k]));
     const l = LAID[e.id]; if (!l) continue;
-    const line = ways.filter((w) => w.name === l[0])[l[1]].line.map(([x, z]) => [x, z]); if (l[2]) line.reverse();
+    const bores = ways.filter((w) => w.name === l[0]).map((w) => w.line.map(([x, z]) => [x, z]));
+    const line = l[1] === 'all' ? [0, 1].map((k) => { const E = bores.map((b) => b[k ? b.length - 1 : 0]); return [(E[0][0] + E[1][0]) / 2, (E[0][1] + E[1][1]) / 2]; }) : bores[l[1]]; if (l[2]) line.reverse();
     if (e.lanes.length !== l[3].length) throw new Error(`${e.name}: ${e.lanes.length} lanes in the graph`);
     e.points = line; e.lanes.forEach((q, k) => { q.offset = l[3][k]; });
   }
