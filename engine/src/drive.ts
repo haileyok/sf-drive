@@ -17,7 +17,7 @@ import type { Solid } from "./solid";
 
 /** heights on a regular grid: h[k * nx + i] * scale + base at (x0 + i * step, z0 + k * step), scene coordinates; `none` where it has no height */
 /** `low`: a second floor under it, where a street runs through a tunnel (the same samples and scale over its own base; `none` where there is no tunnel) */
-export interface Grid { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; h: Float32Array | Uint16Array; none?: number; low?: { base: number; h: Uint16Array } }
+export interface Grid { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; h: Float32Array | Uint16Array; none?: number; low?: { base: number; h: Uint16Array; /** a tunnel, not just a bridge over it */ long?: boolean; /** (where_tiles.ts) */ axis?: number[] } }
 /** who stands less than so much over a tunnel's floor is in the tunnel (its vault is 5 m high, and what lies on it higher) */
 export const UNDER = 3.2;
 /**

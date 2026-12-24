@@ -20,7 +20,7 @@
     }
     width += fan * f.t; let h = hit_of(f, o, d, width); let m = material(h.mat); var s = surface(h, m);
     if (first || bounces == 0u) {                                       // far things fade into the air
-      let a = exp(-f.t * env.haze.w); L += T * env.haze.rgb * (1.0 - a); T *= a;
+      let a = exp(-f.t * env.haze.w); L += T * env.haze.rgb * env.round[1].w * (1.0 - a); T *= a;
     }
     if (first) { L += glow_of_air(o, d, f.t); n1 = vec4f(s.n, f.t); c1 = mix(s.base, vec3f(1.0), s.metal); }
     if (!(soft && (m.flags & LIT) != 0u)) { L += clip(T * s.emit, bounces); }

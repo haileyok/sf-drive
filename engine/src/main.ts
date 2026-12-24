@@ -50,7 +50,7 @@ async function main() {
     const a = Math.min(511.99, Math.max(0, x / 2 + 256)), b = Math.min(511.99, Math.max(0, z / 2 + 256)), i = Math.floor(a), k = Math.floor(b) * 513 + i, u = a - i, w = b - Math.floor(b);
     return (floor[k] * (1 - u) + floor[k + 1] * u) * (1 - w) + (floor[k + 513] * (1 - u) + floor[k + 514] * u) * w;
   };
-  coupe.ground = ground;
+  coupe.ground = ground; if (tiles) { r.tunnel = (x, y, z) => where.tunnel(x, y, z); r.bore = () => where.axis(); }
   // her whom one plays, if the city has her: she stands before the first view
   if (q.has("still")) await movers.arriving;
   const her = movers.folk?.people.some((p) => p.name === "her") && coupe.solid && coupe.floor ? new Her(coupe.floor, coupe.solid, movers.folk as unknown as ConstructorParameters<typeof Her>[2]) : null, walk = { ahead: 0, side: 0, run: false };

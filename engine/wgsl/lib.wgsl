@@ -28,9 +28,15 @@ struct Env {
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
   skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere), w: 1 when `lampMap` is there
   full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
-  round: array<vec4f, 8>, // colour of far air to the north, north-east, east ...: at sunset the west glows and the east is blue
+  round: array<vec4f, 8>, // (the second one's w: how much of the open air's light there is in the air round the eye: in a tunnel next to none)
+  bore: array<vec4f, 2>, // the tunnel near by: one end of its road and half its width (0: there is none), the other end colour of far air to the north, north-east, east ...: at sunset the west glows and the east is blue
 }
 @group(0) @binding(0) var<uniform> env: Env;
+/** Whether a place is under the hill in a tunnel, where no daylight falls and lamps burn by day. */
+fn in_tunnel(p: vec3f) -> bool {
+  if (env.bore[0].w <= 0.0) { return false; } let a = env.bore[0].xyz; let d = env.bore[1].xyz - a; let l2 = dot(d.xz, d.xz); let t = dot(p.xz - a.xz, d.xz) / l2; if (t < 0.0 || t > 1.0) { return false; }
+  let y = p.y - a.y - d.y * t; let o = p.xz - a.xz - d.xz * t; return y > -1.0 && y < 9.0 && dot(o, o) < env.bore[0].w * env.bore[0].w;
+}
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
 @group(0) @binding(2) var<storage, read> tris: array<vec4u>;
 @group(0) @binding(3) var<storage, read> nodes: array<vec4u>;

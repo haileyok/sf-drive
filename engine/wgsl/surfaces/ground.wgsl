@@ -401,8 +401,8 @@ fn ground_bed(h: Hit, layer: i32) -> GroundBed {
   let other = noise2(ground_world(h).xz * 0.9 + 17.0) + 0.35 * noise2(ground_world(h).xz * 3.1) > 0.67;
   let R = ground_rot(select(0.0, 2.2, other)) * 0.5;
   let t = textureSampleGrad(gritMap, smp, R * h.uv + select(0.0, 0.37, other), layer, R * h.ddx, R * h.ddy);
-  let mean = max(textureSampleLevel(gritMap, smp, vec2f(0.5), layer, 11.0).r, 0.01);
-  return GroundBed(t.r / mean, transpose(R) * 2.0 * (t.gb * 2.0 - 1.0), t.a, 1.0 - smoothstep(0.004, 0.03, max(length(h.ddx), length(h.ddy))));
+  let mean = textureSampleLevel(gritMap, smp, vec2f(0.5), layer, 11.0).r;      // 0 as long as it isn't painted
+  return GroundBed(select(1.0, t.r / max(mean, 0.01), mean > 0.02), transpose(R) * 2.0 * (t.gb * 2.0 - 1.0), t.a, 1.0 - smoothstep(0.004, 0.03, max(length(h.ddx), length(h.ddy))));
 }
 // the open hills' grass, dry: straw to light brown (0.32, 0.26, 0.15), the scan only for its blades' light and dark; green left in hollows
 // and on slopes that face north, where the fog keeps it damp, and in patches

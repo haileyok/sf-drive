@@ -248,8 +248,33 @@ def build(t):
                 dirn = dirn / np.linalg.norm(dirn)
                 along = np.array([u[0], 0, u[1]])
                 lights.append(dict(kind="rect", pos=[round(float(v), 3) for v in q - ORIGIN], lumens=t["lumens"], kelvin=t["kelvin"], when="always", why=f"lamps of the {t['name']} tunnel",
-                                   inside=True, dir=[round(float(v), 4) for v in dirn], size=[min(24.0, round(long / math.ceil(long / 24), 1)), .25], right=[round(float(v), 4) for v in along]))
+                                   dir=[round(float(v), 4) for v in dirn], size=[min(24.0, round(long / math.ceil(long / 24), 1)), .25], right=[round(float(v), 4) for v in along]))
     return tiles
+
+
+def broadway_road(tiles):
+    """asphalt and lines over the plain grey road of the landmark's two bores, a finger's breadth above it"""
+    up = np.array([0, 1.0, 0])
+    for w in broadway():
+        L = np.array(w["line"])
+        for k in range(len(L) - 1):
+            a, b, h0, h1 = L[k], L[k + 1], w["half"][k] - .06, w["half"][k + 1] - .06
+            u = (b - a)[:2] / np.hypot(*(b - a)[:2])
+            r = np.array([u[1], -u[0]])
+            q = lambda e, x, y: np.array([e[0] + r[0] * x, e[2] + y, e[1] + r[1] * x])  # noqa: E731
+            key = (int(math.floor(((a[0] + b[0]) / 2 - ORIGIN[0] + TILE / 2) / TILE)), int(math.floor(((a[1] + b[1]) / 2 - ORIGIN[2] + TILE / 2) / TILE)))
+            m, _ = tiles.setdefault(key, (Mesh(), []))
+
+            def strip(x0, x1, x2, x3, y, col, mat, t0=0.0, t1=1.0, m=m, a=a, b=b, q=q):
+                e, f = a + (b - a) * t0, a + (b - a) * t1
+                z = [q(e, x0, y), q(f, x1, y), q(f, x2, y), q(e, x3, y)]
+                m.quad(z, up, [(v[0], -v[2]) for v in z], col, mat)
+            strip(-h0, -h1, h1, h0, .012, [255, 255, 255, 60], ASPHALT)
+            c, s_ = u[1] * u[1] - u[0] * u[0], 2 * u[0] * u[1]
+            col = [127.5 + 127.5 * c, 127.5 + 127.5 * s_, 255, 40]
+            strip(-h0 + .25, -h1 + .25, -h1 + .35, -h0 + .35, .016, col, WHITE)
+            strip(h0 - .35, h1 - .35, h1 - .25, h0 - .25, .016, col, WHITE)
+            strip(-.05, -.05, .05, .05, .016, col, WHITE, 0, .28)
 
 
 def box(m, p, s0, s1, c, down, side, across):
@@ -460,6 +485,7 @@ def main():
             all_[k] = (m, l)
     if "--ways" in sys.argv:
         return 0
+    broadway_road(all_)
     for k, (m, l) in sorted(all_.items()):
         write_part(k, m, l, SF / "work/tunnels")
     print("stubs lie in", " ".join(f"{i},{j}" for i, j in touched()))

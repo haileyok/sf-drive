@@ -54,7 +54,7 @@ const q = new URLSearchParams(location.search);
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(132); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(140); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyMaps?: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private skyNoise!: GPUComputePipeline; private skyWeather!: GPUComputePipeline;
   private skyDraw: GPUBindGroup[] = []; private skyWeatherGroup!: GPUBindGroup; private skyNoiseGroup!: GPUBindGroup; private skyU = new Float32Array(28); private skyCur = 0; private skyTile = 0; private skyTimes = [0, 0, 0]; private skyClock = 0; private skyDt = 1 / 60; private skyWeatherKey = ""; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; /** the same with `words` for writing (wgsl/means.wgsl) */ g0b!: GPUBindGroup; l0b!: GPUBindGroupLayout; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
@@ -134,7 +134,9 @@ export class Renderer {
   /** the hour the picture shows */ hourNow = 12;
   look(v: View) {
     this.hourNow = v.hour;
-    this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last && !this.found && !this.late) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
+    // no daylight in the air of a tunnel; it goes and comes softly at the mouths
+    const aim = this.tunnel?.(v.x, v.y, v.z) ? 0.03 : 1, far = Math.hypot(v.x - this.view.x, v.z - this.view.z) > 8, was = this.open; this.open = far || q.has("still") || Math.abs(aim - was) < 0.01 ? aim : was + (aim - was) * 0.08;
+    this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last && this.open === was && !this.found && !this.late) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
     // the lamps of this hour round here; looked up again after some steps
     this.late = false; if (this.found) { this.lamps = placeLights(this.device, this.scene, this.found); this.found = null; this.lampHour = ++this.lampTimes; }
@@ -148,9 +150,12 @@ export class Renderer {
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
     u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
     this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air], 84); u[87] = q.has("nomasks") ? 0 : s.at.masks;
+    for (let i = 0; i < 32; i++) e[100 + i] = this.airs[i] * this.open; e[107] = this.open; e.fill(0, 132, 140); const bore = this.bore?.(); if (bore) e.set(bore, 132);
     e.set([v.hour, this.night, v.wet, this.clock, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
   }
-  sunLight = [0, 0, 0]; private air = [0, 0, 0];
+  sunLight = [0, 0, 0]; private air = [0, 0, 0]; /** the same towards the eight winds */ private readonly airs = new Float32Array(32);
+  /** whether a place lies in a tunnel (where.ts), and how much of the open air's light there is round the eye */
+  tunnel: ((x: number, y: number, z: number) => boolean) | null = null; /** and the tunnel near by (lib.wgsl in_tunnel) */ bore: (() => number[] | null) | null = null; private open = 1;
 
   /** The sky's numbers for sky.wgsl: sun, moon, cloud, night, more (kind, seconds of drift, mist, hour), tile, mixer. */
   private skyNumbers(v: View, seconds: number) {
@@ -176,7 +181,7 @@ export class Renderer {
     const c = this.skyCur, p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[c]); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end();
     for (const k of [1, 2]) enc.copyTextureToTexture({ texture: this.skyMaps!, origin: [0, 0, c] }, { texture: this.skyMaps!, origin: [0, 0, (c + k) % 3] }, [SKY[0], SKY[1], 1]);   // all three: the lowest row of tiles is drawn only here
     d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0; this.skyShown(c, (c + 1) % 3, 1, 0, 0);
-    const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) { a[c] += (h[c] * 128000) / 8; this.env[100 + i * 4 + c] = h[c] * 128000 + [0.17, 0.146, 0.14][c] * k; } }
+    const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) { a[c] += (h[c] * 128000) / 8; this.airs[i * 4 + c] = h[c] * 128000 + [0.17, 0.146, 0.14][c] * k; } }
     this.air = [a[0] + 0.17 * k, a[1] + 0.146 * k, a[2] + 0.14 * k];
   }
 

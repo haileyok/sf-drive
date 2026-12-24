@@ -20,6 +20,7 @@ let lamps = 0; for (const t of tiles) {
   for (let o = 0; o + LAMP <= F.length; o += LAMP) {
     const from = F[o + 16], to = F[o + 17]; if (F[o + 18] || !(from < 0 || from === to || (from < to ? HOUR >= from && HOUR < to : HOUR >= from || HOUR < to)) || (from === to && from >= 0 && F[o + 19] < 1)) continue; lamps++;
     const x = F[o], y = F[o + 1], z = F[o + 2], kind = F[o + 3], d = [F[o + 4], F[o + 5], F[o + 6]], c = [F[o + 8], F[o + 9], F[o + 10]].map((q) => (kind === 2 ? q * 4 * Math.hypot(F[o + 12], F[o + 13], F[o + 14]) * F[o + 15] : q)), cin = F[o + 11], cout = F[o + 15], strong = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; if (!(strong > 5)) continue;
+    /* under the hill, in a tunnel: nobody sees it from afar */ if (y < high[Math.min(N - 1, Math.max(0, Math.floor((z - z0) / cell))) * N + Math.min(N - 1, Math.max(0, Math.floor((x - x0) / cell)))] - 1.2) continue;
     const U = (x - x0) / cell, V = (z - z0) / cell, R = Math.min(6, Math.ceil(Math.sqrt(strong / 0.4) / cell));
     for (let v = Math.max(0, Math.floor(V - R)); v <= Math.min(N - 1, V + R); v++) for (let u = Math.max(0, Math.floor(U - R)); u <= Math.min(N - 1, U + R); u++) {
       const o2 = v * N + u, g = high[o2]; if (Number.isNaN(g)) continue; const dx = x0 + (u + 0.5) * cell - x, dz = z0 + (v + 0.5) * cell - z, up = Math.max(2.5, Math.min(14, y - g)), d2 = dx * dx + dz * dz + up * up, D = Math.sqrt(d2), w = [dx / D, -up / D, dz / D], q = w[0] * d[0] + w[1] * d[1] + w[2] * d[2];

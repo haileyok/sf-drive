@@ -8,11 +8,11 @@ import bed from "../wgsl/undergrowth.wgsl?raw";
 import { pipeline } from "./renderer";
 
 const SIZE = 2048, STEPS = 12, LAYERS = 3, BAND = 256;
-/** The map is there at once, empty; `done` when it is painted. The city may come before that, and what is bound to its programs has to exist by then. */
+/** The map is there at once, empty; `done` when the asphalt is painted (the ivy and the dry grass follow while the city comes). The city may come before that, and what is bound to its programs has to exist by then. */
 export function grit(d: GPUDevice): { map: GPUTexture; done: Promise<void> } {
-  const T = GPUTextureUsage, map = d.createTexture({ label: "grit", size: [SIZE, SIZE, LAYERS], mipLevelCount: STEPS, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }); return { map, done: paint(d, map) };
+  const T = GPUTextureUsage, map = d.createTexture({ label: "grit", size: [SIZE, SIZE, LAYERS], mipLevelCount: STEPS, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }); return { map, done: new Promise((first, fail) => { paint(d, map, first).catch(fail); }) };
 }
-async function paint(d: GPUDevice, map: GPUTexture): Promise<void> {
+async function paint(d: GPUDevice, map: GPUTexture, first: () => void): Promise<void> {
   const chance = lib.match(/^fn hash[u123]\(.*$/gm)!.join("\n"), stones = ground.slice(ground.indexOf("struct GroundGrit"), ground.indexOf("// --- baked up to here"));
   const code = `${chance}\n${stones}\n${bed}
 @group(0) @binding(0) var from_: texture_2d<f32>; @group(0) @binding(1) var to: texture_storage_2d<rgba8unorm, write>;
@@ -37,7 +37,7 @@ fn at(g: vec3u, k: u32) -> vec2f { return (vec2f(g.xy + band.xy) + 0.25 + 0.5 * 
     for (let b = 0; b < n; b++) { const e = d.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(how); p.setBindGroup(0, top, [b * 256]); p.dispatchWorkgroups(SIZE / 8, SIZE / n / 8); p.end(); d.queue.submit([e.finish()]); if (layer) await d.queue.onSubmittedWorkDone(); }
     const e = d.createCommandEncoder();
     for (let k = 1; k < STEPS; k++) { const p = e.beginComputePass(), m = Math.ceil((SIZE >> k) / 8); p.setPipeline(less); p.setBindGroup(0, group(at(k - 1, layer), at(k, layer)), [0]); p.dispatchWorkgroups(m, m); p.end(); }
-    d.queue.submit([e.finish()]);
+    d.queue.submit([e.finish()]); if (!layer) first();
   }
   where.destroy();
 }

@@ -65,7 +65,7 @@ const PLAIN = true;                                                             
 fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
   var o = o0; var T = vec3f(1.0); var r: Far; var t = 0.0;
   for (var i = 0u; i < 4u; i++) {
-    spread = vec2f(w0 + fan * t, fan); through_ = i > 0u; let f = closest(o, d, select(REACH, 1e30, sharp)); through_ = false; if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { indoors = !indoors; } }
+    spread = vec2f(w0 + fan * t, fan); through_ = i > 0u; let f = closest(o, d, select(select(REACH, 500.0, env.bore[0].w > 0.0), 1e30, sharp)); through_ = false; if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { indoors = !indoors; } }
     if (f.tri == NONE) { r.L += T * select(mix(air_of(d) * 0.6, sky(d), smoothstep(0.02, 0.35, d.y)), sky(d), sharp); r.t = 1e4; return r; } if (stirs(f.inst)) { stirred = true; }
     t += f.t; var h: Hit; var m: Material; var s: Surface; let mean = words[env.at0.y + tris[f.tri].w * 8u + 4u].w;
     if (PLAIN && !sharp && mean != 0u && (words[env.at0.y + tris[f.tri].w * 8u].y & GLASS) == 0u) {
@@ -90,7 +90,10 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
       if (side > 0.0) { E = env.sunLight.rgb * gets * c; } else { B = env.sunLight.rgb * gets * -c; }
     }
     // the rest of the light from memory: this side's, and for what is thin the other's
-    E += far_lamps(h.p, h.ng); var mine = cell; if (side < 0.0) { mine = find(cell_key(h.p, h.ng, rnd2()), false); } let q = remembered(mine); E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors), q.rgb, q.w > 0.0);
+    E += far_lamps(h.p, h.ng); var mine = cell; if (side < 0.0) { mine = find(cell_key(h.p, h.ng, rnd2()), false); } var q = remembered(mine);
+    // what one sees mirrored takes the mean of four cells round it: single ones know little of a wall that no ray has been to for long, and showed as blotches in the paint
+    if (sharp) { let R = basis(h.ng); let w = cell_size(h.p) * 5.0; var all = vec4f(q.rgb, 1.0) * min(q.w, 24.0); for (var k = 0u; k < 4u; k++) { let u = rnd2() - 0.5; let z = remembered(find(cell_key(h.p + (R[0] * u.x + R[1] * u.y) * w, h.ng, vec2f(0.5)), false)); all += vec4f(z.rgb, 1.0) * min(z.w, 24.0); } q = vec4f(all.rgb / max(all.w, 1e-6), all.w); }
+    E += select(env.haze.rgb * PI * select(0.25, 0.012, indoors || in_tunnel(h.p)), q.rgb, q.w > 0.0);
     if (thin) { var other = cell; if (side > 0.0) { other = find(cell_key(h.p, -h.ng, rnd2()), false); } let p = remembered(other); B += select(E * 0.6 * select(1.0, 0.0, side > 0.0), p.rgb, p.w > 0.0); }
     r.L += T * (col * E + s.through * B) / PI; return r;
   }
@@ -151,7 +154,7 @@ fn parts(s: Surface, k: Lobes, v: vec3f, l: vec3f, thin: f32) -> Parts {
 }
 /** The lamp that gives most, by chance; with one ray to it. `D`, `S`: matt and mirrored light. */
 fn lamp_parts(at: vec3f, ng: vec3f, s: Surface, k: Lobes, v: vec3f, thin: f32, D: ptr<function, vec3f>, S: ptr<function, vec3f>) {
-  if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; }                                // nobody sees a lamp's light in the sun
+  if (!indoors && env.sunLight.y * env.sun.y > 800.0 && !in_tunnel(at)) { return; }                                // nobody sees a lamp's light in the sun
   let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; } const M = 8u; let both = thin > 0.0 || is_hair(s); var ws = 0.0; var bd = vec3f(0.0); var bs = vec3f(0.0); var bt = vec4f(0.0); var bw = 0.0; let r0 = rnd2(); var pick = r0.x; let u = rnd2();
   for (var i = 0u; i < M; i++) {
     let c = draw_from(tree, at, ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } var to: vec4f; let e = lamp_light(lamp(u32(c.x)), at, u, &to); if (dot(ng, to.xyz) <= 0.0 && !both) { continue; }
@@ -194,7 +197,7 @@ fn same_as(j: u32, far: f32, x: Spot, loose: f32) -> bool { let g = seen[j]; ret
 // One ray a pixel and frame, whatever it is for, at one place in the program, so that the card's threads walk together: in every second frame to the best of four lamps drawn anew,
 // in the others in turn to the lamp the pixel has kept (something may have come between) and to one a neighbour has kept. What has no memory yet draws sixteen.
 fn lamps_kept(px: vec2u, x: Spot, S: ptr<function, vec3f>) {
-  let mine = kept_at(px, false); noisy[mine] = vec4f(0.0); if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; } let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; }
+  let mine = kept_at(px, false); noisy[mine] = vec4f(0.0); if (!indoors && env.sunLight.y * env.sun.y > 800.0 && !in_tunnel(x.p)) { return; } let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; }
   let both = x.thin > 0.0 || x.hair;
   // where did this place stand in the last frame, and what did it keep?
   var own = vec4f(0.0); var known = false; let id_ = seen[seen_at(px) + 1u].w; let still = env.live.y < 0.5 && env.more.y < 0.5; let long = select(200.0, 40.0, id_ != 0u); let to = moved_back(x.p, id_) - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); let R = env.wasRight.xyz; let U = env.wasUp.xyz; let c = (vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / max(z, 1e-3) * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw; let far = length(to);

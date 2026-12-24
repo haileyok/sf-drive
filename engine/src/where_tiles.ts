@@ -23,7 +23,7 @@ export interface TileHead { tile: [number, number]; ways?: Way[]; finish?: strin
 /** One tile opened: its grid as drive.ts reads it (heights in mm, kinds beside), and its collision map's arrays. */
 /** a tunnel's bore: its middle line in world x, z and the road's height, half its width at each of these points, how wide the raised walks on its left and right are, how high, and the vault */
 export interface Way { name: string; line: [number, number, number][]; half: number[]; walk: [number, number]; curb: number; tall: number }
-export interface Tile { low?: { base: number; h: Uint16Array }; i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
+export interface Tile { low?: { base: number; h: Uint16Array; long: boolean; /** the tunnel as a whole: x, z of its ends and the road there, half its width with all bores: from x, y, z, half width, to x, y, z */ axis?: number[] }; i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
 
 /** Opens a tile's file. */
 export function openTile(buf: ArrayBuffer): Tile {
@@ -49,7 +49,7 @@ export function openTile(buf: ArrayBuffer): Tile {
 }
 
 /** The floors of the bores over a tile's samples (none: 65535), and their walls that stand in the tile as boxes. */
-function bores(ways: Way[], x0: number, z0: number, step: number, n: number, scale: number): { low: { base: number; h: Uint16Array }; walls: Float32Array } {
+function bores(ways: Way[], x0: number, z0: number, step: number, n: number, scale: number): { low: { base: number; h: Uint16Array; long: boolean; /** the tunnel as a whole: x, z of its ends and the road there, half its width with all bores: from x, y, z, half width, to x, y, z */ axis?: number[] }; walls: Float32Array } {
   const OX = 830, OZ = 2135, OVER = 1.5, h = new Uint16Array(n * n).fill(65535), base = Math.min(...ways.flatMap((w) => w.line.map((p) => p[2]))) - 1, walls: number[] = [];
   for (const w of ways) for (let s = 0; s < w.line.length - 1; s++) {
     const [ax, az, ay] = w.line[s], [bx, bz, by] = w.line[s + 1], px = ax - OX, pz = az - OZ, l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l;
@@ -70,7 +70,10 @@ function bores(ways: Way[], x0: number, z0: number, step: number, n: number, sca
       walls.push(x, z, l / m / 2 + 0.05, T, uz, ux, y - 1, y + w.tall);
     } }
   }
-  return { low: { base, h }, walls: Float32Array.from(walls) };
+  const far = ways.filter((w) => Math.hypot(w.line[w.line.length - 1][0] - w.line[0][0], w.line[w.line.length - 1][1] - w.line[0][1]) > 60), one = far.filter((w) => w.name === far[0].name), long = far.length > 0;
+  const mean = (last: boolean, c: number) => one.reduce((t, w) => t + w.line[last ? w.line.length - 1 : 0][c], 0) / one.length;
+  const axis = long ? [mean(false, 0) - OX, mean(false, 2), mean(false, 1) - OZ, Math.max(...one.map((w) => Math.hypot(w.line[0][0] - mean(false, 0), w.line[0][1] - mean(false, 1)) + w.half[0])) + 0.6, mean(true, 0) - OX, mean(true, 2), mean(true, 1) - OZ, 0] : undefined;
+  return { low: { base, h, long, axis }, walls: Float32Array.from(walls) };
 }
 
 /** the kind of water; samples of it joined together fewer than this (a speck, not a pond one sees) are no wall */

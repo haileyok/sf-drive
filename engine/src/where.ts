@@ -18,7 +18,7 @@ const NEAR = 170, AHEAD = 3, MOST_AHEAD = 450;
 
 const key = (i: number, j: number) => `${i}_${j}`;
 
-interface Told { seq: number; tiles: { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; low?: { base: number; h: Uint16Array } }[]; drop: string[]; map: SolidArrays; have: [number, number][]; shut: [number, number][]; waiting: string[] }
+interface Told { seq: number; tiles: { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; low?: { base: number; h: Uint16Array; long?: boolean; axis?: number[] } }[]; drop: string[]; map: SolidArrays; have: [number, number][]; shut: [number, number][]; waiting: string[] }
 
 export class Where {
   /** whether the scene has tiles' files */
@@ -87,6 +87,21 @@ export class Where {
     }
     return NaN;
   }
+
+  /** Whether (x, y, z) is in a tunnel: over its floor, under the hill. */
+  tunnel(x: number, y: number, z: number): boolean {
+    for (const g of this.grids) {
+      if (!g.low?.long) continue;
+      const i = Math.round((x - g.x0) / g.step), k = Math.round((z - g.z0) / g.step), o = k * g.nx + i;
+      if (i < 0 || k < 0 || i >= g.nx || k >= g.nz || g.low.h[o] === 65535) continue;
+      const floor = g.low.base + g.low.h[o] * g.scale, over = g.h[o] === 65535 ? Infinity : g.base + g.h[o] * g.scale;
+      return y > floor - 1 && y < floor + 6 && over > floor + 3;
+    }
+    return false;
+  }
+
+  /** The tunnel of the tiles round here, if there is one: x, y, z of one end of its road, half its width, and the other end. */
+  axis(): number[] | null { for (const g of this.grids) if (g.low?.axis) return g.low.axis; return null; }
 
   /** What the ground is at (x, z): 0 other, 1 road, 2 kerb top, 3 walk, 255 none or not there. */
   kind(x: number, z: number): number {

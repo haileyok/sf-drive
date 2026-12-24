@@ -23,9 +23,12 @@ function write(name, meshes, lights) {
     if (m.col !== undefined) a.col = view(Uint8Array, m.col, m.verts * 4);
     if (m.x !== undefined) a.x = view(Uint32Array, m.x, m.verts);
     if (m.mats !== undefined) a.mats = view(Uint16Array, m.mats, m.tris).map(own); else a.mat = own(m.mat);
+    // Broadway's tunnel: its tiles are a pale cream gone yellow, not mustard
+    if (m.name === 'broadway_tunnel') { const raw = view(Uint16Array, m.mats, m.tris), tile = j.materials.findIndex((q) => q.name === 'lme_tunnel_tiles'), done = new Uint8Array(m.verts); for (let t = 0; t < m.tris; t++) if (raw[t] === tile) for (let k = 0; k < 3; k++) { const v = a.idx[t * 3 + k]; if (done[v]) continue; done[v] = 1; [206, 200, 172].forEach((c, q) => { a.col[v * 4 + q] = Math.round(a.col[v * 4 + q] * 0.2 + c * 0.8); }); } }
     part.instance(part.mesh(a)); tris += m.tris;
   }
-  for (const l of lights) part.light(l);
+  // Broadway's tunnel is no room behind glass: who drives in it asks the lamps in the open (wgsl/live.wgsl)
+  for (const l of lights) part.light(/Broadway tunnel/.test(l.why ?? '') ? { ...l, inside: false } : l);
   part.done(); console.log(`${name}: ${meshes.length} meshes, ${(tris / 1e6).toFixed(2)} M triangles, ${used.size} materials, ${lights.length} lights`);
 }
 

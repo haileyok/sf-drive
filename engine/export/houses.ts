@@ -242,8 +242,9 @@ const GTILES: GTile[] = (() => {
  * the block on the Broadway tunnel's east portal (2781, outside the nine tiles).
  */
 const LANDMARK_LOTS = [[[1192.51, 1925.49], [1192.76, 1924.11], [1221.9, 1928.97], [1223.285, 1920.308], [1219.816, 1919.829], [1229.854, 1854.996], [1230.482, 1851.249], [1230.86, 1849.53], [1194.34, 1846.79], [1132.73, 1836.47], [1131.211, 1845.432], [1129.95, 1846.36], [1120.28, 1904.63], [1120.88, 1906.26], [1120.01, 1911.39], [1122.93, 1911.87], [1123.54, 1913.52], [1180.993, 1922.783], [1181.01, 1923.04], [1183.2, 1922.88], [1183.18, 1922.52], [1190.59, 1923.75], [1190.33, 1925.13], [1192.51, 1925.49]]];
-/** (and the roofs of the two bus shelters on Fillmore's bridge: their posts stood on Geary, in the lanes under it) */
-const LANDMARK_HOUSES = new Set(["46496", "2781", "ow398846231", "ow398846232"]);
+/** (and what the map calls roofs and is none: the Broadway tunnel's west front, 12041, whose posts stood in the bores, and the bus shelters on Fillmore's bridge, whose posts stood on
+ *  Geary, in the lanes under it) */
+const LANDMARK_HOUSES = new Set(["46496", "2781", "12041", "ow398846231", "ow398846232"]);
 function inLot(r: number[][], x: number, z: number) { let o = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > z !== r[k][1] > z && x < ((r[k][0] - r[i][0]) * (z - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]) o = !o; return o; }
 function groundBin(x: number, z: number): { y: number; kind: number } | null {
   const t = GTILES.find((q) => x >= q.x0 && x < q.x0 + q.size && z >= q.z0 && z < q.z0 + q.size);
