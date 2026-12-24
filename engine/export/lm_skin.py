@@ -6,16 +6,17 @@ panes first) the skin is what keeps the tower whole.
 
 Its floors burn by the rule of BUILDINGS (houses.ts officeLight): on most floors from the morning till between half past five and half past seven,
 on some (the cleaners, the whole floor round) or on one side (a late team) till ten or later, so that at nine some 15 to 35 % of a tower's floors
-burn, in whole runs. Neutral white (3700 or 4300 K as BUILDINGS' strips), one floor in ten warm; one late floor in seven dim. Lit, the room's depth
-shines 38 cd/m2 and the band of the ceiling 80 (a room of 40 to 90). Each floor and side is one quad of each kind of material per side of the skin,
-the hours in its word (flag timed): far off the painter keeps lit materials as their own (emit > 0), so the runs of lit floors stay.
-Flats (kind "home") burn on the hours of whoever lives behind each stretch of window, warm and dimmer; plant floors stay dark."""
+burn, in whole runs. Only these late floors are lit on the skin (as BUILDINGS' strips far off): what shines is kept by the engine's far shapes
+apart from the rest and must stay few triangles. Neutral white (3700 or 4300 K as BUILDINGS' strips), one floor in ten warm; one late floor in seven
+dim. Lit, the room's depth shines 38 cd/m2 and the band of the ceiling 80 (a room of 40 to 90). Each floor and side is one quad of each kind of
+material per side of the skin, the hours in its word (flag timed). Flats (kind "home") lit late in the evening burn on the hours of whoever lives
+behind each stretch of window, warm and dimmer; plant floors stay dark."""
 import math
-import zlib
 
 import landmarks_engine as LE
+from lm_hours import home, late_home, office
+from lm_hours import emit as glow
 
-KELVIN = {2700: (46, 30, 16), 3000: (46, 32, 19), 3700: (46, 36, 26), 4300: (46, 39, 31)}   # BUILDINGS' strips (KELVIN_EMIT), 2700 for homes
 CD = {"office": (38, 80), "home": (14, 26)}               # a lit room: (its depth, the ceiling's band over the head of the window), cd/m2
 DIM = .3
 TINT = ((.065, .068, .072), (.30, .30, .29))               # by day: the depth of the room, the ceiling's band
@@ -23,42 +24,11 @@ FLAT = 11.0                                                # metres of window to
 GAP = .3                                                   # the skin behind the glass
 
 
-def fh(*x):
-    return zlib.crc32(repr(x).encode()) / 4294967296.0
-
-
-def office(key, fl, side):
-    """houses.ts officeLight for floor `fl` and side `side` (quarters of its facing) of the tower `key`: (kelvin, (on, off), dim)"""
-    L = .15 + .2 * fh(key, "share")
-    f, s, g = fh(key, fl, "f"), fh(key, fl, side, "s"), fh(key, fl, "g")
-    whole = f < .6 * L
-    team = not whole and s < .5 * L
-    kelvin = 3000 if fh(key, fl, "k") < .1 else 3700 if fh(key, fl, "k2") < .5 else 4300
-    when = (7.5, 22 + 1.5 * g) if whole else (8, 21.4 + 2 * g) if team else (7 + g, 17.5 + 2 * s)
-    return kelvin, (round(when[0], 2), round(when[1], 2)), (whole or team) and fh(key, fl, "d") < .15
-
-
-def home(key, fl, i):
-    """when the lamps of one flat burn: (on, off), or None (a fifth of the flats dark at any hour, some only early in the morning)"""
-    x = fh(key, fl, i, "h")
-    if x < .2:
-        return None
-    if x < .24:
-        return (0, 24)
-    a, b = fh(key, fl, i, "a"), fh(key, fl, i, "b")
-    if x < .33:
-        return ((5.5, 6, 6.5)[int(a * 3)], (7.5, 8, 8.5)[int(b * 3)])
-    return ((16.5, 17, 17.5, 18, 18, 18.5, 19, 19.5, 20, 21)[int(a * 10)], (21.5, 22, 22.5, 23, 23, 23.5, 23.75)[int(b * 7)])
-
-
 def mats(kind, kelvin, dim):
     """the two materials of a lit floor (depth, ceiling's band); white, the tint makes the day's colour"""
     out = []
     for part, cd in zip(("depth", "head"), CD[kind]):
-        cd *= DIM if dim else 1
-        rgb = KELVIN[kelvin]
-        k = cd / LE.lum(rgb)
-        out.append(LE.emat(f"lme_skin_{kind}_{part}_{kelvin}{'_dim' if dim else ''}", "#ffffff", .9, 0, flags=["timed"], emit=[round(c * k, 1) for c in rgb]))
+        out.append(LE.emat(f"lme_skin_{kind}_{part}_{kelvin}{'_dim' if dim else ''}", "#ffffff", .9, 0, flags=["timed"], emit=glow(cd * (DIM if dim else 1), kelvin)))
     return out
 
 
@@ -123,10 +93,12 @@ def skin(B, key, floors, kind="office"):
             for p in range(parts):
                 t0, t1 = p / parts, (p + 1) / parts
                 if k == "office":
-                    kel, h, dim = side_lit.setdefault(side, office(key, fl, side))
-                    M = mats("office", kel, dim)
+                    kel, h, dim, late = side_lit.setdefault(side, office(key, fl, side))
+                    M = mats("office", kel, dim) if late else (D, D)
+                    h = h if late else None
                 elif k == "home":
                     h = home(key, fl, (i, p))
+                    h = h if late_home(h) else None
                     M = mats("home", 2700, False) if h else (D, D)
                 else:
                     h, M = None, (D, D)

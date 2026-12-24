@@ -104,6 +104,15 @@ def body(B):
         zn = TA.S0 + (f + 1) * TA.FL if f < 47 else TA.Z_SPIRE - .1
         floors.append((zs, zh, zn, ring, None))
     SK.skin(B, "transamerica", floors)
+    # and a closed frustum 0.35 m behind the skin: far off the engine's shapes thin the skin's bands, this keeps the pyramid whole
+    z0, z1 = floors[0][0] + .05, floors[-1][2] - .05
+    a, b = hw(z0) - .55 - SK.GAP - .35, hw(z1) - .55 - SK.GAP - .35
+    sq = lambda h, z: [(h, h, z), (-h, h, z), (-h, -h, z), (h, -h, z)]
+    V = sq(a, z0) + sq(b, z1)
+    F = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 6, 7], [3, 2, 1, 0]]
+    U = [[(V[i][0] + V[i][1], V[i][2]) for i in f] for f in F]
+    with B.paint((.10, .13, .16), 0):
+        B.raw(V, F, U, plain("lm_core", "#ffffff", .85, 0))
 
 
 def tower(B, M):
