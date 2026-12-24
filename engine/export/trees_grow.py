@@ -611,11 +611,12 @@ class Mesher:
             k += f * (.35 + 1.4 * lobes)
         return k
 
-    def tube(self, P, R, mat, tint, sides=None, relief=False, base=False, tile=None, uv0=0.0):
+    def tube(self, P, R, mat, tint, sides=None, relief=False, base=False, tile=None, uv0=0.0, NB=None, round_=None):
+        """NB: the frames of a longer run this is a piece of, so that the bark's relief goes on over the cut; round_: how often the bark's picture goes round it"""
         P, R = np.asarray(P, float), np.asarray(R, float)
         if len(P) < 2:
             return uv0
-        T, N, B = frames(P)
+        N, B = NB if NB is not None else frames(P)[1:]
         r0 = R.max()
         if sides is None:
             sides = int(np.clip(round(TAU * r0 / .03), 3, 40))
@@ -634,7 +635,7 @@ class Mesher:
         pos = Q.reshape(-1, 3)
         nrm = grid_normals(pos, len(P), sides)
         L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
-        circ = max(1, round(TAU * r0 / tile))
+        circ = round_ or max(1, round(TAU * r0 / tile))
         uv = np.column_stack([np.tile(a / TAU * circ, len(P)), np.repeat((uv0 + L) / tile, sides + 1)])
         col = np.repeat(np.atleast_2d(tint), len(pos), 0) if np.ndim(tint) == 1 else np.repeat(tint, sides + 1, 0)
         self.out.add(mat, pos, nrm, uv, col, tube_idx(len(P), sides))
@@ -683,6 +684,47 @@ class Mesher:
         self.stubs()
         self.roots()
 
+    def forked(self, ch, P, R):
+        """The radii along a run of limb as a tree has them: at a fork a limb tapers over some three times its thickness, not from one step to the next, and a side limb
+        begins inside its parent, no thicker than itself but for a collar where it comes out (it used to begin as thick as the parent: a disc that stuck out of the fork)"""
+        R = np.array(R, float)
+        if len(R) < 3:
+            if ch[0] != 0:
+                R[0] = min(R[0], R[1] * 1.2)
+            return R
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        side, rp = ch[0] != 0, R[0]
+        if side:
+            R[0] = R[1]
+        if R.max() > .012:
+            sig = np.clip(1.7 * R, .03, .45)[:, None]
+            w = np.exp(-.5 * ((s[None] - s[:, None]) / sig) ** 2)
+            R = (w * R[None]).sum(1) / w.sum(1)
+        if side:
+            rc = R[0]
+            R *= 1 + (np.clip(.82 * rp / rc, 1, 1.35) - 1) * np.exp(-np.maximum(s - .8 * rp, 0) / (1.3 * rc + .01))
+            R = np.minimum(R, np.where(s < .9 * rp, .86 * rp, np.inf))
+        return R
+
+    def from_below(self, ch):
+        """A limb with all that carries it down to the ground, its radii a hair less than those of what it lies in below the fork: (points, radii, how far along it is drawn from), or None"""
+        t, path = self.t, [ch[0]]
+        while t.par[path[-1]] >= 0:
+            path.append(t.par[path[-1]])
+        k0, rp = len(path) - 1, t.R[ch[0]]
+        if k0 < 3:
+            return None
+        full = np.r_[path[::-1], ch[1:]]
+        P = t.P[full].copy()
+        for _ in range(5):
+            a, b = max(1, k0 - 1), min(len(P) - 1, k0 + 6)
+            P[a:b] = .5 * P[a:b] + .25 * (P[a - 1:b - 1] + P[a + 1:b + 1])
+        R = self.forked(np.r_[0, full[1:]], P, t.R[full])
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        x = np.clip((s - s[k0]) / (1.6 * rp + .05), 0, 1)
+        R = R * (1 - .035 * (1 - x * x * (3 - 2 * x)))
+        return P, R, max(s[k0] - 2 * rp - .1, min(.35 * s[k0], .4))
+
     def _limbs_fine(self, chains, qk=1.0, twig_r=.0045):
         t, sp = self.t, self.sp
         for ch in chains:
@@ -691,6 +733,13 @@ class Mesher:
             if R.max() < twig_r * .8:
                 continue
             P = t.P[ch].copy()
+            begin = None
+            if ch[0] != 0 and len(ch) > 3 and R[0] > .03 and R[1] > .42 * R[0]:
+                begin = self.from_below(ch)
+            if begin is not None:                                    # nearly as thick as what it leaves: it comes up within it from below and parts from it slowly, bark and all
+                P, R, begin = begin
+            else:
+                R = self.forked(ch, P, R)
             # finer steps along the thick ones, so that the relief has room
             q = max(1.0, t.H / 10) * qk                              # a big tree: fewer sides and rings on its limbs, or its bark eats the budget
             if R.max() > .04 * q and len(P) > 2:
@@ -715,13 +764,23 @@ class Mesher:
             sides = np.clip(np.round(TAU * R / (np.where(R < .04, .045, .04) * q)), 3, 36).astype(int)
             if first:
                 sides[:] = max(sides.max(), 28)
-            start = 0
+            start, uv0, thick = 0, 0.0, R[0]
+            _, N, B = frames(P)
+            if begin is not None:
+                s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                start, uv0 = min(int(np.searchsorted(s, begin)), len(P) - 3), .08
+                uv0 += s[start]
+                for r in R[:start]:
+                    thick = r if r < .45 * thick else thick
             while start < len(P) - 1:
                 end = start + 1
                 while end < len(P) - 1 and sides[end] >= sides[start] * .6:
                     end += 1
                 seg = slice(start, end + 1)
-                self.tube(P[seg], R[seg], f"{sp.name} bark", self.bark_tint(P[seg]), sides=int(sides[start]), relief=R[start] > .03, base=first and start == 0)
+                if R[start] < .45 * thick:                          # the picture of the bark goes round it as often as before until the limb is half as thick
+                    thick = R[start]
+                uv0 = self.tube(P[seg], R[seg], f"{sp.name} bark", self.bark_tint(P[seg]), sides=int(sides[start]), relief=R[start] > .03, base=first and start == 0, uv0=uv0,
+                                NB=(N[seg], B[seg]), round_=max(1, round(TAU * thick / sp.bark_tile)))
                 start = end
 
     def limbs_plain(self, chains, budget=8000):
@@ -742,6 +801,7 @@ class Mesher:
                     continue
                 n = int(np.argmin(keep)) if not keep.all() else len(ch)
                 P, R = t.P[ch[:max(n, 2)]].copy(), R[:max(n, 2)]
+                R = self.forked(ch, P, R)
                 s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
                 step = (.4 if R.max() > .08 else .6 if R.max() > .025 else .9) * q ** .5
                 idx = np.unique(np.r_[0, np.searchsorted(s, np.arange(step, s[-1], step)), len(P) - 1])
@@ -787,11 +847,14 @@ class Mesher:
             if p[1] < 3 and g.random() < .6:                       # the low ones were taken off over the walk
                 out = norm(out + np.array([0, .3, 0]))
             L = g.uniform(.04, .16)
-            Pp = np.array([p, p + out * (t.R[i] * .7 + L * .5), p + out * (t.R[i] * .8 + L)])
-            Rr = np.array([r * 1.25, r * 1.08, r])
-            self.tube(Pp, Rr, f"{sp.name} bark", self.bark_tint(Pp), relief=False)
+            # the bark swells round the wound and rolls over its edge
+            L = L * .5 + .01
+            along = np.array([.45 * t.R[i], .8 * t.R[i], t.R[i] + L * .15, t.R[i] + L * .55, t.R[i] + L * .9, t.R[i] + L, t.R[i] + L * .93])
+            Pp = p + out * along[:, None]
+            Rr = r * np.array([1.5, 1.42, 1.26, 1.14, 1.1, 1.0, .84])
+            self.tube(Pp, Rr, f"{sp.name} bark", self.bark_tint(Pp), sides=max(10, int(TAU * r / .02)), relief=False)
             wood = srgb8(lin("#b59b78")[None] * g.uniform(.55, .9))[0] if g.random() < .5 else srgb8(lin("#6e6254")[None])[0]
-            self.cap(Pp[-1], out, r * .98, f"{sp.name} cut", wood, sides=max(6, int(TAU * r / .015)))
+            self.cap(Pp[-1], out, r * .86, f"{sp.name} cut", wood, sides=max(6, int(TAU * r / .015)))
 
     def roots(self):
         """roots over the bed's edge for the big ones"""

@@ -478,13 +478,15 @@ def is_cluster(look):
     return look[2] in T.WILD and look[3] >= FINE_CLUSTER and not look[4]
 
 
+FORKS = "k3"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
 FINE_TAG = {"palm_fan": "p2", "tree_young": "y2"}            # a species (or a key) whose fine looks changed after the nine tiles: its cache and meshes' names
                                                                # (y2: the young trees' stakes of weathered pine)
 
 
 def fine_tag(look):
     """what tells a fine look's cache file and mesh from those it replaces ('' for the nine tiles' looks as they were)"""
-    return CVERSION if is_cluster(look) else FINE_TAG.get(look[0], FINE_TAG.get(look[2], ""))
+    tag = CVERSION if is_cluster(look) else FINE_TAG.get(look[0], FINE_TAG.get(look[2], ""))
+    return tag if TG.SPECIES[look[2]].palm else tag + FORKS
 
 
 def _load(f):
@@ -575,7 +577,7 @@ def grown_cluster(look):
     the cluster cards of the plain finish on a sheet of CLUSTER_SIZE px, as many as a crown of its size carries (crown_scale), within trees.py
     BUDGET by fewer and larger cards"""
     key, v, s, h, young = look
-    f = WORK / "cache" / f"{T.VERSION}{CVERSION}_{key}_{v}.npz"
+    f = WORK / "cache" / f"{T.VERSION}{fine_tag(look)}_{key}_{v}.npz"
     if f.exists():
         return _load(f)
     with locked(f"fine_{key}_{v}_{CVERSION}"):
@@ -728,6 +730,24 @@ def pit(r, trunk):
             look = int(hashed("look", int(r["x"] // 150), int(r["z"] // 150)) * 2)
         return dict(grate=dict(look=look, heading=heading, y=r["y"], sink=0.0, on="walk"))
     return dict(border=dict(heading=heading, y=r["y"], scale=round(float(np.clip(trunk / .14, 1.0, 1.6)), 3)))
+
+
+def level_enough(G, r, extra, pits):
+    """a grate lies on ground that is even, a planted border on ground that is nearly level: on a bank or over a step they hung in the air"""
+    if not extra or G.HG is None:
+        return extra
+    k = next(iter(extra))
+    h = .62 if k == "grate" else .7 * extra[k].get("scale", 1.0)
+    gx, gz = (v.ravel() for v in np.meshgrid([-h, 0, h], [-h, 0, h]))
+    y = G.HG(r["x"] + gx, r["z"] + gz)[0]
+    if np.isfinite(y).all():
+        A = np.column_stack([np.ones(9), gx, gz])
+        c, *_ = np.linalg.lstsq(A, y, rcond=None)
+        off, steep = float(np.abs(A @ c - y).max()), float(np.hypot(c[1], c[2]))
+        if off < .05 and steep < (.3 if k == "grate" else .14):
+            return extra
+    pits["none, too steep"] = pits.get("none, too steep", 0) + 1
+    return {}
 
 
 # ------------------------------------------------------------------ wells (fine)
@@ -1008,7 +1028,7 @@ def make_tile(i, j, finish, bark):
                 r["y"] = round(r["y"] - gr["sink"], 3)
             extra = dict(grate=gr) if gr else {}
         else:
-            extra = pit(r, tr) or {}
+            extra = level_enough(G, r, pit(r, tr) or {}, pits)
         for k in extra:
             pits[k] += 1
         placed.append(dict(kind=r["kind"], species=r["species"], look=p[1], mesh=mesh_of[p], x=round(r["x"], 3), y=r["y"], z=round(r["z"], 3), heading=r["heading"],

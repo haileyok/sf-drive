@@ -35,9 +35,9 @@ struct GroundLayer { c: vec3f, n: vec2f, h: f32, r: f32 }
 fn ground_rot(a: f32) -> mat2x2f { let c = cos(a); let s = sin(a); return mat2x2f(vec2f(c, s), vec2f(-s, c)); }
 
 // one scan at `metres`, turned by `a` and moved by `o` (in pictures); its normal is turned back into the frame of uv
-fn ground_layer(h: Hit, cref: u32, dref: u32, metres: f32, gain: f32, a: f32, o: vec2f) -> GroundLayer {
+fn ground_layer(h: Hit, at: vec2f, cref: u32, dref: u32, metres: f32, gain: f32, a: f32, o: vec2f) -> GroundLayer {
   let R = ground_rot(a);
-  let uv = R * h.uv / metres + o;
+  let uv = R * at / metres + o;
   let dx = R * h.ddx / metres; let dy = R * h.ddy / metres;
   let c = tex_color(cref, uv, dx, dy).rgb * gain;
   let d = tex_detail(dref, uv, dx, dy);
@@ -47,6 +47,15 @@ fn ground_layer(h: Hit, cref: u32, dref: u32, metres: f32, gain: f32, a: f32, o:
 // The scans a surface is laid from: 0 its own, 1 its own again, larger and turned, 2 and 3 others of the part (m.p[3], m.p[6]). All in one loop with one place where pictures are read:
 // written out for every kind of ground they made the program ten times as long.
 var<private> GL: array<GroundLayer, 4>;
+// Walls of concrete are cast between boards: the scan shows four by two of them, 1.22 m by 2.44 with their joints and the holes of their ties. Laid as it comes it repeats every five
+// metres; here every board of a wall is one of the eight by chance, so that joints meet joints and no two stretches are alike.
+const CAST = vec2f(4.88, 4.88); const CAST_AT = vec2f(0.016, 0.288);                      // metres of the scan, and where in it a board begins
+fn ground_cast(h: Hit, m: Material) -> bool { return m.p[0] < 0.5 && abs(m.p[1] - 2.71) < 0.01 && abs(h.ns.y) < 0.6; }
+fn ground_board(uv: vec2f) -> vec2f { return floor(uv / (CAST / vec2f(4.0, 2.0))); }
+fn ground_cast_uv(uv: vec2f) -> vec2f {
+  let q = uv / (CAST / vec2f(4.0, 2.0)); let b = floor(q); let r = hash2(vec3f(b, 77.0));
+  return (CAST_AT + (floor(r * vec2f(4.0, 2.0)) + q - b) / vec2f(4.0, 2.0)) * CAST;
+}
 fn ground_layers(h: Hit, m: Material, kind: u32) {
   var turn = vec4f(0.0, 0.0, 0.0, 0.0); var o1 = vec2f(0.0); var o2 = vec2f(0.0); var o3 = vec2f(0.0); var k = 1.0; var ask = 1u;           // turn: angles of the four
   if (kind == 1u || kind == 3u || kind == 7u) { ask |= 14u; k = 1.37; turn = vec4f(0.0, 2.13, 0.83, 0.52); o1 = vec2f(0.37, 0.71); o2 = vec2f(0.19, 0.53); }
@@ -56,11 +65,13 @@ fn ground_layers(h: Hit, m: Material, kind: u32) {
   else if (kind == 8u) { turn.x = 0.7; }
   else if (kind != 6u) { ask |= 6u; k = 1.41; turn = vec4f(0.0, 1.7, 0.6, 0.0); o1 = vec2f(0.29, 0.63); o2 = vec2f(0.5, 0.1); }
   if (m.p[3] < 0.0) { ask &= ~4u; } if (m.p[6] < 0.0) { ask &= ~8u; }
+  // the second scan of concrete is a floor with heaps of old leaves on it: on what looks up, never on a wall or under a bridge
+  let boards = ground_cast(h, m); var at = h.uv; if (boards) { ask = 1u; at = ground_cast_uv(h.uv); } else if (kind == 0u && abs(m.p[1] - 2.71) < 0.01 && h.ns.y < 0.6) { ask &= ~4u; }
   while (ask != 0u) {
-    let i = firstTrailingBit(ask); ask &= ask - 1u; var c = m.color; var d = m.detail; var metres = m.p[1]; var gain = m.p[2]; var o = vec2f(0.0);
+    let i = firstTrailingBit(ask); ask &= ask - 1u; var c = m.color; var d = m.detail; var metres = select(m.p[1], CAST.x, boards); var gain = m.p[2]; var o = vec2f(0.0);
     if (i == 0u && kind == 8u) { metres *= 0.5; gain = 1.0; o = vec2f(0.3, 0.6); } else if (i == 1u) { metres *= k; o = o1; }
     else if (i == 2u) { let n = u32(m.p[3]); c = texref(m, n); d = texref(m, n + 1u); metres = m.p[4]; gain = m.p[5]; o = o2; } else if (i == 3u) { let n = u32(m.p[6]); c = texref(m, n); d = texref(m, n + 1u); metres = m.p[7]; gain = 1.0; o = o3; }
-    GL[i] = ground_layer(h, c, d, metres, gain, turn[i], o);
+    GL[i] = ground_layer(h, at, c, d, metres, gain, turn[i], o);
   }
 }
 // height blend: the layer that stands higher (its own height plus its share) wins, softly over `s`
@@ -562,13 +573,24 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   let w = ground_world(h).xz;
   var l = GL[0];
   let b = GL[1];
-  l = ground_mix(l, b, ground_fbm(w + vec2f(23.0, 1.0), 3.0), 0.1);
-  if (m.p[3] >= 0.0) {
-    let c = GL[2];
-    l = ground_mix(l, c, ground_fbm(w + vec2f(2.0, 41.0), 6.0), 0.1);
+  let boards = ground_cast(h, m);
+  if (!boards) {
+    l = ground_mix(l, b, ground_fbm(w + vec2f(23.0, 1.0), 3.0), 0.1);
+    if (m.p[3] >= 0.0 && !(abs(m.p[1] - 2.71) < 0.01 && h.ns.y < 0.6)) {
+      let c = GL[2];
+      l = ground_mix(l, c, ground_fbm(w + vec2f(2.0, 41.0), 6.0), 0.1);
+    }
   }
   var s = default_surface(h);
   let what = ground_what(m);
+  if (boards) {
+    // each board its own tone, each pour (two boards high) too; rain has drawn dark runs down it, broad ones and thin ones in them, and years have made it uneven at large
+    let q = ground_board(h.uv); let r = hash2(vec3f(q, 5.0)); let pour = hash1(vec3f(floor(q.y * 0.5), floor(q.x / 6.0), 9.0)); let y = h.uv.y;
+    let run = smoothstep(0.46, 0.84, noise2(vec2f(h.uv.x * 0.9 + 31.0, y * 0.11))) * (0.35 + 0.65 * smoothstep(0.25, 0.8, noise2(vec2f(h.uv.x * 6.5, y * 0.3 + 9.0))));
+    let large = ground_fbm(vec2f(h.uv.x, y * 0.8) + 63.0, 5.5) - 0.5;
+    l.c *= (1.0 + 0.15 * (r.x - 0.5) + 0.1 * (pour - 0.5) + 0.42 * large) * mix(vec3f(1.0), vec3f(0.56, 0.565, 0.555), run);
+    l.r += 0.08 * run;
+  }
   var c = l.c * (1.0 + m.p[9] * (ground_fbm(w, 15.0) - 0.5) * 2.0);
   if (what == 1u) { c = ground_grey(c); } else if (what == 2u || what == 4u) { c = ground_lawn(c); } else if (what == 5u) { c = ground_earth(c); }
   s.base = clamp(c * m.base * h.col.rgb, vec3f(0.02), vec3f(0.85));
@@ -832,6 +854,14 @@ fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
 fn ground_upright(h0: Hit) -> Hit {
   var h = h0; let a = normalize(vec3f(-h.ng.z, 0.0, h.ng.x)); let w = ground_world(h); h.uv = vec2f(dot(w, a), w.y); h.ddx = vec2f(h.px, 0.0); h.ddy = vec2f(0.0, h.px / max(abs(dot(h.ng, h.v)), 0.2)); h.t = a; h.b = vec3f(0.0, 1.0, 0.0); return h;
 }
+// Where the map has a street or a lot climb a bank steeper than any that is paved, the bank is held by sprayed concrete, stained by the rain
+fn ground_sprayed(h: Hit, s0: Surface) -> Surface {
+  let steep = smoothstep(0.87, 0.76, h.ns.y); if (steep <= 0.0) { return s0; }
+  var s = s0; let w = ground_world(h); let run = smoothstep(0.45, 0.8, noise3(vec3f(w.x * 1.1, w.y * 0.13, w.z * 1.1))) * (0.4 + 0.6 * noise3(vec3f(w.x * 6.0, w.y * 0.4, w.z * 6.0)));
+  let c = vec3f(0.29, 0.275, 0.245) * (0.72 + 0.56 * fbm3(w * 0.45)) * (0.72 + 0.28 * clamp(lum(s0.base) / 0.12, 0.3, 2.0)) * (1.0 - 0.45 * run);
+  s.base = mix(s0.base, c, steep); s.rough = mix(s0.rough, 0.95, steep); return s;
+}
+
 fn surface_ground(h0: Hit, m: Material) -> Surface {
   let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; let own = kind == 4u || kind == 8u || kind == 9u;
   // where a picture lies follows from the place itself: at rounded edges the corners' own numbers were half plan, half wall, and drew the picture out into streaks
@@ -843,7 +873,7 @@ fn surface_ground(h0: Hit, m: Material) -> Surface {
   if (kind == 1u || kind == 3u || kind == 7u) {
     // under paint and tar lies the asphalt exactly as the road beside it is laid: where the paint has gone it is that asphalt
     var ma = m; var ha = h; if (kind == 3u) { ma.base = vec3f(1.0); ma.rough = 1.0; ha.col = vec4f(1.0); } let dry = ground_asphalt_dry(ha, ma, mp); if (kind == 3u) { return ground_paint(h, m, mp, dry); }
-    let road = ground_asphalt(h, m, mp, dry); if (kind == 7u) { return ground_tar(h0, m, mp, road); } return road;
+    let road = ground_asphalt(h, m, mp, dry); if (kind == 7u) { return ground_tar(h0, m, mp, road); } return ground_sprayed(h, road);
   }
   switch (kind) {
     case 2u: { return ground_walk(h, m, mp, none); }
