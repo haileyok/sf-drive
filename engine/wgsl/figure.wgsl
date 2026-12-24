@@ -132,8 +132,8 @@ fn octed(n0: vec3f) -> u32 { let n = n0 / (abs(n0.x) + abs(n0.y) + abs(n0.z)); v
   let r0 = bones[oa] * ka + bones[ob] * kb + bones[oc] * kc; let r1 = bones[oa + 1u] * ka + bones[ob + 1u] * kb + bones[oc + 1u] * kc; let r2 = bones[oa + 2u] * ka + bones[ob + 2u] * kb + bones[oc + 2u] * kc;
   let p = vec4f(bitcast<vec3f>(v.xyz), 1.0); let n = unoct(v.w); verts[to] = vec4u(bitcast<vec3u>(vec3f(dot(r0, p), dot(r1, p), dot(r2, p))), octed(normalize(vec3f(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)) + vec3f(0.0, 1e-9, 0.0))));
   // the figure's colour set (its tint) on the corners of a garment (their colour's alpha 1 to 4): the person's colour for it, in the rows behind the bones
-  var c = w; let part = w.z >> 24u; let row = H.bones + figs[a].src.w * 4u + part - 1u;
-  if (part >= 1u && part <= 4u && figs[a].src.w < 16u && row < B) { let k = people[figs[a].long.w * 128u + row]; if (k.w > 0.0) { c.z = pack4x8unorm(vec4f(unpack4x8unorm(w.z).rgb * k.rgb, 1.0)); } }
+  var c = w; let part = w.z >> 24u; let set_ = H.bones + figs[a].src.w * 4u + part - 1u; let row = select(set_, set_ + H.bones, set_ >= B);      // sixteen sets: eight behind the bones, eight behind their joints
+  if (part >= 1u && part <= 4u && figs[a].src.w < 16u && row < B * 2u) { let k = people[figs[a].long.w * 128u + row]; if (k.w > 0.0) { c.z = pack4x8unorm(vec4f(unpack4x8unorm(w.z).rgb * k.rgb, 1.0)); } }
   verts[to + 1u] = c;
 }
 fn corner(i: u32) -> vec3f { return bitcast<vec3f>(verts[i * 2u].xyz); }
