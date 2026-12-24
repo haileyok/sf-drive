@@ -270,7 +270,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         const net = Net.city(ix);
         tiles = new Tiles(net, new Set(ix.tiles.map(([i, j]) => `${i}_${j}`)), async (k) => (await fetchPacked(`${base}crowd/${k}.bin`)).arrayBuffer());
         crowd = new Crowd(net, looks, most);
-      } else crowd = new Crowd(new Net(await (await fetchPacked(`${files}.walks.bin`)).arrayBuffer()), looks, most);
+      } else crowd = new Crowd(new Net(await (await fetchPacked(`${files}.walks.bin`)).arrayBuffer()), looks, most); (globalThis as { __crowd?: Crowd }).__crowd = crowd;      // for tools/, which look somebody in the face
     }).catch((e) => console.warn(`the crowd has nowhere to walk: ${e}`));
   }
   const seen = new Seen(), order = new Int32Array(MOST_PEOPLE), m = new Float64Array(12), pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
