@@ -95,7 +95,7 @@ export class Her {
   /** whether she was asked to go in the step before */
   private going = false;
   private readonly grids: Grid[]; private readonly beyond: ((x: number, z: number) => number) | null;
-  private gx = 0; private gz = 0; private gy = 0; /** whether a grid had it */ private gin = false;
+  private gx = 0; private gz = 0; private gy = 0; /** whether a grid had it, and whether it is a tunnel's floor */ private gin = false; private gl = false;
 
   constructor(ground: Ground, private readonly solid: Solid | null, moves: Moves, readonly person = "her") {
     if (typeof ground === "function") { this.grids = []; this.beyond = ground; } else { this.grids = ground.grids; this.beyond = ground.beyond ?? null; }
@@ -123,7 +123,11 @@ export class Her {
     this.camYaw += dx; this.camPitch = Math.max(-1.2, Math.min(0.6, this.camPitch + dy));
   }
 
+  /** in a tunnel the houses over it don't count */
+  private below(): void { if (this.solid) { this.height(this.x, this.z); this.solid.under = this.gl; } }
+
   step(dt: number, s: Steps): void {
+    this.below();
     dt = Math.min(Math.max(dt, 0), 0.1);
     // where she wants to go: the keys turned by the camera's heading
     const len = Math.hypot(s.ahead, s.side), going = len > 0.05, n = this.natural, O = this.once, walking = !s.run && !s.jog;
@@ -304,6 +308,7 @@ export class Her {
 
   /** Behind her on a soft arm, turned by the mouse, kept out of houses and above the ground. */
   camera(dt: number): Shot {
+    this.below();
     dt = Math.min(Math.max(dt, 0), 0.1);
     const o = this.shot, sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw), past = this.solid?.inside(this.x + cy * (PAST + 0.2), this.z - sy * (PAST + 0.2), this.y + AIM) ? 0 : PAST, tx = this.x + cy * past, ty = this.y + AIM, tz = this.z - sy * past;
     const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch), far = ARM + Math.min(0.8, this.speed * 0.15);
@@ -406,13 +411,13 @@ export class Her {
       const o = j * g.nx + i, none = g.none ?? -1, u = a - i, w = b - j, L = g.low;
       if (L) {                                                                                          // in a tunnel
         const H = L.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
-        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (this.y < y + UNDER) { this.gy = y; this.gin = true; return; } }
+        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (this.y < y + UNDER) { this.gy = y; this.gin = true; this.gl = true; return; } }
       }
       const H = g.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
       if (p === none || q === none || r === none || s === none) continue;
       this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
-      this.gin = true; return;
+      this.gin = true; this.gl = false; return;
     }
-    this.gin = false; this.gy = this.beyond ? this.beyond(x, z) : 0;
+    this.gin = false; this.gl = false; this.gy = this.beyond ? this.beyond(x, z) : 0;
   }
 }

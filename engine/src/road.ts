@@ -13,9 +13,9 @@ export const MOST_RIDERS = 40;
 
 export const road = {
   /** the coupe: whether it is there, the middle of its outline, heading as a unit vector (x, z), speed along it and over the ground, half length and width */
-  me: { on: false, x: 0, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 2.25, hw: 0.95, horn: false },
+  me: { on: false, x: 0, y: NaN, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 2.25, hw: 0.95, horn: false },
   /** her on foot (main.ts writes it), as the coupe: cars brake for her when she stands or steps in their way */
-  her: { on: false, x: 0, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 0.3, hw: 0.3, horn: false },
+  her: { on: false, x: 0, y: NaN, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 0.3, hw: 0.3, horn: false },
   /** the camera behind her while she walks (her.ts writes it): the crowd keeps out of it */
   lens: { on: false, x: 0, z: 0 },
   /** the crowd's people nearest to her (moves/walkers.ts writes them, `n` of them, every frame): x, z, speed to x, to z; she doesn't walk through them, nor the camera */
@@ -23,9 +23,11 @@ export const road = {
   /** where the eye looks, as a unit vector (x, z), for the crowd (moves/walkers.ts), who come and go where nobody looks; main.ts writes it */
   view: { dx: 0, dz: 1 },
   /** the crowd's people on a roadway (moves/walkers.ts writes them, `n` of them, every frame), each as her: cars wait for them as for her */
-  feet: { n: 0, list: Array.from({ length: MOST_FEET }, () => ({ on: true, x: 0, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 0.3, hw: 0.3, horn: false })) },
+  feet: { n: 0, list: Array.from({ length: MOST_FEET }, () => ({ on: true, x: 0, y: NaN, z: 0, hx: 0, hz: 1, v: 0, vx: 0, vz: 0, hl: 0.3, hw: 0.3, horn: false })) },
   /** the traffic's cars near the coupe or near her, 8 numbers each: x, z, half along, half across, cos and sin of the heading (z and x of its forward), vx, vz */
   cars: new Float32Array(MOST_CARS * 8),
+  /** and how high each stands: one on the street over a tunnel is in nobody's way in the tunnel */
+  carY: new Float32Array(MOST_CARS),
   count: 0,
   /** the traffic's cyclists (src/moves/traffic.ts writes them, `n` of them, every frame), on each of which moves/walkers.ts sets a rider of the crowd's: an
    * id that stays with it, the bicycle's origin (the ground midway between its axles), heading as a unit vector (x, z), how far it leans to its right

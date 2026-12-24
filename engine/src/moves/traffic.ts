@@ -853,7 +853,7 @@ export default function start(raw: unknown, clock: () => number, files = "", oth
    */
   const guest = (c: Car, me: typeof road.me): void => {
     const dx = me.x - c.x, dz = me.z - c.z;
-    if (dx * dx + dz * dz > 50 * 50) return;
+    if (dx * dx + dz * dz > 50 * 50 || Math.abs(me.y - c.y) > 3.5) return;                       // (the other: in the tunnel under it, or on the street over it)
     const reach = 6 + c.v * 2.4, w = c.body.width / 2 + 0.5, p = c.path, n = p.turn ? p.turn.to : c.next;
     for (let u = 0; u <= reach; u += 1.25) {
       const s = c.s + c.length / 2 + u;
@@ -1422,6 +1422,7 @@ export default function start(raw: unknown, clock: () => number, files = "", oth
         }
         // for the coupe to run into: where it is drawn
         if (shown < MOST_CARS && (road.me.on && (M[3] - road.me.x) * (M[3] - road.me.x) + (M[11] - road.me.z) * (M[11] - road.me.z) < 60 * 60 || road.her.on && (M[3] - road.her.x) * (M[3] - road.her.x) + (M[11] - road.her.z) * (M[11] - road.her.z) < 40 * 40)) {
+          road.carY[shown] = M[7];
           const o = shown++ * 8, C = road.cars, hl = Math.sqrt(M[2] * M[2] + M[10] * M[10]) || 1, fx = M[2] / hl, fz = M[10] / hl;
           C[o] = M[3] + fx * b.mid; C[o + 1] = M[11] + fz * b.mid; C[o + 2] = b.length / 2; C[o + 3] = b.width / 2;
           C[o + 4] = fz; C[o + 5] = fx; C[o + 6] = c.hx * c.v; C[o + 7] = c.hz * c.v;

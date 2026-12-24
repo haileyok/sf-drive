@@ -69,12 +69,12 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       car.lampsOn = (hands?.lamps ?? false) || h > DUSK || h < DAWN;
       car.blink = hands?.blink ?? 0;
       solid.carCount = Math.min(road.count, solid.cars.length / 8);
-      solid.cars.set(road.cars.subarray(0, solid.carCount * 8));
+      solid.cars.set(road.cars.subarray(0, solid.carCount * 8)); solid.carY.set(road.carY.subarray(0, solid.carCount));
       const held = tiles && coupe.driving ? short(car, hands ?? IDLE, ahead) : null;                   // slower before a street still on its way (short.ts)
       coupe.held = held !== null;
       car.step(dt, held ?? hands ?? IDLE);
       const p = car.pose, L = car.layout, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      me.on = true; me.x = p.x + sy * L.centre; me.z = p.z + cy * L.centre; me.hx = sy; me.hz = cy; me.v = p.speed; me.vx = car.vx; me.vz = car.vz;
+      me.on = true; me.y = p.y; me.x = p.x + sy * L.centre; me.z = p.z + cy * L.centre; me.hx = sy; me.hz = cy; me.v = p.speed; me.vx = car.vx; me.vz = car.vz;
       me.hl = L.size[2]; me.hw = L.size[0]; me.horn = hands?.horn ?? false;
       car.put(put, 0, !(coupe.driving && hands?.view === "inside"));
     },

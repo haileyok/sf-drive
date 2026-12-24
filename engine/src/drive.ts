@@ -197,8 +197,10 @@ export class Drive {
   /** where the car stands and how: heading, pitch and roll (rad), speed along its heading (m/s), km/h for the dial */
   readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, kmh: 0, rpm: IDLE, gear: 1, slide: 0 };
 
-  /** how high the car is, for look(): in a tunnel or on the hill over it */
-  private up = 0.5;
+  /** how high the car is, for look(): in a tunnel or on the hill over it; and whether look() found a tunnel's floor */
+  private up = 0.5; private gl = false;
+  /** in a tunnel the houses over it don't count */
+  private below(): void { if (this.solid) { this.height(this.px, this.pz); this.solid.under = this.gl; } }
   /** the ground's height at (gx, gz) into gy: the first grid that has all four corners round it, else the function beyond */
   private look(): void {
     const x = this.gx, z = this.gz, G = this.grids, me = this.up;
@@ -208,11 +210,11 @@ export class Drive {
       const o = k * g.nx + i, none = g.none ?? -1, u = a - i, w = b - k, L = g.low;
       if (L) {
         const H = L.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
-        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (me < y + UNDER) { this.gy = y; return; } }
+        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (me < y + UNDER) { this.gy = y; this.gl = true; return; } }
       }
       const H = g.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
       if (p === none || q === none || r === none || s === none) continue;
-      this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
+      this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; this.gl = false;
       return;
     }
     this.gy = this.beyond ? this.beyond(x, z) : 0;
@@ -236,7 +238,7 @@ export class Drive {
     if (!(dt > 0)) return;                                                // a frame of no time: browsers that round their clock
     dt = Math.min(dt, 0.1);
     this.time += dt;
-    this.dt = dt; this.up = this.py;
+    this.dt = dt; this.up = this.py; this.below();
     this.drive(input);
     const n = Math.max(1, Math.ceil(dt / 0.0025)), h = dt / n;
     this.h = h;
@@ -678,6 +680,7 @@ export class Drive {
    * bonnet: low on the bonnet before the windscreen; inside: the driver's eyes. Degrees, as the engine's view takes them.
    */
   camera(mode: View, dt: number): Shot {
+    this.below();
     const M = this.body(), o = this.shot, p = this.pose, v = Math.abs(p.speed), D = 180 / Math.PI;
     dt = Math.min(Math.max(dt, 0), 0.1);
     if (mode !== "behind") {

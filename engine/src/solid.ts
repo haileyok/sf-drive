@@ -44,7 +44,7 @@ export class Solid {
   /** shapes seen in this query, so that one in several cells counts once */
   private stamp!: Uint32Array; private now = 0;
   /** the cars of the traffic near the coupe as boxes, set by them (traffic.ts) in every step: x, z, half along, half across, cos, sin, vx, vz */
-  readonly cars = new Float32Array(MOST_CARS * 8); carCount = 0;
+  readonly cars = new Float32Array(MOST_CARS * 8); /** how high each stands */ readonly carY = new Float32Array(MOST_CARS); carCount = 0;
   /** what the last query found */
   readonly touches: Touch[] = Array.from({ length: MOST_TOUCHES }, () => ({ px: 0, pz: 0, nx: 0, nz: 0, depth: 0, vx: 0, vz: 0 })); count = 0;
   /** with qlight 2, the light things the last query met, apart from the touches: their ids (a circle's number, or circles + a box's number; see size()) */
@@ -133,6 +133,8 @@ export class Solid {
     return id < nc ? this.circles[id * 5 + 2] : Math.max(this.boxes[(id - nc) * 8 + 2], this.boxes[(id - nc) * 8 + 3]);
   }
 
+  /** whoever asks is in a tunnel: the houses on the hill over it, whose cellars the map takes to reach down to the lowest street round them, are not in the way there */
+  under = false;
   /** Is the point inside a building's outline (that stands higher than y, and not on a hill over a tunnel in which y is)? For the camera's arm. */
   inside(x: number, z: number, y = -1e9): boolean {
     const i = Math.floor((x - this.x0) / this.cell), k = Math.floor((z - this.z0) / this.cell);
@@ -142,7 +144,7 @@ export class Solid {
       const e = L[j], s = e >> 2;
       if ((e & 3) !== 2) continue;
       const P = this.polys, base = s * 4, PB = this.polyBox;
-      if (x < PB[base] || x > PB[base + 2] || z < PB[base + 1] || z > PB[base + 3] || this.polyH[base + 3] < y || (y > -1e8 && this.polyH[base + 2] > y + 2.5)) continue;
+      if (x < PB[base] || x > PB[base + 2] || z < PB[base + 1] || z > PB[base + 3] || this.polyH[base + 3] < y || (y > -1e8 && this.polyH[base + 2] > y + 2.5) || (this.under && this.polyH[base + 2] > -900)) continue;
       if (inPoly(this.corners, P[base], P[base + 1], x, z)) return true;
     }
     return false;
@@ -163,7 +165,7 @@ export class Solid {
       if ((L[j] & 3) !== 1 || n >= this.heavyBoxes || B[b + 7] > 5000 || B[b + 7] + CLEAR <= up || B[b + 6] > y) continue;
       up = Math.max(up, clear(B, b, x, z, y, B[b + 7], g));
     }
-    for (let j = 0; j < this.carCount; j++) up = Math.max(up, clear(K, j * 8, x, z, y, g + (K[j * 8 + 2] > LONG ? 3.2 : 1.6), g));
+    for (let j = 0; j < this.carCount; j++) if (Math.abs(this.carY[j] - g) < 3.5) up = Math.max(up, clear(K, j * 8, x, z, y, g + (K[j * 8 + 2] > LONG ? 3.2 : 1.6), g));
     return up;
   }
 
@@ -211,7 +213,7 @@ export class Solid {
           this.box(B, b, 0);
         } else {
           const b = n * 4, id = nc + nb + n;
-          if (PB[b + 2] < ax0 || PB[b] > ax1 || PB[b + 3] < az0 || PB[b + 1] > az1 || PH[b + 3] < lo || PH[b + 2] > hi || stamp[id] === now) continue;
+          if (PB[b + 2] < ax0 || PB[b] > ax1 || PB[b + 3] < az0 || PB[b + 1] > az1 || PH[b + 3] < lo || PH[b + 2] > hi || (this.under && PH[b + 2] > -900) || stamp[id] === now) continue;
           stamp[id] = now; this.alight = false;
           this.poly(this.polys[b], this.polys[b + 1]);
         }
@@ -220,6 +222,7 @@ export class Solid {
     this.alight = false;
     const K = this.cars, rq = this.qhl + this.qhw;
     for (let j = 0; j < this.carCount; j++) {
+      if (Math.abs(this.carY[j] - lo) > 3.5) continue;
       const b = j * 8, dx = K[b] - cx, dz = K[b + 1] - cz, r = rq + K[b + 2] + K[b + 3];
       if (dx * dx + dz * dz > r * r) continue;
       this.box(K, b, 1);
