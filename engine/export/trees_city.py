@@ -475,12 +475,13 @@ def is_cluster(look):
     return look[2] in T.WILD and look[3] >= FINE_CLUSTER and not look[4]
 
 
-FINE_TAG = {"palm_fan": "p2"}                                  # a species whose fine looks changed after the nine tiles: its cache and meshes' names
+FINE_TAG = {"palm_fan": "p2", "tree_young": "y2"}            # a species (or a key) whose fine looks changed after the nine tiles: its cache and meshes' names
+                                                               # (y2: the young trees' stakes of weathered pine)
 
 
 def fine_tag(look):
     """what tells a fine look's cache file and mesh from those it replaces ('' for the nine tiles' looks as they were)"""
-    return CVERSION if is_cluster(look) else FINE_TAG.get(look[2], "")
+    return CVERSION if is_cluster(look) else FINE_TAG.get(look[0], FINE_TAG.get(look[2], ""))
 
 
 def _load(f):

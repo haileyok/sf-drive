@@ -789,3 +789,25 @@ def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
                 card=list(card), gain=np.round(gain, 3).tolist())
     (out / f"leaf_{name}_{tag}.json").write_text(json.dumps(info))
     return pc, pd, info
+
+STAKE_BASE = [1.0, 1.0, 1.0]
+
+
+def stake_pictures(tex):
+    """weathered pine for the stakes of young trees: moss_wood's grain and cracks (Poly Haven, CC0) without its moss, grey-tan, and a height
+    picture from it; written once (whole, then renamed: ten processes may ask at once) -> (colour, height)"""
+    import os
+    c, h = Path(tex) / "stake_c.png", Path(tex) / "stake_h.png"
+    if c.exists() and h.exists():
+        return c, h
+    a = np.asarray(Image.open(RAW / "moss_wood" / "moss_wood_diff_2k.jpg").convert("RGB").resize((1024, 1024), Image.LANCZOS), np.float32) / 255
+    L = a @ np.array([.2126, .7152, .0722], np.float32)
+    z = (L - L.mean()) / max(L.std(), 1e-4)
+    tint = np.array([0.60, 0.55, 0.48], np.float32)                     # sRGB of sun-bleached pine
+    col = np.clip(tint[None, None] * (1 + .22 * np.clip(z, -3, 2))[..., None], 0, 1)
+    hh = np.clip(.5 + .18 * z, 0, 1)
+    for f, arr, mode in ((c, (col * 255).astype(np.uint8), "RGB"), (h, (hh * 255).astype(np.uint8), "L")):
+        tmp = f.with_name(f".{f.stem}.{os.getpid()}.png")
+        Image.fromarray(arr, mode).save(tmp)
+        os.replace(tmp, f)
+    return c, h

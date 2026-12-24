@@ -1024,8 +1024,14 @@ class Mesher:
             b = np.array([g.uniform(-.04, .04), -.3, s * g.uniform(.28, .34)])
             top = b + np.array([g.uniform(-.03, .03), 2.55, g.uniform(-.03, .03)])
             P = np.array([b, (b + top) / 2, top])
-            self.tube(P, np.array([.027, .027, .027]), "stake", wood, sides=8, tile=.5)
-            self.cap(top, np.array([0, 1.0, 0]), .027, "stake", wood, sides=8)
+            if self.plain is not None:
+                self.tube(P, np.array([.027, .027, .027]), "stake", wood, sides=8, tile=.5)
+                self.cap(top, np.array([0, 1.0, 0]), .027, "stake", wood, sides=8)
+            else:                                          # fine: weathered pine with its grain and cracks, splashed dark near the soil
+                P = np.array([b + (top - b) * f for f in np.linspace(0, 1, 6)])
+                grey = np.clip(g.uniform(.8, 1.0) * (1 - .4 * np.clip(1 - (P[:, 1] + .3) / .6, 0, 1)), 0, 1)
+                self.tube(P, np.full(len(P), .029), "stake w", srgb8(np.repeat(grey[:, None], 3, 1)), sides=10, tile=.35)
+                self.cap(top, np.array([0, 1.0, 0]), .029, "stake w", srgb8(np.array([[.62, .6, .57]]))[0], sides=10)
             # the tie: a loop of rubber from the stake round the trunk and back
             h = 1.45 + g.uniform(-.1, .1)
             c = np.array([0, h, 0])

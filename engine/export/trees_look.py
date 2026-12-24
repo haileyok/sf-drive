@@ -177,15 +177,18 @@ def mat_leaves(name, sp):
     return m
 
 
-def mat_bark(name, sp):
+def mat_bark(name, sp, stake=False):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     N = nt.nodes
     bsdf = N["Principled BSDF"]
-    b = sp.bark
+    b = "moss_wood" if stake else sp.bark
     d = N.new("ShaderNodeTexImage")
-    d.image = img(RAW / b / f"{b}_diff_2k.jpg")
+    if stake:                                   # the weathered stakes: trees_tex.stake_pictures
+        d.image = img(Path(OPT.get("stake", TEX / "stake_c.png")))   # made by trees_tex.stake_pictures (outside Blender: PIL)
+    else:
+        d.image = img(RAW / b / f"{b}_diff_2k.jpg")
     n = N.new("ShaderNodeTexImage")
     n.image = img(RAW / b / f"{b}_nor_gl_2k.jpg", False)
     r = N.new("ShaderNodeTexImage")
@@ -199,7 +202,7 @@ def mat_bark(name, sp):
     nt.links.new(d.outputs["Color"], mul.inputs[6])
     nt.links.new(vc.outputs["Color"], mul.inputs[7])
     import json
-    gain = json.loads((TEX / "bark.json").read_text())[f"base {sp.name}"]
+    gain = [1.0, 1.0, 1.0] if stake else json.loads((TEX / "bark.json").read_text())[f"base {sp.name}"]
     g = N.new("ShaderNodeVectorMath")
     g.operation = "MULTIPLY"
     g.inputs[1].default_value = gain
@@ -259,7 +262,11 @@ def mesh_from(name, d, mat):
 
 def load_look(path, at):
     z = np.load(path, allow_pickle=True)
-    meta = z["meta"].item()
+    if "meta" in z.files:
+        meta = z["meta"].item()
+    else:                   # a look of the cache (trees.py grown, trees_city.py): species from its materials' names, height from its points
+        sp_ = next(k.split("/")[0].rsplit(" ", 1)[0] for k in z.files if "/" in k)
+        meta = dict(species=sp_, height=float(max(z[k][:, 1].max() for k in z.files if k.endswith("/pos") and len(z[k]))))
     sp = SPECIES[meta["species"]]
     pieces = {}
     for k in z.files:
@@ -272,6 +279,8 @@ def load_look(path, at):
             mat = mat_leaves(mname, sp)
         elif mname.endswith("bark"):
             mat = mat_bark(mname, sp)
+        elif mname == "stake w":
+            mat = mat_bark(mname, sp, stake=True)
         else:
             mat = mat_plain(mname, .85 if "cut" in mname else .6)
         ob = mesh_from(mname, d, mat)

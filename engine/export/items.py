@@ -48,6 +48,8 @@ ON_ROOFS = {"roof", "aerial"}               # groups of the catalogue that stand
 TILE_TRIS = 4_000_000                       # unique triangles a tile may have (fine)
 PLAIN_TRIS = 400_000                        # and plain (engine/CONTRACT.md, "The whole map"): each mesh counted once
 HIGH = 4.5                                  # in a tile: what stands so many metres above the ground nearest it (roofs, upper floors) gets lod 1
+HIGH_GREEN = 9.0                            # but window boxes and other plants on walls only above this: from the pavement below one sees
+GREEN = {"plants", "flowers", "greens"}     # their leaves from a few metres, and the coarse forms' few big cards look like scraps of paper
 WORDS = {"house number", "sign"}             # groups whose looks say different things
 SAME_SIZE = .08                             # a look left out of a tile is drawn as another of its kind only if their boxes differ by less (metres, each way)
 GROUND_OWNS = set()      # what GROUND would build itself in ring A: nothing now (it gives the ground a dip and a collar round the lids instead)
@@ -356,6 +358,64 @@ def hashed_place(*k):
 
 DOOR_FREE = 1.0          # metres before a door that stay clear (more where steps come out onto the walk)
 _RAILS = {}
+
+
+STEEP = .30                                  # pots and furniture keep off ground steeper than this (the wild banks of steep lots)
+STEEP_GROUPS = {"plants", "planter", "furniture", "seating", "seat", "café", "table", "home", "household", "decoration", "yard sale",
+                "electronics", "books", "shelf", "counter", "laundry", "fitness", "school", "give", "moving", "clothes", "for sale"}
+
+
+def ground_kinds(tile):
+    """GROUND's kind per 25 cm cell of the tile (0 other, 1 road, 2 kerb, 3 walk, 4 water, 255 none), from the same part as ground_cells"""
+    f = ground_part(tile, "ground.bin")
+    if f is not None:
+        return np.fromfile(f, dtype=np.uint8, count=1024 * 1024, offset=1024 * 1024 * 4).reshape(1024, 1024)
+    f = ground_part(tile, "ground.pak")
+    if f is None:
+        return None
+    import gzip
+    raw = gzip.decompress(f.read_bytes())
+    if raw[:4] != b"SFG1":
+        return None
+    n = int(np.frombuffer(raw, np.uint32, 1, 4)[0])
+    return np.frombuffer(raw, np.uint8, n * n, 32).reshape(n, n) if n == 1024 else None
+
+
+def steep(rows, tile, G0, cat):
+    """pots and furniture (STEEP_GROUPS) that stand on the ground of a yard or lot (kind 0) steeper than STEEP go: on the wild banks of
+    steep lots a pot or a chair looks dropped. The slope is GROUND's, by central differences 75 cm (or the item's half size) either way
+    along x and z. What stands on something (a stoop, a wall: more than 30 cm above the ground there), on pavements or where a sample has
+    no ground stays. -> rows, Counter"""
+    n = Counter()
+    if G0 is None:
+        return rows, n
+    K = ground_kinds(tile)
+    x0, z0 = ORIGIN[0] + TILE * (tile[0] - .5), ORIGIN[2] + TILE * (tile[1] - .5)
+
+    def h(X, Z):
+        c, r = int((X - x0) * 4), int((Z - z0) * 4)
+        return float(G0[r, c]) if 0 <= c < 1024 and 0 <= r < 1024 else float("nan")
+
+    out = []
+    for q in rows:
+        kind, X, Y, Z, r = q
+        e = cat.get(kind, {})
+        if e.get("group") not in STEEP_GROUPS or "mount" in e:
+            out.append(q)
+            continue
+        c, rr = int((X - x0) * 4), int((Z - z0) * 4)
+        g = h(X, Z)
+        if math.isnan(g) or Y - g > .3 or (K is not None and K[rr, c] != 0):
+            out.append(q)
+            continue
+        k = (r[6] if len(r) > 6 and r[6] else 1.0)
+        d = max(.75, .5 * k * max(e["size"][0], e["size"][2]))
+        a, b, cc, dd = h(X + d, Z), h(X - d, Z), h(X, Z + d), h(X, Z - d)
+        if any(math.isnan(v) for v in (a, b, cc, dd)) or math.hypot(a - b, cc - dd) / (2 * d) <= STEEP:
+            out.append(q)
+            continue
+        n[f"gone from slopes over {round(STEEP * 100)} %: {kind}"] += 1
+    return out, n
 
 
 def rail_band():
@@ -1158,6 +1218,8 @@ class Export:
                 print(f"more ({self.more['version']}): {sum(mo.added.values())} rows in {self.more['seconds']} s; {', '.join(p['what'] for p in self.more['places']) or 'no site'}", flush=True)
             rows, moved = rails(rows, (ti, tj), self.box, G0, self.cat)     # off the streetcars' tracks and platforms
             self.n.update(moved)
+            rows, gone = steep(rows, (ti, tj), G0, self.cat)                # pots and furniture off the wild banks
+            self.n.update(gone)
             rg = np.array([0 if tile_of(r[1], r[3]) == (ti, tj) else 3 for r in rows], int)
         st = self.st
         seen = Counter()
@@ -1187,7 +1249,9 @@ class Export:
             for n_, ((kind, X, Y, Z, r), g) in enumerate(zip(rows, rg)):
                 if g > 2 or kind not in self.cat:
                     continue
-                high = G is not None and Y - G[min(1023, max(0, int((Z - box[2]) * 4))), min(1023, max(0, int((X - box[0]) * 4)))] > HIGH
+                e = self.cat[kind]
+                high = G is not None and Y - G[min(1023, max(0, int((Z - box[2]) * 4))), min(1023, max(0, int((X - box[0]) * 4)))] > \
+                    (HIGH_GREEN if "mount" in e and e["group"] in GREEN else HIGH)
                 lods[n_] = (1 if self.cat[kind]["group"] in ON_ROOFS or high else 0) + (self.finish == "plain")
                 self.n["a form coarser: on roofs or high up"] += int(bool(self.cat[kind]["group"] in ON_ROOFS or high))
                 uses[(kind, int(r[1]), lods[n_])] += 1

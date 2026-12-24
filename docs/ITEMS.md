@@ -306,6 +306,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - Streetcar tracks: `rails()` in engine/export/items.py moves what stands on OSM's surface tram and cable car tracks (1.7 m each side) or on their platforms
   the shortest way off them, up to 6 m, onto free ground that is not road, or drops it (the farmers' market by the Ferry Building stood on the F line's
   platform). Flat things, what is fixed to walls and what stands high above the ground stay.
+- Slopes: `steep()` in engine/export/items.py takes pots and furniture (`STEEP_GROUPS`) off yard and lot ground (GROUND's kind 0) steeper than 30 %:
+  the wild banks of steep lots. What stands on a stoop or a wall (more than 30 cm above the ground there) and what stands on pavements stays.
+- High up: in a tile, what stands more than 4.5 m above the ground gets the coarse form (lod 1); window boxes and other plants on walls only above 9 m,
+  since from the pavement below their leaves are seen from a few metres.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
