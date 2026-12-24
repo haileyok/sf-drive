@@ -172,7 +172,7 @@ fn spot(px: vec2u) -> Spot {
 fn kept_at(px: vec2u, old: bool) -> u32 { let n = env.size.x * env.size.y; return n * 3u + select(0u, n, ((u32(env.frame) & 1u) == 1u) != old) + px.y * env.size.x + px.x; }
 struct Worth { d: vec3f, s: vec3f, to: vec4f, l: f32 }
 fn worth(id: u32, u: vec2f, x: Spot, both: bool) -> Worth {
-  var w: Worth; let la = lamp(id); let e = lamp_light(la, x.p, u, &w.to) * select(1.0, 1.0 - close_part(la, x.p), env.full.x > 0.5 && !x.hair); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); let c = dot(x.ng, w.to.xyz); w.d = e; w.s = e * f.mirror; w.l = lum(x.s.base * e) * select((0.15 + 0.85 * abs(c)) / PI * select(x.thin, 1.0, c > 0.0), 0.0, x.hair) + lum(w.s); return w;
+  var w: Worth; let la = lamp(id); let e = lamp_light(la, x.p, u, &w.to) * select(1.0, 1.0 - close_part(la, x.p), env.size.z == 1u && !x.hair); if (dot(x.ng, w.to.xyz) <= 0.0 && !both) { return w; } let f = parts(x.s, x.k, -x.d, w.to.xyz, x.thin); let c = dot(x.ng, w.to.xyz); w.d = e; w.s = e * f.mirror; w.l = lum(x.s.base * e) * select((0.15 + 0.85 * abs(c)) / PI * select(x.thin, 1.0, c > 0.0), 0.0, x.hair) + lum(w.s); return w;
 }
 fn packed(u: vec2f) -> f32 { return floor(u.x * 255.99) * 256.0 + floor(u.y * 255.99); }
 fn unpacked(f: f32) -> vec2f { return (vec2f(floor(f / 256.0), f % 256.0) + 0.5) / 256.0; }
@@ -234,7 +234,7 @@ fn tame(L: vec3f) -> vec3f { return L * min(1.0, env.clamp_ / max(lum(L), 1e-9))
   lamps_kept(g.xy, x, &S);
   let four = g.xy / 2u; if (x.own || (all(four * 2u + 1u < env.size.xy) && all(of_four(four) == g.xy) && turn(four))) { enlist(1u, g.y * env.size.x + g.x); }
   if (bad(inR + inG + inB) || bad(vec3f(flood))) { inR = vec3f(0.0); inG = inR; inB = inR; flood = 0.0; } if (bad(S)) { S = vec3f(0.0); }
-  let va = vectors(g.xy); noisy[va] = vec4f(inR, flood); noisy[va + 1u] = vec4f(inG, sun); let night = env.full.x > 0.5 && !x.hair && (indoors || env.sunLight.y * env.sun.y <= 800.0); noisy[va + 2u] = vec4f(inB, select(0.0, 1.0, night && close_lamps(x.p, x.ng, x.ng, -x.d, 1.0, vec3f(0.0), false).some)); noisy[at + 1u] = vec4f(S * x.to_spec, select(0.0, 1.0, stirred));
+  let va = vectors(g.xy); noisy[va] = vec4f(inR, flood); noisy[va + 1u] = vec4f(inG, sun); let night = env.size.z == 1u && !x.hair && (indoors || env.sunLight.y * env.sun.y <= 800.0); noisy[va + 2u] = vec4f(inB, select(0.0, 1.0, night && close_lamps(x.p, x.ng, x.ng, -x.d, 1.0, vec3f(0.0), false).some)); noisy[at + 1u] = vec4f(S * x.to_spec, select(0.0, 1.0, stirred));
 }
 
 // One ray for four pixels, another of them in every frame. What it found lies in the third places of the four: 0 the place that was hit, its normal and side | 1 light, chance |

@@ -92,7 +92,7 @@ export class Renderer {
     this.skyNoiseGroup = d.createBindGroup({ layout: this.skyNoise.getBindGroupLayout(0), entries: [{ binding: 7, resource: shape.createView() }, { binding: 8, resource: detail.createView() }] });
     this.skyWeatherGroup = d.createBindGroup({ layout: this.skyWeather.getBindGroupLayout(0), entries: [U, { binding: 9, resource: weather.createView() }] });
     { const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.skyNoise); p.setBindGroup(0, this.skyNoiseGroup); p.dispatchWorkgroups(NOISE[0] / 4, NOISE[0] / 4, NOISE[0] / 4); p.end(); d.queue.submit([enc.finish()]); }
-    this.postLayout = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "read-only-storage"), buf(2, "storage"), { binding: 3, visibility: C, texture: {} }, { binding: 4, visibility: C, texture: {} }, { binding: 5, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 6, visibility: C, sampler: {} }, { binding: 7, visibility: C, storageTexture: { format: "rgba8unorm" } }] });
+    this.postLayout = d.createBindGroupLayout({ entries: [buf(0, "uniform"), buf(1, "read-only-storage"), buf(2, "storage"), { binding: 3, visibility: C, texture: {} }, { binding: 4, visibility: C, texture: {} }, { binding: 5, visibility: C, storageTexture: { format: "rgba16float" } }, { binding: 6, visibility: C, sampler: {} }, { binding: 7, visibility: C, storageTexture: { format: "rgba8unorm" } }, { binding: 8, visibility: C, texture: { sampleType: "unfilterable-float" } }] });
     const pl = d.createPipelineLayout({ bindGroupLayouts: [this.postLayout] });
     await Promise.all(["measure", "expose", "down", "up", "finish"].map(async (e) => { this.post[e] = await pipeline(d, e, postCode, e, pl); }));
     const tiny = (format: GPUTextureFormat) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
@@ -208,7 +208,7 @@ export class Renderer {
   private airN = 0;
 
   /** One more path for every pixel. */
-  pass() {
+  pass() { this.way = null;
     const d = this.device, e = this.env, u = this.envU, G = [8, Math.ceil(this.width / 8)];
     for (let y = 0; y < this.height; y += this.lines) {
       const n = Math.min(this.lines, this.height - y); u.set([this.width, this.height, y, n], 24); e[15] = this.passes; e[48] = this.clampAt(); e[50] = this.passes ? 1 : 0; u.set(this.begin, 80); d.queue.writeBuffer(this.envBuf, 0, e);
@@ -222,10 +222,11 @@ export class Renderer {
   private step(enc: GPUCommandEncoder, name: string, w: number, h: number, from: GPUTexture, add: GPUTexture, to: GPUTexture | null, done: GPUTexture | null, k = 0, clock = "") {
     const d = this.device, i = this.postN++; let b = this.postBufs[i]; if (!b) this.postBufs[i] = b = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
-    const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
+    const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }, { binding: 8, resource: (name === "finish" && this.way ? this.way : this.blank).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
   /** the map of the far street lamps' light (src/glow.ts), and how it is brought in */ private afar: GPUTexture | null = null; lampsAfar: (map: GPUTexture) => void = (map) => { this.afar = map; }; /** 0 by day, 1 by night */ get dark() { return this.night; }
   /** seconds that what moves has been moving (movers.ts): the clock of the signals */ clock = 0; /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
+  /** how far each pixel has moved since the last frame (live.ts), for the shutter; null: a still picture */ way: GPUTexture | null = null;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;

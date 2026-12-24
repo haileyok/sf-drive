@@ -8,6 +8,7 @@ struct Post { size: vec2u, step_: u32, mode: u32, ev: f32, bloom: f32, grain: f3
 @group(0) @binding(5) var to: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var smp: sampler;
 @group(0) @binding(7) var done: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(8) var way: texture_2d<f32>;                                // how many pixels away it was one frame ago, how far off it is; 1 x 1: nobody knows
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
 // What a camera would choose: mean of the logarithms, the middle counts more, extremes less. 9216 places of the picture, shared by 256 threads, for one alone took longer than the whole smoothing.
@@ -52,9 +53,17 @@ fn film(c0: vec3f) -> vec3f {
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+/** What the film sees while the shutter is open, half of a frame: along the way each place has gone. She, whom the camera follows, stays sharp, and what runs past behind her takes nothing from her. */
+const OPEN = 0.5;
+fn smeared(g: vec2u) -> vec3f {
+  let c0 = textureLoad(from_, g, 0).rgb; let D = textureDimensions(way); if (D.x < 2u) { return c0; } let me = textureLoad(way, g, 0); let l0 = length(me.xy) * OPEN; if (!(l0 > 1.2)) { return c0; }
+  let l = min(l0, f32(D.x) * 0.03); let m = me.xy * OPEN * (l / l0); let n = i32(clamp(l / 3.0, 4.0, 14.0)); let r = fract(52.9829189 * fract(dot(vec2f(g), vec2f(0.06711056, 0.00583715)))); let F = vec2f(D); var c = c0; var w = 1.0;
+  for (var k = 0; k < n; k++) { let q = vec2f(g) + 0.5 + m * ((f32(k) + r) / f32(n) - 0.5); if (any(q < vec2f(0.0)) || any(q >= F)) { continue; } let z = textureLoad(way, vec2i(q), 0); if (z.z < me.z * 0.95 - 0.05 && distance(z.xy, me.xy) > 0.4 * length(me.xy)) { continue; } c += textureSampleLevel(from_, smp, q / F, 0.0).rgb; w += 1.0; }
+  return c / w;
+}
 const LOCAL = 0.44;
 @compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = textureLoad(from_, g.xy, 0).rgb;
+  if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = smeared(g.xy);
   let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2;
   // the eye takes in a sunny wall and the shade beside it at once: what is bright all round is printed a little darker, what lies in shade a little lighter, by how bright it is thereabouts (the lens's glare is that already)
   c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.26), -2.6, 3.0)); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);

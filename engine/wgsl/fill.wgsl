@@ -51,8 +51,8 @@ fn sun_free(g: vec2u, p: vec3f, n: vec3f, one: f32) -> f32 {
     let deep = z - env.more.w / max(textureLoad(depth_, q, 0), 1e-7); if (deep > one * 2.0 + 0.004 && deep < 0.22) { return 0.0; } }
   return 1.0;
 }
-/** Two programs, compiled side by side (src/raster.ts), each in half the time of one: 1 paints the ground, whose surface is the longest, 2 the rest and the sky. 0: all in one. */
-const PART = 0u; const GROUND = 1u;
+/** Two programs, compiled side by side (src/raster.ts), each in half the time of one: 1 paints the ground, whose surface is the longest, 2 the rest and the sky. 0: all in one. BULBS: with lamps right beside what they light; by day that part is left out. */
+const PART = 0u; const GROUND = 1u; const BULBS = false;
 @compute @workgroup_size(8, 8) fn fill(@builtin(global_invocation_id) g: vec3u) {
   let N = env.full.xy; if (any(vec2f(g.xy) >= N)) { return; } let u = (vec2f(g.xy) + 0.5 + env.full.zw) / N; let d = way_of(u * 2.0 - 1.0); let eye = env.eye.xyz; let v0 = drawn_at(g.xy, d); let glass = textureLoad(pane, g.xy, 0).x != 0u;
   let n = vec2f(env.size.xy); let at = u * n - env.shift.xy; let c0 = floor(at); let e0 = c0 + 0.5 - at; sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
@@ -88,7 +88,7 @@ const PART = 0u; const GROUND = 1u;
     // what is shut in gets some light back from its own walls, the more the lighter they are (Jimenez et al. 2016)
     let b1 = s.base; dl *= max(vec3f(o), ((o * (2.0404 * b1 - 0.3324) + (-4.7951 * b1 + 0.6417)) * o + (2.7552 * b1 + 0.6903)) * o); ml *= mix(1.0, o, 0.35 + 0.5 * s.rough); if (sunny > 0.02) { sunny *= sun_free(g.xy, p - eye, ns, m1); } }
   let matt = dl / PI * base * (1.0 - all) + ml * all * comp; var c = select(matt + far_lamps(p, h.ng) / PI * base * (1.0 - all), select(dl / PI * s.base, ml, someHair), hair);      // a hair whose neighbours were all something else has at least their light
-  if (D[2].w > 1e-4 && !hair) { let ar = max(s.rough * s.rough, 0.002); let q = close_lamps(p, nn, face, v, ar * ar, f0, true); c += q.matt / PI * base * (1.0 - all) + q.mirror * comp; }
+  if (BULBS && D[2].w > 1e-4 && !hair) { let ar = max(s.rough * s.rough, 0.002); let q = close_lamps(p, nn, face, v, ar * ar, f0, true); c += q.matt / PI * base * (1.0 - all) + q.mirror * comp; }
   let sun = select(sunlit(base, f0, s.rough, all, comp, nn, v, thin, s.through.b * s.base.g < s.through.g * s.base.b * 0.8, clamp(s.skin, 0.0, 1.0)), hair_light(f0, s.rough, nn, v, env.sun.xyz), hair); c += sun * env.sunLight.rgb * sunny;
   if (s.coat > 0.0) { c *= 1.0 - s.coat * fresnel(vec3f(0.04), max(dot(top_of(s), v), 1e-3)).x; }
   let air = exp(-t * env.haze.w); c = T * (air_of(d) * (1.0 - air) + air * (s.emit + c)) + add; if (bad(c)) { c = vec3f(0.0); }
