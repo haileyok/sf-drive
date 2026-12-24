@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 from itemkit import TAU, Mat, kind, lin, spline, vnoise
-from recipes_flora import BLADE, GREEN, LEAF, PETAL, YARD, YARDS, along, ball, blooms, discs, double, few, fol, mound, on, unit
+from recipes_flora import BLADE, GREEN, LEAF, PETAL, YARD, YARDS, along, ball, blooms, discs, double, few, fol, litter, mound, on, pics, unit
 from recipes_front import WALLS, blob, climber, ragged
 from recipes_litter import EGG, LANCE, OVAL, SPOON
 from recipes_scrub import cards
@@ -404,83 +404,149 @@ def hollyhock(k):
 
 @kind("cosmos", 6, YARD | {"tree_bed": 4}, "flowers", scale=(.8, 1.25), budget=7800, grown=True)
 def cosmos(k):
-    """summer flowers from a packet of seed: threads of leaves and saucers that nod, pink and white, magenta, orange, white, cornflowers in blue, zinnias"""
+    """summer flowers from a packet of seed: feathered leaves and saucers that nod, pink and white, magenta, orange, white, cornflowers in blue, zinnias.
+    The leaves are thickest low down and the lowest have gone brown; buds, and flowers that have dropped their petals and keep the dark seeds"""
     n = k.n
     F, H, R = k.each([(26, .68, .30), (22, .55, .26), (28, .75, .32), (20, .60, .26), (34, .58, .28), (20, .48, .24)])
     c = k.each([("#e090b8", "#f0e4ec", "#c84a8a", "#eab0cc"), ("#b82a6a", "#c83a7a"), ("#f08a24", "#f0a03a", "#f0b83a"), ("#f4f0ec",), ("#4a62c8", "#5a74d4", "#6a58c0"), ("#d83a34", "#f07a2c", "#e85a94", "#f0c83a")])
     g = np.random.default_rng((k.seed, 1))
-    C, N, P, E = [], [], [], []
+    C, N, P, E, SS = [], [], [], [], []
     for i in range(F):
         a = i * 2.39996
         o, h = ring([a])[0] * math.sqrt((i + .5) / F), H * g.uniform(.6, 1.12)
         S = stalk(k, [o * R * .5, o * R * .75 + [0, 0, h * .55], o * R * 1.1 + [g.normal(0, .02), g.normal(0, .02), h]], .0021, STEM, 4, detail=i % 2 == 1)
-        C.append(S[-1]), N.append(o * .5 + [g.normal(0, .35), g.normal(0, .35), .9])
+        C.append(S[-1]), N.append(o * .5 + [g.normal(0, .35), g.normal(0, .35), .9]), SS.append((S, a))
         q = 9 if n != 5 else 8
         P.append(along(S, np.linspace(.04, .8, q))), E.append(ring(np.arange(q) * 2.39996 + a) + [0, 0, .7])
     P, E, C, N = np.concatenate(P), np.concatenate(E), np.array(C), unit(np.array(N))
+    lit = .5 + .5 * np.clip(P[:, 2] / H, 0, 1)
     if n == 5:
-        fol(k, P, E, .058, .30, ("#6f8f48", "#7f9c56"), curl=.3, shape=EGG, nt=2, seed=2, share=.35, light=.5 + .5 * np.clip(P[:, 2] / H, 0, 1))
+        fol(k, P, E, .058, .30, ("#6f8f48", "#7f9c56"), curl=.3, shape=EGG, nt=2, seed=2, share=.35, light=lit, under=.8, dead=.08)
         for i, (p, d) in enumerate(zip(C, N)):
             double(k, p, d, .032, (c[i % 4],), ((1, 14, 80), (.72, 10, 58)), w=.30, seed=20 + i, tip=None)
-    else:
-        for s in (-.8, 0, .8) if n != 4 else (0, .5):
-            x = unit(np.cross(E, [0, 0, 1.0]))
-            fol(k, P, unit(E) + x * s, .085 if n != 4 else .07, .022 if n != 4 else .045, ("#7f9f52", "#8fae60", "#6f8f46") if n != 4 else ("#8a9f86", "#9aae94"), curl=.3, fold=0, shape=LANCE, nt=2, seed=2, share=.22, light=.5 + .5 * np.clip(P[:, 2] / H, 0, 1))
-        (saucers if n != 4 else blooms)(k, C, N, .036 if n != 4 else .021, 8, c, cup=.10 if n != 4 else .5, wide=.86 if n != 4 else .7, seed=5, share=.7, eye="#e0b02c" if n != 4 else "#3a2a78", eye_r=.20)
+        return
+    for s in (-.8, .8) if n != 4 else (0, .5):
+        x = unit(np.cross(E, [0, 0, 1.0]))
+        fol(k, P, unit(E) + x * s, .085 if n != 4 else .07, .022 if n != 4 else .045, ("#7f9f52", "#8fae60", "#6f8f46") if n != 4 else ("#8a9f86", "#9aae94"), curl=.3, fold=0, shape=LANCE, nt=2, seed=2 + (s > 0), share=.22, light=lit,
+            under=.6 if n == 4 else 0, dead=.07)
+    if n != 4:                                                                             # the feathered leaves, most of them low on the stalks
+        h2 = np.random.default_rng((k.seed, 3))
+        Q, D, U, L = [], [], [], []
+        for j, (S, a) in enumerate(SS[::1 if not k.lod else 2]):
+            t = np.array([.12, .26, .40, .55])
+            Q.append(along(S, t)), D.append(ring(a + np.arange(4) * 2.39996 + h2.uniform(-.4, .4, 4)) * .85 + [0, 0, .6]), U.append(h2.normal(0, .4, (4, 3)) + [0, 0, 1]), L.append(.15 * (1.15 - t) * h2.uniform(.8, 1.2, 4))
+        Q, D, U, L = map(np.concatenate, (Q, D, U, L))
+        tone = lin("#d0e0b8") * h2.uniform(.68, 1.08, (len(Q), 1)) * (.55 + .45 * np.clip(Q[:, 2:] / H, 0, 1))
+        dry = h2.random(len(Q)) < .1 * (1.4 - Q[:, 2] / H)
+        tone[dry] = lin("#c8a070") * h2.uniform(.7, 1, (dry.sum(), 1))
+        cards(k, f"twig_fennel_{n % 2}", Q, D, U, L * (1 if not k.lod else 1.3), tone, 2 if not k.lod else 1, .18)
+    seed = np.arange(F) % 9 == 8                                                            # the petals have fallen, the dark seeds stay
+    (saucers if n != 4 else blooms)(k, C[~seed], N[~seed], .036 if n != 4 else .021, 8, c, cup=.10 if n != 4 else .5, wide=.86 if n != 4 else .7, seed=5, share=.7, eye="#e0b02c" if n != 4 else "#3a2a78", eye_r=.20)
+    blooms(k, C[seed] + [0, 0, .004], N[seed], .011, 12, ("#4a3a24", "#5a4a2c"), cup=1.6, wide=.35, seed=6, share=.5)
+    for j in range(5 if not k.lod else 0):                                                 # buds on short stalks
+        S, a = SS[(j * 5 + 2) % F]
+        p = along(S, [.62])[0]
+        e = unit(ring([a + 1.2 + j])[0] * .4 + [0, 0, 1])
+        t = p + e * g.uniform(.08, .14)
+        k.tube([p, (p + t) / 2 + ring([a])[0] * .01, t], .0013, STEM, 3, detail=True)
+        pea(k, t, .0055, Mat("fleece", "#6f8a48" if n != 4 else "#7a8a7a", .8, wear=0, dirt=0), 6, 3)
 
 
 @kind("cranesbill", 6, YARD | {"tree_bed": 3}, "flowers", scale=(.8, 1.25), budget=7800, grown=True)
 def cranesbill(k):
-    """geraniums that spread over the ground: violet-blue, pink, white, magenta with grey leaves, and two of the red and salmon ones that others keep in pots"""
+    """geraniums that spread over the ground: violet-blue, pink, white, magenta with grey leaves, and two of the red and salmon ones that others keep in pots.
+    A loose mound, lower on one side, of round leaves on stalks, a few gone red or yellow; spent flowers and the long seed beaks. The zonal ones stand on fleshy stems
+    gone woody at the foot, yellow leaves low down, heads of flowers on long stalks and one or two that have gone brown"""
     n = k.n
     r, h, m, F, c, ey = k.each([(.38, .26, 165, 34, ("#7468b4", "#8478c0"), "#e8e4f0"), (.32, .20, 160, 30, ("#d88ab0", "#e09cbc"), "#f0e0e8"), (.30, .18, 170, 26, ("#f0ecec",), "#e8c8d0"), (.34, .20, 160, 32, ("#a8246a", "#b8347a"), "#4a1430"), (.34, .46, 190, 9, ("#c8241c", "#d8342a"), None), (.38, .52, 210, 11, ("#e88a74", "#f0a48c"), None)])
     g = np.random.default_rng((k.seed, 1))
-    d = ball(m, .02, g)
-    s = .80 + .22 * vnoise(d * 1.0, .5, k.seed % 991)
-    P = d * [r, r, h] * s[:, None]
+    sd = k.seed % 991
     zonal = n > 3
+    lean = g.uniform(0, TAU)
+    rim = lambda a: (.70 + .40 * vnoise(ring(a) * 1.1, .45, sd)) * (1 + .10 * np.cos(a - lean))      # no two sides alike  # noqa: E731
+    top = lambda a: (.62 + .5 * vnoise(ring(a) * 1.4 + 5, .35, sd + 3)) * (1 - .16 * np.cos(a - lean))  # noqa: E731
+    M = int(m * (2.3 if not zonal else 1.35))
+    d = ball(M, .0 if not zonal else .1, g)
+    a = np.arctan2(d[:, 1], d[:, 0])
+    deep = g.uniform(.74, 1.0, M) ** .7                                                    # leaves at all depths, the inner ones in shade
+    P = d * np.column_stack([r * rim(a), r * rim(a), h * top(a)]) * deep[:, None]
+    if zonal:                                                                              # they leave the foot of their stems bare
+        P[:, 2] = h * top(a) * (.2 + .8 * d[:, 2]) * deep
+    P[:, 2] = np.maximum(P[:, 2], .012 + .02 * g.random(M))
     if not zonal:
-        underlay(k, lambda V: h * .72 * np.sqrt(np.clip(1 - (V[:, 0] ** 2 + V[:, 1] ** 2) / (r * .92) ** 2, 0, 1)), lambda a: r * .86 * (.80 + .22 * vnoise(ring(a), .5, k.seed % 991)), ("#2c3c1c", "#33421f", "#30431f", "#3a4234")[n])
-    N = unit(d * [.7, .7, .3] + [0, 0, .9])
-    pal = k.each([("#6f8f48", "#7f9c56", "#5f8040"), ("#7f9a5c", "#8fa86a"), ("#7f9f56", "#8fac64"), ("#8f9f80", "#9fae90", "#7f9070"), ("#5f8a3e", "#6f984a"), ("#5f8a3e", "#6f984a")])
-    if zonal:
-        discs(k, P, N + g.normal(0, .15, (m, 3)), .036, pal, "#7a8a4a", seed=5, share=.4)
-        inner = d * [r, r, h] * .72
-        discs(k, inner, N, .040, ("#3f5a2c",), "#3f5a2c", seed=6, share=.35)
-    else:                                                                                  # leaves cut into five
-        for q in range(5):
-            e1 = unit(np.cross(N, [0, 1.0, .1]))
-            e2 = np.cross(N, e1)
-            b = (q - 2) * .72 + 1.2 * np.arange(m)[:, None]
-            fol(k, P, e1 * np.cos(b) + e2 * np.sin(b), .040, .40, pal, up=N, curl=.1, fold=.12, shape=SPOON, nt=2, seed=5, share=.30, light=.62 + .42 * d[:, 2])
-    for i in range(3 if k.lod else 12):
-        k.tube([(0, 0, 0), P[i * 7] * .8], .0022, GREEN, 3, detail=True)
-    i = np.flatnonzero(d[:, 2] > .15)
+        underlay(k, lambda V: h * .55 * np.sqrt(np.clip(1 - (V[:, 0] ** 2 + V[:, 1] ** 2) / (r * .80) ** 2, 0, 1)) * top(np.arctan2(V[:, 1], V[:, 0])), lambda a: r * .74 * rim(a), ("#1e2a14", "#222c16", "#202e16", "#2a3026")[n])
+    N = unit(d * [.75, .75, .3] + [0, 0, .85] + g.normal(0, .3, (M, 3)))
+    out = unit(d * [1, 1, 0] + [0, 0, .25])
+    tone = k.each(["#d4e0bc", "#dce6c4", "#d8e4c0", "#c8ccbc", "#dfe8c4", "#d8e4bc"])
+    shade = .42 + .62 * deep ** 3 * (.55 + .45 * d[:, 2])
+    with k.rounded(lambda V: (V - [0, 0, -.25 * h]) / [r, r, h * 1.25], .45):
+        pics(k, "frond_0", P, N, .060 if not zonal else .084, (tone, lin(tone) * [1.04, .98, .9], lin(tone) * [.92, 1, .96]), up=out, cup=.22 if not zonal else .12, share=.38, seed=5, mid=(0, 0),
+             dead=.035 if not zonal else .10, sear=("#e8a070", "#d8805c", "#f0c070") if not zonal else ("#f0d878", "#e8c868", "#c8a060"), light=shade)
+    w = np.flatnonzero(deep > .9)[:14 if not k.lod else 4]
+    for q in w:                                                                            # leaf stalks where one sees under the edge
+        k.tube([P[q] * [.2, .2, 0], P[q] * [.7, .7, .6], P[q] * .97], .0016 if not zonal else .0024, GREEN, 3, detail=True)
+    litter(k, r * float(rim(np.array([lean + math.pi]))[0]), 6 if not zonal else 9, .03 if not zonal else .042, .38, OVAL, seed=70, tints=("#8a5a3a", "#9a6a40", "#6e5034") if not zonal else ("#b89a50", "#9a7a40", "#7a5c36"), q0=.7, q1=1.08)
+    if zonal:                                                                              # fleshy stems, woody where they leave the ground
+        wood, fl = Mat("wood_grey", "#7a6c58", .95, wear=0, dirt=.25, var=.12), GREEN.but(tint=lin("#7a8a50"))
+        for j in range(7):
+            b = j * 2.39996 + lean
+            o, u = ring([b])[0], g.uniform(.25, .55)
+            S = spline([o * .015, o * r * u * .5 + [0, 0, h * .18], o * r * u + [g.normal(0, .02), g.normal(0, .02), h * g.uniform(.45, .62)]], 4)
+            k.tube(S[:len(S) // 2 + 1], np.linspace(.0085, .0065, len(S) // 2 + 1), wood, 6 if not k.lod else 3)
+            k.tube(S[len(S) // 2:], np.linspace(.0065, .0045, len(S) - len(S) // 2), fl, 5 if not k.lod else 3)
+    i = np.flatnonzero((d[:, 2] > .3) & (deep > .85))
     i = i[g.permutation(len(i))[:F]]
-    if zonal:                                                                              # balls of flowers on a stalk
+    if zonal:                                                                              # balls of flowers on long stalks over the leaves
         for j, q in enumerate(i):
-            t = P[q] * 1.04 + unit(d[q] + [0, 0, .8]) * .07
-            k.tube([P[q] * .9, t], .0022, GREEN, 4)
+            t = P[q] * [1.02, 1.02, 1] + unit(d[q] * [.5, .5, 0] + [0, 0, 1]) * g.uniform(.09, .14)
+            k.tube(spline([P[q] * .8, P[q] * .95 + [0, 0, .04], t], 3), .0022, GREEN, 4)
             e = unit(ball(16, .0, g) + d[q] * .3)
-            blooms(k, t + e * .026, e, .0165, 5, c, cup=.15, wide=1.1, seed=40 + j, share=.6)
+            spent = j % 5 == 3
+            blooms(k, t + e * (.026 if not spent else .018), e if not spent else e - [0, 0, .6], .0165 if not spent else .011, 5, c if not spent else ("#8a5a40", "#7a4c36", "#9a6a48"), cup=.15 if not spent else .6, wide=1.1, seed=40 + j, share=.6)
     else:
-        saucers(k, P[i] * 1.03 + [0, 0, .030], N[i] + g.normal(0, .3, (len(i), 3)), .0205, 5, c, cup=.18, wide=1.05, seed=7, share=.6, eye=ey, eye_r=.22)
+        f = P[i] * 1.02 + unit(d[i] * [.3, .3, 0] + [0, 0, 1]) * g.uniform(.022, .05, (len(i), 1))
+        for q, t in zip(i[:F if not k.lod else 0], f):
+            k.tube([P[q] * .92, (P[q] * .92 + t) / 2 + [0, 0, .006], t], .0011, GREEN, 3, detail=True)
+        old = np.arange(len(i)) % 6 == 5
+        saucers(k, f[~old], N[i][~old] + g.normal(0, .3, ((~old).sum(), 3)), .0205, 5, c, cup=.18, wide=1.05, seed=7, share=.6, eye=ey, eye_r=.22)
+        fade = [lin(x) * .6 + lin("#d8ccc4") * .35 for x in c]
+        blooms(k, f[old] - [0, 0, .008], N[i][old] + [0, 0, -.5], .013, 5, fade, cup=.55, wide=1.0, seed=8, share=.3)
+        for j, q in enumerate(np.flatnonzero((d[:, 2] > .2) & (deep > .88))[:12 if not k.lod else 0]):   # the long beaks the seeds sit in
+            b = P[q] * 1.02 + [0, 0, .01]
+            e = unit(d[q] * [.25, .25, 0] + [0, 0, 1] + g.normal(0, .12, 3))
+            k.tube([b, b + e * .014, b + e * .03], [.0012, .0009, .0004], GREEN.but(tint=lin("#7a7448" if j % 3 else "#8a6a48")), 3, detail=True)
 
 
 @kind("sea_thrift", 4, YARD | {"tree_bed": 4}, "flowers", scale=(.8, 1.25), budget=6000, grown=True)
 def sea_thrift(k):
-    """cushions of needles with pink balls on bare stalks, as on the bluffs; white ones; look 3 gone over, papery and brown"""
+    """tight cushions of needles with pink balls on bare stalks, as on the bluffs; white ones; look 3 gone over, papery and brown. The cushion is dense, browner at its foot,
+    a little hollow where it is old; a few heads have gone to paper"""
     n = k.n
     m, R, F, c = k.each([(300, .15, 20, ("#d87aa8", "#e08cb4")), (360, .20, 30, ("#c85a94", "#d86aa0", "#e094b8")), (280, .14, 16, ("#f0ecec",)), (320, .17, 22, ("#c8a890", "#b89478"))])
     g = np.random.default_rng((k.seed, 1))
+    sd = k.seed % 991
+    edge = lambda a: R * .66 * (.84 + .3 * vnoise(ring(a) * 1.3, .3, sd))  # noqa: E731
+    hump = lambda V: .004 + R * .36 * np.clip(1 - (np.hypot(V[:, 0], V[:, 1]) / edge(np.arctan2(V[:, 1], V[:, 0]))) ** 2, 0, 1) ** .6 * (.78 + .4 * vnoise(V * [1, 1, 0], .06, sd + 1))  # noqa: E731
+    cushion(k, hump, edge, "#4f7438" if n != 3 else "#5f6e3c", 0, n=11)
     d = ball(m, .0, g)
-    fol(k, d * [R, R, R * .42] * .55, d + [0, 0, .25], .075, .022, ("#5f8a42", "#6f9a4c", "#527a3a"), curl=.25, fold=0, shape=LANCE, nt=2, seed=2, share=.28, light=.6 + .45 * d[:, 2], mat=BLADE)
+    a = np.arctan2(d[:, 1], d[:, 0])
+    q = np.sqrt(np.clip(1 - d[:, 2] ** 2, 0, 1)) * g.uniform(.55, 1.0, m)
+    P = np.column_stack([np.cos(a) * q, np.sin(a) * q, 0 * q]) * edge(a)[:, None]
+    P[:, 2] = hump(P) * .8
+    fol(k, P, d * [1, 1, .8] + [0, 0, .45], .055, .028, ("#527a3a", "#5f8a42", "#486c34", "#6a8a48"), curl=.3, fold=0, shape=LANCE, nt=2, seed=2, share=.28, light=.5 + .5 * d[:, 2], mat=BLADE,
+        dead=.10 if n != 3 else .25, sear=("#8a7a4a", "#6e5c3a", "#9a8a5a", "#5a4a30"))
+    head = Mat("fleece", c[0], .95, wear=0, dirt=0, var=.08)
     for i in range(F):
-        o = ring([i * 2.39996], math.sqrt((i + .4) / F) * R * .85)[0]
-        t = o * 1.45 + [g.normal(0, .012), g.normal(0, .012), g.uniform(.15, .24)]
-        k.tube([o + [0, 0, .03], (o + t) / 2, t], .0011, STEM if n != 3 else STRAW, 3, detail=i % 2 == 1)
-        e = unit(ball(15, -.2, g) + [0, 0, .3])
-        blooms(k, t + e * .0095, e, .0088, 4, c, cup=.25, wide=1.15, seed=20 + i, share=.32)
+        o = ring([i * 2.39996], math.sqrt((i + .4) / F) * R * .8)[0]
+        t = o * 1.62 + [g.normal(0, .012), g.normal(0, .012), g.uniform(.15, .24)]
+        b = o + [0, 0, float(hump(o[None])[0]) * .9]
+        k.tube([b, (b + t) / 2 + [g.normal(0, .004), g.normal(0, .004), 0], t], .0011, STEM if n != 3 else STRAW, 3, detail=i % 2 == 1)
+        spent = n == 3 or i % 7 == 6
+        col = c if not spent else ("#c8b49a", "#b8a084", "#a89070")
+        if not k.lod:                                                                      # the ball itself, the florets sit on it
+            pea(k, t + [0, 0, .006], .0075, head.but(tint=lin(col[i % len(col)]) * (.8 if not spent else .9)), 6, 3)
+        e = unit(ball(9, -.3, g) + [0, 0, .2])
+        blooms(k, t + [0, 0, .006] + e * .0075, e, .0078, 4, col, cup=.3, wide=1.3, seed=20 + i, share=.32)
 
 
 @kind("ground_mat", 6, YARD | {"tree_bed": 5}, "greens", scale=(.85, 1.25), budget=6500, grown=True, coarse=700)
