@@ -39,7 +39,7 @@ fn flat_of(z: vec2u) -> vec3f { return of_oct(vec2f(f32((z.y >> 12u) & 0x3ffu), 
 
 /** How bright it is, by the vectors, the way a rough surface mirrors, against all round (as in wgsl/fill.wgsl). What it mirrors is kept divided by that: then neighbours that lean another way (the
  *  other side of a tube, the next stone of a relief) say the same and can be smoothed together. 1 for smooth surfaces: they mirror one place, and no more is known of it. */
-fn from_there(a: vec3f, b: vec3f, c: vec3f, flood: f32, r: vec3f, ng: vec3f, rough: f32) -> f32 { let m = (a * 0.2126 + b * 0.7152 + c * 0.0722) / max(flood, 1e-9) - 0.5 * ng; return mix(1.0, clamp(1.0 + 3.0 * dot(m, r), 0.2, 4.0), smoothstep(0.18, 0.42, rough)); }
+fn from_there(a: vec3f, b: vec3f, c: vec3f, flood: f32, r: vec3f, ng: vec3f, rough: f32) -> f32 { let m = (a * 0.2126 + b * 0.7152 + c * 0.0722) / max(flood, 1e-9) - 0.5 * ng; return mix(1.0, clamp(1.0 + 3.0 * dot(m, r) * mix(1.0, 0.25, smoothstep(0.4, 0.9, rough)), 0.2, 4.0), smoothstep(0.18, 0.42, rough)); }      // cloth mirrors from everywhere before it, polished stone from one side
 fn is_hair(i: u32) -> bool { return (seen[i + 1u].z & 2u) != 0u; }
 @compute @workgroup_size(8, 8) fn tight(@builtin(global_invocation_id) g: vec3u) {
   let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 5u; let v1 = a[i + 1u]; var M = a[i + 3u]; let k = (g.y * n.x + g.x) * 3u; let s = seen[k];
