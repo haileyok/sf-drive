@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u; const INWARD = 128u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres

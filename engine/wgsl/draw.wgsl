@@ -10,7 +10,10 @@ fn placed(p: vec3f, ii: u32) -> vec4f {
 }
 @vertex fn solid(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> Corner {
   var o: Corner; o.at = vec4f(2.0, 2.0, 2.0, 1.0); let at = which.base + k; let e = lists[at]; let t = vi / 3u; if (t > ((e.x >> 17u) & 127u)) { return o; } let tri = e.y + t; if ((btris[tri * 3u].w & select(GLASS | CUTOUT, 0u, which.kind == 2u)) != 0u || (which.kind == 2u && (btris[tri * 3u].w & GLASS) == 0u)) { return o; }
-  let ii = env.at0.x + (e.x & 0x1ffffu) * 8u; let c = verts[tris[tri][vi % 3u] * 2u]; var p = bitcast<vec3f>(c.xyz); if ((btris[tri * 3u].w & 64u) != 0u) { p += from_oct(c.w) * max(0.0, 0.55 * env.up.w * env.more.x * placed(p, ii).w - 0.006); }      // a wire: at least a pixel wide, or it comes apart into dots
+  let ii = env.at0.x + (e.x & 0x1ffffu) * 8u; let c = verts[tris[tri][vi % 3u] * 2u]; var p = bitcast<vec3f>(c.xyz);
+  // a room's own walls are there for whoever looks into it, not for whoever stands behind them
+  if ((btris[tri * 3u].w & INWARD) != 0u) { let k = tri * 3u; let n = cross(bitcast<vec3f>(btris[k].xyz), bitcast<vec3f>(btris[k + 1u].xyz)); let O = vec4f(env.eye.xyz, 1.0); let eye = vec3f(dot(bitcast<vec4f>(words[ii]), O), dot(bitcast<vec4f>(words[ii + 1u]), O), dot(bitcast<vec4f>(words[ii + 2u]), O)); if (dot(n, eye - bitcast<vec3f>(btris[k + 2u].xyz)) <= 0.0) { return o; } }
+  if ((btris[tri * 3u].w & 64u) != 0u) { p += from_oct(c.w) * max(0.0, 0.55 * env.up.w * env.more.x * placed(p, ii).w - 0.006); }      // a wire: at least a pixel wide, or it comes apart into dots
   o.at = placed(p, ii); o.id = ((at << 7u) | t) + 1u; return o;
 }
 @fragment fn mark(i: Corner) -> @location(0) u32 { return i.id; }

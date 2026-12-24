@@ -84,7 +84,8 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         let u = dot(T, P) * id; let Q = cross(T, e1); let v = dot(D, Q) * id; let t = dot(e2, Q) * id;
         if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < f.t)) { continue; }
         if (hole != 0u && ((hole >> (select(0u, 1u, O.x + D.x * t > mid.x) | select(0u, 2u, O.z + D.z * t > mid.y))) & 1u) != 0u) { continue; }
-        if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT)) != 0u) {
+        if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT | INWARD)) != 0u) {
+          if ((w0.w & INWARD) != 0u && det < 0.0) { continue; }      // from behind a room's walls aren't there
           if ((w0.w & CUTOUT) != 0u && !there(w2.w, w1.w, e1, e2, vec2f(u, v), t)) { continue; }
           if (!SHADOW && through_ && (w0.w & (GLASS | LIT)) == GLASS) {
             if (paned < 4u) { let c = abs(dot(normalize(cross(e1, e2)), normalize(D))); let r = 0.04 + 0.96 * pow(1.0 - c, 5.0); panes[paned] = vec4f(bitcast<vec3f>(words[env.at0.y + w1.w * 8u + 2u].xyz) * (1.0 - r) / (1.0 + r), t); paned++; } continue;
