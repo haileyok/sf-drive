@@ -37,8 +37,13 @@ fn deep_of(z: vec2u) -> f32 { return exp2(f32(z.x & 0x7ffffu) / 20971.0 - 5.0); 
 fn own_of(z: vec2u) -> vec3f { return of_oct(vec2f(f32(z.x >> 20u), f32(z.y & 0xfffu)) / 4095.0); }
 fn flat_of(z: vec2u) -> vec3f { return of_oct(vec2f(f32((z.y >> 12u) & 0x3ffu), f32(z.y >> 22u)) / 1023.0); }
 
+/** How bright it is, by the vectors, the way a rough surface mirrors, against all round (as in wgsl/fill.wgsl). What it mirrors is kept divided by that: then neighbours that lean another way (the
+ *  other side of a tube, the next stone of a relief) say the same and can be smoothed together. 1 for smooth surfaces: they mirror one place, and no more is known of it. */
+fn from_there(a: vec3f, b: vec3f, c: vec3f, flood: f32, r: vec3f, ng: vec3f, rough: f32) -> f32 { let m = (a * 0.2126 + b * 0.7152 + c * 0.0722) / max(flood, 1e-9) - 0.5 * ng; return mix(1.0, clamp(1.0 + 3.0 * dot(m, r), 0.2, 4.0), smoothstep(0.18, 0.42, rough)); }
+fn is_hair(i: u32) -> bool { return (seen[i + 1u].z & 2u) != 0u; }
 @compute @workgroup_size(8, 8) fn tight(@builtin(global_invocation_id) g: vec3u) {
-  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 5u; let v1 = a[i + 1u]; let M = a[i + 3u];
+  let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 5u; let v1 = a[i + 1u]; var M = a[i + 3u]; let k = (g.y * n.x + g.x) * 3u; let s = seen[k];
+  if (bitcast<f32>(s.x) <= 9e5 && !is_hair(k)) { M = vec4f(M.rgb / from_there(a[i].xyz, v1.xyz, a[i + 2u].xyz, a[i].w, reflect(normalize(way(vec2f(g.xy))), from_oct(s.y)), from_oct(s.z), unpack4x8unorm(s.w).w), M.w); }
   textureStore(to0, g.xy, fit(a[i])); textureStore(to1, g.xy, vec4f(fit(v1).xyz, v1.w)); textureStore(to2, g.xy, vec4f(fit(a[i + 2u]).xyz, a[i + 2u].w)); textureStore(toMirror, g.xy, vec4f(fit(M).rgb, M.w));
 }
 /** the rest of it: more than four pictures at once not every card can write */
@@ -56,12 +61,12 @@ fn round(g: vec2u, i: u32, t: f32, sunToo: bool) -> Four {
   // a new place that found nothing by bad luck must not take itself for the measure: there the neighbours' mean is it
   var m1 = m0; if (fresh > 0.0) { var c = 0.0; var k = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(vec2i(g) + vec2i(x, y) * st, vec2i(0), n - 1); if (abs(deep_of(textureLoad(guide, q, 0).xy) - t) < 0.03 * t) { c += lum(textureLoad(mirror, q, 0).rgb); k += 1.0; } } } m1 = mix(m0, max(m0, c / max(k, 1.0)), fresh); }
   const dark = 0.2; let little = 1e-4 * S.scale;                             // what is hardly lighter than black in the picture is no edge for a new place
-  let l1 = mix(l0, max(l0, x0.z), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + little + dark * fresh); let sm = 1.0 / (m1 * mix(0.25, 1.2, fresh) + sd * 2.0 + little + 2.0 * dark * fresh);
+  let l1 = mix(l0, max(l0, x0.z), fresh); let sl = 1.0 / (sd * mix(3.0, 12.0, fresh) + l1 * mix(0.03, 0.6, fresh) + little + dark * fresh); let dull = select(smoothstep(0.18, 0.42, rough), 0.0, hair != 0u); let sm = 1.0 / (m1 * mix(mix(0.25, 1.0, dull), 1.2, fresh) + sd * 2.0 + little + 2.0 * dark * fresh);
   let sv = 1.0 / (sqrt(max(0.0, x0.w - a1.w * a1.w)) * 1.2 + 0.02);
   // a place that remembers little and finds hardly anything of its own kind round it (a chair's leg, the edge of a board) takes the light of what is round it: its own one ray would stand there as a dot
   var kin = 0.0; if (fresh > 0.0) { for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(vec2i(g) + vec2i(x, y), vec2i(0), n - 1); let z = textureLoad(guide, q, 0).xy; if (abs(deep_of(z) - t) < 0.03 * t && dot(ng, flat_of(z)) > 0.85) { kin += 1.0; } } } }
   let lone = fresh * (1.0 - smoothstep(3.0, 7.0, kin)); let turned = mix(16.0, 3.0, lone);
-  let flat = mix(1.0, 0.06, lone) / (env.up.w * t * f32(st) * 0.7 + 0.004); let tight_ = 48.0 * (1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0)));
+  let flat = mix(1.0, 0.06, lone) / (env.up.w * t * f32(st) * 0.7 + 0.004); let tight_ = mix(48.0 * (1.0 + 60.0 * (1.0 - clamp(rough * 1.5, 0.0, 1.0))), 5.0, dull);
   var A = mat3x4f(a0, vec4f(a1.xyz, 0.0), a2); var w = 1.0; var M = vec4f(mm.rgb, 1.0); var V = vec2f(a1.w, 1.0); const K = array<f32, 3>(0.0, -0.405465, -1.791759);      // logarithms of 1, 2/3, 1/6
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
     if ((x == 0 && y == 0) || (S.step_ > 0u && abs(x) + abs(y) > 2)) { continue; } let q = vec2i(g) + vec2i(x, y) * st; if (any(q < vec2i(0)) || any(q >= n)) { continue; } let z = textureLoad(guide, q, 0).xy; let tz = deep_of(z); if (tz > 9e5 || ((z.x >> 18u) & 2u) != hair) { continue; }      // hair keeps its light whole, everything else by what it mirrors: the two must not mix
@@ -73,7 +78,7 @@ fn round(g: vec2u, i: u32, t: f32, sunToo: bool) -> Four {
 }
 @compute @workgroup_size(8, 8) fn first(@builtin(global_invocation_id) g: vec3u) {
   let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let i5 = (g.y * n.x + g.x) * 5u; let t = bitcast<f32>(seen[i].x); var r: Four; if (t <= 9e5) { r = round(g.xy, i, t, true); }
-  let q = 1.0 / S.scale; o[i5] = r.a * q; o[i5 + 1u] = vec4f(r.b.xyz * q, r.b.w); o[i5 + 2u] = vec4f(r.c.xyz * q, r.c.w); o[i5 + 3u] = vec4f(r.M.rgb * q, r.M.w); o[i5 + 4u] = select(a[i5 + 4u], vec4f(0.0), t > 9e5); textureStore(to0, g.xy, r.a); textureStore(to1, g.xy, r.b); textureStore(to2, g.xy, r.c); textureStore(toMirror, g.xy, r.M);
+  let q = 1.0 / S.scale; o[i5] = r.a * q; o[i5 + 1u] = vec4f(r.b.xyz * q, r.b.w); o[i5 + 2u] = vec4f(r.c.xyz * q, r.c.w); var back = 1.0; if (t <= 9e5 && !is_hair(i)) { let s = seen[i]; back = from_there(r.a.xyz, r.b.xyz, r.c.xyz, r.a.w, reflect(normalize(way(vec2f(g.xy))), from_oct(s.y)), from_oct(s.z), unpack4x8unorm(s.w).w); } o[i5 + 3u] = vec4f(r.M.rgb * (q * back), r.M.w); o[i5 + 4u] = select(a[i5 + 4u], vec4f(0.0), t > 9e5); textureStore(to0, g.xy, r.a); textureStore(to1, g.xy, r.b); textureStore(to2, g.xy, r.c); textureStore(toMirror, g.xy, r.M);
 }
 @compute @workgroup_size(8, 8) fn next_(@builtin(global_invocation_id) g: vec3u) {
   let n = env.size.xy; if (any(g.xy >= n)) { return; } let i = (g.y * n.x + g.x) * 3u; let t = bitcast<f32>(seen[i].x); var r: Four; if (t <= 9e5) { r = round(g.xy, i, t, S.step_ < 2u); } textureStore(to0, g.xy, r.a); textureStore(to1, g.xy, r.b); textureStore(to2, g.xy, r.c); textureStore(toMirror, g.xy, r.M);
