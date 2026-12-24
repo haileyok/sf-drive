@@ -7,11 +7,14 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from blocks import *  # noqa
+from vitrines import vitrine
 
 D = block("post_powell_store")
 S = D.site
 PARTS = layered(D, least=60.0, names=["store", "plant"])
 PALE = col("#d6cfc2")
+
+LOOK = dict(bay=5.2, tint=col("#6f6b67"), canvas=(.035, .035, .035), name="POST & POWELL", seed=23)           # its display windows (vitrines.py): an invented name or the streets'
 
 
 def front(B, kind, w, z0, z1, street):
@@ -19,7 +22,7 @@ def front(B, kind, w, z0, z1, street):
         with B.paint(col("#9a9c9b"), .03):
             w.rect(0, w.L, z0, z1, M.metal, 0.0)
         return
-    stone_front(B, w, z0, z1 - .6, street, PALE, bay=3.2, storey=4.0, win=(1.4, 2.0), shop=5.5)
+    stone_front(B, w, z0, z1 - .6, street, PALE, bay=3.2, storey=4.0, win=(1.4, 2.0), shop=5.5, shopfront=lambda B, w, a, b, c, e: vitrine(B, w, a, b, c, e, LOOK))
     cap(B, w, z1 - .6, PALE)
 
 

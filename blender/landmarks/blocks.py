@@ -389,12 +389,16 @@ def facing(w):
     return (-w.n.x, -w.n.y)
 
 
-def stone_front(B, w, z0, z1, street, tint, bay=3.6, storey=4.2, win=(1.7, 2.3), shop=6.0, mat=None, shop_tint=col("#6f6b67"), cornice=True):
-    """a stone block's side: on the street the shop floor with its canopy under punched windows, above the street the same windows"""
+def stone_front(B, w, z0, z1, street, tint, bay=3.6, storey=4.2, win=(1.7, 2.3), shop=6.0, mat=None, shop_tint=col("#6f6b67"), cornice=True, shopfront=None):
+    """a stone block's side: on the street the shop floor with its canopy under punched windows (or shopfront(B, w, u0, u1, z0, z1)), above the
+    street the same windows"""
     L = w.L
     if street and z1 - z0 > shop + 4:
         g = z0 + .25
-        store(B, w, 0, L, z0, g + shop, bay=max(5.0, bay * 2), tint=shop_tint)
+        if shopfront:
+            shopfront(B, w, 0, L, z0, g + shop)
+        else:
+            store(B, w, 0, L, z0, g + shop, bay=max(5.0, bay * 2), tint=shop_tint)
         z0 = g + shop
     if L > 2.5 and z1 - z0 > 3.0:
         stone(B, w, 0, L, z0, z1, bay=bay, storey=storey, win=win, mat=mat, tint=tint, base=.6 if z0 > 1 else 1.2, cornice=cornice)

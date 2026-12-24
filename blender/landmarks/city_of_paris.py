@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from blocks import *  # noqa
+from vitrines import vitrine
 from shapely.geometry import Point
 from shapely.geometry import Polygon as SP
 
@@ -19,6 +20,7 @@ _e = [((q[0] - CORNER[0]) / math.hypot(q[0] - CORNER[0], q[1] - CORNER[1]), (q[1
 CENTRE = (CORNER[0] + R * (_e[0][0] + _e[1][0]), CORNER[1] + R * (_e[0][1] + _e[1][1]))     # of the rotunda's round
 PARTS = layered(D, least=60.0, names=["store", "back1", "back2", "back3"])
 PINK, WHITE = col("#c9a395"), col("#e7e1d6")
+LOOK = dict(bay=6.0, tint=col("#8a7c74"), canvas=(.03, .07, .045), name="CITY OF PARIS", seed=19)   # display windows (vitrines.py), the site's old name
 ROT = Lobby("paris_rooms_windows", (9.0, 5.0, 9.0), ("foyer", "white"), 1.2, .6)
 
 
@@ -44,7 +46,7 @@ def front(B, kind, w, z0, z1, street):
         return
     if street and z1 - z0 > 10:
         g = z0 + .25
-        store(B, w, 0, L, z0, g + 5.5, bay=7.0, tint=col("#8a7c74"))
+        vitrine(B, w, 0, L, z0, g + 5.5, LOOK)
         z0 = g + 5.5
     k = max(1, round(L / 6.0))
     wins = [(L * (j + .5) / k - .9, L * (j + .5) / k + .9, z0 + 4.0, z0 + 6.4) for j in range(k) if j % 2 == 0] if z1 - z0 > 10 else []
