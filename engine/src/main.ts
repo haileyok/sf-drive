@@ -116,19 +116,19 @@ async function main() {
   const coming = () => { const n = stream!.left().all; return n > 1e5 ? `, ${(n / 1e6).toFixed(0)} MB still to come${stream!.rate ? ` at ${(stream!.rate / 1e6).toFixed(1)} MB a second` : ""}` : ""; };
   let told = 0, waited = 0, drawn = 0, drawnAt = performance.now(), last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
   // Pictures come evenly, some sixty a second, whatever the screen does (every second time one of 120 hertz is drawn); as many pixels are traced as the card can do in that time, but never fewer than FLOOR of
-  // the finished width: below that, faces and edges come apart as soon as anything moves, so then rather fewer pictures, evenly again. Watched for a while, changed seldom: each change starts the memory anew.
-  const FLOOR = 0.35, fixed = q.has("share"); let since = 0, beat = 16.7, slower = 0, settled = 0; const beats: number[] = []; if (!fixed) live.share = 0.4;
+  // the finished width. Edges and grain don't depend on it (every pixel is drawn, and the light comes as vectors); what gets softer is what is mirrored. Below that rather fewer pictures, evenly again. Watched for a while, changed seldom: each change starts the memory anew.
+  const FLOOR = 0.25, fixed = q.has("share"); let since = 0, beat = 16.7, slower = 0, settled = 0; const beats: number[] = []; if (!fixed) live.share = 0.3;
   /** how many times of the screen one picture stands, and how long that is */
   const every = () => Math.max(1, Math.round(16.7 / beat)) + slower, span = () => every() * beat, goal = () => num("ms", span() * 0.8);
   /** what a frame costs the card, as it measures itself or, where it can't, as long as one waits for it */
   const cost = () => live.times.all ?? (live.frame > 20 ? waited / Math.max(1, busy + 1) : 0);
   /** fewer pixels, and with them fewer rays for the light from everywhere */
-  const thrifty = () => { if (!q.has("thrift")) live.thrift = live.share > 0.57 ? 1 : live.share > 0.33 ? 2 : 4; }; thrifty();
+  const thrifty = () => { if (!q.has("thrift")) live.thrift = live.share > 0.57 ? 1 : 2; }; thrifty();
   let benching = false; const suit = () => {
     const t = cost(), g = goal(), now = live.share; if (benching || fixed || reference || !t || ++since < (t > g * 1.6 ? 25 : t > g || settled < 3 ? 70 : 240)) return; since = 0;
-    // some two fifths of what the smallest picture costs doesn't depend on how many pixels it has
-    const least = t / (0.4 + 0.6 * (now / FLOOR) ** 2); if (now < FLOOR + 0.01 && t > span() * 0.95 && span() < 32) { slower++; live.times = {}; return; } if (slower && least < (span() - beat) * 0.75) { slower--; live.times = {}; return; }
-    if (t < g * 1.1 && t > g * 0.8) { settled++; return; } const next = Math.max(FLOOR, Math.min(0.8, Math.round(FLOOR * Math.sqrt(Math.max(1, (g / least - 0.4) / 0.6)) * 40) / 40)); if (Math.abs(next - now) > 0.02) { live.share = next; live.times = {}; thrifty(); } else settled++;
+    // about half of what the smallest picture costs doesn't depend on how many pixels it has
+    const least = t / (0.5 + 0.5 * (now / FLOOR) ** 2); if (now < FLOOR + 0.01 && t > span() * 0.95 && span() < 32) { slower++; live.times = {}; return; } if (slower && least < (span() - beat) * 0.75) { slower--; live.times = {}; return; }
+    if (t < g * 1.1 && t > g * 0.8) { settled++; return; } const next = Math.max(FLOOR, Math.min(0.8, Math.round(FLOOR * Math.sqrt(Math.max(1, (g / least - 0.5) / 0.5)) * 40) / 40)); if (Math.abs(next - now) > 0.02) { live.share = next; live.times = {}; thrifty(); } else settled++;
   };
   // F: into the coupe and out of it
   // M: sound, off until somebody wants it

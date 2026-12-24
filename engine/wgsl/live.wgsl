@@ -105,29 +105,32 @@ fn enlist(list: u32, what: u32) {
 fn list_at(list: u32, i: u32) -> u32 { let n = env.size.x * env.size.y; return select(0u, n * 2u, list == 1u) + i; }
 fn listed(list: u32, i: u32) -> u32 { if (i >= atomicLoad(&cells[(u32(env.live.w) + 1u) * 8u + 14336u + list * 4u + 1u])) { return NONE; } let at = list_at(list, i); return turns[at]; }
 fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside: bool) { enlist(0u, (px.y * env.size.x + px.x) * 2u + k); noisy[mirror_at(px, k)] = bitcast<vec4f>(vec4u(bitcast<u32>(t), to_oct(ng), to_oct(l), pack4x8unorm(vec4f(sqrt(clamp(w, vec3f(0.0), vec3f(1.0))), select(0.0, 1.0, inside))))); }
+/** On a slow card (`env.mode` above 1) what panes and lacquer mirror faintly is asked by every other pixel only, the black squares of a board in one frame, the white ones in the next: on Apple's cards rays are
+ *  more than half of all work, and half of them went there. The neighbours that did ask stand in (fill.wgsl). */
+fn rests(px: vec2u) -> bool { return env.mode > 1.5 && env.live.y < 0.5 && ((px.x + px.y + u32(env.frame)) & 1u) == 1u; }
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = seen_at(g.xy); sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
   telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var inside = false; var glows = false; var under = 0.0;
   // what mirrors is only noted; `send` follows it
-  var A = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); var B = vec4u(0u); var n = 0u; var pane = false; var known = vec3f(0.0);      // known: what of `add` every pixel of the finished picture works out by itself (wgsl/fill.wgsl)
+  var A = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); var B = vec4u(0u); var n = 0u; var pane = false; let rest = rests(g.xy); var unasked = false; var known = vec3f(0.0);      // known: what of `add` every pixel of the finished picture works out by itself (wgsl/fill.wgsl)
   for (var i = 0u; i < 6u; i++) {
     if (tolds > 0u) { note(); } spread = vec2f(fan * t, fan); through_ = pane; var f: Found; if (i == 0u && env.full.x > 0.5) { paned = 0u; let q = vec2u(clamp((looks(vec2f(g.xy)) * 0.5 + 0.5) * env.full.xy, vec2f(0.0), env.full.xy - 1.0)); var id = textureLoad(pane_, q, 0).x; if (id == 0u) { id = drawn_at(q, d); } if (id == 0u) { f = Found(1e30, 0.0, 0.0, NONE, 0u); } else { f = drawn(id, o, d); } } else { f = closest(o, d, 1e30); } if (paned > 0u) { let q = through_panes(f.t); T *= q.rgb; if (q.w > 0.5) { inside = !inside; } }
     if (f.tri == NONE) { var e = sky_seen(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } add += T * e + glow_of_air(env.eye.xyz, d, 400.0); known = T * e; break; }
     t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3); if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; }
     if ((m.flags & GLASS) != 0u) {
       add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
-      if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } note_mirror(g.xy, n, t, h.ng, l, T * R, inside); n++; pane = true; }
+      if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } if (rest && lum(T) * R < 0.3) { unasked = true; } else { note_mirror(g.xy, n, t, h.ng, l, T * R, inside); } n++; pane = true; }
       T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; continue;
     }
     let air = exp(-t * env.haze.w); known = T * (air_of(d) * (1.0 - air) + air * s.emit); add += known; T *= air; add += glow_of_air(env.eye.xyz, d, t); under = 1.0;
-    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } under = 1.0 - Fc; }
+    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { if (rest && lum(T) * Fc < 0.3) { unasked = true; } else { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
     A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
     B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | select(0u, 4u, s.through.b * s.base.g < s.through.g * s.base.b * 0.8) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), who_moves(f.inst, h.x));
     break;
   }
   through_ = false; if (tolds > 0u) { note(); }
-  if (bad(add) || bad(known)) { add = vec3f(0.0); known = add; } noisy[env.size.x * env.size.y * 7u + g.y * env.size.x + g.x] = vec4f(known, select(1.0, 2.0, pane)); seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
+  if (bad(add) || bad(known)) { add = vec3f(0.0); known = add; } noisy[env.size.x * env.size.y * 7u + g.y * env.size.x + g.x] = vec4f(known, select(1.0, 2.0, pane)); if (unasked) { B.z |= 0x20u; } /* what it mirrors is not in `add` this time */ seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
 }
 
 struct Parts { matt: f32, mirror: vec3f }                                 // both with the cosine; matt without the surface's colour
