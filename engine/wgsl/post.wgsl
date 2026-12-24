@@ -53,11 +53,21 @@ fn film(c0: vec3f) -> vec3f {
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
-/** What the film sees while the shutter is open, half of a frame: along the way each place has gone. She, whom the camera follows, stays sharp, and what runs past behind her takes nothing from her. */
-const OPEN = 0.5;
+/** Where one thing passes before another, both going their own way, no earlier frame knows what stands there now, and the edge is a staircase: there, and only there, it is smoothed along itself (after Lottes 2009,
+ *  "FXAA"). What stands still has its edges from many frames and is left alone. */
+fn eased(g: vec2u, c0: vec3f) -> vec3f {
+  let D = vec2i(textureDimensions(way)); if (D.x < 2) { return c0; } let p = vec2i(g); let me = textureLoad(way, p, 0).xy; var apart = 0.0; for (var k = 0; k < 4; k++) { let q = clamp(p + vec2i(select(-1, 1, (k & 1) == 1), select(-1, 1, k > 1)), vec2i(0), D - 1); apart = max(apart, distance(textureLoad(way, q, 0).xy, me)); } if (apart < 0.6) { return c0; }
+  let F = vec2f(D); let u = (vec2f(g) + 0.5) / F; let a = eye(textureSampleLevel(from_, smp, u + vec2f(-0.5, -0.5) / F, 0.0).rgb); let b = eye(textureSampleLevel(from_, smp, u + vec2f(0.5, -0.5) / F, 0.0).rgb); let c = eye(textureSampleLevel(from_, smp, u + vec2f(-0.5, 0.5) / F, 0.0).rgb); let d = eye(textureSampleLevel(from_, smp, u + vec2f(0.5, 0.5) / F, 0.0).rgb); let m = eye(c0);
+  let lo = min(m, min(min(a, b), min(c, d))); let hi = max(m, max(max(a, b), max(c, d))); if (hi - lo < 0.04) { return c0; } var w = vec2f((c + d) - (a + b), (a + c) - (b + d)); w = clamp(w / (min(abs(w.x), abs(w.y)) + max((a + b + c + d) * 0.03125, 0.0078)), vec2f(-8.0), vec2f(8.0)) / F;
+  let A = calm(u - w / 6.0) + calm(u + w / 6.0); let B = A * 0.5 + (calm(u - w * 0.5) + calm(u + w * 0.5)) * 0.5; let cB = B.rgb / B.a; let e = eye(cB); return select(cB, A.rgb / A.a, e < lo || e > hi);
+}
+/** about how bright the eye finds it */
+fn eye(c: vec3f) -> f32 { let l = lum(c); return sqrt(l / (1.0 + l)); }
+fn calm(u: vec2f) -> vec4f { let c = textureSampleLevel(from_, smp, u, 0.0).rgb; return vec4f(c, 1.0) / (1.0 + lum(c)); }
+/** What the film sees while the shutter is open, a hundred and tenth of a second and at most half of a frame (P.mode, thousandths of a frame): along the way each place has gone. She, whom the camera follows, stays sharp, and what runs past behind her takes nothing from her. */
 fn smeared(g: vec2u) -> vec3f {
-  let c0 = textureLoad(from_, g, 0).rgb; let D = textureDimensions(way); if (D.x < 2u) { return c0; } let me = textureLoad(way, g, 0); let l0 = length(me.xy) * OPEN; if (!(l0 > 1.2)) { return c0; }
-  let l = min(l0, f32(D.x) * 0.03); let m = me.xy * OPEN * (l / l0); let n = i32(clamp(l / 3.0, 4.0, 14.0)); let r = fract(52.9829189 * fract(dot(vec2f(g), vec2f(0.06711056, 0.00583715)))); let F = vec2f(D); var c = c0; var w = 1.0;
+  let c0 = eased(g, textureLoad(from_, g, 0).rgb); let D = textureDimensions(way); if (D.x < 2u) { return c0; } let me = textureLoad(way, g, 0); let l0 = length(me.xy) * f32(P.mode) * 0.001; if (!(l0 > 1.2)) { return c0; }
+  let l = min(l0, f32(D.x) * 0.03); let m = me.xy * (f32(P.mode) * 0.001) * (l / l0); let n = i32(clamp(l / 3.0, 4.0, 14.0)); let r = fract(52.9829189 * fract(dot(vec2f(g), vec2f(0.06711056, 0.00583715)))); let F = vec2f(D); var c = c0; var w = 1.0;
   for (var k = 0; k < n; k++) { let q = vec2f(g) + 0.5 + m * ((f32(k) + r) / f32(n) - 0.5); if (any(q < vec2f(0.0)) || any(q >= F)) { continue; } let z = textureLoad(way, vec2i(q), 0); if (z.z < me.z * 0.95 - 0.05 && distance(z.xy, me.xy) > 0.4 * length(me.xy)) { continue; } c += textureSampleLevel(from_, smp, q / F, 0.0).rgb; w += 1.0; }
   return c / w;
 }

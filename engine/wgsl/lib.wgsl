@@ -180,7 +180,7 @@ fn sky_map(d: vec3f) -> vec4f {
 fn sky(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
 /** The colour that far things take on in this direction. */
-fn air_of(d: vec3f) -> vec3f { let a = (atan2(d.x, d.z) / (2.0 * PI) + 1.0) * 8.0; let i = u32(floor(a)); return mix(env.round[i & 7u].rgb, env.round[(i + 1u) & 7u].rgb, fract(a)); }
+fn air_of(d: vec3f) -> vec3f { let a = (atan2(d.x, d.z) / (2.0 * PI) + 1.0) * 8.0; let i = u32(floor(a)); let c = mix(env.round[i & 7u].rgb, env.round[(i + 1u) & 7u].rgb, fract(a)); return vec3f(c.r, min(c.g, 0.5 * (c.r + c.b)), c.b); }      // between the warm side and the blue one the mean is greenish, which no haze is
 fn sky_seen(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
 
 // ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)
