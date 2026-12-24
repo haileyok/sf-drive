@@ -254,11 +254,14 @@ function begin(name, map, cell, letters) {
     }));
   };
 
+  /** what lies flat or stands no higher than a kerb */
+  const LOW = new Set(['kerb', 'kerb steel', 'joint', 'slab', 'slab side', 'gutter', 'gutter lip', 'curb', 'sidewalk', 'median', 'paint_white', 'paint_yellow']);
   /** One mesh of many sfm meshes: positions moved by `off` and then by -ORIGIN, normals unpacked, uv from the place, a material per triangle. */
   function merge(mname, list, off) {
     let nv = 0, nt = 0;
     for (const m of list) { nv += m.verts; nt += m.index.length / 3; }
     if (!nt) return null;
+    let gone = 0;
     const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(nt * 3), mats = new Uint16Array(nt);
     const hasCol = list.some((m) => m.attrs.color || KINDS[kindOf(m)].col || NO_COL_A[KINDS[kindOf(m)].kind] !== undefined), col = hasCol ? new Uint8Array(nv * 4).fill(255) : undefined;
     const xw = list.some((m) => m.attrs.word) ? new Uint32Array(nv) : undefined;           // the vertex word (kerbs: what is stencilled there)
@@ -283,11 +286,21 @@ function begin(name, map, cell, letters) {
         else if (Math.abs(a) > Math.abs(c)) { uv[u] = z / s; uv[u + 1] = -y / s; }
         else { uv[u] = x / s; uv[u + 1] = -y / s; }
       }
-      for (let j = 0; j < m.index.length; j++) idx[t0 * 3 + j] = m.index[j] + v0;
-      mats.fill(id, t0, t0 + m.index.length / 3);
-      v0 += m.verts; t0 += m.index.length / 3;
+      // Where a street runs under another one the lines of its kerbs and joints jump from the one to the other: a red curtain hung across Geary under Fillmore, one of 35 m by
+      // the freeway at 18th Street. No kerb, slab or joint is a wall: what stands up steeper and taller than LOW does not get in
+      const low = LOW.has(m.name) ? 1.2 : 0;
+      for (let j = 0; j < m.index.length; j += 3) {
+        const a = m.index[j] + v0, b = m.index[j + 1] + v0, c = m.index[j + 2] + v0;
+        if (low) {
+          const y0 = Math.min(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]), y1 = Math.max(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]);
+          if (y1 - y0 > low && y1 - y0 > 0.9 * Math.max(Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 2] - pos[b * 3 + 2]), Math.hypot(pos[a * 3] - pos[c * 3], pos[a * 3 + 2] - pos[c * 3 + 2]))) { gone++; continue; }
+        }
+        idx[t0 * 3] = a; idx[t0 * 3 + 1] = b; idx[t0 * 3 + 2] = c; mats[t0] = id; t0++;
+      }
+      v0 += m.verts;
     }
-    return part.mesh({ name: mname, pos, nrm, uv, col, idx, mats, ...(xw ? { x: xw } : {}) });
+    if (gone) { console.log(`${mname}: ${gone} triangles of curtains left out`); if (!t0) return null; }
+    return part.mesh({ name: mname, pos, nrm, uv, col, idx: idx.subarray(0, t0 * 3), mats: mats.subarray(0, t0), ...(xw ? { x: xw } : {}) });
   }
 
   /** One mesh per name of a list of sfm meshes (in the scene's frame, as split.py and ground_plain.py write them). */

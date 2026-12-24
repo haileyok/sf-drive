@@ -39,6 +39,7 @@
  *   SF_TILE=0,0 node engine/export/walk_tile.mjs
  *   SF_TILES="0,0 1,-1" SF_FINISH=plain SF_WALK_OUT=<folder> node engine/export/walk_tile.mjs
  *   SF_TILES="0,0 1,-1" SF_CROWD_ONLY=1 node engine/export/walk_tile.mjs     (only walk@i_j/crowd.bin anew)
+ * A tile over a tunnel gets `ways` in its head: the tunnel's bores from engine/export/tunnels.json.
  * SF_PARTS (fine parts), SF_PARTS_PLAIN (plain ones), SF_WALK_OUT (where walk@i_j goes: else the fine or plain parts as SF_FINISH says), SF_ROUND,
  * SF_HOUSES_WORK (the shops' doors). Scene coordinates (world minus ORIGIN) unless said otherwise.
  */
@@ -59,6 +60,7 @@ const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7'
 const HOUSES = process.env.SF_HOUSES_WORK ?? join(homedir(), 'scratch-ref/sf-drive/work/houses');
 
 const TILE = 256, STEP = 0.5, N = 513;
+const WAYS = JSON.parse(readFileSync(new URL('./tunnels.json', import.meta.url), 'utf8'));
 /** world corner (west, south) of tile (0, 0) */
 const CITY0 = [ORIGIN[0] - TILE / 2, ORIGIN[2] - TILE / 2];
 /** samples beyond each border that are made too, so that the rings grown into houses come out the same on both sides of it */
@@ -926,6 +928,9 @@ function tile(i, j) {
     return new Uint8Array(d.buffer);
   })()], ['kinds', K], ['solid', solid ? new Uint8Array(solid.buffer, solid.byteOffset, solid.length) : null]];
   const head = { tile: [i, j], finish: FINISH, x0: TILE * i - TILE / 2, z0: TILE * j - TILE / 2, step: STEP, n: N, base, scale: per / 1000, solidAt: [OX, OZ], heights: ground ? 'ground' : 'round', sources, at: {}, counts };
+  // the tunnels' bores that touch this tile (export/tunnels.py): where_tiles.ts makes their floor and walls
+  const ways = WAYS.filter((w) => w.line.some(([x, z], q) => { const [x1, z1] = w.line[q + 1] ?? [x, z]; return Math.min(x, x1) - 12 < ORIGIN[0] + head.x0 + TILE && Math.max(x, x1) + 12 > ORIGIN[0] + head.x0 && Math.min(z, z1) - 12 < ORIGIN[2] + head.z0 + TILE && Math.max(z, z1) + 12 > ORIGIN[2] + head.z0; }));
+  if (ways.length) head.ways = ways;
   // the head's length decides where the blocks start, and they are written in it: until it stays the same
   let text = Buffer.alloc(0), size = 0;
   for (let len = 0; ; ) {

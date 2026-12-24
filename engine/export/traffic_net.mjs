@@ -24,9 +24,24 @@ export function lonLatToWorld(lon, lat) {
   return [500000 + k0 * A * E - 551424.0, k0 * A * N - 4181376.0];
 }
 
+/**
+ * The streets in the tunnels run where the tunnels were built (tunnels.py, tunnels.json: from front to front), not where the map's line has them, and their lanes keep clear of the walls:
+ * edge -> [which bore, whether it goes the other way, its lanes' offsets to the right].
+ */
+const LAID = { 5760: ['stockton', 0, false, [-2.6, 1.6, 4.5]], 1481: ['geary', 0, false, [-1.45, 1.45]], 1482: ['geary', 1, true, [-1.45, 1.45]] };
+function layTunnels(graph) {
+  const ways = JSON.parse(readFileSync(new URL('./tunnels.json', import.meta.url), 'utf8'));
+  for (const e of graph.edges) {
+    const l = LAID[e.id]; if (!l) continue;
+    const line = ways.filter((w) => w.name === l[0])[l[1]].line.map(([x, z]) => [x, z]); if (l[2]) line.reverse();
+    if (e.lanes.length !== l[3].length) throw new Error(`${e.name}: ${e.lanes.length} lanes in the graph`);
+    e.points = line; e.lanes.forEach((q, k) => { q.offset = l[3][k]; });
+  }
+}
+
 /** Everything a run needs: the network, signal plans by group, bus stops, and where each path lives. */
 export function loadNetwork() {
-  const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8'));
+  const graph = JSON.parse(readFileSync(join(R7, 'data/roadgraph.json'), 'utf8')); layTunnels(graph);
   const sig = JSON.parse(readFileSync(join(R7, 'data/signals.json'), 'utf8'));
   const laid = existsSync(join(R7, 'data/turns.json')) ? JSON.parse(readFileSync(join(R7, 'data/turns.json'), 'utf8')) : {};
   const halts = existsSync(join(R7, 'data/halts.json')) ? JSON.parse(readFileSync(join(R7, 'data/halts.json'), 'utf8')) : {};

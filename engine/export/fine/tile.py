@@ -56,6 +56,8 @@ def tile(out, i, j):
             subprocess.run([PY, str(HERE.parent / "tunnel.py"), str(HERE.parents[2] / "pipeline"), str(f), str(part), str(f), "830,2135"], check=True)
         else:
             print(f"tile {i},{j}: no part of LANDMARKS' with the Broadway tunnel: the portal stays closed", flush=True)
+    # the pipeline's stubs behind the fronts of the Stockton tunnel, Geary's underpass and Broadway's west end: the tunnels go through (tunnels.py)
+    subprocess.run([PY, str(HERE.parent / "tunnels.py"), "--stubs", f"{i},{j}", str(f)], check=True)
     (work / "map").mkdir(exist_ok=True)
     m = work / "map" / f"{i}_{j}"
     env = dict(os.environ, SF_MAP_PX=str(PX))

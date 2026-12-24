@@ -24,7 +24,7 @@
  *   each frame: her.look(dx, dy); her.step(dt, { ahead, side, run, jog }); her.put(put, slot); view = her.camera(dt);
  *   her.near(car.pose, car.layout): close enough to the driver's door for F to get in (main.ts does the change, and place() when she gets out)
  */
-import type { Ground, Grid, Layout, Shot } from "./drive";
+import { UNDER, type Ground, type Grid, type Layout, type Shot } from "./drive";
 import type { Solid } from "./solid";
 import type { Pose, Put } from "./moves/walkers";
 import { road } from "./road";
@@ -62,6 +62,8 @@ const FADE_IN = 0.1, FADE_STOP = 0.18, FADE_OUT = 0.25, FADE_QUICK = 0.1;
 const START = 2, STOP = 3;
 /** her feet on sloping ground (slope()): metres each way the slope is taken over, the slope from which it fades to none, and how far the middle may lie off the
  * four points round it from which it does (metres) */
+/** how far ahead she feels for ground too steep to walk up, and how steep that is (rise over run) */
+const PROBE = 0.35, CLIFF = 1.45;
 const FEET = 0.25, STEEP = [0.38, 0.5], STEP = [0.012, 0.03];
 
 export class Her {
@@ -110,9 +112,9 @@ export class Her {
     for (const k of Object.keys(self)) if (typeof self[k] === "number") { const v = self[k]; self[k] = 0.5; self[k] = v; }
   }
 
-  /** Stands her at (x, z) facing yaw, the camera behind her. */
-  place(x: number, z: number, yaw: number): void {
-    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.slope(this.y, 1); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
+  /** Stands her at (x, z) facing yaw, the camera behind her; `y`: about how high, where a tunnel runs under the street (none: on top). */
+  place(x: number, z: number, yaw: number, y = 1e6): void {
+    this.y = y; this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.slope(this.y, 1); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
     this.act = -1; this.actK = 0; this.wanted = false; this.going = false;
   }
 
@@ -148,7 +150,9 @@ export class Her {
     }
     this.spin += (spin / Math.max(dt, 1e-4) - this.spin) * Math.min(1, dt * 8);
     // a step, kept out of walls and poles
+    this.cliff = false;
     if (!this.move(this.vx * dt, this.vz * dt)) { this.vx *= 0.5; this.vz *= 0.5; }
+    this.pressed = this.cliff && going ? this.pressed + dt : Math.max(0, this.pressed - dt * 2);
     this.push();
     const g = this.height(this.x, this.z);
     this.y = Math.abs(g - this.y) > 0.6 ? g : this.y + (g - this.y) * Math.min(1, dt * 14);              // up and down kerbs softly, a jump at once
@@ -278,6 +282,8 @@ export class Her {
     else return false;
     return true;
   }
+  /** whether a wall of the ground was in her way in this step, and for how many seconds she has pressed on against it */
+  private cliff = false; private pressed = 0;
   /** which way the last step went */
   private ux = 0; private uz = 1;
 
@@ -351,6 +357,13 @@ export class Her {
   private blocked(x: number, z: number): boolean {
     if (!this.solid) return false;
     const sy = this.ux * RADIUS, cy = this.uz * RADIUS;                                                  // ahead of her, the way she goes
+    // a bank or a wall of the ground itself (a yard above the street): she doesn't walk up it. Stairs and the steepest streets are half as steep as this
+    if (this.height(x + this.ux * PROBE, z + this.uz * PROBE) - this.height(x, z) > PROBE * CLIFF) {
+      this.cliff = true;
+      // but nobody stays shut in a yard for good: pressing on she climbs what is chest high after half a second, anything after three
+      const up = this.height(x + this.ux * 1.1, z + this.uz * 1.1) - this.height(x, z);
+      if (this.pressed < (up < 1.35 ? 0.5 : 3)) return true;
+    }
     return this.solid.inside(x + sy, z + cy, this.y + 0.4) || this.solid.inside(x + sy, z + cy, this.y + 1.3);
   }
 
@@ -390,9 +403,13 @@ export class Her {
     for (let k = 0; k < G_.length; k++) {
       const g = G_[k], a = (x - g.x0) / g.step, b = (z - g.z0) / g.step, i = Math.floor(a), j = Math.floor(b);
       if (i < 0 || j < 0 || i >= g.nx - 1 || j >= g.nz - 1) continue;
-      const H = g.h, o = j * g.nx + i, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1], none = g.none ?? -1;
+      const o = j * g.nx + i, none = g.none ?? -1, u = a - i, w = b - j, L = g.low;
+      if (L) {                                                                                          // in a tunnel
+        const H = L.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
+        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (this.y < y + UNDER) { this.gy = y; this.gin = true; return; } }
+      }
+      const H = g.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
       if (p === none || q === none || r === none || s === none) continue;
-      const u = a - i, w = b - j;
       this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
       this.gin = true; return;
     }

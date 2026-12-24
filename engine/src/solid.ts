@@ -133,7 +133,7 @@ export class Solid {
     return id < nc ? this.circles[id * 5 + 2] : Math.max(this.boxes[(id - nc) * 8 + 2], this.boxes[(id - nc) * 8 + 3]);
   }
 
-  /** Is the point inside a building's outline (that stands higher than y)? For the camera's arm. */
+  /** Is the point inside a building's outline (that stands higher than y, and not on a hill over a tunnel in which y is)? For the camera's arm. */
   inside(x: number, z: number, y = -1e9): boolean {
     const i = Math.floor((x - this.x0) / this.cell), k = Math.floor((z - this.z0) / this.cell);
     if (i < 0 || k < 0 || i >= this.nx || k >= this.nz) return false;
@@ -142,7 +142,7 @@ export class Solid {
       const e = L[j], s = e >> 2;
       if ((e & 3) !== 2) continue;
       const P = this.polys, base = s * 4, PB = this.polyBox;
-      if (x < PB[base] || x > PB[base + 2] || z < PB[base + 1] || z > PB[base + 3] || this.polyH[base + 3] < y) continue;
+      if (x < PB[base] || x > PB[base + 2] || z < PB[base + 1] || z > PB[base + 3] || this.polyH[base + 3] < y || (y > -1e8 && this.polyH[base + 2] > y + 2.5)) continue;
       if (inPoly(this.corners, P[base], P[base + 1], x, z)) return true;
     }
     return false;

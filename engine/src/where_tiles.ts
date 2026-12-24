@@ -7,6 +7,8 @@
  *            tile's borders; each stored as its difference (mod 65536) from the plane through the ones left, below and below left (solid.ts unpack())
  *   kinds    n * n u8: 0 other ground, 1 road, 2 kerb top, 3 walk, 4 water (engine/src/groundpak.ts), 255 none
  *   solid    the tile's collision map, SOL2 (solid.ts), its positions from `solidAt` (the tile's middle) where the head says so
+ * A tile over a tunnel says in its head where the tunnel's bores run (`ways`, engine/export/tunnels.json): the floor in there is made here as a second grid (`low`, drive.ts), the
+ * bores' walls as heavy boxes.
  * The water (kind 4) is put to the map here as heavy boxes as high as anything: she and the coupe stop at its edge as at a wall (her.ts push(), drive.ts bump()), while
  * the camera, which looks only for outlines (solid.ts inside()), goes out over it. So is a tile of the bay that has no file.
  */
@@ -17,9 +19,11 @@ export const TILE = 256;
 /** the city's tiles (CONTRACT.md, the whole map) */
 export const I0 = -17, I1 = 5, J0 = -21, J1 = 1;
 
-export interface TileHead { tile: [number, number]; finish?: string; x0: number; z0: number; step: number; n: number; base: number; scale?: number; /** where the collision map's positions are measured from (the tile's middle); none: the scene's origin */ solidAt?: [number, number]; at: { heights: [number, number]; kinds: [number, number]; solid: [number, number] | null } }
+export interface TileHead { tile: [number, number]; ways?: Way[]; finish?: string; x0: number; z0: number; step: number; n: number; base: number; scale?: number; /** where the collision map's positions are measured from (the tile's middle); none: the scene's origin */ solidAt?: [number, number]; at: { heights: [number, number]; kinds: [number, number]; solid: [number, number] | null } }
 /** One tile opened: its grid as drive.ts reads it (heights in mm, kinds beside), and its collision map's arrays. */
-export interface Tile { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
+/** a tunnel's bore: its middle line in world x, z and the road's height, half its width at each of these points, how wide the raised walks on its left and right are, how high, and the vault */
+export interface Way { name: string; line: [number, number, number][]; half: number[]; walk: [number, number]; curb: number; tall: number }
+export interface Tile { low?: { base: number; h: Uint16Array }; i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; map: SolidArrays | null }
 
 /** Opens a tile's file. */
 export function openTile(buf: ArrayBuffer): Tile {
@@ -37,9 +41,36 @@ export function openTile(buf: ArrayBuffer): Tile {
     const [ox, oz] = head.solidAt ?? [0, 0], C = map.circles, B = map.boxes, V = map.corners;                  // back to scene coordinates
     if (ox || oz) { for (let q = 0; q < C.length; q += 5) { C[q] += ox; C[q + 1] += oz; } for (let q = 0; q < B.length; q += 8) { B[q] += ox; B[q + 1] += oz; } for (let q = 0; q < V.length; q += 2) { V[q] += ox; V[q + 1] += oz; } map.x0 += ox; map.z0 += oz; }
   }
+  const under = head.ways ? bores(head.ways, head.x0, head.z0, head.step, n, head.scale ?? 0.001) : null;
+  if (under) map = withHeavy(map, under.walls);
   const wet = waterBoxes(k, n, head.x0, head.z0, head.step);
   if (wet.length) map = withHeavy(map, wet);
-  return { i: head.tile[0], j: head.tile[1], x0: head.x0, z0: head.z0, step: head.step, n, base: head.base, scale: head.scale ?? 0.001, h, k, map };
+  return { i: head.tile[0], j: head.tile[1], x0: head.x0, z0: head.z0, step: head.step, n, base: head.base, scale: head.scale ?? 0.001, h, k, map, low: under?.low };
+}
+
+/** The floors of the bores over a tile's samples (none: 65535), and their walls that stand in the tile as boxes. */
+function bores(ways: Way[], x0: number, z0: number, step: number, n: number, scale: number): { low: { base: number; h: Uint16Array }; walls: Float32Array } {
+  const OX = 830, OZ = 2135, OVER = 1.5, h = new Uint16Array(n * n).fill(65535), base = Math.min(...ways.flatMap((w) => w.line.map((p) => p[2]))) - 1, walls: number[] = [];
+  for (const w of ways) for (let s = 0; s < w.line.length - 1; s++) {
+    const [ax, az, ay] = w.line[s], [bx, bz, by] = w.line[s + 1], px = ax - OX, pz = az - OZ, l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l;
+    // a little out of the mouths, so that one floor goes over into the other
+    const from = s ? 0 : -OVER, to = s < w.line.length - 2 ? l : l + OVER, most = Math.max(w.half[s], w.half[s + 1]) + 0.5;
+    const xs = [px + ux * from, px + ux * to], zs = [pz + uz * from, pz + uz * to];
+    const c0 = Math.max(0, Math.floor((Math.min(...xs) - most - x0) / step)), c1 = Math.min(n - 1, Math.ceil((Math.max(...xs) + most - x0) / step)), r0 = Math.max(0, Math.floor((Math.min(...zs) - most - z0) / step)), r1 = Math.min(n - 1, Math.ceil((Math.max(...zs) + most - z0) / step));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const dx = x0 + c * step - px, dz = z0 + r * step - pz, t = dx * ux + dz * uz, o = dx * uz - dz * ux;                 // along, and to the right
+      if (t < from || t > to) continue;
+      const k = Math.min(1, Math.max(0, t / l)), half = w.half[s] + (w.half[s + 1] - w.half[s]) * k; if (Math.abs(o) > half + 0.5) continue;
+      const up = o < -half + w.walk[0] || o > half - w.walk[1] ? w.curb : 0;
+      h[r * n + c] = Math.max(0, Math.min(65534, Math.round((ay + (by - ay) * k + up - base) / scale)));
+    }
+    const m = Math.max(1, Math.ceil(l / 10)), T = 0.3;
+    for (let q = 0; q < m; q++) { const k = (q + 0.5) / m, y = ay + (by - ay) * k, half = w.half[s] + (w.half[s + 1] - w.half[s]) * k; for (const g of [-1, 1]) {
+      const x = px + ux * l * k + uz * g * (half + T), z = pz + uz * l * k - ux * g * (half + T); if (x < x0 || z < z0 || x >= x0 + (n - 1) * step || z >= z0 + (n - 1) * step) continue;
+      walls.push(x, z, l / m / 2 + 0.05, T, uz, ux, y - 1, y + w.tall);
+    } }
+  }
+  return { low: { base, h }, walls: Float32Array.from(walls) };
 }
 
 /** the kind of water; samples of it joined together fewer than this (a speck, not a pond one sees) are no wall */

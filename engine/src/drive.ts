@@ -16,7 +16,10 @@
 import type { Solid } from "./solid";
 
 /** heights on a regular grid: h[k * nx + i] * scale + base at (x0 + i * step, z0 + k * step), scene coordinates; `none` where it has no height */
-export interface Grid { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; h: Float32Array | Uint16Array; none?: number }
+/** `low`: a second floor under it, where a street runs through a tunnel (the same samples and scale over its own base; `none` where there is no tunnel) */
+export interface Grid { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; h: Float32Array | Uint16Array; none?: number; low?: { base: number; h: Uint16Array } }
+/** who stands less than so much over a tunnel's floor is in the tunnel (its vault is 5 m high, and what lies on it higher) */
+export const UNDER = 3.2;
 /**
  * The ground: a function of (x, z), or grids tried in turn (the finest first) and a function beyond them. Grids are read here, inline: a function that is not
  * inlined costs numbers on the heap at every call (its arguments and what it gives back), and the wheels ask for the ground some 170 times a frame.
@@ -138,7 +141,7 @@ export class Drive {
   /** this frame's time and that of a sub-step, what drives each rear wheel and the engine's inertia as they feel it (fields, not arguments, for the same reason) */
   private dt = 0; private h = 0; private wheelDrive = 0; private reflected = 0;
   /** how far the ground came into the car beyond the springs in this sub-step; the last place where all was well (x, z, yaw), and how long ago */
-  private deep = 0; private safeX = 0; private safeZ = 0; private safeYaw = 0; private safeFor = 0;
+  private deep = 0; private safeX = 0; private safeZ = 0; private safeYaw = 0; private safeY = 1e6; private safeFor = 0;
   /** hub at rest relative to the centre of mass, in the car's axes */
   private readonly hub = new Float64Array(12);
   private readonly rest = new Float64Array(4);
@@ -162,8 +165,8 @@ export class Drive {
   // ------------------------------------------------------------------------------------------------ where it is
 
   /** Stands the car still at (x, z), heading yaw (radians clockwise from north), on its wheels. */
-  place(x: number, z: number, yaw: number): void {
-    this.safeX = x; this.safeZ = z; this.safeYaw = yaw; this.safeFor = 0;
+  place(x: number, z: number, yaw: number, high = 1e6): void {
+    this.up = high; this.safeX = x; this.safeZ = z; this.safeYaw = yaw; this.safeY = high; this.safeFor = 0;
     const s = Math.sin(yaw / 2), c = Math.cos(yaw / 2);
     this.qw = c; this.qx = 0; this.qy = s; this.qz = 0;
     // pitch and roll of the plane through the four contact points
@@ -194,15 +197,21 @@ export class Drive {
   /** where the car stands and how: heading, pitch and roll (rad), speed along its heading (m/s), km/h for the dial */
   readonly pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, kmh: 0, rpm: IDLE, gear: 1, slide: 0 };
 
+  /** how high the car is, for look(): in a tunnel or on the hill over it */
+  private up = 0.5;
   /** the ground's height at (gx, gz) into gy: the first grid that has all four corners round it, else the function beyond */
   private look(): void {
-    const x = this.gx, z = this.gz, G = this.grids;
+    const x = this.gx, z = this.gz, G = this.grids, me = this.up;
     for (let n = 0; n < G.length; n++) {
       const g = G[n], a = (x - g.x0) / g.step, b = (z - g.z0) / g.step, i = Math.floor(a), k = Math.floor(b);
       if (i < 0 || k < 0 || i >= g.nx - 1 || k >= g.nz - 1) continue;
-      const H = g.h, o = k * g.nx + i, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1], none = g.none ?? -1;
+      const o = k * g.nx + i, none = g.none ?? -1, u = a - i, w = b - k, L = g.low;
+      if (L) {
+        const H = L.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
+        if (p !== none && q !== none && r !== none && s !== none) { const y = L.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale; if (me < y + UNDER) { this.gy = y; return; } }
+      }
+      const H = g.h, p = H[o], q = H[o + 1], r = H[o + g.nx], s = H[o + g.nx + 1];
       if (p === none || q === none || r === none || s === none) continue;
-      const u = a - i, w = b - k;
       this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
       return;
     }
@@ -227,7 +236,7 @@ export class Drive {
     if (!(dt > 0)) return;                                                // a frame of no time: browsers that round their clock
     dt = Math.min(dt, 0.1);
     this.time += dt;
-    this.dt = dt;
+    this.dt = dt; this.up = this.py;
     this.drive(input);
     const n = Math.max(1, Math.ceil(dt / 0.0025)), h = dt / n;
     this.h = h;
@@ -236,10 +245,10 @@ export class Drive {
     if (this.solid) this.bump(this.solid);
     // numbers gone wrong (they should not, but a car that vanishes is worse than one put back): where it last was well, standing
     const sum = this.px + this.py + this.pz + this.qw + this.qx + this.qy + this.qz + this.vx + this.vy + this.vz + this.wx + this.wy + this.wz;
-    if (sum - sum !== 0) { this.place(this.safeX, this.safeZ, this.safeYaw); this.posed(); return; }
+    if (sum - sum !== 0) { this.place(this.safeX, this.safeZ, this.safeYaw, this.safeY); this.posed(); return; }
     this.shifts();
     this.posed();
-    if ((this.safeFor += dt) > 0.5) { this.safeFor = 0; this.safeX = this.pose.x; this.safeZ = this.pose.z; this.safeYaw = this.pose.yaw; }
+    if ((this.safeFor += dt) > 0.5) { this.safeFor = 0; this.safeX = this.pose.x; this.safeZ = this.pose.z; this.safeYaw = this.pose.yaw; this.safeY = this.py; }
   }
 
   /** what the pedals and the wheel mean: forward or reverse, the steering's lock and speed */
@@ -452,7 +461,7 @@ export class Drive {
     if (v2 > 100 * 100) { const k = 100 / Math.sqrt(v2); this.vx *= k; this.vy *= k; this.vz *= k; }
     if (w2 > 15 * 15) { const k = 15 / Math.sqrt(w2); this.wx *= k; this.wy *= k; this.wz *= k; }
     this.upset = R[5] < 0.3 && v2 < 2 ? this.upset + dt : 0;
-    if (this.upset > 2.5) { this.upset = 0; const yaw = Math.atan2(R[2], R[10]); this.place(this.px, this.pz, yaw); }
+    if (this.upset > 2.5) { this.upset = 0; const yaw = Math.atan2(R[2], R[10]); this.place(this.px, this.pz, yaw, this.py); }
   }
   private upset = 0;
 
@@ -491,11 +500,13 @@ export class Drive {
       const mx = this.px + R[2] * (this.layout.centre - CG[2]) - R[1] * CG[1], mz = this.pz + R[10] * (this.layout.centre - CG[2]) - R[9] * CG[1];
       const floor = this.py - CG[1] + 0.12, top = this.py - CG[1] + Ls[1] * 0.85;
       solid.qx = mx; solid.qz = mz; solid.qs = sh; solid.qc = ch; solid.qhl = Ls[2]; solid.qhw = Ls[0]; solid.qlo = floor; solid.qhi = top; solid.qlight = pass === 0 ? 2 : 0;
-      const n = solid.ask();
+      let n = solid.ask();
       if (pass === 0) this.through(solid);
+      if (pass === 0 && this.bank(mx, mz, sh, ch, Ls[2], Ls[0], floor)) n = Math.max(n, 1) | 64;
       if (!n) return;
-      for (let j = 0; j < n; j++) {
-        const t = solid.touches[j];
+      for (let j = n & 64 ? -1 : 0; j < (n & 63); j++) {
+        if (j >= solid.count) break;
+        const t = j < 0 ? this.wall : solid.touches[j];
         const push = Math.min(t.depth, 0.5) / (pass + 1);
         this.px += t.nx * push; this.pz += t.nz * push;
         // the touching point, at the height of the bumpers
@@ -514,6 +525,25 @@ export class Drive {
         this.dx = ex * jt; this.dz = ez * jt; this.impulse();
       }
     }
+  }
+
+  /** the touch with a wall of the ground's own that bank() found */
+  private readonly wall = { px: 0, pz: 0, nx: 0, nz: 0, depth: 0, vx: 0, vz: 0 };
+  /**
+   * Whether the car's outline stands in a wall that is part of the ground (a yard held up above the street, the end of a cutting): ground that rises steeper than CLIFF there
+   * and stands higher than the car's floor. The deepest such place into `wall`. Without this the wheels were lifted onto whatever it drove against.
+   */
+  private bank(mx: number, mz: number, s: number, c: number, hl: number, hw: number, floor: number): boolean {
+    const W = this.wall, E = 0.25; W.depth = 0;
+    for (let k = 0; k < OUTLINE.length; k += 2) {
+      const a = OUTLINE[k] * hl, b = OUTLINE[k + 1] * hw, x = mx + s * a + c * b, z = mz + c * a - s * b, h = this.height(x, z), over = h - floor;
+      if (over < 0.35) continue;
+      const gx = (this.height(x + E, z) - this.height(x - E, z)) / (2 * E), gz = (this.height(x, z + E) - this.height(x, z - E)) / (2 * E), g = Math.sqrt(gx * gx + gz * gz);
+      if (g < CLIFF) continue;
+      const depth = Math.min(0.3, (over - 0.3) / g);
+      if (depth > W.depth) { W.depth = depth; W.px = x; W.pz = z; W.nx = -gx / g; W.nz = -gz / g; }
+    }
+    return W.depth > 0;
   }
 
   /**
@@ -684,5 +714,7 @@ export class Drive {
   }
 }
 
+/** places on the car's outline where bank() feels for walls of the ground (along and across, in halves), and how steep ground must be to be one (rise over run) */
+const OUTLINE = [1, 1, 1, 0, 1, -1, -1, 1, -1, 0, -1, -1, 0.4, 1, 0.4, -1, -0.4, 1, -0.4, -1], CLIFF = 1.45;
 /** the driver's eyes and the bonnet camera, in the model's axes */
 const EYE = [-0.356, 1.02, -0.15], BONNET = [0, 0.93, 1.0];

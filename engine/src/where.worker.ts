@@ -31,7 +31,7 @@ function tell(): void {
     for (const k of sent) if (!want.has(k)) { sent.delete(k); drop.push(k); }
     for (const [i, j] of a.want) {
       const k = key(i, j), t = got.get(k);
-      if (t) { have.push([i, j]); tiles.push(t); if (!sent.has(k) && t.h.length) { fresh.push({ i, j, x0: t.x0, z0: t.z0, step: t.step, n: t.n, base: t.base, scale: t.scale, h: t.h, k: t.k }); sent.add(k); } }
+      if (t) { have.push([i, j]); tiles.push(t); if (!sent.has(k) && t.h.length) { fresh.push({ i, j, x0: t.x0, z0: t.z0, step: t.step, n: t.n, base: t.base, scale: t.scale, h: t.h, k: t.k, low: t.low }); sent.add(k); } }
       else if (sea.has(k)) bay.push([i, j]);
       else shut.push([i, j]);
     }
@@ -39,10 +39,10 @@ function tell(): void {
     for (const [i, j] of a.want) { i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
     const map = merge(tiles, shut, [i0, i1, j0, j1], bay);
     const moving: Transferable[] = [map.circles.buffer, map.boxes.buffer, map.polys.buffer, map.corners.buffer, map.start.buffer, map.list.buffer];
-    for (const f of fresh) moving.push(f.h.buffer, f.k.buffer);
+    for (const f of fresh) { moving.push(f.h.buffer, f.k.buffer); if (f.low) moving.push(f.low.h.buffer); }
     (postMessage as (m: unknown, t: Transferable[]) => void)({ seq: a.seq, tiles: fresh, drop, map, have, shut, waiting: [...coming].filter((k) => want.has(k)) }, moving);
     // the grids are the page's now: what is kept here is the map
-    for (const f of fresh) { const t = got.get(key(f.i, f.j)); if (t) { t.h = new Uint16Array(0); t.k = new Uint8Array(0); } }
+    for (const f of fresh) { const t = got.get(key(f.i, f.j)); if (t) { t.h = new Uint16Array(0); t.k = new Uint8Array(0); t.low = undefined; } }
   }, 30) as unknown as number;
 }
 

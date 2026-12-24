@@ -53,6 +53,15 @@ const PED = 'signal_head_ped';
 const CONTEXT = 80;
 /** The kinds of road that are freeways or their ramps. */
 const FREEWAY = { motorway: 1, motorway_link: 1, trunk_link: 1 };
+/** The road's height in a tunnel that goes through, or under a bridge (tunnels.json): at world (x, z) for one who knows to be in there, else null. */
+const WAYS = JSON.parse(readFileSync(new URL('./tunnels.json', import.meta.url), 'utf8'));
+const below = (x, z) => {
+  for (const w of WAYS) for (let s = 0; s < w.line.length - 1; s++) {
+    const [ax, az, ay] = w.line[s], [bx, bz, by] = w.line[s + 1], l = Math.hypot(bx - ax, bz - az), t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l, o = ((x - ax) * (bz - az) - (z - az) * (bx - ax)) / l;
+    if (t >= -1 && t <= l + 1 && Math.abs(o) < Math.max(w.half[s], w.half[s + 1]) + 1) return ay + ((by - ay) * Math.max(0, Math.min(l, t))) / l;
+  }
+  return null;
+};
 
 // ---------------------------------------------------------------- the lanes of tiles
 
@@ -121,10 +130,21 @@ if (TILES.length) {
       return out;
     };
     let decked = 0, gridded = 0;
+    /** The same for a lane in a tunnel and the turns into it and out of it: the tunnel's floor where they are in it, else the ground before its mouth. */
+    const through = (p) => {
+      const n = Math.max(1, Math.ceil(p.len)), out = [];
+      for (let m = 0; m <= n; m++) {
+        at(p, Math.min(p.len, m), spot);
+        const h = below(spot.x, spot.z) ?? yAt(spot.x, spot.z);
+        for (const o of [-0.78, 0, 0.78]) out.push(r2(o ? below(spot.x + spot.dz * o, spot.z - spot.dx * o) ?? h : h));
+      }
+      return out;
+    };
     /** The ground under a path every metre: [left, middle, right] 0.78 m to either side, world y. The middle where it keeps the path smoothest among the
      *  candidates (decks.mjs smoothest; for one on a deck or a freeway, together with the ways before and after it), either side the candidate nearest to that
      *  (or the middle where none is within 60 cm: the drawn deck can be narrower than the lanes). */
     const under = (p) => {
+      if (levels(p).some((l) => l < 0)) return through(p);
       const k = kind(p), n = Math.max(1, Math.ceil(p.len)), mids = [], sides = [], grounds = [];
       let last;
       for (let m = 0; m <= n; m++) {

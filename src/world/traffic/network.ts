@@ -166,6 +166,10 @@ export class Network {
   /** whether freeways, their ramps and what runs on decks are in it */
   private readonly freeways: boolean;
 
+  /** what the graph has under ground and cars drive through all the same, by its edges: Geary under Masonic and under Fillmore, the Stockton tunnel (engine/export/tunnels.py), 1st and
+   *  Fremont Street under the ramps of the bus station. Broadway's tunnel is one way of two lanes in it, but two bores in the city: there cars still go at the front */
+  static readonly THROUGH = new Set([1481, 1482, 5760, 5444, 5445, 3738, 6820, 6826, 6830, 6831, 7552]);
+
   /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go. `slowly`: it's empty until `work` has been gone through.
    *  `freeways`: the freeways and their ramps too, and whatever runs on a deck (level 1); where lanes of these part and meet, each goes on into the lane beside it or the
    *  nearest (join()), and a ramp's lane that merges yields. */
@@ -182,7 +186,7 @@ export class Network {
     // junctions with less than two cars' room between them are one: whoever waited there would stand in the last one
     const up = new Map<number, number>(), root = (j: number): number => { let r = j; for (let k = up.get(r); k !== undefined && k !== r; k = up.get(r)) r = k; return r; };
     const total = (e: GraphEdge) => { let l = 0; for (let i = 1; i < e.points.length; i++) l += Math.hypot(e.points[i][0] - e.points[i - 1][0], e.points[i][1] - e.points[i - 1][1]); return l; };
-    const drives = this.freeways ? (e: GraphEdge) => (e.level === 0 || e.level === 1) && !OFF_ROAD_FREEWAYS.has(e.cls) : (e: GraphEdge) => e.level === 0 && !OFF_ROAD.has(e.cls);
+    const drives = this.freeways ? (e: GraphEdge) => (e.level === 0 || e.level === 1 || Network.THROUGH.has(e.id)) && !OFF_ROAD_FREEWAYS.has(e.cls) : (e: GraphEdge) => e.level === 0 && !OFF_ROAD.has(e.cls);
     for (const e of g.edges) {
       const a = node.get(e.a), b = node.get(e.b);
       if (a && b && drives(e) && total(e) - e.trim[0] - e.trim[1] < 10) { const x = root(a.junction), y = root(b.junction); if (x !== y) up.set(y, x); }
@@ -222,7 +226,7 @@ export class Network {
     if (this.freeways) {
       // where a lane runs into a tunnel or comes out of one (tunnels are left out): there a car may go and come in sight
       const tunnel = new Set<number>();
-      for (const e of g.edges) { const a = node.get(e.a), b = node.get(e.b); if (a && b && e.level === -1 && !OFF_ROAD_FREEWAYS.has(e.cls)) { tunnel.add(root(a.junction)); tunnel.add(root(b.junction)); } }
+      for (const e of g.edges) { const a = node.get(e.a), b = node.get(e.b); if (a && b && e.level === -1 && !Network.THROUGH.has(e.id) && !OFF_ROAD_FREEWAYS.has(e.cls)) { tunnel.add(root(a.junction)); tunnel.add(root(b.junction)); } }
       const fed = new Set<Path>();
       for (const p of this.paths) if (p.turn) fed.add(p.turn.to);
       for (const p of this.lanes) {

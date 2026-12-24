@@ -18,7 +18,7 @@ const NEAR = 170, AHEAD = 3, MOST_AHEAD = 450;
 
 const key = (i: number, j: number) => `${i}_${j}`;
 
-interface Told { seq: number; tiles: { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array }[]; drop: string[]; map: SolidArrays; have: [number, number][]; shut: [number, number][]; waiting: string[] }
+interface Told { seq: number; tiles: { i: number; j: number; x0: number; z0: number; step: number; n: number; base: number; scale: number; h: Uint16Array; k: Uint8Array; low?: { base: number; h: Uint16Array } }[]; drop: string[]; map: SolidArrays; have: [number, number][]; shut: [number, number][]; waiting: string[] }
 
 export class Where {
   /** whether the scene has tiles' files */
@@ -65,7 +65,7 @@ export class Where {
   private take(t: Told): void {
     for (const k of t.drop) { const g = this.byKey.get(k); if (g) { this.byKey.delete(k); const at = this.grids.indexOf(g); if (at >= 0) this.grids.splice(at, 1); } }
     for (const q of t.tiles) {
-      const g = { x0: q.x0, z0: q.z0, step: q.step, nx: q.n, nz: q.n, base: q.base, scale: q.scale, h: q.h, none: 65535, k: q.k };
+      const g = { x0: q.x0, z0: q.z0, step: q.step, nx: q.n, nz: q.n, base: q.base, scale: q.scale, h: q.h, none: 65535, k: q.k, low: q.low };
       const old = this.byKey.get(key(q.i, q.j)); if (old) this.grids.splice(this.grids.indexOf(old), 1);
       this.byKey.set(key(q.i, q.j), g); this.grids.push(g);
     }
