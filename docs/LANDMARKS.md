@@ -86,6 +86,9 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   landmarks share. The whole part of u says which picture, lit or not, turned or not, and the colour of the light. In a script: `Hall` (offices, foyers) and
   `Store` (shops) in `classic.py`. The hull gets the mean colour of the picture times the colour of the lamp, room by room (`ROOM_MEAN`, `HALL_MEAN` in `lkit.py`), so a
   front keeps its look when the form changes. Windows higher up keep their painted rooms. `Lobby` in `classic.py` is a hall with pictures of its own (`halls.py`).
+  By day the room has its own light, 500 lux on the day's scale (`DAY_ROOM`), a fortieth of the plaza's or less, and the part `day` of its lamps at two thirds of
+  their power (`DAY_LAMPS`; that part is most of what one sees of a lobby by day); the glass mirrors the sky and, with the houses'
+  `mirrorCity` (`buildings/mirror.ts`, the city's light from the haze plugin), the houses, trees, cars and street across from it, and the room loses what it mirrors.
 - Sheets of single buildings, all in the one program: `mission` (cast ornament of Mission Dolores, `churri.py` through `reliefs.py --mission`), `clay` (barrel tiles in the left
   half, weathered boards in the right one, `mission_sheets.py`), `copper`, `museum`, `lady_*`, `coit_*`, `grace_*`. `lm_precast` and `lm_engraved` take no dirt sheet: walls of
   towers and lettering cut in stone.
@@ -156,6 +159,11 @@ window sill must not be cut with the window (`rustic(..., fill=True)`): backs of
 `inside(x, z, margin)` names the landmark whose walls, rooms or fences are at a spot; `floor(x, z)` is the height of its own steps, plinth or paving there; `over(x, z)` of
 what hangs above. Everything that places trees, props, lamps or items asks it. Steps, the plinth of St. Mary's, passages and the yard of the Old Mint are not inside. The answers lie
 in `landmark_mask.npz`; make it again when a landmark or the ground round it has changed (the first lines of the script say how).
+
+For somebody on foot the same mask goes into `assets/landmarks/walls.bin` (`SF_OUT=<public/data> pipeline/landmark_walls.py <assets/landmarks>`, right after the mask): the edges between where
+the walker can go and where not as lines in world metres, and the heights of the models' own paving, steps and plinths as runs of 0.25 m cells. `src/player/walls.ts` fetches
+it once, when one first comes near a landmark. The script's first lines describe the file. The ground it measures steps against is the walker's
+(height.bin and the kerbs of surface.png, as `walkAt`), so the file belongs to the `public/data` of the round it ships with: build it again whenever height.bin changes.
 
 ## Shared code
 

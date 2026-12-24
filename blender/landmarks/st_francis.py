@@ -959,8 +959,8 @@ def foot_():
 
 def build(B):
     base(B)
-    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
-        classic.pave_foot(B, S.name, foot_())
+    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls, outside the ground's own feet of the hotel
+        classic.pave_foot(B, S.name, foot_(), keep=classic.off_feet(S))
     log("base")
     tower(B)
     log("tower")

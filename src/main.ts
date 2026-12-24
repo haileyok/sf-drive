@@ -218,7 +218,7 @@ async function start() {
   let stocked = false;
   const poles = props.init().then(() => { stocked = true; return signals.init(); });
   part(first, "props", poles);
-  const marks = new Landmarks(scene, env, shadows);
+  const marks = new Landmarks(scene, env, shadows, sky);
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);

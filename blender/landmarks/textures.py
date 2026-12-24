@@ -420,7 +420,7 @@ def sash(N=2048, C=16, RW=8):
 
 
 def crown():
-    """crown of the Salesforce Tower, wrapped once round it: perforated white panels; at night a soft picture in low resolution"""
+    """crown of the Salesforce Tower, wrapped once round it: perforated white panels; at night soft patches of light that move round it"""
     W, H = 1024, 256
     a = np.full((H, W, 3), .78, np.float32) * (1 - .1 * noise(W, 1.4, m=H)[..., None])
     rows, cs = 9, 128
@@ -431,16 +431,25 @@ def crown():
     a = np.where(seam[..., None], a, a * hole[..., None] * np.array([.80, .83, .86]))
     pick = R.uniform(.92, 1.06, (rows, cs))[(v * rows // H), (u * cs // W)]
     a *= pick[..., None]
-    # picture: evening clouds, blurred like the real one (light is thrown on the inside of the panels)
-    s = noise(W, 3.0, sx=.35, sy=1.0, m=H)
-    t = noise(W, 3.2, sx=.5, sy=1.0, m=H)
-    y = (v / H)[..., None]
-    sky = np.array([.10, .22, .75]) * (1 - y) + np.array([1.0, .33, .30]) * y
-    sun = np.array([1.0, .62, .25])
-    e = sky * (.35 + .5 * s[..., None]) + sun * (np.clip(t - .55, 0, 1) * 1.7 * y[..., 0])[..., None] + np.array([.75, .8, 1.0]) * (np.clip(s - .62, 0, 1) * 1.1)[..., None]
-    e = nd.gaussian_filter(e, (3, 4, 0), mode=("nearest", "wrap", "nearest"))
-    e *= (np.where(seam, .35, 1) * (.75 + .25 * hole))[..., None]
-    save("salesforce_crown", a, 1.0, np.where(seam, .35, .5), np.where(seam, .7, .35), normal(blur(np.where(seam, .03, 0), .7), 8), e * .9)
+    # picture: the LED work behind the panels shows slow low-resolution films; from the hills it reads as a few large soft patches of light
+    # drifting round the crown (the engine moves the map along u), never as lines: big blurred shapes of warm white, pale blue, faint amber
+    # over a dim ground, no seams and no perforation in the light, its brightest about 3 x its mean
+    g = np.random.default_rng(11)
+    e = np.zeros((H, W, 3), np.float32) + np.array([.035, .045, .07])
+    du = lambda c: np.minimum(np.abs(u - c), W - np.abs(u - c))            # round the crown: the map is wrapped once
+    pal = np.array([[1.0, .93, .82], [.72, .83, 1.0], [1.0, .78, .52], [.66, .9, .88], [.9, .9, .95]])
+    for k in range(6):                                                     # broad clouds of light
+        cu, cv = g.uniform(0, W), g.uniform(.25 * H, .8 * H)
+        su, sv, am = g.uniform(40, 75), g.uniform(35, 65), g.uniform(.4, .8)
+        e += am * pal[k % len(pal)] * np.exp(-.5 * ((du(cu) / su) ** 2 + ((v - cv) / sv) ** 2))[..., None]
+    for k in range(7):                                                     # tall soft figures, as of people walking by close to the camera
+        cu, cv = g.uniform(0, W), g.uniform(.4 * H, .62 * H)
+        su, sv, am = g.uniform(14, 24), g.uniform(48, 70), g.uniform(.3, .55)
+        e += am * pal[(k + 2) % len(pal)] * np.exp(-.5 * ((du(cu) / su) ** 2 + ((v - cv) / sv) ** 2))[..., None]
+    e = nd.gaussian_filter(e, (6, 6, 0), mode=("nearest", "wrap", "nearest"))
+    e *= (.55 + .45 * np.clip(np.sin(np.pi * v / H), 0, 1))[..., None]          # less near the crown's top and foot
+    e = (e / e.max()) ** 1.5
+    save("salesforce_crown", a, 1.0, np.where(seam, .35, .5), np.where(seam, .7, .35), normal(blur(np.where(seam, .03, 0), .7), 8), e)
 
 
 ALL = dict(crown=crown, stone=stone, smooth=smooth, granite=granite, brick=brick, metal=metal, alu=alu, roof=roof, tower_windows=tower, sash_windows=sash)

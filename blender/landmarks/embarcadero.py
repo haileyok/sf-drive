@@ -192,13 +192,16 @@ def vines(B, w, u0, u1, z, d, seed, drop=1.5):
 G = [.30]           # the floor of the shops, set by block()
 
 
-def apron(B, ring, name, out=8.0, step=4.0, whole=None):
-    """paving from the glass out to the sidewalk: the ground under a replaced building is open, also in front of the new walls. It has the height of the game's ground at its edge and lies a little below"""
+def apron(B, ring, name, out=8.0, step=4.0, whole=None, own=None):
+    """paving from the glass out to the sidewalk: the ground under a replaced building is open, also in front of the new walls. It has the height of the game's ground at its edge and lies a little below.
+    `own`: where the house lays a paving of its own; this one stops there without a border"""
     from classic import ground_gaps, ground_tree
     t = ground_tree(name)
     P = orient(ring)
     W = whole.union(P) if whole else P
     A = ground_gaps(name, W.buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2)))
+    if own is not None:
+        A = A.difference(own)
     S = []
     for e in [r for g in getattr(A, "geoms", [A]) for r in (g.exterior, *g.interiors)]:
         for i in range(int(e.length / .7)):
@@ -214,6 +217,8 @@ def apron(B, ring, name, out=8.0, step=4.0, whole=None):
     # paving of the city's sidewalk colour inside a border of dark granite, so the seam with the city's ground reads as meant: 30 cm of it
     # lie under the edge of the ground (ground_gaps reaches that far under it), 30 cm are seen
     edge = A.difference(A.buffer(-.60, join_style=2))
+    if own is not None:                                   # no border against the house's own paving: the two meet
+        edge = edge.difference(own.buffer(.65, join_style=2))
     for part, tint, mat in ((A.buffer(-.60, join_style=2), col("#959189"), M.stone), (edge, col("#57544f"), M.granite)):
         x0, y0, x1, y1 = part.bounds
         with B.paint(tint, .02):

@@ -30,6 +30,11 @@ LAMP = lambda: plain("ferry_spot_glow", "#d9d4c4", .3, 0, "#ffe6bd", 9.0)
 SIGN = lambda: plain("ferry_sign_glow", "#d8d6cf", .4, 0, "#ff2a18", 7.0)
 DIAL = lambda: plain("ferry_dial_glow", "#c3cdc0", .22, 0, "#ffe2a0", 2.6)
 FACE = lambda: plain("lm_enamel", "#ffffff", .16, 0)
+BACK = lambda: plain("ferry_sign_back", "#2b2c29", .7, 0)                  # the letters' backs and the frame: dark painted sheet and steel
+FRAME = lambda: plain("ferry_sign_frame", "#3b4038", .6, 0)
+FLAG = lambda: plain("ferry_flag", "#ffffff", .85, 0, double=True)
+STEEL = lambda: plain("ferry_steel", "#b9bcbd", .3, 1.0)
+SHELTER_GLASS = lambda: plain("ferry_shelter_glass", "#dfe6e6", .05, 0, double=True)
 G = .42
 
 STRING = [(0, 4.70), (.05, 4.72), (.07, 4.93), (.16, 4.98), (.20, 5.11), (.40, 5.18), (.45, 5.23), (.45, 5.34), (.54, 5.40), (.55, 5.47), (0, 5.56)]
@@ -686,13 +691,15 @@ def roofs(B, F=None):
 
 
 def sign(B):
-    """PORT OF SAN FRANCISCO on a steel frame, read from the bay"""
-    t = IRON()
+    """PORT OF SAN FRANCISCO on a steel frame, read from the bay: neon on the faces only. From the Embarcadero one sees the frame and the
+    letters' backs of dark painted sheet metal, the wrong way round (as the photos from the Hyatt and from the plaza show: the sign faces
+    the bay alone)"""
+    t = FRAME()
     for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):
         w = Wall(B, (a - AX, 4.6), (b - AX, 4.6))
         with B.paint((1, 1, 1), 0):
-            letters(B, w, txt, 0, 20.0, 2.25, -.10, .14, SIGN(), SIGN(), width=w.L, stroke=.17)
-        with B.paint(raw("#3b4038"), 0):
+            letters(B, w, txt, 0, 20.0, 2.25, -.10, .14, SIGN(), BACK(), width=w.L, stroke=.17)
+        with B.paint((1, 1, 1), 0):
             n = round(w.L / (2.45 if B.fine else 4.9))
             for z in (19.9, 21.1, 22.2):
                 P = [w.P(0, z, -.2), w.P(w.L, z, -.2)]
@@ -939,15 +946,159 @@ def tower(B):
     with B.paint(raw("#d9d9d5"), 0):
         B.cyl((0, 0, 72.1), (0, 0, 79.75), .085, .04, IRON(), 8 if B.fine else 4)
         B.sphere((0, 0, 79.85), .13, IRON(), 8 if B.fine else 5, 6 if B.fine else 3)
+    banner(B, 0, 0, 79.55, 3.7, 2.2, "us", 99)                  # the flag on the clock tower
     with B.paint(raw("#87827a"), 0):  # where it comes out of the roof
         B.band(sq(a), [(.18, 13.5), (.18, 16.1), (.0, 16.2)], M.roof)
 
 
+POLES = ((-96.6, 17.5, 14, 23.4), (-70, 17.5, 14, 23.4), (-48.6, 17.5, 14, 23.4), (-26.4, 17.5, 14, 23.4), (27, 17.5, 14, 23.4), (52.8, 17.5, 14, 23.4),
+         (74.5, 17.5, 14, 23.4), (96.5, 17.5, 14, 23.4), (-17.5, 26.2, 14.2, 24.6), (17.3, 26.2, 14.2, 24.6))
+RED, WHITE, BLUE, GOLD = raw("#a3202c"), raw("#e9e6dc"), raw("#1f2c5c"), raw("#c9a23a")
+
+
+def banner(B, x, y, z, L, H, kind, seed):
+    """a flag flying from the pole at (x, y) its top at z, out towards the bay (+Y) on the westerly, rippling; both faces drawn"""
+    n, m = (10, 13) if kind == "us" else (8, 4)
+    r = random.Random(seed)
+    ph, amp = r.uniform(0, 6.3), .16 * L / 2.4
+    ang = math.radians(r.uniform(70, 110))                   # where the wind blows it, round about +Y
+    P = lambda i, j: (x + math.cos(ang) * L * i / n - math.sin(ang) * amp * math.sin(ph + 7.0 * i / n) * (i / n),
+                      y + math.sin(ang) * L * i / n + math.cos(ang) * amp * math.sin(ph + 7.0 * i / n) * (i / n),
+                      z - H * j / m - .25 * (i / n) ** 2)
+    for i in range(n):
+        for j in range(m):
+            if kind == "us":
+                c = BLUE if (i < n * .4 and j < 7) else (RED if j % 2 == 0 else WHITE)
+            elif kind == "state":
+                c = RED if j == m - 1 else (raw("#6b4a2b") if 2 <= i <= 4 and j in (1, 2) else WHITE)
+            elif kind == "city":
+                c = GOLD if j in (0, m - 1) else (RED if 3 <= i <= 4 and j in (1, 2) else WHITE)
+            else:
+                c = BLUE if j < 2 else WHITE
+            q = [P(i, j + 1), P(i + 1, j + 1), P(i + 1, j), P(i, j)]
+            with B.paint(c, .02):
+                B.raw(q, [[0, 1, 2, 3]], [[(0, 0), (1, 0), (1, 1), (0, 1)]], FLAG())
+
+
 def poles(B):
     with B.paint(raw("#d9d9d5"), 0):
-        for u, v, z0, z1 in ((-96.6, 17.5, 14, 23.4), (-70, 17.5, 14, 23.4), (-48.6, 17.5, 14, 23.4), (-26.4, 17.5, 14, 23.4), (27, 17.5, 14, 23.4), (52.8, 17.5, 14, 23.4), (74.5, 17.5, 14, 23.4), (96.5, 17.5, 14, 23.4), (-17.5, 26.2, 14.2, 24.6), (17.3, 26.2, 14.2, 24.6)):
+        for u, v, z0, z1 in POLES:
             B.cyl((u - AX, -v, z0), (u - AX, -v, z1), .07, .04, IRON(), 7 if B.fine else 4)
             B.sphere((u - AX, -v, z1 + .06), .09, IRON(), 6, 4)
+    kinds = ("city", "state", "port", "us", "us", "port", "state", "city", "us", "us")
+    for k, (u, v, z0, z1) in enumerate(POLES):
+        banner(B, u - AX, -v, z1 - .15, 2.4 if v > 20 else 1.9, 1.45 if v > 20 else 1.15, kinds[k], k)
+
+
+CONC = lambda: plain("ferry_platform", "#b3b1aa", .85, 0)
+TACT = lambda: plain("ferry_tactile", "#d6ae38", .7, 0)
+ROOFM = lambda: plain("ferry_shelter_roof", "#8a9092", .35, .9)
+WOOD = lambda: plain("ferry_bench_wood", "#7b5c3f", .72, 0)
+BOLL = lambda: plain("ferry_bollard", "#26292a", .45, .6)
+PYLON = lambda: plain("ferry_pylon_glow", "#cdd6dc", .3, 0, "#e4eef7", 2.2)
+TUBE = lambda: plain("ferry_shelter_lamp_glow", "#e6e8ea", .3, 0, "#f3f5ff", 4.0)
+# the two F line platforms in the middle of the Embarcadero, from the outlines in the map: x0, x1, y_back, y_track, ground (model z)
+PLATFORMS = ((17.2, 41.1, -68.5, -65.8, .80), (-41.1, -18.0, -54.3, -57.2, .47))
+SHELTERS = ((29.2, 9.0), (-29.6, 9.0))           # middle and length of each shelter
+FRONT_G = .30                                     # the plaza along the front
+
+
+def platform(B, x0, x1, yb, yt, g, sx, sl):
+    """a raised concrete platform (35 cm) with a yellow tactile band on the track side, a ramp at the city end, a rail along the road side
+    and a steel and glass shelter: posts at the back, a roof cantilevered over the waiting people, glass panes behind them, a bench, a map pylon"""
+    top, q = g + .35, 1 if yt > yb else -1         # q: from the back towards the track
+    lo, hi = min(yb, yt), max(yb, yt)
+    with B.paint(raw("#a8a59e"), .05):
+        B.box(((x0 + x1) / 2, (lo + hi) / 2, (top + g - .5) / 2), (x1 - x0, hi - lo, top - g + .5), CONC(), .02)
+        rl = 6.0                                    # ramp down to the crossing at the west end (x1 is the far end on A, x0 on B)
+        xe = x1 if sx > 0 else x0
+        d = 1 if sx > 0 else -1
+        B.raw([(xe, lo, top), (xe, hi, top), (xe + d * rl, hi, g - .02), (xe + d * rl, lo, g - .02)][::d], [[0, 1, 2, 3]], [[(0, 0), (1, 0), (1, 1), (0, 1)]], CONC())
+        for y in (lo, hi):
+            B.raw([(xe, y, top), (xe + d * rl, y, g - .02), (xe + d * rl, y, g - .5), (xe, y, g - .5)][::(d if y == hi else -d)], [[0, 1, 2, 3]], [[(0, 0), (1, 0), (1, 1), (0, 1)]], CONC())
+    with B.paint((1, 1, 1), .03):
+        B.box(((x0 + x1) / 2, yt - q * .33, top + .004), (x1 - x0 - .1, .6, .012), TACT())
+    with B.paint(raw("#c8ccce"), .02):
+        B.box(((x0 + x1) / 2, yt - q * .03, top - .03), (x1 - x0, .06, .07), STEEL())          # steel nosing
+    # rail along the road side
+    seg = 6 if B.fine else 4
+    with B.paint(raw("#9aa0a3"), .02):
+        yr = yb + q * .12
+        n = int((x1 - x0) / 2.0)
+        for i in range(n + 1):
+            x = x0 + .1 + (x1 - x0 - .2) * i / n
+            B.cyl((x, yr, top), (x, yr, top + 1.07), .025, None, STEEL(), seg)
+        for h in (1.07, .55):
+            B.cyl((x0 + .1, yr, top + h), (x1 - .1, yr, top + h), .022 if h < 1 else .03, None, STEEL(), seg)
+    # the shelter
+    a, b = sx - sl / 2, sx + sl / 2
+    yp = yb + q * .35
+    n = 4
+    with B.paint(raw("#6d7375"), .02):
+        for i in range(n + 1):
+            x = a + sl * i / n
+            B.box((x, yp, top + 1.42), (.12, .12, 2.84), ROOFM(), .01)
+            B.box((x, yp + q * .9, top + 2.86), (.08, 1.9, .14), ROOFM(), .01, taper=1.0)    # arm out to the track
+    with B.paint(raw("#7d8486"), .02):
+        y0, y1 = yp - q * .25, yp + q * 2.05
+        B.box((sx, (y0 + y1) / 2, top + 2.98), (sl + .5, abs(y1 - y0), .1), ROOFM(), .015)
+    with B.paint((1, 1, 1), 0):
+        B.box((sx, yp + q * 1.0, top + 2.915), (sl * .8, .1, .03), TUBE(), 0, faces="z")         # the strip light under the roof
+    with B.paint(raw("#cfd6d6"), 0):
+        for i in range(n):
+            x = a + sl * (i + .5) / n
+            B.box((x, yp, top + 1.25), (sl / n - .16, .016, 2.1), SHELTER_GLASS(), 0, faces="yY")
+    with B.paint(raw("#5e6365"), .02):
+        for i in range(n):
+            x = a + sl * (i + .5) / n
+            B.box((x, yp, top + .22), (sl / n - .14, .04, .06), ROOFM())                      # bottom rail of the panes
+    # bench along the glass, slats on two steel legs
+    with B.paint((1, 1, 1), .12):
+        for k in range(4):
+            B.box((sx - .3, yp + q * (.32 + k * .1), top + .45), (sl * .55, .08, .04), WOOD(), .008)
+    with B.paint(raw("#55595b"), .02):
+        for x in (sx - .3 - sl * .25, sx - .3, sx - .3 + sl * .25):
+            B.box((x, yp + q * .47, top + .22), (.06, .42, .44), ROOFM())
+    # map and arrival pylon at the end of the shelter: a lit panel each side, no names on it
+    xp = b + .8
+    with B.paint(raw("#3d4245"), .02):
+        B.box((xp, yp + q * .5, top + 1.3), (.24, .7, 2.6), ROOFM(), .02)
+    with B.paint((1, 1, 1), 0):
+        for e in (-1, 1):
+            B.box((xp + e * .125, yp + q * .5, top + 1.45), (.01, .56, 1.4), PYLON(), 0, faces="xX")
+    return top
+
+
+def bollard(B, x, y, g):
+    seg = 10 if B.fine else 6
+    with B.paint(raw("#2a2d2e"), .04):
+        B.cyl((x, y, g - .3), (x, y, g + .82), .11, .1, BOLL(), seg)
+        B.cyl((x, y, g + .82), (x, y, g + .9), .1, .06, BOLL(), seg, cap1=True)
+        B.cyl((x, y, g + .66), (x, y, g + .72), .118, None, BOLL(), seg)
+
+
+def bench(B, x, y, g, ang):
+    with B.put(x, y, ang, g):
+        with B.paint(raw("#8f8c86"), .05):
+            for e in (-.75, .75):
+                B.box((e, 0, .2), (.16, .5, .4), M.granite, .02)
+        with B.paint((1, 1, 1), .12):
+            for k in range(5):
+                B.box((0, -.2 + k * .1, .44), (1.9, .08, .045), WOOD(), .008)
+
+
+def plaza(B):
+    """the street side: the F line platforms with their shelters, a row of bollards along the kerb, benches before the arcade (the palms of the
+    Embarcadero are drawn by the trees, the market tents by the items)"""
+    for (x0, x1, yb, yt, g), (sx, sl) in zip(PLATFORMS, SHELTERS):
+        platform(B, x0, x1, yb, yt, g, 1 if sx > 0 else -1, sl)
+    for i in range(-46, 47):
+        x = i * 1.52 + AX
+        if abs(x - AX) < 8.0:                          # the crossing on the axis of Market Street
+            continue
+        bollard(B, x, -26.2, FRONT_G)
+    for x in (-60, -45, -30, 30, 45, 60):
+        bench(B, x + AX, -21.4, FRONT_G - .05, 0)
 
 
 def build(B):
@@ -979,13 +1130,15 @@ def build(B):
             for i in range(4):
                 hands(B, Wall(B, R[i], R[(i + 1) % 4]), TA, CZ, *((10 + 9 / 60, 9) if B.still else (0, 0)))
             note("tower")
+    plaza(B)
+    note("plaza")
 
 
 def far(B):
     F = far_mat()
-    for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):       # red at night, from the hills too
+    for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):       # red at night from the bay and the bridge; from the city one sees their dark backs, too small to keep
         w = Wall(B, (a - AX, 4.6), (b - AX, 4.6))
-        letters(B, w, txt, 0, 20.0, 2.25, -.002, .002, SIGN(), SIGN(), width=w.L, stroke=.17)
+        letters(B, w, txt, 0, 20.0, 2.25, -.002, .002, SIGN(), SIGN(), width=w.L, stroke=.17, back=False)
     with B.put(AX, 0):
         X = R1
         w = Wall(B, (-X, -VF), (X, -VF))
@@ -1053,6 +1206,10 @@ def night():
             L.append(dict(at=p(q * 2.0, -4.55, 53.9), to=p(q * 1.6, -2.9, 60), cd=1700, cone=100, blend=1.0, size=.1, color=W))
         L.append(dict(at=p(0, -2.9, 61.9), to=p(0, -1.7, 66), cd=900, cone=110, blend=1.0, size=.1, color=W))
         L.append(dict(at=p(0, -2.05, 66.9), to=p(0, -1.0, 71), cd=620, cone=110, blend=1.0, size=.1, color=W))
+    for (x0, x1, yb, yt, g), (sx, sl) in zip(PLATFORMS, SHELTERS):   # cool light under the shelters' roofs
+        q = 1 if yt > yb else -1
+        for x in (sx - sl / 4, sx + sl / 4):
+            L.append(dict(at=(x, yb + q * 1.2, g + .35 + 2.88), to=(x, yb + q * 1.4, g), cd=700, cone=120, blend=1.0, size=.15, color="#f2f4ff"))
     return dict(lamps=L)
 
 
@@ -1066,7 +1223,7 @@ V = [(0, 8, 230, (0, 0, 24), 46), (22, 5, 85, (0, -20, 28), 62), (170, 14, 230, 
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((14, -86, 1.7), (3, -24, 18), 74, 0), ((-6, -31.0, 1.7), (-10.5, -24, 5.4), 82, 0), ((52, -30, 1.7), (43, -18.6, 5.6), 80, 0), ((0, -74, 34), (0, -14, 45), 52, 0), ((130, 62, 9), (92, 8, 8), 60, 0),
         ((14, -86, 1.7), (3, -24, 18), 74, 1), ((40, 90, 30), (0, 0, 16), 74, 0), ((46.0, -21.8, 1.7), (44.1, -18.2, 1.9), 74, 0), ((0, -40, 60), (0, -14, 62), 34, 0), ((-34, -60, 1.7), (-12, -24, 9), 66, 0),
-        ((30, 95, 4), (4, 0, 22), 60, 1), ((-2, -34, 1.7), (-4, -24, 7), 84, 1)]
+        ((30, 95, 4), (4, 0, 22), 60, 1), ((-2, -34, 1.7), (-4, -24, 7), 84, 1), ((52, -84, 2.4), (24, -62, 2.2), 70, 0), ((-6, -160, 1.7), (0, -14, 24), 44, 0)]
 if __name__ == "__main__":
     reset()
     lkit.LM = CM

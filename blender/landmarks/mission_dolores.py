@@ -16,7 +16,7 @@ from shapely.geometry.polygon import orient
 S = Site("mission_dolores", -946.55, -1556.66, 85.39, 23.5, "lidar 2023; front = Dolores Street", lots=[1563, 5375])
 AX = 7.6
 OX, OY, OA = -12.72, -29.2, 3.7            # the old church: middle of its front, turned
-W1, W2, OR, WH = col("#e2d3b6"), col("#d3c2a2"), col("#eadcc2"), col("#dedbd2")
+W1, W2, OR, WH = col("#ded3bf"), col("#cec2ac"), col("#e6dcca"), col("#dedbd2")   # lime wash going grey, not cream
 RED = col("#6d2f24")
 HP = 1.70                                   # platform before the doors
 FY0, FY1, FY2 = -25.8, -27.1, -25.3         # towers, lower and upper storey of the front
@@ -1029,15 +1029,14 @@ def steps_(B):
         # over the pavement of 16th Street or the passage, where the ground is a metre lower
         xo, yf, yb, e = TX + TH, TY - TH, TY + TH, .05
         B.flat([[(-12.95, y1), (10.55, y1), (10.55, yf + e), (xo - e, yf + e), (xo - e, yb - e), (10.5, yb - e), (10.5, yb + .3),
-                 (-10.5, yb + .3), (-10.5, yb - e), (-xo + e, yb - e), (-xo + e, yf + e), (-xo, yf + e), (-xo, -26.0), (-12.95, -26.0)]], HP, M.stone)
-        Wall(B, (-xo, -26.0), (-12.95, -26.0)).rect(0, 12.95 - xo, -.5, HP, M.stone)       # the end of the platform beside the south tower
-        Wall(B, (10.55, -26.0), (10.55, yf)).rect(0, yf + 26.0, -.5, HP, M.stone)          # behind the north cheek, under the gap to the tower
-    for x0, x1 in ((-13.45, -12.95), (10.55, 11.05)):
+                 (-10.5, yb + .3), (-10.5, yb - e), (-xo + e, yb - e), (-xo + e, yf), (-12.95, yf)]], HP, M.stone)
+        Wall(B, (-xo, yf), (-12.95, yf)).rect(0, 12.95 - xo, -.5, HP, M.stone)       # the end of the platform beside the south tower, in line with its front
+    for x0, x1 in ((-13.45, -12.95), (10.55, 11.05)):                                # the cheeks run on to the towers' fronts
         with B.paint(W1, .03):
-            B.band([(x0, -31.0), (x1, -31.0), (x1, -26.0), (x0, -26.0)], [(0, -1), (0, HP + .75), (.08, HP + .78), (.10, HP + .92), (-.2, HP + .98)], A())
-            B.flat([[(x0, -31), (x1, -31), (x1, -26), (x0, -26)]], HP + .96, A())
+            B.band([(x0, -31.0), (x1, -31.0), (x1, yf + e), (x0, yf + e)], [(0, -1), (0, HP + .75), (.08, HP + .78), (.10, HP + .92), (-.2, HP + .98)], A())
+            B.flat([[(x0, -31), (x1, -31), (x1, yf + e), (x0, yf + e)]], HP + .96, A())
             B.band([(x0 - .15, -31.35), (x1 + .15, -31.35), (x1 + .15, -30.55), (x0 - .15, -30.55)], [(.06, -1), (.06, .5), (0, .56), (0, HP + .9), (.10, HP + .96), (.10, HP + 1.12), (-.3, HP + 1.2)], A())
-        B.sphere(((x0 + x1) / 2, -30.95, HP + 1.52), .40, A(), 14 if f else 8, 9 if f else 5)
+            B.sphere(((x0 + x1) / 2, -30.95, HP + 1.52), .40, A(), 14 if f else 8, 9 if f else 5)       # painted like the cheeks, not white
     with B.paint(col("#d9d6cf"), 0):
         for x in (-1.75, 1.75):
             p = [(x, -30.9, 1.0), (x, -28.4, HP + .95), (x, -27.9, HP + .95)]
@@ -1479,7 +1478,7 @@ def heed(p):
     return WE.street(p, 9, .45) * (1.0 if p["n"][1] < -.7 else .7)
 
 
-WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .30), q=62))
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .45), q=62))
 V = [(-60, 14, 110, (0, -5, 16), 45), (-20, 5, 70, (0, -28, 12), 55), (110, 40, 120, (0, 0, 14), 45)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((10, -66, 1.7), (3, -28, 15), 66, 0), ((9.5, -36.5, 1.7), (7.4, -27, 8.6), 84, 0), ((-16.5, -39, 1.7), (-12.2, -29, 5.4), 82, 0), ((22, -34, 1.7), (15, -26, 9), 80, 0), ((62, 10, 1.7), (16, 6, 11), 62, 0), ((26, -40, 34), (12, -23, 27), 56, 0),

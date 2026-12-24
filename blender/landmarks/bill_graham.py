@@ -887,7 +887,8 @@ def build(B):
     faces(B)
     from shapely.geometry import box as sbox
     if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
-        classic.pave_foot(B, S.name, foot_(), keep=sbox(-90, -30, -55, 60).union(sbox(55, -30, 90, 60)))
+        k, o = sbox(-90, -30, -55, 60).union(sbox(55, -30, 90, 60)), classic.off_feet(S)
+        classic.pave_foot(B, S.name, foot_(), keep=k if o is None else k.intersection(o))
     crown(B)
     note("crown")
     marquee(B)

@@ -61,11 +61,13 @@ vec2 lampHouses(float a) {
 }
 /** A colour of the lamp map as light, in units of 32 lux: its square, and in the newer kind of map with the top bent up to 192 lux, for the lamps that hang low over an entrance. */
 vec3 lampLux(vec3 q) { vec3 e = q * q, t = e * e; return cityLamp.z > 1.5 ? e * (1.0 + 5.0 * t * t) : e; }
+/** How the light of street lamps, whose heads hang about 4 m up, falls off up a wall over their pool: all of it up to the heads, a tenth 8 m above them. */
+float lampUp(float h) { return exp(-max(0.0, h - 4.0) * 0.288); }
 /** The light of the lamp map's spot q at the height h over the street. */
 vec3 lampFall(vec4 q, float h, vec3 N) {
   vec3 e = lampLux(q.rgb); vec2 w = lampHouses(q.a); h = max(0.0, h);
   e *= mix(1.0, exp(-h * 0.5), w.x) * w.y;   // what falls out of shops and porches stays low
-  return e * exp(-max(0.0, h - 4.5) * 0.24) * mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
+  return e * lampUp(h) * mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
 }
 vec3 lampLight(vec3 P, vec3 N) {
   // a wall is lit by the pool in front of it, less so towards the lamp head and above it
@@ -104,7 +106,7 @@ vec3 lampShape(vec3 P, vec3 N, float side) {
   vec3 low = e * exp(-h * 0.5);                                         // shops and porches: from the side
   float down = N.y > 0.0 ? mix(side, 1.0, N.y) : mix(side, side * 0.2, -N.y);
   float face = clamp(down + 0.7 * lean, 0.05, 1.1);
-  return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), w.x) * exp(-max(0.0, h - 4.5) * 0.24) * cityLamp.x;
+  return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), w.x) * lampUp(h) * cityLamp.x;
 }`;
 
 export function bindCityLight(u: UniformBuffer, env: Env): void {

@@ -10,7 +10,9 @@ with the hour (Env.shops). Row 0 is the north edge.
 The corners' alpha says which kind of map it is: 255 without shops, 128 with them and the plain square root, 64 (now) with the top bent upward: a colour q stands for
 32 q^2 (1 + 5 q^8) lux, 192 at most, and below 10 lux nearly the plain root (BENT, cityLight.ts). WORK/landmark_light.npz, if it is there, holds what the landmarks' own lamps throw on
 the ground (blender/landmarks/groundlight.py): canopies, porches, floodlights. It counts as light of the houses. All other light stays below 64 lux (SOFT): lamps that stand close together, or
-a cell right under a door lamp, would be brighter than any street is.
+a cell right under a door lamp, would be brighter than any street is. Except the rows of WORK/fixtures.json named in BRIGHT (the lamps under the roof of a
+filling station), added after that like the landmarks' light: there it is brighter than anywhere on the block. The ground under a roof on posts is open
+ground here, not a house, so that light falls on it.
 
 The shops are those of WORK/shops.json, each with the brightness, colour and hours that the game gives it (src/buildings/shopLight.ts). There is one map
 for all hours: a shop counts for as much of the evening from seven to eleven as it is open.
@@ -21,6 +23,7 @@ from types import SimpleNamespace
 
 import numba as nb
 import numpy as np
+import shapely
 
 from common import CORE, OUT, WORK
 from heightfield import H
@@ -35,10 +38,13 @@ soft = lambda x: np.where(x < SOFT[0], x, SOFT[1] - (SOFT[1] - SOFT[0]) * np.exp
 W, HH = int(CORE[2] - CORE[0]), int(CORE[3] - CORE[1])
 #              candela, linear colour, 1 = only downwards
 LAMPS = {"porch_lamp": (85, (1.0, .70, .40), 0), "flood_light": (260, (1.0, .92, .82), 1), "barn_lamp": (150, (1.0, .74, .45), 1),
-         "string_lights": (55, (1.0, .62, .30), 0), "vending_machine": (60, (.85, .95, 1.0), 0), "patio_heater": (30, (1.0, .45, .16), 0)}
+         "string_lights": (55, (1.0, .62, .30), 0), "vending_machine": (60, (.85, .95, 1.0), 0), "patio_heater": (30, (1.0, .45, .16), 0),
+         "light_block_lamp": (25, (1.0, .74, .46), 0)}                                  # a lit face of Union Square's light blocks (items_squares.lamps)
 
 SHOP = 4.5                                                   # NIGHT.shop in src/core/accents.ts; 0.01 there is one candela per square metre
 EVENING = np.arange(19, 23.1, .25)
+# lamps of WORK/fixtures.json whose light is not softened (SOFT), since where they stand is the brightest place of the block: candela, linear colour, shape as in LAMPS
+BRIGHT = {"canopy_lamp": (3500, (1.0, .96, .9), 1)}   # under the roof of a filling station, one for each canopy_light (items_courts.stations): some 200 lux on the forecourt
 
 
 def shop_light(byte, t):
@@ -76,6 +82,24 @@ def rows(folder):
     for f in sorted((OUT / folder).glob("*.json")):
         i, j = map(int, f.stem.split("_"))
         yield i * 256.0, j * 256.0, json.loads(f.read_text())
+
+
+def under_roofs():
+    """Cells of the map under a roof on posts (all its parts hang, building.ts `raised`): open ground, not a house, for the light."""
+    out = np.zeros((HH, W), bool)
+    for x0, z0, d in rows("buildings"):
+        for b in d["buildings"]:
+            if not all(p["y0"] > b["base"] + .5 for p in b["parts"]):
+                continue
+            for p in b["parts"]:
+                g = shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + [x0 - CORE[0], z0 - CORE[1]])
+                i0, j0, i1, j1 = (int(np.floor(v)) for v in g.bounds)
+                i0, j0, i1, j1 = max(i0, 0), max(j0, 0), min(i1 + 1, W), min(j1 + 1, HH)
+                if i0 >= i1 or j0 >= j1:
+                    continue
+                gi, gj = np.meshgrid(np.arange(i0, i1) + .5, np.arange(j0, j1) + .5)
+                out[j0:j1, i0:i1] |= shapely.contains_xy(g, gi, gj)
+    return out
 
 
 def save(path, write):
@@ -195,7 +219,7 @@ def main():
     save(OUT / "lamps.bin", lambda f: f.write(L[in_core(L[:, [0, 2]])][:, :4].astype("<f4").tobytes()))
     globe = np.array([1 if h < 7 or c == 3 else 0 for h, c in L[:, [6, 3]]], np.int64)
 
-    S = []
+    S, C = [], []
     fx = json.loads((WORK / "fixtures.json").read_text())
     for t, rr in fx.items():
         x0, z0 = (int(v) * 256.0 for v in t.split("_"))
@@ -204,6 +228,9 @@ def main():
                 cd, c, shape = LAMPS[r[0]]
                 n = np.sin(r[5]), np.cos(r[5])
                 S.append((r[2] + x0 + n[0] * .25, r[3], r[4] + z0 + n[1] * .25, *n, cd * (.6 + .8 * rnd("cd", r[2], r[4])), *c, shape))
+            elif r[0] in BRIGHT:
+                cd, c, shape = BRIGHT[r[0]]
+                C.append((r[2] + x0, r[3], r[4] + z0, 0.0, 0.0, cd, *c, shape))
     shop, shops = shop_rows()
     homes = 0
     for x0, z0, d in rows("buildings"):
@@ -219,17 +246,19 @@ def main():
                         p = a + u * length * t + n * .2
                         S.append((p[0], ya + (yb - ya) * t + 2.6, p[1], *n, 8 + 14 * rnd("rb", b["id"], q, m), *c, 2))
                         homes += 1
-    S, shop = np.array(S, float), np.array(shop, float)
+    S, shop, C = np.array(S, float), np.array(shop, float), np.array(C, float).reshape(-1, 10)
     log("lamp heads", len(L), "trees", len(trees), "house lights", len(S) + len(shop), {"shop fronts": shops, "windows": homes})
 
     gx, gz = np.meshgrid(np.arange(W) + CORE[0] + .5, np.arange(HH) + CORE[1] + .5)
     y = H.sample(gx, gz).astype(np.float32)
     m = masks()
     j, i = m.ij(gx, gz)
-    b, road = (m.bld[j, i] > 0), m.road[j, i] > 0
+    roofs = under_roofs()
+    b, road = (m.bld[j, i] > 0) & ~roofs, m.road[j, i] > 0
+    log("under roofs on posts:", int(roofs.sum()), "square metres are ground for the light;", len(C), "lamps under them")
     lo, hi = np.full((HH, W), 1e6, np.float32), np.full((HH, W), -1e6, np.float32)
     crowns(np.array(trees, float), y, lo, hi)
-    for A in (L, S, shop):
+    for A in (L, S, shop, C):
         A[:, 0] -= CORE[0]
         A[:, 2] -= CORE[1]
     E, F, G = (np.zeros((HH, W, 3), np.float32) for _ in range(3))
@@ -241,6 +270,11 @@ def main():
     k = (soft(top) / top)[..., None]
     for A in (E, F, G):
         A *= k
+    if len(C):
+        K = np.zeros((HH, W, 3), np.float32)
+        houses(C, y, b.astype(np.uint8), K)
+        F += K
+        log("under roofs on posts: brightest", (K @ np.array([.2126, .7152, .0722])).max().round(), "lux")
     if (WORK / "landmark_light.npz").exists():
         z = np.load(WORK / "landmark_light.npz")
         c = z["cell"] - [int(CORE[0]), int(CORE[1])]
