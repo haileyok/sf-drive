@@ -61,6 +61,14 @@ export class Live {
     const p = enc.beginComputePass(); p.setPipeline(M.pipe); p.setBindGroup(0, r.g0b); p.setBindGroup(1, r.g1); p.setBindGroup(2, d.createBindGroup({ layout: M.layout, entries: [{ binding: 0, resource: { buffer: M.from } }] })); p.dispatchWorkgroups(Math.ceil(some / 64)); p.end();
   }
   /** Forgets everything, for a jump to another place or hour. */
+  private hourAt = [NaN, 0];
+  /** How much of what the world remembers of light the next look replaces at least (wgsl/live.wgsl learn): at sunset, when the day goes by in minutes, the light outside halves every few seconds, and what is
+   *  remembered would keep the houses in daylight far into the night. Goes where the path tracer has the number of its bounces. */
+  private haste(): number {
+    const h = this.r.hourNow, now = performance.now(), dt = (now - this.hourAt[1]) / 1000; if (Number.isNaN(this.hourAt[0]) || dt > 2 || dt <= 0) { this.hourAt = [h, now]; return 0; }
+    const rate = Math.abs(((h - this.hourAt[0] + 36) % 24) - 12) / dt; this.hourAt = [h, now]; const e = this.r.sun?.[1] ?? 1, dusk = Math.max(0, Math.min(1, (0.16 - e) / 0.08, (e + 0.32) / 0.08)); this.hurry += (Math.min(1, rate * 60) * (0.03 + 0.27 * dusk) - this.hurry) * 0.05; return Math.min(0.6, this.hurry);
+  }
+  private hurry = 0;
   forget() { this.anew = 1; const e = this.r.device.createCommandEncoder(); e.clearBuffer(this.cells); this.r.device.queue.submit([e.finish()]); }
 
   private size() {
@@ -73,7 +81,7 @@ export class Live {
   /** Draws one frame and leaves its light where the reference would, ready for `develop`. */
   draw(time = false) {
     const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % Math.max(32, Math.min(96, Math.round((8 * r.width * r.height) / (this.w * this.h))))), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
-    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = r.clock; mine[48] = r.clampAt(); mine[50] = this.thrift;  mine[51] = this.frame + 1;
+    const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = r.clock; mine[48] = r.clampAt(); mine[49] = this.haste(); mine[50] = this.thrift;  mine[51] = this.frame + 1;
     mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height), this.lampHour === r.hourOfLamps ? 0 : 1, cur * this.w * this.h * 3], 68); const drawn = this.whole && this.raster.on && !r.part, m = 1 + (this.frame % 16); mine.set(drawn ? [r.width, r.height, halton(m, 2) - 0.5, halton(m, 3) - 0.5] : [0, 0, 0, 0], 96); this.lampHour = r.hourOfLamps; mine[79] = this.near; mu.set(r.begin, 80); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;
     const pass = (label: string) => { const i = this.names.length; this.names.push(label); return enc.beginComputePass({ label, ...(time && this.query && i < 32 ? { timestampWrites: { querySet: this.query, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : {}) }); };

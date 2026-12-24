@@ -44,7 +44,7 @@ fn remembered(c: u32) -> vec4f {
   atomicStore(&cells[c + 1u], u32(env.frame)); return vec4f(bitcast<f32>(atomicLoad(&cells[c + 3u])), bitcast<f32>(atomicLoad(&cells[c + 4u])), bitcast<f32>(atomicLoad(&cells[c + 5u])), f32(m));
 }
 fn learn(p: vec3f, n: vec3f, u: vec2f, e: vec3f, most: u32) {
-  let c = find(cell_key(p, n, u), true); if (c == NONE || bad(e)) { return; } let m = atomicLoad(&cells[c + 2u]) + 1u; let k = 1.0 / f32(min(m, most));
+  let c = find(cell_key(p, n, u), true); if (c == NONE || bad(e)) { return; } let m = atomicLoad(&cells[c + 2u]) + 1u; let k = max(1.0 / f32(min(m, most)), min(env.bounces, 1.0) * select(1.0, 0.0, env.bounces >= 1.0));
   let old = vec3f(bitcast<f32>(atomicLoad(&cells[c + 3u])), bitcast<f32>(atomicLoad(&cells[c + 4u])), bitcast<f32>(atomicLoad(&cells[c + 5u]))); let v = select(mix(old, e, k), e, m == 1u);
   atomicStore(&cells[c + 3u], bitcast<u32>(v.x)); atomicStore(&cells[c + 4u], bitcast<u32>(v.y)); atomicStore(&cells[c + 5u], bitcast<u32>(v.z)); atomicStore(&cells[c + 1u], u32(env.frame)); atomicStore(&cells[c + 2u], min(m, 1000u));
 }

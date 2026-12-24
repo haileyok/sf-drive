@@ -127,7 +127,9 @@ export class Renderer {
   }
 
   /** Sets what is looked at; the picture starts anew if anything changed. */
+  /** the hour the picture shows */ hourNow = 12;
   look(v: View) {
+    this.hourNow = v.hour;
     this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last && !this.found && !this.late) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
     // the lamps of this hour round here; looked up again after some steps
