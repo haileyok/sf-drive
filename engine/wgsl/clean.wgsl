@@ -35,7 +35,7 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   // sparks: nothing may outshine all its neighbours by far
   var hiD = 0.0; var hiM = 0.0; var like = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { if (x == 0 && y == 0) { continue; } let q = vec2u(clamp(vec2i(g.xy) + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let k = (q.y * n.x + q.x) * 3u; let tk = bitcast<f32>(seen[k].x); if (abs(tk - t) > 0.03 * t || dot(from_oct(seen[k].z), from_oct(s.z)) < 0.7) { continue; } like += 1.0; hiD = max(hiD, a[nv + k].w); hiM = max(hiM, lum(a[k + 1u].rgb)); } }
   // where every pixel sends a ray of its own (grass, leaves, what has just come into sight), one that finds the sky among neighbours that don't is no spark: held to theirs, a lawn lost half its light
-  if (unpack4x8unorm(seen[i + 1u].y).w > 0.0 || (seen[i + 1u].z & 0xc0u) != 0u) { hiD *= 5.0; hiM *= 5.0; }
+  if (unpack4x8unorm(seen[i + 1u].y).w > 0.0) { hiD *= 5.0; } else if ((seen[i + 1u].z & 0xc0u) != 0u) { hiD *= 1.5; }
   if (like < 3.0) { hiD = 1e9; hiM = 1e9; }                             // a lit window far away has no neighbours of its kind: nothing to measure it by
   let ng = from_oct(s.z); let hair = seen[i + 1u].z & 2u; let id = seen[i + 1u].w; let p = moved_back(env.eye.xyz + ray(vec2f(g.xy)) * t, id); let b = before(p, false); let c = b.xy - 0.5 - env.shift.zw; let c0 = floor(c); let f = c - c0; let rough = unpack4x8unorm(s.w).w;
   var h0 = vec4f(0.0); var h1 = vec4f(0.0); var h2 = vec4f(0.0); var hm = vec4f(0.0); var hx = vec4f(0.0); var w = 0.0;
