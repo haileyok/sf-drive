@@ -41,7 +41,8 @@ export interface Ctx {
   fine?: boolean;
   /** x, z, distance: fronts and shops farther from there than that have none */
   eye?: Eye;
-  /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
+  /** how high above the pavement its windows have joinery (12 m at most: the three floors one gets near; houses.ts makes rooms behind no higher): a whole block of flats would have
+   *  more than a million corners, and nobody stands close to its fifth floor */
   low: number;
   /** and how high they are more than a picture on the wall */
   high: number;
@@ -154,6 +155,13 @@ export const bare: { on: ((o: BareWall) => void) | null } = { on: null };
 /** Tie-rod plates (anchors), told to houses.ts for the rust that runs down under each: the wall's frame, where the plate's middle is, its half size, the wall's skin and how its picture lies. */
 export interface Anchor { F: Frame; u: number; v: number; half: number; m: Mat; shift: number; seed: number }
 export const plates: { on: ((o: Anchor) => void) | null } = { on: null };
+/**
+ * The rear walls of houses of flats, over the yards behind them: frame, length, ground at both ends, the floor lines (f0, every fh, n storeys) and the top. For tools that
+ * furnish yards (engine/export/houses.ts: back stairs and landings, fences, sheds, clothes lines).
+ */
+export interface RearWall { F: Frame; len: number; ga: number; gb: number; f0: number; fh: number; n: number; top: number; b: Building }
+export const rears: { on: ((o: RearWall) => void) | null } = { on: null };
+const YARDED: Partial<Record<Style, 1>> = { victorian: 1, edwardian: 1, marina: 1, apartment_old: 1, midcentury: 1, modern_res: 1 };
 
 /** Floor lines up to the top of a part that is taller than the first, whose floors the levels are. */
 function storeys(lv: Levels, top: number): number[] {
@@ -465,6 +473,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (x.far && !shape.pitched) { wideGrid(x, F, len, bottom, top, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street")); continue; }
     const grid = gridSpec(x, len, (end - f0) / n, w.k === "street");
     wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, grid);
+    if (lod < 2 && w.k === "rear" && YARDED[b.style] && !up) rears.on?.({ F, len, ga: w.ga, gb: w.gb, f0, fh: (end - f0) / n, n, top: part.y1, b });
     if (lod < 2 && w.k !== "street" && !w.jog && len > 3) {
       const lines = Array.from({ length: n + 1 }, (_, j) => f0 + (j * (end - f0)) / n);
       if (c.frame) posts(x, F, bottom, shape.pitched ? end : top, lines, grid.n);
@@ -522,6 +531,6 @@ export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false, le
   s.ground = g;
   let front = 0;
   for (const p of b.parts) p.edges?.forEach((e, i) => { const j = ((i + 1) % (p.ring.length / 2)) * 2; if (e.k === "street" && (e.lo ?? 0) < g + 9) front += Math.hypot(p.ring[j] - p.ring[i * 2], p.ring[j + 1] - p.ring[i * 2 + 1]); });
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, eye, low: Math.max(4.6, Math.min(16, 800 / front)) / less, high: Math.max(20, Math.min(45, 6000 / front)) / less, far: level === 3 };
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, eye, low: Math.max(4.6, Math.min(12, 800 / front)) / less, high: Math.max(20, Math.min(45, 6000 / front)) / less, far: level === 3 };
   for (const p of b.parts) buildPart(x, p);
 }

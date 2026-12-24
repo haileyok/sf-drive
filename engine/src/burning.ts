@@ -7,12 +7,16 @@ export interface Burning { n: number; lamps: Float32Array<ArrayBuffer>; tree: Ui
 
 const on = (F: Float32Array, o: number, hour: number, night: number) => { const a = F[o + 16], b = F[o + 17]; return a < 0 ? night > 0.35 : a === b ? true : a < b ? hour >= a && hour < b : hour >= a || hour < b; };
 /** How far lamps in rooms and lamps in the open are taken along; the strong ones in the open further. */
-const ROOMS = 150, OPEN = 420;
+const ROOMS = 150, OPEN = 420;      // beyond it wgsl/light.wgsl far_lamps goes on, by a map
 
+/** Lamps of a tile of the city with its middle, or without one lamps that count everywhere. */
+export interface Lamps { lamps: Float32Array<ArrayBuffer>; at?: [number, number] }
+/** The lamps of all tiles so near that one of theirs may matter here. */
+export function nearby(all: Lamps[], eye: [number, number]): Float32Array<ArrayBuffer> { const some = all.filter((l) => !l.at || Math.max(Math.abs(l.at[0] - eye[0]), Math.abs(l.at[1] - eye[1])) < 128 + OPEN + 40); if (some.length === 1) return some[0].lamps; const f = new Float32Array(some.reduce((a, l) => a + l.lamps.length, 0)); let o = 0; for (const l of some) { f.set(l.lamps, o); o += l.lamps.length; } return f; }
 /** Which of all lamps `F` burn at this hour round `eye`, and the trees over them. */
 export function burning(F: Float32Array, hour: number, night: number, eye: [number, number]): Burning {
   const all = F.length / LAMP, burn: number[] = [];
-  for (let i = 0; i < all; i++) { const o = i * LAMP; if (!on(F, o, hour, night)) continue; const dx = F[o] - eye[0], dz = F[o + 2] - eye[1], d2 = dx * dx + dz * dz; if (d2 > (F[o + 18] ? ROOMS * ROOMS : Math.max(OPEN * OPEN, F[o + 19] * 900))) continue; burn.push(o); if (burn.length >= MOST_LIGHTS - MOVING_LIGHTS) break; }
+  for (let i = 0; i < all; i++) { const o = i * LAMP; if (!on(F, o, hour, night)) continue; const dx = F[o] - eye[0], dz = F[o + 2] - eye[1], d2 = dx * dx + dz * dz; if (d2 > (F[o + 18] ? ROOMS * ROOMS : OPEN * OPEN)) continue; burn.push(o); if (burn.length >= MOST_LIGHTS - MOVING_LIGHTS) break; }
   const n = burn.length, f = new Float32Array(Math.max(1, n) * 16), power = new Float32Array(n); burn.forEach((o, i) => { f.set(F.subarray(o, o + 16), i * 16); power[i] = F[o + 19]; });
   // two trees over them, those in the open and those in rooms: every branch knows where its lamps are and how strong they are together, so that one can be drawn by chance
   // without looking at the others, and a wall in the street doesn't ask the lamps behind it

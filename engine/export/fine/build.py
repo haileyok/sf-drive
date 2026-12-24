@@ -7,6 +7,8 @@ With --box any other region (world metres): the city's tiles are built as one re
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import json
 import os
 import sys
@@ -18,11 +20,12 @@ import shapely
 
 import tiles
 from tiles import load, Heights, RING_A, TILE
-from geo import footprint, polys, runs, triangulate
+from geo import footprint, polys, rng_at, runs, triangulate
 import paint as pt
 import slabs as sl
 import tactile
 import kerbs as kb
+import stencils
 import covers as cv
 import mend
 import gutters as gt
@@ -129,9 +132,35 @@ def tree_wells(box, Wa, B, kerbs, R):
     return list(uniq.values()), len(new), wide, made
 
 
+LOAD = float(os.environ.get("SF_FINE_LOAD", 96.0))     # m round the box whose round tiles are read: a block or a kerb that reaches out of
+                                                       # the box comes whole, as in the build of the box next to it
+
+
+def plain(out, TILES, G, marks, Wr, t0):
+    """A box without a kerb in it (the bay, the middle of a park, the far land): nothing to rebuild, so its tiles go as the round has them, as
+    the plain finish takes them (the paint, and of roadwear's the cracks, patches and beds too: ground_plain.TAKE), with an empty fine.sfm
+    and nothing for the others to place."""
+    for t in TILES:
+        keep = []
+        wear = [m for m in Wr[t] if m.name in ("tar", "patch", "bed")]          # (the bays' paint: lots.py lays it anew in split.py)
+        for m in G[t] + marks[t] + wear:
+            d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
+            if m.uv is not None:
+                d["uv"] = np.asarray(m.uv, np.float32)
+            if m.color is not None:
+                d["color"] = np.asarray(m.color)
+            keep.append(d)
+        sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
+    stencils.atlas(out / "kerb_letters.png")
+    (out / "covers.json").write_text(json.dumps({"dips": []}))
+    (out / "places.json").write_text(json.dumps({"frame": "world x, z, y in metres", "wells": [], "lids": [], "kerbs": [], "flights": [], "paving": []}))
+    sfm.write(out / "fine.sfm", [])
+    print(f"no kerb in the box: its tiles as the round has them; written {out}; {time.time() - t0:.1f} s", flush=True)
+
+
 def main(out, box=RING_A):
     t0 = time.time()
-    TILES = tiles_of(box)
+    TILES = tiles_of((box[0] - LOAD, box[1] - LOAD, box[2] + LOAD, box[3] + LOAD))
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     G = {t: load(*t) for t in TILES}
@@ -148,8 +177,11 @@ def main(out, box=RING_A):
     for p in polys(R, 1.0):
         if p.distance(Wa) > 2:
             continue
+        p = shapely.orient_polygons(p)                          # runs go the same way round in every build
         for r in (p.exterior, *p.interiors):
             kerbs += runs(np.asarray(r.coords))
+    if not kerbs:
+        return plain(out, TILES, G, marks, Wr, t0)
     B = [b for t in TILES for b in beds(Wr[t])]
     B = [b.intersection(Wa.buffer(-0.05)) for b in B if b.intersects(Wa)]
     B = [p for b in B for p in polys(b, 0.05)]
@@ -184,7 +216,7 @@ def main(out, box=RING_A):
     print(f"{n} slabs; " + ", ".join(f"{k} {len(v[2])} t" for k, v in M.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     more, units = {}, 0
     for z, pattern, axis in PZ:
-        got, k = pv.lay(z, pattern, kerbs, axis, B + boxes, trees, surface, rng)
+        got, k = pv.lay(z, pattern, kerbs, axis, B + boxes, trees, surface, rng_at(51, z.centroid.coords[0]))
         units += k
         for name, v in got.items():
             more.setdefault(name, []).append(v)
@@ -257,7 +289,7 @@ def main(out, box=RING_A):
             cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
     road_plan = R.buffer(0)
     col = cv.collars(C, road_plan, rng)
-    collared = [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
+    collared = [(p, float(rng_at(32, p.centroid.coords[0]).uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
     conc = [p for p, k in col if k == "concrete"]
     # fewer patches than roadwear drew, a few trenches across lanes (mend.py); the potholes keep off all that roadwear drew, as before
     mrng = np.random.default_rng(31)
@@ -315,6 +347,8 @@ def main(out, box=RING_A):
                     continue
                 m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
+            if m.name in ("path", "yard", "lot") and m.uv is not None:
+                d["uv"] = np.asarray(m.uv, np.float32)             # what they are made of (fine/squares.py reads it)
             keep.append(d)
         if WB is not None:
             keep = co.cut(keep, WB, (t[0] * TILE, t[1] * TILE))[0]
@@ -345,6 +379,7 @@ def main(out, box=RING_A):
     by = {"patch": [[], [], [], [], 0], "patch new": [[], [], [], [], 0]}         # the older ones and the new: vertices, normals, faces, colours, count
     seams = []
     for p, tone in cuts:
+        mrng = rng_at(43, p.centroid.coords[0])                    # each patch its own draws, from where it lies
         rgb, new = mend.tint(tone, mrng)
         v, nn, f = pt.drape(rd, mend.rough(p, mrng), 0.004)
         c = np.array([*(np.clip(rgb, 0, 1) ** (1 / 2.2) * 255), 255]).round().astype(np.uint8)

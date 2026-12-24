@@ -1,7 +1,7 @@
 /**
  * Puts parts (engine/CONTRACT.md) together into one scene that the renderer loads as it is: one list of corners, one of triangles, search trees, materials, lights, and the
  * list of pictures. The trees come from engine/tools/bvh.cpp, the packed pictures from engine/tools/textures.py (build.sh first).
- *   node engine/tools/pack.ts <scene> <part> [<part> ...] [--slim 0.8] [--world city --tile i,j|far [--clip part,part]]
+ *   node engine/tools/pack.ts <scene> <part> [<part> ...] [--slim 0.8] [--world city --tile i,j|far [--clip part,part]] [--bare]
  * --slim: leaves out what nobody inside the block can see: shapes may move by so many pixels of a 1440 lines high picture, seen from the nearest place in the block, and what is
  * smaller than half of that goes.
  */
@@ -16,8 +16,8 @@ import { withPlaces } from './places.ts';
 import { FLAG, sizeOf, type PartFile } from './part.ts';
 
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine');
-const PARTS = process.env.SF_PARTS ?? join(BASE, 'parts');
-const args = process.argv.slice(2), slimAt = args.indexOf('--slim'), SLIM = slimAt < 0 ? 0 : Number(args.splice(slimAt, 2)[1]) * 0.0006;
+const PARTS = process.env.SF_PARTS ?? join(BASE, 'parts'), /** a part lies with the fine ones or, until its tile has them, with the plain ones */ dirOf = (n: string) => { const f = join(PARTS, n); return existsSync(join(f, 'part.json')) ? f : join(BASE, 'parts_plain', n); };
+const args = process.argv.slice(2), slimAt = args.indexOf('--slim'), SLIM = slimAt < 0 ? 0 : Number(args.splice(slimAt, 2)[1]) * 0.0006, bareAt = args.indexOf('--bare'), /** only what tools/tile.ts and top.ts read: no trees, no heights, no eyes */ BARE = bareAt >= 0 && !!args.splice(bareAt, 1);
 const take = (k: string) => { const i = args.indexOf(`--${k}`); return i < 0 ? '' : args.splice(i, 2)[1]; }, WORLD = take('world'), TILE = take('tile'), CLIP = new Set(take('clip').split(',').filter(Boolean));
 // a tile of the city (256 m), or what lies outside the nine; of parts that aren't cut into tiles yet only what lies there is taken (--clip)
 const CITY = 384, [ti, tj] = TILE.split(',').map(Number), SQUARE = !TILE ? null : TILE === 'far' ? [-CITY, -CITY, CITY, CITY] : [ti * 256 - 128, tj * 256 - 128, ti * 256 + 128, tj * 256 + 128], here = (x: number, z: number) => !SQUARE || (x >= SQUARE[0] && x < SQUARE[2] && z >= SQUARE[1] && z < SQUARE[3]) !== (TILE === 'far');
@@ -26,7 +26,7 @@ if (!names.length) { console.log('node engine/tools/pack.ts <scene> <part> ...')
 const t0 = performance.now(), say = (s: string) => console.log(`${((performance.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 
 const parts = names.map((n) => {
-  const dir = join(PARTS, n), json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')) as PartFile;
+  const dir = dirOf(n), json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')) as PartFile;
   const fd = openSync(join(dir, json.bin), 'r');
   const read = (at: number, bytes: number) => { const b = new Uint8Array(bytes); let d = 0; while (d < bytes) { const k = readSync(fd, b, d, Math.min(bytes - d, 1 << 28), at + d); if (!k) throw new Error(`${n}: the file ends early`); d += k; } return b.buffer; };
   return { n, dir, json, read, close: () => closeSync(fd) };
@@ -180,27 +180,27 @@ for (const p of parts) if (p.json.data) { writeFileSync(join(out, `moves_${p.n}.
 const movers = parts.filter((p) => p.json.moving?.length).map((p) => p.n);
 
 const save = (f: string, a: ArrayBufferView) => writeFileSync(join(out, f), new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength));
-save('verts.bin', new Uint8Array(vb, 0, v0 * 32)); save('tris.bin', tris.subarray(0, tr0 * 4)); if (world) { if (matBase.size) families.splice(0, families.length, ...world.families); for (const f of ['mats', 'recs', 'texrefs', ...CLASSES.map((c) => `tex_${c}`)]) linkSync(join(BASE, 'scene', `${WORLD}.world`, `${f}.bin`), join(out, `${f}.bin`)); } else save('mats.bin', Uint32Array.from(mats));
+save('verts.bin', new Uint8Array(vb, 0, v0 * 32)); save('tris.bin', tris.subarray(0, tr0 * 4)); if (world) { if (matBase.size) families.splice(0, families.length, ...world.families); for (const f of BARE ? [] : ['mats', 'recs', 'texrefs', ...CLASSES.map((c) => `tex_${c}`)]) linkSync(join(BASE, 'scene', `${WORLD}.world`, `${f}.bin`), join(out, `${f}.bin`)); } else save('mats.bin', Uint32Array.from(mats));
 save('meshes.bin', Uint32Array.from(meshes)); save('place.bin', Uint32Array.from(place));
-execFileSync(join(BASE, 'bin/bvh'), [out], { stdio: 'inherit' }); say('trees');
+if (!BARE) { execFileSync(join(BASE, 'bin/bvh'), [out], { stdio: 'inherit' }); say('trees'); }
 let at = 0;
 const rec = new Uint32Array(Math.max(4, nrec * 4)); for (const r of recs) { rec.set(r, at); at += r.length; }
 if (!world) { save('recs.bin', rec); save('texrefs.bin', Uint32Array.from(texrefs.length ? texrefs : [NONE])); }
 // the ground's height round the block, for whoever walks: 513 x 513 numbers, 2 m apart, the middle one at the origin
-{
+if (!BARE) {
   const data = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7/data'), j = JSON.parse(readFileSync(join(data, 'height.json'), 'utf8')) as { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number };
   const b = readFileSync(join(data, 'height.bin')), h = new Uint16Array(b.buffer, b.byteOffset, j.nx * j.nz), g = new Float32Array(513 * 513);
   for (let k = 0; k < 513; k++) for (let i = 0; i < 513; i++) { const x = Math.round((830 + (i - 256) * 2 - j.x0) / j.step), z = Math.round((2135 + (k - 256) * 2 - j.z0) / j.step); g[k * 513 + i] = j.base + j.scale * h[z * j.nx + x]; }
   save('ground.bin', g);
 }
 // where one can stand and look from; for the far city that is all of the nine tiles
-{ const nine = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => [i, j] as [number, number])); save('eyes.bin', eyes(PARTS, TILE && TILE !== 'far' ? [[ti, tj]] : TILE ? nine : [[0, 0]], 1 << 18, TILE ? 24 : 8)); }
+if (!BARE) { const nine = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => [i, j] as [number, number])); save('eyes.bin', eyes(PARTS, TILE && TILE !== 'far' ? [[ti, tj]] : TILE ? nine : [[0, 0]], 1 << 18, TILE ? 24 : 8)); }
 const surfaces = join(import.meta.dirname, '../wgsl/surfaces');
 for (const f of families) if (f !== 'pbr' && !existsSync(join(surfaces, `${f}.wgsl`))) say(`no surface program for "${f}" yet: pbr takes its place`);
 writeFileSync(join(out, 'scene.json'), JSON.stringify({ scene, parts: names, tris: tr0, verts: v0, instances: place.length / 16, families, classes: CLASSES, layers: world?.layers ?? perClass, pictures: world?.pictures ?? [...pics.values()].map(({ class: c, layer, use, from }) => ({ class: c, layer, use, from })), materials: world?.materials ?? matNames, ...(TILE ? { tile: TILE } : {}), meshes: names2, lights, movers, moving: goes }));
 // the parts go on changing while others work on them: the pictures of this scene stay with it, as links
 for (const t of pics.values()) for (const v of Object.values(t.from as Record<string, unknown>)) { const f = Array.isArray(v) ? v[0] as string : v; if (typeof f !== 'string') continue; const l = join(out, 'src', f); if (!existsSync(l)) { mkdirSync(dirname(l), { recursive: true }); linkSync(join(PARTS, f), l); } }
 if (!world) execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, join(out, 'src'), BASE], { stdio: 'inherit' }); say('pictures');
-{ const f = join(out, 'scene.json'), j = JSON.parse(readFileSync(f, 'utf8')); writeFileSync(f, JSON.stringify(withPlaces(j, join(out, 'meshat.bin')))); }
+if (!BARE) { const f = join(out, 'scene.json'), j = JSON.parse(readFileSync(f, 'utf8')); writeFileSync(f, JSON.stringify(withPlaces(j, join(out, 'meshat.bin')))); }
 const to = join(BASE, 'scene', scene); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(out, to);
-say(`${to}: ${pics.size} pictures ${perClass.map((n, i) => `${n}x${CLASSES[i]}`).join(' ')}, ${mats.length / 32} materials, ${lights.length} lights, ${['verts', 'tris', 'nodes', 'btris'].reduce((s, f) => s + statSync(join(to, `${f}.bin`)).size, 0) / 1e6 | 0} MB`);
+say(`${to}: ${pics.size} pictures ${perClass.map((n, i) => `${n}x${CLASSES[i]}`).join(' ')}, ${mats.length / 32} materials, ${lights.length} lights, ${(BARE ? ['verts', 'tris'] : ['verts', 'tris', 'nodes', 'btris']).reduce((s, f) => s + statSync(join(to, `${f}.bin`)).size, 0) / 1e6 | 0} MB`);

@@ -6,8 +6,8 @@ fn drawn(id: u32, eye: vec3f, d: vec3f) -> Found {
   if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && f.t > 0.0)) { let ok = abs(det) > 1e-20; f.u = clamp(select(0.33, u, ok), 0.0, 1.0); f.v = clamp(select(0.33, v, ok), 0.0, 1.0 - f.u); f.t = max(1e-3, dot(A + e1 * f.u + e2 * f.v - O, D) / dot(D, D)); }
   return f;
 }
-/** What was drawn at a place of the picture. Where the ground doesn't close (two levels of it meet) one would see the sky below the horizon: there the nearest thing goes on. */
+/** What was drawn at a place of the picture. Where the ground doesn't close (two levels of it meet) one would see the sky below the horizon: there the nearest thing that stands still goes on. */
 fn drawn_at(q: vec2u, d: vec3f) -> u32 {
   let v = textureLoad(vis, q, 0).x; if (v != 0u || d.y > -0.015) { return v; } let n = vec2i(env.full.xy) - 1;
-  for (var k = 0u; k < 28u; k++) { let r = i32(2u << (k >> 2u)); if (r > 128) { break; } let o = select(vec2i(select(-r, r, (k & 1u) == 1u), 0), vec2i(0, select(-r, r, (k & 1u) == 1u)), (k & 2u) != 0u); let w = textureLoad(vis, clamp(vec2i(q) + o, vec2i(0), n), 0).x; if (w != 0u) { return w; } } return 0u;
+  for (var k = 0u; k < 28u; k++) { let r = i32(2u << (k >> 2u)); if (r > 128) { break; } let o = select(vec2i(select(-r, r, (k & 1u) == 1u), 0), vec2i(0, select(-r, r, (k & 1u) == 1u)), (k & 2u) != 0u); let w = textureLoad(vis, clamp(vec2i(q) + o, vec2i(0), n), 0).x; if (w != 0u && (lists[(w - 1u) >> 7u].x & 0x1ffffu) < env.moving) { return w; } } return 0u;
 }

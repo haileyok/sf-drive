@@ -22,6 +22,8 @@ import math
 import numpy as np
 import shapely
 
+from geo import rng_at
+
 LONG = 10.0                 # m: outlines longer than this are mostly dropped
 KEEP = 0.45                 # the share kept of the others; of the small ones (under SMALL m2) more, of the long ones less
 KEEP_SMALL, KEEP_LONG, SMALL = 0.65, 0.18, 2.5
@@ -37,7 +39,7 @@ def thin(cuts, rng):
         c = np.asarray(r.exterior.coords)
         long = max(np.linalg.norm(c[1] - c[0]), np.linalg.norm(c[2] - c[1]))
         share = KEEP_LONG if long > LONG else KEEP_SMALL if p.area < SMALL else KEEP
-        if rng.random() < share:
+        if rng_at(42, p.centroid.coords[0]).random() < share:          # each cut its own draw (rng is not used)
             keep.append((p, tone))
     return keep
 
@@ -49,14 +51,13 @@ def trenches(kerbs, road, avoid, paint, gutters, rng, every=260.0):
     out = []
     shapely.prepare(road)
     stop = paint.buffer(0.12).union(gutters.buffer(0.02))
-    for k in kerbs:
-        F = np.asarray(k["foot"], float)
-        if len(F) < 2:
-            continue
+    feet = [np.asarray(k["foot"], float) for k in kerbs]
+    for F in sorted((F for F in feet if len(F) >= 2), key=lambda F: tuple(np.round(F[0], 2))):       # in an order of their own, not the build's
         seg = np.linalg.norm(np.diff(F, axis=0), axis=1)
         s = np.concatenate([[0.0], np.cumsum(seg)])
         if s[-1] < 25.0:
             continue
+        rng = rng_at(41, F[0], F[-1])                                # each kerb its own draws (the rng given is not used)
         at = rng.uniform(5.0, every)
         while at < s[-1] - 5.0:
             i = min(np.searchsorted(s, at) - 1, len(seg) - 1)
@@ -130,6 +131,8 @@ def rough(p, rng):
             o2 = float(np.clip(rng.normal(0.0, STEP[0]), -STEP[1], STEP[1]))
             pts += [b + bz / lz * s + nz * (o + rng.normal(0, 0.003)), b + bz / lz * (s + rng.uniform(0.004, 0.02)) + nz * o2]
             o = o2
+    if len(pts) < 3:                # all its sides are shorter than a cut
+        return p
     g = shapely.make_valid(shapely.Polygon(pts))
     parts = [h for h in shapely.get_parts(g) if h.geom_type == "Polygon" and h.area > 1e-4]
     if not parts:

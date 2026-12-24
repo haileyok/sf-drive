@@ -10,14 +10,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { LAMP, lampNumbers, type LightJson } from '../src/lamp.ts';
-import { BASE, Coarser, Kinds, LEVELS, TILE, joined, loadLump, none, oct, placed, readWords, saveLump, units, unoct, welded, writeWords, type Lump, type Unit } from './lumps.ts';
+import { BASE, Coarser, Kinds, LEVELS, PAINTED, Painter, TILE, TOP, joined, loadLump, none, oct, placed, readWords, saveLump, tolAt, units, unoct, welded, type Lump, type Unit } from './lumps.ts';
 
 const [city, tile, scene] = process.argv.slice(2); if (!scene) { console.log('node engine/tools/tile.ts <city> <i,j> <scene>'); process.exit(2); }
 const [ti, tj] = tile.split(',').map(Number), id = `${ti}_${tj}`, WORLD = join(BASE, 'scene', `${city}.world`), DIR = join(BASE, 'scene', scene), SHIP = join(BASE, 'ship', city), WORK = join(BASE, 'scene', `${city}.tiles`, id), CACHE = join(BASE, 'cache/kinds'), X0 = ti * 256 - 128, Z0 = tj * 256 - 128, X1 = X0 + 256, Z1 = Z0 + 256;
 const t0 = performance.now(), say = (s: string) => console.log(`${id.padStart(7)} ${((performance.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 for (const d of [join(SHIP, 'tiles'), join(SHIP, 'packs'), WORK, CACHE]) mkdirSync(d, { recursive: true });
 const world = JSON.parse(readFileSync(join(WORLD, 'world.json'), 'utf8')) as { families: string[]; materials: string[] }, info = JSON.parse(readFileSync(join(DIR, 'scene.json'), 'utf8')) as { meshes: string[]; lights?: LightJson[]; fine?: boolean };
-const K = new Kinds({ ...world, words: readWords(join(WORLD, 'mats.bin')) }), coarser = new Coarser(K), stamp = (...b: (Uint8Array | string)[]) => { const h = createHash('sha256'); for (const x of b) h.update(x); return h.digest('hex').slice(0, 12); }, bytesOf = (a: ArrayBufferView) => new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength);
+const K = new Kinds({ ...world, words: readWords(join(WORLD, 'mats.bin')) }), coarser = new Coarser(K), painter = new Painter(K, existsSync(join(WORLD, 'matmeans.bin')) ? readWords(join(WORLD, 'matmeans.bin')) : new Uint32Array(0)), stamp = (...b: (Uint8Array | string)[]) => { const h = createHash('sha256'); for (const x of b) h.update(x); return h.digest('hex').slice(0, 12); }, bytesOf = (a: ArrayBufferView) => new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength);
 
 const T0 = readWords(join(DIR, 'tris.bin')), V0 = readWords(join(DIR, 'verts.bin')), M = readWords(join(DIR, 'meshes.bin')), P = readWords(join(DIR, 'place.bin')), PF = new Float32Array(P.buffer), still = info.meshes[0] === 'still' ? M[1] : 0;
 const T = new Uint32Array(T0.length + Math.max(1.6e6, still * 1.2)), V = new Uint32Array(V0.length + Math.max(3.2e6, still * 3)), Vf = new Float32Array(V.buffer); T.set(T0); V.set(V0); let nT = T0.length / 4, nV = V0.length / 8;
@@ -28,8 +28,8 @@ function lumpOf(which: ArrayLike<number>): Lump {
 }
 
 // --- the cells: what lies in which. What hangs over the tile's border stays in the cell at the border.
-interface Cell { level: number; x: number; z: number; tris: number[]; things: number[]; kids: Cell[]; map: Map<string, Cell>; lump: Lump; stay: number[]; unit: number }
-const cell = (level: number, x: number, z: number): Cell => ({ level, x, z, tris: [], things: [], kids: [], map: new Map(), lump: none(), stay: [], unit: -1 }), root = cell(TILE, 0, 0), box = (c: Cell) => { if (c.level === TILE) return [X0, Z0, X1, Z1]; const s = LEVELS[c.level].size; return [c.x * s, c.z * s, (c.x + 1) * s, (c.z + 1) * s]; };
+interface Cell { level: number; x: number; z: number; tris: number[]; things: number[]; kids: Cell[]; map: Map<string, Cell>; /** what stands still in it at its level; and with it the things that are built in, as it is drawn */ base: Lump; lump: Lump; /** things that stand by themselves here */ stay: number[]; unit: number }
+const cell = (level: number, x: number, z: number): Cell => ({ level, x, z, tris: [], things: [], kids: [], map: new Map(), base: none(), lump: none(), stay: [], unit: -1 }), root = cell(TILE, 0, 0), box = (c: Cell) => { if (c.level === TILE) return [X0, Z0, X1, Z1]; const s = LEVELS[c.level].size; return [c.x * s, c.z * s, (c.x + 1) * s, (c.z + 1) * s]; };
 const find = (px: number, pz: number): Cell => { const x = Math.min(X1 - 1e-3, Math.max(X0, px)), z = Math.min(Z1 - 1e-3, Math.max(Z0, pz)); let c = root; for (let l = TILE - 1; l >= 0; l--) { const s = LEVELS[l].size, a = Math.floor(x / s), b = Math.floor(z / s), key = `${a},${b}`; let k = c.map.get(key); if (!k) c.map.set(key, (k = cell(l, a, b))); c = k; } return c; };
 // Triangles that reach over a border between two cells are cut there, so that cells don't overlap and a ray goes from one to the next. Both sides of an edge get the same new corner.
 const cuts = new Map<string, number>();
@@ -49,17 +49,20 @@ function give(p: number[], mat: number, whole: number) {
 for (let i = 0; i < still; i++) give([T[i * 4], T[i * 4 + 1], T[i * 4 + 2]], T[i * 4 + 3], i); cuts.clear();
 
 // --- the things. A kind is made once for the whole city, by what is in it and how large it stands there (in steps of a fifth)
-interface Kind { hash: string; dir: string; mesh: number; uses: number; scale: number; shapes: Lump[]; made: { bytes: number; n: number[]; box: number[]; at: number; pack: string }[]; wordy: boolean; units: number[] }
+interface Kind { hash: string; dir: string; mesh: number; uses: number; scale: number; /** metres across */ size: number; shapes: Lump[]; made: { bytes: number; n: number[]; box: number[]; at: number; pack: string }[]; wordy: boolean; units: number[] }
+/** how large a shape is */ const across = (l: Lump) => { const f = new Float32Array(l.v.buffer, l.v.byteOffset, l.v.length), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < f.length; i += 8) for (let c = 0; c < 3; c++) { if (f[i + c] < lo[c]) lo[c] = f[i + c]; if (f[i + c] > hi[c]) hi[c] = f[i + c]; } return Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); };
+/** How many triangles a thing may have at a level: by how many of the steps one can still see there it is long. Below two of them it isn't there at all. */
+/** `leafy`: plants, whose leaves can be fewer and larger */ const may = (l: number, size: number, leafy: boolean) => { if (l < 2) return 0; const r = size / tolAt(l); return r < 2 ? -1 : Math.max(8, Math.round(r * r * (leafy ? 0.1 : 0.35))); };
 const kinds: Kind[] = [], kindOf = new Map<number, number>(), things: { k: number; at: Float32Array; x: number; tint: number }[] = [], scaleOf = (o: number) => Math.hypot(PF[o], PF[o + 4], PF[o + 8]), largest = new Map<number, number>();
 for (let i = still ? 1 : 0; i < P.length / 16; i++) { const m = P[i * 16 + 12]; largest.set(m, Math.max(largest.get(m) ?? 0, scaleOf(i * 16))); }
 for (let i = still ? 1 : 0; i < P.length / 16; i++) {
   const o = i * 16, m = P[o + 12]; let k = kindOf.get(m);
-  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp('kind 1', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
+  if (k === undefined) { const l = lumpOf(Uint32Array.from({ length: M[m * 2 + 1] }, (_, q) => M[m * 2] + q)), scale = 1.2 ** Math.ceil(Math.log(Math.max(0.01, largest.get(m)!)) / Math.log(1.2) - 0.02), hash = stamp('kind 6', bytesOf(l.v), bytesOf(l.idx), bytesOf(l.mats), scale.toFixed(4)); k = kinds.findIndex((q) => q.hash === hash); if (k < 0) { k = kinds.length; kinds.push({ hash, dir: join(CACHE, hash), mesh: m, uses: 0, scale, size: across(l), shapes: [l], made: [], wordy: K.wordy(l), units: [] }); } kindOf.set(m, k); }
   kinds[k].uses++; find(PF[o + 3], PF[o + 11]).things.push(things.length); things.push({ k, at: PF.slice(o, o + 12), x: P[o + 13], tint: P[o + 14] });
 }
 say(`${(still / 1e6).toFixed(2)} M triangles that stand still, ${things.length} things of ${kinds.length} kinds`);
 const LAST = TILE, fresh = kinds.filter((k) => !existsSync(join(k.dir, 'kind.json')));      // things as things up to level 4, their shapes for building in up to 5
-await Promise.all(fresh.map(async (k) => { for (let l = 1; l <= LAST; l++) k.shapes.push(await coarser.make(k.shapes[l - 1], l, k.scale)); }));
+await Promise.all(fresh.map(async (k) => { const m = k.shapes[0].mats; let green = 0; for (const q of m) if (K.mid[q] === 2 || K.mid[q] === 5) green++; const leafy = green > m.length * 0.4; for (let l = 1; l <= LAST; l++) { const most = may(l, k.size * k.scale, leafy); k.shapes.push(most < 0 ? none() : await coarser.make(k.shapes[l - 1], l, { scale: k.scale, most })); } }));
 if (fresh.length) {
   const list = fresh.flatMap((k) => k.shapes.slice(0, TILE).map((lump, level) => ({ k, lump, level }))).filter((u) => u.lump.mats.length), made = await units(list.map(({ lump, level }) => ({ lump, level })), join(WORLD, 'mats.bin'), join(WORK, 'kinds'));
   for (const k of fresh) {
@@ -71,15 +74,21 @@ for (const k of kinds) { if (!fresh.includes(k)) { k.made = (JSON.parse(readFile
 say(`${fresh.length} kinds made anew`);
 
 // --- the levels, from the finest up
+/** the most triangles a whole tile has from 400 m on, and from 1200 m on */ const FAR = [90000, 9000];
+// towers are seen from the hills and across the bay: a tile that has some gets more
+{ const h: number[] = []; for (let i = 0; i < V0.length / 8; i += 7) h.push(Vf[i * 8 + 1]); h.sort((a, b) => a - b); const up = h.length ? h[Math.floor(h.length * 0.995)] - h[Math.floor(h.length * 0.1)] : 0; if (up > 70) { FAR[0] = 150000; FAR[1] = 30000; say(`towers, ${up.toFixed(0)} m high`); } }
 const all: Cell[] = [], walk = (c: Cell) => { c.kids = [...c.map.values()]; for (const k of c.kids) walk(k); all.push(c); }; walk(root);
 for (let l = 0; l <= TILE; l++) await Promise.all(all.filter((c) => c.level === l).map(async (c) => {
-  const own = c.kids.length ? c.kids.flatMap((k) => k.stay) : c.things, built: Lump[] = [];
-  // things too small or too plain to stand by themselves from here on are built in; from 400 m on all are
-  for (const i of own) { const t = things[i], k = kinds[t.k], nt = l < 2 ? k.made[l].n[1] : k.shapes[l].mats.length; if (!nt) continue; if (l === TILE || (l >= 2 && !(k.wordy && t.x !== 0) && nt <= (k.uses > 2 ? 1200 : 30000))) built.push(placed(k.shapes[l], t.at, t.tint)); else c.stay.push(i); }
-  const base = c.kids.length ? joined(c.kids.map((k) => k.lump)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const thin = l === 0 ? base : await coarser.make(c.kids.length > 1 ? welded(base) : base, l, 1, LEVELS[l].size, l === TILE ? X0 : 0); c.lump = built.length ? joined([thin, ...built]) : thin;
+  if (c.kids.length) c.things = c.kids.flatMap((k) => k.things); const built: Lump[] = [];
+  // things too small or too plain to stand by themselves from here on are built in, each in its own shape for this level, for grown into the ground they would never get coarser; from 400 m on all are
+  for (const i of c.things) { const t = things[i], k = kinds[t.k], nt = l < 2 ? k.made[l].n[1] : k.shapes[l].mats.length; if (!nt) continue; if (l >= PAINTED || (l >= 2 && !(k.wordy && t.x !== 0) && nt <= (k.uses > 2 ? 1200 : 30000))) built.push(placed(k.shapes[l], t.at, t.tint)); else c.stay.push(i); }
+  const under = c.kids.length ? joined(c.kids.map((k) => k.base)) : c.tris.length ? lumpOf(c.tris) : none(); c.tris = []; const o = { lock: LEVELS[l].size, off: (l === TILE ? [X0, Z0] : [0, 0]) as [number, number] };
+  // far off all is one material with its colours in the corners, things and all, and grows together
+  if (l >= PAINTED) { const l_ = [under, ...built].filter((q) => q.mats.length); c.lump = l_.length ? await coarser.make(welded(painter.paint(joined(l_))), l, { ...o, paint: 2.5, most: FAR[0] }) : none(); return; }
+  c.base = l === 0 ? under : await coarser.make(c.kids.length > 1 ? welded(under) : under, l, o); const l_ = [c.base, ...built].filter((q) => q.mats.length); c.lump = l_.length ? joined(l_) : none();
 }));
-coarser.end(); say(`M triangles by level: ${LEVELS.slice(0, TILE + 1).map((_, l) => (all.filter((c) => c.level === l).reduce((a, c) => a + c.lump.mats.length, 0) / 1e6).toFixed(2)).join(', ')}`);
-saveLump(join(WORK, 'top.lump'), root.lump);
+const top6 = await coarser.make(root.lump, TOP, { lock: 256, off: [X0, Z0], paint: 2.5, most: FAR[1] }); coarser.end(); say(`M triangles by level: ${LEVELS.slice(0, TILE + 1).map((_, l) => (all.filter((c) => c.level === l).reduce((a, c) => a + c.lump.mats.length, 0) / 1e6).toFixed(2)).join(', ')}`);
+saveLump(join(WORK, 'top.lump'), top6);
 const cells = all.filter((c) => c.lump.mats.length), made = await units(cells.map((c) => ({ lump: c.lump, level: c.level })), join(WORLD, 'mats.bin'), join(WORK, 'cells'));
 
 // --- packs: what is used together lies together. The finest two levels of a kind lie in a pack of its own, for many tiles have it; its others, which are small, with this tile's
@@ -100,5 +109,5 @@ for (const c of all) { number.set(c, list.length); const first = put2.length / 1
 const lamps = info.lights ?? [], lampBin = new Float32Array(lamps.length * LAMP); lamps.map((l) => ({ l, k: Math.floor(l.pos[2] / 32) * 4096 + Math.floor(l.pos[0] / 32) })).sort((a, b) => a.k - b.k).forEach(({ l }, i) => lampNumbers(l, lampBin, i * LAMP));
 const thingBin = new Uint8Array(Uint32Array.from(put2).buffer), text = JSON.stringify({ tile: [ti, tj], cells: list, units: table, packs: files, names, kinds: kinds.map((k) => ({ hash: k.hash, units: k.units })), lamps: lamps.length }), mark = stamp(text, thingBin, bytesOf(lampBin));
 for (const [n, b] of [['json', Buffer.from(text)], ['things.bin', thingBin], ['lamps.bin', bytesOf(lampBin)]] as const) writeFileSync(join(SHIP, 'tiles', `${id}.${mark}.${n}.gz`), gzipSync(b, { level: 9 }));
-const top = root.unit < 0 ? null : table[root.unit]; writeFileSync(join(WORK, 'tile.json'), JSON.stringify({ tile: [ti, tj], mark, fine: !!info.fine, unit: top && [names[top[0]], files[top[0]], ...top.slice(1)], names, bytes: files.reduce((a, b) => a + b, 0), triangles: LEVELS.slice(0, TILE + 1).map((_, l) => all.filter((c) => c.level === l).reduce((a, c) => a + (c.unit < 0 ? 0 : table[c.unit][4]), 0)) })); void writeWords;
+const top = root.unit < 0 ? null : table[root.unit]; writeFileSync(join(WORK, 'tile.json'), JSON.stringify({ tile: [ti, tj], mark, fine: !!info.fine, unit: top && [names[top[0]], files[top[0]], ...top.slice(1)], names, bytes: files.reduce((a, b) => a + b, 0), triangles: LEVELS.slice(0, TILE + 1).map((_, l) => all.filter((c) => c.level === l).reduce((a, c) => a + (c.unit < 0 ? 0 : table[c.unit][4]), 0)) })); 
 say(`${cells.length} cells, ${packs.length} packs, ${(files.reduce((a, b) => a + b, 0) / 1e6).toFixed(1)} MB; ${mark}`);

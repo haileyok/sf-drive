@@ -27,6 +27,7 @@
 import type { Ground, Grid, Layout, Shot } from "./drive";
 import type { Solid } from "./solid";
 import type { Pose, Put } from "./moves/walkers";
+import { road } from "./road";
 
 /** ahead, side: -1 .. 1 (W/S, D/A); run: Shift held; jog: a jog kept */
 export interface Steps { ahead: number; side: number; run: boolean; jog?: boolean }
@@ -44,9 +45,13 @@ const ASIDE = 0.75;
 /** below this speed she stands (the stand clip all), above the walk clip's share is full */
 const STILL = 0.15, WALKING = 0.9;
 /** the camera: how far behind, how high its target on her, its height over her feet, field of view, and how far it looks past her right shoulder */
+/** nothing nearer to it than NEAR is drawn, while she is far enough: what is thinner than a house (a parking meter, a pole) doesn't push it aside */
+export const NEAR = 0.9;
 const ARM = 2.5, AIM = 1.42, CAM_UP = 1.6, FOV = 50, PAST = 0.42;
 /** her size round the middle, to keep out of walls and poles */
 const RADIUS = 0.25;
+/** how near the middle of one of the crowd (road.folk) she comes, and the camera: the camera's arm is shorter while somebody stands where it would be */
+const FOLK = 0.5, FOLK_LENS = 0.42;
 /** her_start: the frame where its first foot leaves the ground, the one where it hands over to the walk (its right foot down, the left one just
  * off the ground), and where that is in the walk's cycle. her_stop: where it begins against the walk's cycle (its left foot down where the walk's
  * is; her_stop_r with the right one, which the walk puts down at 0.485 of its cycle), the frame where it stands, frames of the walk's cycle */
@@ -55,6 +60,9 @@ const START_FIRST = 10, START_HAND = 50, START_MEETS = 0.667, STOP_AT = 0.195, S
  * changes her mind */
 const FADE_IN = 0.1, FADE_STOP = 0.18, FADE_OUT = 0.25, FADE_QUICK = 0.1;
 const START = 2, STOP = 3;
+/** her feet on sloping ground (slope()): metres each way the slope is taken over, the slope from which it fades to none, and how far the middle may lie off the
+ * four points round it from which it does (metres) */
+const FEET = 0.25, STEEP = [0.38, 0.5], STEP = [0.012, 0.03];
 
 export class Her {
   /** where she stands (feet), heading, speed */
@@ -64,15 +72,15 @@ export class Her {
   /** the camera's turn about her (heading, pitch: radians) */
   camYaw = 0; camPitch = -0.06;
   /** how fast she goes east and north (m/s) */
-  private vx = 0; private vz = 0;
+  vx = 0; vz = 0;
   /** how hard she slows when let go of (m/s per second) */
   private brake = SLOW_WALK;
   /** where the figure is in its cycle (0 .. 1) and in the stand clip (frames); how fast she turns (radians a second), her lean, her head's turn */
   private phase = 0; private still = 0; private spin = 0; private leanF = 0; private leanS = 0; private lastSpeed = 0; private lookNow = 0;
   private readonly clips: number[]; private readonly c: ClipJ[]; private readonly hip: number; private readonly cycle: number[]; private readonly natural: number[];
   private readonly m = new Float64Array(12);
-  readonly pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0] };
-  private readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: FOV };
+  readonly pose: Pose = { clip: [0, 0, 0], at: [0, 0, 0], share: [1, 0, 0], lean: [0, 0], look: [0, 0], ground: [0, 0, 0, 0] };
+  readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: FOV };
   private camX = NaN; private camY = 0; private camZ = 0; private camBack = ARM;
   /** the dressings by number in moves (-1: moves has it not): start; stop, stop with the other foot planted */
   private readonly once: number[];
@@ -104,7 +112,7 @@ export class Her {
 
   /** Stands her at (x, z) facing yaw, the camera behind her. */
   place(x: number, z: number, yaw: number): void {
-    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
+    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.vx = this.vz = 0; this.y = this.height(x, z); this.slope(this.y, 1); this.camYaw = yaw; this.camX = NaN; this.phase = 0; this.spin = 0;
     this.act = -1; this.actK = 0; this.wanted = false; this.going = false;
   }
 
@@ -144,6 +152,7 @@ export class Her {
     this.push();
     const g = this.height(this.x, this.z);
     this.y = Math.abs(g - this.y) > 0.6 ? g : this.y + (g - this.y) * Math.min(1, dt * 14);              // up and down kerbs softly, a jump at once
+    this.slope(g, dt);
     v = this.speed = Math.hypot(this.vx, this.vz);
     const came = Math.hypot(this.x - x0, this.z - z0);
     // let go of at a walk: her last step
@@ -294,14 +303,21 @@ export class Her {
     const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch), far = ARM + Math.min(0.8, this.speed * 0.15);
     let room = far;
     if (this.solid) for (let r = 0.6; r <= far; r += 0.25) if (this.solid.inside(tx - sy * cp * r, tz - cy * cp * r, ty - sp * r)) { room = Math.max(0.9, r - 0.35); break; }
+    // and not in one of the crowd: they keep out of where it is (crowd/sim.ts), but one may walk backwards into them
+    const F = road.folk;
+    for (let r = 1.0; r <= room; r += 0.2) {
+      const ax = tx - sy * cp * r, az = tz - cy * cp * r; let hit = false;
+      for (let i = 0; i < F.n && !hit; i++) { const dx = F.data[i * 4] - ax, dz = F.data[i * 4 + 1] - az; hit = dx * dx + dz * dz < FOLK_LENS * FOLK_LENS; }
+      if (hit) { room = Math.max(0.9, r - 0.3); break; }
+    }
     this.camBack += (room - this.camBack) * (1 - Math.exp(-dt * (room < this.camBack ? 25 : 3)));
     const r = this.camBack, ex = tx - sy * cp * r, ez = tz - cy * cp * r;
     const ey = Math.max(ty - sp * r + (CAM_UP - AIM) * 0.4, this.height(ex, ez) + 0.35);
     if (Number.isNaN(this.camX)) { this.camX = ex; this.camY = ey; this.camZ = ez; }
     const k = 1 - Math.exp(-dt * 16);
     this.camX += (ex - this.camX) * k; this.camZ += (ez - this.camZ) * k; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 10));
-    o.x = this.camX; o.y = this.camY; o.z = this.camZ;
-    o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D;
+    o.x = this.camX; o.y = this.camY; o.z = this.camZ; road.lens.on = true; road.lens.x = this.camX; road.lens.z = this.camZ;
+    o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D; o.near = Math.max(0.05, Math.min(NEAR, r - 1.5));
     o.pitch = Math.atan2(ty - this.camY, Math.hypot(tx - this.camX, tz - this.camZ)) * D;
     o.fov = FOV + Math.min(8, this.speed * 1.5);
     return o;
@@ -320,6 +336,24 @@ export class Her {
     S.qx = this.x; S.qz = this.z; S.qs = 0; S.qc = 1; S.qhl = RADIUS; S.qhw = RADIUS; S.qlo = this.y + 0.1; S.qhi = this.y + 1.6; S.qlight = 1;
     const n = S.ask();
     for (let i = 0; i < n; i++) { const t = S.touches[i]; this.x += t.nx * t.depth; this.z += t.nz * t.depth; }
+    // the crowd's people: half the way out of each (they step out of her way the rest)
+    const F = road.folk;
+    for (let i = 0; i < F.n; i++) {
+      const dx = this.x - F.data[i * 4], dz = this.z - F.data[i * 4 + 1], d = Math.hypot(dx, dz);
+      if (d >= FOLK || d < 1e-4 || (S && S.inside(this.x + (dx / d) * (FOLK - d) * 0.5, this.z + (dz / d) * (FOLK - d) * 0.5, this.y + 0.4))) continue;
+      const k = ((FOLK - d) * 0.5) / d; this.x += dx * k; this.z += dz * k;
+    }
+  }
+
+  /**
+   * The ground's slope under her for her feet (pose.ground, wgsl/figure.wgsl legs()): over FEET metres each way; it fades out where it is steeper than STEEP or the
+   * four points disagree with the middle by more than STEP (a kerb, stairs: a plane under the feet cannot follow them), softly in time.
+   */
+  private slope(g: number, dt: number): void {
+    const r = FEET, x = this.x, z = this.z, e = this.height(x + r, z), w = this.height(x - r, z), n = this.height(x, z + r), s = this.height(x, z - r);
+    const sx = (e - w) / (2 * r), sz = (n - s) / (2 * r), steep = Math.hypot(sx, sz), off = Math.abs((e + w + n + s) / 4 - g), G = this.pose.ground!, k = Math.min(1, dt * 10);
+    const on = Math.max(0, Math.min(1, (STEEP[1] - steep) / (STEEP[1] - STEEP[0]), (STEP[1] - off) / (STEP[1] - STEP[0])));
+    G[0] += (sx - G[0]) * k; G[1] += (sz - G[1]) * k; G[2] = 0; G[3] += (on - G[3]) * k;
   }
 
   /** the ground's height at (x, z): the first grid round it, else the function beyond (drive.ts) */

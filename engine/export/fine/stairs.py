@@ -14,7 +14,7 @@ import numpy as np
 import shapely
 from shapely.geometry.polygon import orient
 
-from geo import polys, triangulate
+from geo import polys, rng_at, triangulate
 from tiles import R7
 
 RISE = 0.165            # the riser aimed at
@@ -94,7 +94,7 @@ def build(Z, surface, rng):
             lo, hi = sig[k - 1], sig[k]
             if hi - lo < 0.05:
                 continue
-            col = _tone(rng)
+            col = _tone(rng_at(52, a + u * lo))                     # each tread its own tone, from where it lies
 
             def yk(s, k=k, lo=lo, hi=hi):
                 return L[k] - FALL * (hi - s) - np.maximum(0.0, NOSE - (s - lo))

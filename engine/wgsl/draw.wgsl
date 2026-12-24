@@ -6,7 +6,7 @@ struct Corner { @builtin(position) at: vec4f, @location(0) @interpolate(flat) id
 struct Cut { @builtin(position) at: vec4f, @location(0) @interpolate(flat) id: u32, @location(1) uv: vec2f, @location(2) @interpolate(flat) mat: u32, @location(3) @interpolate(flat) part: vec3u, @location(4) own: vec2f }      // part: middle and quarters that have given way
 fn placed(p: vec3f, ii: u32) -> vec4f {
   let q = vec4f(p, 1.0); let v = vec3f(dot(bitcast<vec4f>(words[ii + 3u]), q), dot(bitcast<vec4f>(words[ii + 4u]), q), dot(bitcast<vec4f>(words[ii + 5u]), q)) - env.eye.xyz; let z = dot(v, env.ahead.xyz);
-  return vec4f(dot(v, env.right.xyz) / dot(env.right.xyz, env.right.xyz) - 2.0 * env.full.z / env.full.x * z, dot(v, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + 2.0 * env.full.w / env.full.y * z, 0.05, z);
+  return vec4f(dot(v, env.right.xyz) / dot(env.right.xyz, env.right.xyz) - 2.0 * env.full.z / env.full.x * z, dot(v, env.up.xyz) / dot(env.up.xyz, env.up.xyz) + 2.0 * env.full.w / env.full.y * z, env.more.w, z);
 }
 @vertex fn solid(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> Corner {
   var o: Corner; o.at = vec4f(2.0, 2.0, 2.0, 1.0); let at = which.base + k; let e = lists[at]; let t = vi / 3u; if (t > ((e.x >> 17u) & 127u)) { return o; } let tri = e.y + t; if ((btris[tri * 3u].w & select(GLASS | CUTOUT, 0u, which.kind == 2u)) != 0u || (which.kind == 2u && (btris[tri * 3u].w & GLASS) == 0u)) { return o; }

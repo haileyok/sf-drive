@@ -16,7 +16,7 @@ type Pass = (label: string) => GPUComputePassEncoder;
 type Marks = (label: string) => { timestampWrites?: GPURenderPassTimestampWrites };
 export class Raster {
   /** which triangle each pixel shows; whether glass stands before it */ vis!: GPUTexture; pane!: GPUTexture; full!: GPUTexture; way: GPUTexture[] = []; ready = false;
-  private depth!: GPUTexture; private far!: GPUTexture; private farGroups: GPUBindGroup[] = []; private key = ""; private edition = -1; private things = 0;
+  depth!: GPUTexture; private far!: GPUTexture; private farGroups: GPUBindGroup[] = []; private key = ""; private edition = -1; private things = 0;
   private lCull!: GPUBindGroupLayout; private lFar!: GPUBindGroupLayout; private lDraw!: GPUBindGroupLayout; private lFill!: GPUBindGroupLayout; private p: Record<string, GPUComputePipeline> = {}; private r_: Record<string, GPURenderPipeline> = {};
   private how!: GPUBuffer; private pairs!: GPUBuffer; private tally!: GPUBuffer; private jobs!: GPUBuffer; lists!: GPUBuffer; private counts!: GPUBuffer; private which!: GPUBuffer; private dim!: GPUBuffer; private cullGroup: GPUBindGroup | null = null; private blank!: GPUTexture; private drawGroup!: GPUBindGroup;
   constructor(private readonly r: Renderer) {}
@@ -34,8 +34,8 @@ export class Raster {
     const cl = d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.lCull] }), fl = d.createPipelineLayout({ bindGroupLayouts: [this.lFar] }), dl = d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.lDraw] }), code = lib + "\n" + cullCode;
     const module = d.createShaderModule({ label: "draw", code: lib + "\n" + drawCode }), info = await module.getCompilationInfo(), bad = info.messages.filter((m) => m.type === "error"); if (bad.length) throw new Error(`draw: ${bad.map((m) => `${m.lineNum}: ${m.message}`).join("; ")}`);
     const draw = (label: string, vs: string, fs: string, glass = false) => d.createRenderPipelineAsync({ label, layout: dl, vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [{ format: "r32uint", writeMask: glass ? 0 : 0xf }, { format: "r32uint", writeMask: glass ? 0xf : 0 }] }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: { format: "depth32float", depthCompare: "greater", depthWriteEnabled: true } });
-    const names = ["spread_", "jobs", "cull"], pipes = await Promise.all([...names.map((e) => pipeline(d, `cull ${e}`, code, e, cl)), pipeline(d, "far", farCode, "first", fl), pipeline(d, "farther", farCode, "next_", fl), pipeline(d, "fill", shared(this.r.families) + "\n" + drawnCode + fillCode, "fill", d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.lFill] }))]);
-    [this.p.spread, this.p.jobs, this.p.cull, this.p.first, this.p.next, this.p.fill] = pipes; [this.r_.solid, this.r_.cut, this.r_.glass] = await Promise.all([draw("solid", "solid", "mark"), draw("cut out", "cut", "trim"), draw("glass", "solid", "pane", true)]); this.ready = true;
+    const names = ["spread_", "jobs", "cull"], pipes = await Promise.all([...names.map((e) => pipeline(d, `cull ${e}`, code, e, cl)), pipeline(d, "far", farCode, "first", fl), pipeline(d, "farther", farCode, "next_", fl), ...[1, 2].map((part) => pipeline(d, `fill ${part}`, shared(this.r.families, false, (f) => (f === "ground") === (part === 1)) + "\n" + drawnCode + fillCode.replace("const PART = 0u; const GROUND = 1u;", `const PART = ${part}u; const GROUND = ${this.r.families.indexOf("ground") >>> 0}u;`), "fill", d.createPipelineLayout({ bindGroupLayouts: [this.r.l0, this.r.l1, this.lFill] })))]);
+    [this.p.spread, this.p.jobs, this.p.cull, this.p.first, this.p.next, this.p.ground, this.p.fill] = pipes; [this.r_.solid, this.r_.cut, this.r_.glass] = await Promise.all([draw("solid", "solid", "mark"), draw("cut out", "cut", "trim"), draw("glass", "solid", "pane", true)]); this.ready = true;
   }
   /** Is there anything to draw with? Only a city that comes in cells has boxes round its blocks. */
   get on() { return this.ready && !!this.r.scene?.stream; }
@@ -43,7 +43,7 @@ export class Raster {
   private size() {
     const W = this.r.width, H = this.r.height, key = `${W} ${H}`; if (key === this.key) return; this.key = key; this.cullGroup = null; const d = this.r.device, T = GPUTextureUsage; for (const t of [this.vis, this.pane, this.depth, this.far, this.full, ...this.way]) t?.destroy();
     const t = (label: string, format: GPUTextureFormat, usage: number, size = [W, H], mipLevelCount = 1) => d.createTexture({ label, size, format, usage, mipLevelCount }); this.vis = t("which triangle", "r32uint", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING); this.pane = t("panes", "r32uint", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING); this.depth = t("depth", "depth32float", T.RENDER_ATTACHMENT | T.TEXTURE_BINDING);
-    this.full = t("full", "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING); this.way = [0, 1].map((k) => t(`way ${k}`, "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING));
+    this.full = t("full", "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING | T.RENDER_ATTACHMENT); this.way = [0, 1].map((k) => t(`way ${k}`, "rgba16float", T.STORAGE_BINDING | T.TEXTURE_BINDING));
     const two = (n: number) => 2 ** Math.ceil(Math.log2(n / 2)), w = two(W), h = two(H), steps = Math.log2(Math.max(w, h)) + 1; this.far = t("farthest", "r32float", T.STORAGE_BINDING | T.TEXTURE_BINDING, [w, h], steps); const v = (m: number) => this.far.createView({ baseMipLevel: m, mipLevelCount: 1 });
     this.farGroups = Array.from({ length: steps }, (_, m) => d.createBindGroup({ layout: this.lFar, entries: [{ binding: 0, resource: this.depth.createView() }, { binding: 1, resource: m ? v(m - 1) : this.blank.createView() }, { binding: 2, resource: v(m) }] }));
   }
@@ -69,7 +69,7 @@ export class Raster {
   }
   /** Gives every pixel its surface and light. */
   fill(pass: Pass, cur: number, x: { seen: GPUBuffer; noisy: GPUBuffer; matt: GPUTexture; mirrored: GPUTexture; back: GPUBuffer; dim: number }) {
-    const r = this.r, d = r.device, v = (t: GPUTexture) => t.createView(), b = (buffer: GPUBuffer) => ({ buffer }); d.queue.writeBuffer(this.dim, 0, new Float32Array([x.dim, 0, 0, 0])); const c = pass("fill"); c.setPipeline(this.p.fill); c.setBindGroup(0, r.g0); c.setBindGroup(1, r.g1);
-    c.setBindGroup(2, d.createBindGroup({ layout: this.lFill, entries: [v(this.vis), v(this.pane), b(this.lists), b(x.seen), b(x.noisy), v(x.matt), v(x.mirrored), v(this.full), v(this.way[cur]), b(x.back), b(this.dim)].map((resource, i) => ({ binding: i < 7 ? i : i + 1, resource })) })); c.dispatchWorkgroups(Math.ceil(r.width / 8), Math.ceil(r.height / 8)); c.end();
+    const r = this.r, d = r.device, v = (t: GPUTexture) => t.createView(), b = (buffer: GPUBuffer) => ({ buffer }); d.queue.writeBuffer(this.dim, 0, new Float32Array([x.dim, 0, 0, 0])); const c = pass("fill"); c.setBindGroup(0, r.g0); c.setBindGroup(1, r.g1);
+    c.setBindGroup(2, d.createBindGroup({ layout: this.lFill, entries: [v(this.vis), v(this.pane), b(this.lists), b(x.seen), b(x.noisy), v(x.matt), v(x.mirrored), v(this.full), v(this.way[cur]), b(x.back), b(this.dim)].map((resource, i) => ({ binding: i < 7 ? i : i + 1, resource })) })); for (const p of [this.p.fill, this.p.ground]) { c.setPipeline(p); c.dispatchWorkgroups(Math.ceil(r.width / 8), Math.ceil(r.height / 8)); } c.end();
   }
 }

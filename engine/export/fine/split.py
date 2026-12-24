@@ -12,6 +12,8 @@ the round's tiles that covers, and the cells).
 """
 from __future__ import annotations
 
+import geos_guard  # noqa: F401  (every shapely overlay tried again on a grid of 0.1 mm, then 1 mm, where GEOS gives up)
+
 import json
 import sys
 import time
@@ -20,10 +22,19 @@ from pathlib import Path
 import numpy as np
 
 from tiles import TILE, sfm
+import decks
+import squares
+import lots
+import markers
 
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 GRID = 256.0
 G0 = (ORIGIN[0] - GRID / 2, ORIGIN[2] - GRID / 2)      # the corner of tile 0, 0
+SKIRT = 0.4                                            # m: how deep the ground closes at a tile's border (engine/CONTRACT.md)
+# surfaces that close with a skirt there (not what lies on others: paint, tar, patches, seams; not structures, whose undersides may be seen;
+# not water, which meets its neighbour at one level); the round's names and fine/build.py's
+SKIRTED = {"road", "parking", "sidewalk", "median", "ramp", "curb", "kerb", "tactile", "path", "yard", "lot", "grass", "meadow", "dirt", "mulch",
+           "rock", "pitch", "brick", "ivy", "weeds", "terrain", "bed", "stairs", "slab", "gutter", "paver", "flag", "bed soil", "step", "pothole"} | squares.SKIRTED
 
 
 def cell_of(x, z):
@@ -165,7 +176,16 @@ def main(region, cells):
     (region / "tile").mkdir(exist_ok=True)
     (region / "rest").mkdir(exist_ok=True)
     for c, ms in tiles_out.items():
-        sfm.write(region / "tile" / f"{c[0]}_{c[1]}.sfm", merge_names(ms))
+        ms = merge_names(squares.dress(merge_names(ms), ORIGIN))      # squares, paths, beds, lots by what they are made of; lawns' edges (squares.py)
+        wb = (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1))
+        ms = lots.dress(ms, ORIGIN, wb)                               # car parks: bays' paint, arrows, wheel stops; forecourts (lots.py)
+        ms += markers.street(ms, ORIGIN, box=wb)                      # raised markers: yellow between double yellow lines, blue at hydrants
+        # the landmarks' share (fine/decks.py): their own ground a hole, the decks a slab of ours, the rest of them theirs
+        ms, _ = decks.landmarks_ground(ms, (G0[0] + GRID * c[0], G0[1] + GRID * c[1], G0[0] + GRID * (c[0] + 1), G0[1] + GRID * (c[1] + 1)))
+        # the ground closes at the tile's border with a skirt (in the scene's frame, where the cuts lie exactly on the border too)
+        box = tuple(np.float32(v) for v in (G0[0] + GRID * c[0] - ORIGIN[0], G0[1] + GRID * c[1] - ORIGIN[2], G0[0] + GRID * (c[0] + 1) - ORIGIN[0], G0[1] + GRID * (c[1] + 1) - ORIGIN[2]))
+        ms = [skirt(m, box)[0] if m["name"] in SKIRTED else m for m in ms]
+        sfm.write(region / "tile" / f"{c[0]}_{c[1]}.sfm", ms)
         print(f"tile {c}: {sum(np.asarray(m['index']).size // 3 for m in ms) / 1e6:.2f} M triangles", flush=True)
     for c, ms in rest.items():
         sfm.write(region / "rest" / f"{c[0]}_{c[1]}.sfm", merge_names(ms))
@@ -174,13 +194,61 @@ def main(region, cells):
     print(f"rest: {n / 1e6:.2f} M triangles in {len(rest)} cells; {time.time() - t0:.1f} s", flush=True)
 
 
+def skirt(d, box):
+    """d with quads SKIRT m down from every edge of its upward triangles that lies on the border of box (x0, z0, x1, z1, in d's frame; an
+    edge only one triangle has), facing out; their corners copy the attributes of the ones above. The border's corners must lie on it
+    exactly, as the cuts put them. Returns (mesh, quads)."""
+    P, F = np.asarray(d["position"]), np.asarray(d["index"], np.int64).reshape(-1, 3)
+    x0, z0, x1, z1 = box
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    Pd = P.astype(np.float64)
+    n = np.cross(Pd[F[:, 1]] - Pd[F[:, 0]], Pd[F[:, 2]] - Pd[F[:, 0]])
+    upw = np.abs(n[:, 1]) > 0.3 * np.maximum(np.linalg.norm(n, axis=1), 1e-12)
+    a, b = P[E[:, 0]], P[E[:, 1]]
+    out = np.zeros((len(E), 2))
+    side = np.zeros(len(E), bool)
+    for axis, v, o in ((0, x0, (-1, 0)), (0, x1, (1, 0)), (2, z0, (0, -1)), (2, z1, (0, 1))):
+        on = (a[:, axis] == v) & (b[:, axis] == v)
+        side |= on
+        out[on] = o
+    ok = side & np.concatenate([upw, upw, upw]) & (np.hypot(*(Pd[E[:, 1]] - Pd[E[:, 0]])[:, [0, 2]].T) > 1e-3)
+    if not ok.any():
+        return d, 0
+    _, inv, cnt = np.unique(np.sort(E, 1), axis=0, return_inverse=True, return_counts=True)
+    ok &= cnt[inv.reshape(-1)] == 1
+    E, out = E[ok], out[ok]
+    k = len(E)
+    if not k:
+        return d, 0
+    nv = len(P)
+    top = np.concatenate([E[:, 0], E[:, 1]])
+    down = P[top].copy()
+    down[:, 1] = down[:, 1] - np.asarray(SKIRT, P.dtype)
+    K = np.arange(k)
+    # corners: a, b on top (nv + K, nv + k + K), a', b' below (nv + 2k + K, nv + 3k + K)
+    tri = np.concatenate([np.column_stack([nv + K, nv + 2 * k + K, nv + k + K]), np.column_stack([nv + k + K, nv + 2 * k + K, nv + 3 * k + K])])
+    r = dict(d)
+    r["position"] = np.concatenate([P, P[top], down])
+    r["index"] = np.concatenate([F, tri]).astype(np.asarray(d["index"]).dtype)
+    for name, v in d.items():
+        if name in ("name", "material", "position", "index"):
+            continue
+        v = np.asarray(v)
+        if name == "normal":
+            o3 = np.column_stack([out[:, 0], np.zeros(k), out[:, 1]]).astype(v.dtype)
+            r[name] = np.concatenate([v[:, :3], o3, o3, o3, o3])
+        elif len(v) == nv:
+            r[name] = np.concatenate([v, v[top], v[top]])
+    return r, k
+
+
 def fix_normals(V, F, N):
     """Unit normals; where one has no length (a corner whose faces point all ways, or a cut between opposite ones) that of its faces."""
     l = np.linalg.norm(N, axis=1)
     bad = l < 1e-3
     N = N / np.maximum(l, 1e-12)[:, None]
     if bad.any():
-        fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+        fn = np.cross(V[F[:, 2]] - V[F[:, 0]], V[F[:, 1]] - V[F[:, 0]])      # the ground's faces are wound so that this one looks out
         acc = np.zeros_like(V)
         for q in range(3):
             np.add.at(acc, F[:, q], fn)

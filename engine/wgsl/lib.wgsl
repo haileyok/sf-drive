@@ -2,7 +2,7 @@
 const PI = 3.14159265359;
 const NONE = 0xffffffffu;
 const ORIGIN = vec3f(830.0, 0.0, 2135.0);
-const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u;
+const CUTOUT = 1u; const THIN = 2u; const GLASS = 4u; const LIT = 8u; const NOCAST = 16u; const TIMED = 32u; /* bark, given by tools/top.ts */ const BARK = 64u;
 
 struct Env {
   eye: vec4f,          // w: lens radius, metres
@@ -22,12 +22,13 @@ struct Env {
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
-  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`
+  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`, w: how near to the eye things are still drawn, metres
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`; w (a whole number): where the masks of cut-out pictures lie in `words`, 0: there are none
   skyMix: vec4f,       // the sky's two maps drawn last (sky_map): x share of the newer, y seconds from the older's moment to the one shown, z from it to the newer's, w km up at which the clouds are moved with the drift (0: not)
-  skyLayer: vec4u,     // x the older map's layer, y the newer's
+  skyLayer: vec4u,     // x the older map's layer, y the newer's, z where the means of pictures lie in `words` (counted in single numbers; 0: nowhere), w: 1 when `lampMap` is there
   full: vec4f,         // the finished picture's pixels across and down, and by how much of one of them this frame's drawing is shifted
+  round: array<vec4f, 8>, // colour of far air to the north, north-east, east ...: at sunset the west glows and the east is blue
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -52,6 +53,7 @@ struct Env {
 @group(1) @binding(14) var plain6: texture_2d_array<f32>;
 @group(1) @binding(15) var skyMap: texture_2d_array<f32>;        // three layers: the two drawn last and the next, drawn in tiles (renderer.ts skyTick)
 @group(1) @binding(16) var skySmp: sampler;
+@group(1) @binding(18) var lampMap: texture_2d<f32>;       // the light of street lamps too far off to be asked one by one (light.wgsl far_lamps)
 @group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
 struct Material {
@@ -88,8 +90,8 @@ fn tell(r: u32, dx: vec2f, dy: vec2f) {
   if (!telling || tolds >= 8u) { return; } let a = dot(dx, dx); let b = dot(dy, dy); let g = max(min(a, b), max(a, b) / 64.0);
   told[tolds] = vec2u((r >> 16u) * 2048u + (r & 0xffffu), u32(clamp(ceil(-0.5 * log2(max(g, 1e-12)) - 0.35), 0.0, 12.0)) + 1u); tolds++;
 }
-/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. */
-fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; return unpack4x8unorm(words[i >> 2u][i & 3u]); }
+/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. Such looks are noted, too, behind those at pictures that are there. */
+fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; if (telling && tolds < 8u && env.skyLayer.z != 0u) { told[tolds] = vec2u(14352u + i - env.skyLayer.z, 1u); tolds++; } return unpack4x8unorm(words[i >> 2u][i & 3u]); }
 fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   if (r >= 0x80000000u) { if (r == NONE) { return vec4f(1.0); } let q = mean_of(r); return vec4f(select(pow((q.rgb + 0.055) / 1.055, vec3f(2.4)), q.rgb / 12.92, q.rgb <= vec3f(0.04045)), q.a); }
   let l = r & 0xffffu; tell(r, dx, dy);
@@ -177,6 +179,8 @@ fn sky_map(d: vec3f) -> vec4f {
 // the map's alpha is what the clouds let through; the stars are added per pixel behind them, as points of the right brightness
 fn sky(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + stars(d) * m.a; }
 // the sky where the eye sees it directly (not for light that bounces: the moon's face would only give speckles there)
+/** The colour that far things take on in this direction. */
+fn air_of(d: vec3f) -> vec3f { let a = (atan2(d.x, d.z) / (2.0 * PI) + 1.0) * 8.0; let i = u32(floor(a)); return mix(env.round[i & 7u].rgb, env.round[(i + 1u) & 7u].rgb, fract(a)); }
 fn sky_seen(d: vec3f) -> vec3f { let m = sky_map(d); return m.rgb + (stars(d) + moon_face(d)) * m.a; }
 
 // ---------------------------------------------------------------- the night sky (sky.wgsl draws the moon's light in the air and on the clouds)
@@ -249,14 +253,27 @@ fn burns(m: Material, x: u32) -> bool {
 fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0)); }
 fn top_of(s: Surface) -> vec3f { return select(s.n, s.top, dot(s.top, s.top) > 0.5); }
 fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
+/** Bark: a trunk is ten and more pictures high, and one sees each knot of it come again and again, and a seam where one ends. So it is woven from two looks at the picture, the second mirrored, stretched and
+ *  shifted (its way round the trunk still closes), the one or the other by a noise over the trunk, never where it ends. */
+fn surface_bark(h: Hit, m: Material) -> Surface {
+  var s = default_surface(h); let u1 = h.uv; let u2 = vec2f(0.5 - h.uv.x, h.uv.y * 0.71 + 0.37); let turn = vec2f(-1.0, 0.71); let q = vec2f(h.p.y, h.p.x + h.p.z);
+  let e = vec2f(abs(fract(u1.y + 0.5) - 0.5), abs(fract(u2.y + 0.5) - 0.5)); let a = smoothstep(0.38, 0.62, noise2(q * vec2f(1.7, 2.6)) * 0.7 + noise2(q * vec2f(6.1, 9.0) + 7.3) * 0.3); let k = vec2f(a, 1.0 - a) * smoothstep(vec2f(0.0), vec2f(0.12), e) + 1e-4; let w = k.x / (k.x + k.y);
+  let c = mix(tex_color(m.color, u2, h.ddx * turn, h.ddy * turn).rgb, tex_color(m.color, u1, h.ddx, h.ddy).rgb, w); let d1 = tex_detail(m.detail, u1, h.ddx, h.ddy); var d2 = tex_detail(m.detail, u2, h.ddx * turn, h.ddy * turn); d2.x = 1.0 - d2.x; let d = mix(d2, d1, w);
+  s.base = c * m.base * h.col.rgb * (0.78 + 0.44 * noise2(q * vec2f(0.45, 0.8) + 31.7)); s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump * 0.75); s.rough = clamp(d.z * m.rough, 0.02, 1.0); return s;
+}
 fn surface_pbr(h: Hit, m: Material) -> Surface {
+  if ((m.flags & BARK) != 0u) { return surface_bark(h, m); }
   var s = default_surface(h);
   s.base = tex_color(m.color, h.uv, h.ddx, h.ddy).rgb * m.base * h.col.rgb;
   let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
   if (m.detail != NONE) { s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump); }
   s.rough = clamp(d.z * m.rough, 0.02, 1.0); s.metal = d.w * m.metal;
   s.emit = m.emit * select(vec3f(1.0), tex_color(m.emissive, h.uv, h.ddx, h.ddy).rgb, m.emissive != NONE);
-  if ((m.flags & THIN) != 0u) { s.through = s.base * m.p[0]; }
+  if ((m.flags & THIN) != 0u) {
+    s.through = s.base * m.p[0];
+    // blades of grass and the like have no pictures; some of each mirror the sky, but as a lawn they don't glitter white against the sun
+    if (m.color == NONE && m.detail == NONE) { s.f0 = 0.012; s.rough = max(s.rough, 0.8); }
+  }
   if ((m.flags & GLASS) != 0u) { s.through = m.base; }
   s.coat = m.p[1];
   return s;

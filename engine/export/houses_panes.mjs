@@ -6,12 +6,13 @@
  * through when it meets the house (any face but glass) before it is under the house's lowest point (it has left the house downwards), when it comes out into the street again
  * and meets the ground, or when it goes out through another pane of the house (across a bay, from side to side or over its corner). An eye under a house's rooms (open on
  * the ground map where its outline of a building is narrower than the house) is left out.
- * Env: SF_PARTS (as part.mjs), SHOW=n (the first n misses, with where they go down), FLOOR=1 (also count rays that go up and meet nothing: holes in ceilings), DUMP=file (every
+ * Env: SF_PARTS (as part.mjs; the ground comes from the real parts, fine before plain, or SF_GROUND_PARTS), SHOW=n (the first n misses, with where they go down), FLOOR=1 (also count rays that go up and meet nothing: holes in ceilings), DUMP=file (every
  * miss as a line of JSON), WHY=1 (with the dump: the nearest floor where the ray is at the pane's foot), BLOCKED=1 (what stops rays before they reach the pane, by house and
  * material), LOW=m (stricter: a hit has to come within m under the pane's foot or the pavement).
  */
 import { readFileSync, openSync, readSync, closeSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { homedir } from 'node:os';
 
 const PARTS = process.env.SF_PARTS ?? join(homedir(), 'scratch-ref/sf-drive/engine/parts'), ORIGIN = [830, 0, 2135];
@@ -19,12 +20,22 @@ const NINE = ['-1_-1', '0_-1', '1_-1', '-1_0', '0_0', '1_0', '-1_1', '0_1', '1_1
 const tiles = process.argv.slice(2).length ? process.argv.slice(2) : NINE, SHOW = Number(process.env.SHOW ?? 0);
 
 // ---- the ground: heights and kinds of every tile there is, by world x, z
-const grounds = [];
-for (const t of NINE) {
-  const d = join(PARTS, `ground@${t}`);
-  if (!existsSync(join(d, 'part.json'))) continue;
+// of the tiles asked for and their neighbours, GROUND's fine tile where there is one, else the plain one (ground.pak: engine/src/groundpak.ts has the layout)
+const grounds = [], ENGINE = join(homedir(), 'scratch-ref/sf-drive/engine'), GROUND_DIRS = process.env.SF_GROUND_PARTS ? [process.env.SF_GROUND_PARTS] : [join(ENGINE, 'parts'), join(ENGINE, 'parts_plain')];
+const near = new Set(tiles.flatMap((t) => { const [i, j] = t.split('_').map(Number); return [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => `${i + a}_${j + b}`)); }));
+for (const t of near) {
+  const d = GROUND_DIRS.map((r) => join(r, `ground@${t}`)).find((q) => existsSync(join(q, 'part.json')));
+  if (!d) continue;
   const g = JSON.parse(readFileSync(join(d, 'part.json'), 'utf8')).ground, buf = readFileSync(join(d, g.file ?? 'ground.bin'));
-  grounds.push({ ...g, h: new Float32Array(buf.buffer, buf.byteOffset, g.n * g.n), k: buf.subarray(g.n * g.n * 4, g.n * g.n * 5) });
+  if (!(g.file ?? '').endsWith('.pak')) { grounds.push({ ...g, h: new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + g.n * g.n * 4)), k: buf.subarray(g.n * g.n * 4, g.n * g.n * 5) }); continue; }
+  const raw = gunzipSync(buf), n = raw.readUInt32LE(4), cell = raw.readFloatLE(8), base = raw.readFloatLE(20), step = raw.readFloatLE(24), N = n * n;
+  const k = raw.subarray(32, 32 + N), lo = raw.subarray(32 + N, 32 + 2 * N), hi = raw.subarray(32 + 2 * N, 32 + 3 * N), q = new Uint16Array(N), h = new Float32Array(N);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) {
+    const p = y === 0 ? (x === 0 ? 0 : q[i - 1]) : x === 0 ? q[i - n] : q[i - 1] + q[i - n] - q[i - n - 1], z = lo[i] | (hi[i] << 8);
+    q[i] = (p + (z & 1 ? -((z + 1) >> 1) : z >> 1)) & 0xffff;
+    h[i] = k[i] === 255 ? NaN : base + step * q[i];
+  }
+  grounds.push({ x0: g.x0, z0: g.z0, step: cell, n, h, k });
 }
 /** [height, kind] of the ground at world x, z; kind 255 (height NaN) where a building stands, -1 off every map. */
 const groundAt = (x, z) => {
@@ -43,20 +54,31 @@ for (const tile of tiles) {
   const read = (off, n, T) => { const b = Buffer.alloc(n * T.BYTES_PER_ELEMENT); readSync(fd, b, 0, b.length, off); return new T(b.buffer, b.byteOffset, n); };
   const glassMat = j.materials.map((m) => !!m.flags?.includes('glass'));
   const inner = j.materials.map((m) => /^(room (floor|wall|ceiling)|ceiling panel|in_)/.test(m.name));
-  for (const ins of j.instances) if (ins.m.some((v, i) => v !== [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0][i])) throw new Error(`instance of mesh ${ins.mesh} is not where its mesh is`);
+  // ornament placed as things (houses.ts lift): each place is a copy of its mesh, moved by the instance's matrix (rows of 3x4), and counts as the house it stands at
+  const orn = (m) => m.name.startsWith('ornament');
+  const places = j.meshes.map(() => []);
+  for (const ins of j.instances) {
+    const id = !ins.m.some((v, i) => v !== [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0][i]);
+    if (!id && !orn(j.meshes[ins.mesh])) throw new Error(`instance of mesh ${ins.mesh} is not where its mesh is`);
+    places[ins.mesh].push(id ? null : ins.m);
+  }
   let nt = 0;
-  for (const m of j.meshes) nt += m.tris;
+  j.meshes.forEach((m, k) => { nt += m.tris * (orn(m) ? places[k].length : 1); });
   // every triangle: its corners (world), glass or not, whose
   const T = new Float32Array(nt * 9), glass = new Uint8Array(nt), owner = new Uint16Array(nt), N = new Float32Array(nt * 3), mats = new Uint16Array(nt);
   let at = 0;
   j.meshes.forEach((m, mi) => {
     const pos = read(m.pos, m.verts * 3, Float32Array), nrm = read(m.nrm, m.verts * 3, Float32Array), idx = read(m.idx, m.tris * 3, Uint32Array);
     const mt = m.mats !== undefined ? read(m.mats, m.tris, Uint16Array) : null;
-    for (let t = 0; t < m.tris; t++, at++) {
-      for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; T[at * 9 + c * 3] = pos[v * 3] + ORIGIN[0]; T[at * 9 + c * 3 + 1] = pos[v * 3 + 1]; T[at * 9 + c * 3 + 2] = pos[v * 3 + 2] + ORIGIN[2]; }
-      const v = idx[t * 3];
-      N[at * 3] = nrm[v * 3]; N[at * 3 + 1] = nrm[v * 3 + 1]; N[at * 3 + 2] = nrm[v * 3 + 2];
-      glass[at] = glassMat[mt ? mt[t] : m.mat] ? 1 : 0; owner[at] = mi; mats[at] = mt ? mt[t] : m.mat;
+    for (const M of orn(m) ? places[mi] : [null]) {
+      const P = (v) => (M ? [0, 1, 2].map((r) => M[r * 4] * pos[v * 3] + M[r * 4 + 1] * pos[v * 3 + 1] + M[r * 4 + 2] * pos[v * 3 + 2] + M[r * 4 + 3]) : [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]);
+      for (let t = 0; t < m.tris; t++, at++) {
+        for (let c = 0; c < 3; c++) { const q = P(idx[t * 3 + c]); T[at * 9 + c * 3] = q[0] + ORIGIN[0]; T[at * 9 + c * 3 + 1] = q[1]; T[at * 9 + c * 3 + 2] = q[2] + ORIGIN[2]; }
+        const v = idx[t * 3], n = [nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]];
+        const r = M ? [0, 1, 2].map((k) => M[k * 4] * n[0] + M[k * 4 + 1] * n[1] + M[k * 4 + 2] * n[2]) : n;
+        N[at * 3] = r[0]; N[at * 3 + 1] = r[1]; N[at * 3 + 2] = r[2];
+        glass[at] = glassMat[mt ? mt[t] : m.mat] ? 1 : 0; owner[at] = mi; mats[at] = mt ? mt[t] : m.mat;
+      }
     }
   });
   closeSync(fd);

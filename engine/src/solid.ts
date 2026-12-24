@@ -20,6 +20,10 @@ import type { Grid } from "./drive";
  * corners u32, lo, hi f32), corners (f32 x 2), cells (nx * nz + 1 offsets u32, then the list); everything in it is heavy.
  */
 
+/** A map's arrays (Solid's fields of the same names): circles 5 numbers each, boxes 8, polys 4 (first corner, corners, then lo and hi as f32 in the same words), corners 2; the cells
+ *  (x0, z0, cell, nx, nz), `start` (nx * nz + 1 offsets into `list`) and `list` (shape << 2 | kind); circles and boxes from heavyCircles, heavyBoxes on are light. */
+export interface SolidArrays { circles: Float32Array; boxes: Float32Array; polys: Uint32Array; corners: Float32Array; x0: number; z0: number; cell: number; nx: number; nz: number; start: Uint32Array; list: Uint32Array; heavyCircles: number; heavyBoxes: number }
+
 /** One touch: where (px, pz), which way the car is pushed out (nx, nz, a unit vector), how deep, and how fast the other thing moves there (vx, vz). */
 export interface Touch { px: number; pz: number; nx: number; nz: number; depth: number; vx: number; vz: number }
 
@@ -94,6 +98,24 @@ export class Solid {
       const m = S[cells], lo = u16(m), hi = u16(m), L = (this.list = new Uint32Array(m));
       for (let c = 0; c < cells; c++) { let e = 0; for (let j = S[c]; j < S[c + 1]; j++) { e = (e + (lo[j] | (hi[j] << 16))) >>> 0; L[j] = e; } }
     }
+    this.ready();
+  }
+
+  /** The arrays of a map as load() makes them (src/where.ts merges the tiles' maps into one in a worker): no copy is made. */
+  take(m: SolidArrays): void {
+    this.circles = m.circles; this.boxes = m.boxes; this.polys = m.polys; this.polyH = new Float32Array(m.polys.buffer, m.polys.byteOffset, m.polys.length); this.corners = m.corners;
+    this.x0 = m.x0; this.z0 = m.z0; this.cell = m.cell; this.nx = m.nx; this.nz = m.nz; this.start = m.start; this.list = m.list; this.heavyCircles = m.heavyCircles; this.heavyBoxes = m.heavyBoxes;
+    this.ready();
+  }
+
+  /** What a map holds as arrays, for take() and arrays(). */
+  arrays(): SolidArrays {
+    return { circles: this.circles, boxes: this.boxes, polys: this.polys, corners: this.corners, x0: this.x0, z0: this.z0, cell: this.cell, nx: this.nx, nz: this.nz, start: this.start, list: this.list, heavyCircles: this.heavyCircles, heavyBoxes: this.heavyBoxes };
+  }
+
+  /** what is made on load for quick misses */
+  private ready(): void {
+    const nc = this.circles.length / 5, nb = this.boxes.length / 8, np = this.polys.length / 4;
     this.stamp = new Uint32Array(nc + nb + np); this.now = 0;
     const B = this.boxes, R = (this.reach = new Float32Array(nb * 2));
     for (let n = 0; n < nb; n++) { const b = n * 8, c = Math.abs(B[b + 4]), s = Math.abs(B[b + 5]); R[n * 2] = s * B[b + 2] + c * B[b + 3]; R[n * 2 + 1] = c * B[b + 2] + s * B[b + 3]; }

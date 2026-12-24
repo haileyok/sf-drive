@@ -10,6 +10,8 @@ import earcut from "earcut";
  * straight line. `on`: false makes everything as it was, to compare.
  */
 export const SLIM = { on: true, high: 6, tol: 0.005, tolMid: 0.003 };
+/** The whole map's plain finish (engine/export/houses.ts, SF_FINISH=plain): what is out of reach of the eyes (high) is drawn simpler still: brackets as wedges, bosses as cones. */
+export const PLAIN_LOOK = { on: false };
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
 export class Frame {
@@ -928,6 +930,7 @@ export class Sink {
 
   /** A bracket under a cornice as it looks from the other side of the street, for the picture and the sun alike. `P`: its outline from the foot to the top, pairs of depth and height above y0. */
   bracket(F: Frame, a: number, b: number, y0: number, h: number, P: readonly number[]) {
+    if (PLAIN_LOOK.on && P.length > 4 && this.high(y0)) P = [P[0], P[1], P[P.length - 2], P[P.length - 1]];
     const B = this.solid, n = P.length / 2;
     for (let i = 0; i + 3 < P.length; i += 2) {
       const [e0, v0, e1, v1] = [P[i], y0 + P[i + 1], P[i + 2], y0 + P[i + 3]];

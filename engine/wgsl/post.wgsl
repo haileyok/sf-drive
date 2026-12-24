@@ -49,9 +49,12 @@ fn film(c0: vec3f) -> vec3f {
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u; return x; }
+const LOCAL = 0.25;
 @compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= P.size)) { return; } let uv = (vec2f(g.xy) + 0.5) / vec2f(P.size); var c = textureLoad(from_, g.xy, 0).rgb;
-  let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2; c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
+  let b = textureSampleLevel(add, smp, uv, 0.0).rgb / 5.2;
+  // the eye takes in a sunny wall and the shade beside it at once: what is bright all round is printed a little darker, what lies in shade a little lighter, by how bright it is thereabouts (the lens's glare is that already)
+  c *= exp2(-LOCAL * clamp(log2(max(lum(b), 1e-4) / 0.3), -2.0, 3.0)); c = mix(c, b, P.bloom); let q = (uv - 0.5) * vec2f(f32(P.size.x) / f32(P.size.y), 1.0); let r = dot(q, q); c *= 1.0 / pow(1.0 + r * 0.16, 2.0);
   var o = shown(min(film(c), vec3f(1.0))); let h = hashu(g.x + hashu(g.y)); let n = f32(h & 0xffffu) / 65536.0 + f32(h >> 16u) / 65536.0 - 1.0; o += n * (P.grain * sqrt(max(lum(o), 0.0)) * (1.0 - lum(o)) + 0.5 / 255.0);
   textureStore(done, g.xy, vec4f(clamp(o, vec3f(0.0), vec3f(1.0)), 1.0));
 }

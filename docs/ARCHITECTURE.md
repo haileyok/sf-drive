@@ -1,5 +1,8 @@
 # Architecture and data contracts
 
+> This describes the map's data and the first version of the game (`src/`, Babylon.js). The game now runs on an engine of its own, `engine/` (WebGPU, no Babylon.js), which is fed from the
+> same data: see `engine/CONTRACT.md`.
+
 Goal: a **hyper-realistic**, drivable San Francisco from Corona Heights to the Financial District in
 Babylon.js (WebGL2, runs in a normal desktop browser). Fast day/night cycle, working street lights and
 traffic lights, stop signs and signals where they really are. Later: a playable character and a

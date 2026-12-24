@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from trees_grow import SPECIES, leaf_top, lin, template, vnoise  # noqa: E402
+from trees_grow import SPECIES, TEMPLATES, leaf_top, lin, template, vnoise  # noqa: E402
 
 CELL, SS = 256, 2
 RAW = Path.home() / "scratch-ref/sf-drive/raw/props/tex"
@@ -390,7 +390,7 @@ def leaf_sheet(name, out: Path, seed=1):
     fill = rgbm / np.maximum(w, 1e-6)
     col[..., :3] = np.where(col[..., 3:] > 0, col[..., :3], fill)
     img = np.concatenate([lin2s(col[..., :3]), col[..., 3:]], -1)
-    im = Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA").resize((4 * CELL, 4 * CELL), Image.LANCZOS)
+    im = resized(Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA"), (4 * CELL, 4 * CELL), Image.LANCZOS)
     out.mkdir(parents=True, exist_ok=True)
     im.save(out / f"leaf_{name}_c.png")
     # detail: normal from the height (green up), roughness 0.5, metal 0
@@ -572,10 +572,220 @@ def leaf_strips(name, out: Path, P=3):
     return cells
 
 
-def smaller(src: Path, out: Path, size=512):
-    """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png"""
+def resized(im, size, filt):
+    """a picture at another size, each channel on its own: Pillow resizes RGBA with the alpha multiplied in, which leaves nothing of the
+    colour bled out under the cut (dark edges) and turns a detail picture whose fourth channel is 0 (metal) into zeros"""
+    if im.mode not in ("RGBA", "LA"):
+        return im.resize(size, filt)
+    return Image.merge(im.mode, [c.resize(size, filt) for c in im.split()])
+
+
+def smaller(src: Path, out: Path, size=512, again=False):
+    """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png. Written
+    over the file itself (the parts' pictures are links to it)"""
     f = out / f"{src.stem}_{size}.png"
-    if not f.exists() or f.stat().st_mtime < src.stat().st_mtime:
+    if again or not f.exists() or f.stat().st_mtime < src.stat().st_mtime:
         im = Image.open(src)
-        im.resize((size, size * im.size[1] // im.size[0]), Image.BOX).save(f)
+        resized(im, (size, size * im.size[1] // im.size[0]), Image.BOX).save(f)
     return f
+
+
+# ------------------------------------------------------------------ plain: little branches of the fine sheet's leaves
+def s2lin(c):
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+SHADE = .1                                                         # how much a leaf darkens those under it on a plain card
+
+
+def cluster_sheet(name, out: Path, card, size=512, seed=3, tag="plain"):
+    """The plain finish's sheet of species `name`: 16 cells, each a little branch carrying the fine sheet's own leaves (or sprays, for a
+    species whose fine card is a spray), so that a plain tree's leaves are the fine tree's. card = (length, width, branchlets a side, their
+    angle from the twig in degrees, leaves' spacing along a branch as a share of a fine leaf's length) in metres; the card's outline is the
+    spray template's (trees_grow.TEMPLATES). Cells 0-11 sound (a few leaves eaten, as the species has them), 12-13 more eaten, 14 some
+    yellowing, 15 dry: as the fine sheet's cells, so that trees_grow.Mesher.leaf_mesh picks them alike (14 and 15 carry their own colour).
+    Writes leaf_<name>_plain_c.png and _d.png (size px) and leaf_<name>_plain.json: cover (the card's share covered by leaves), leaf_area
+    (of one fine leaf, m²), per_card (leaves on a card) -> (c, d, info)"""
+    import json
+    from scipy.ndimage import map_coordinates
+    sp = SPECIES[name]
+    fc, fd = out / f"leaf_{name}_c.png", out / f"leaf_{name}_d.png"
+    if not fc.exists():
+        leaf_sheet(name, out)
+    C = np.asarray(Image.open(fc).convert("RGBA"), np.float32) / 255
+    Dn = np.asarray(Image.open(fd).convert("RGBA"), np.float32) / 255
+    S = C.shape[0] // 4
+    src = np.concatenate([s2lin(C[..., :3]), C[..., 3:], Dn[..., :2] * 2 - 1], -1)           # rgb linear, alpha, normal x y
+    tpl = template(sp)
+    lcell, wcell = sp.petiole + sp.leaf_len, sp.leaf_wid * tpl["w"]
+    sound_alpha = float(np.mean([C[(k // 4) * S:(k // 4 + 1) * S, (k % 4) * S:(k % 4 + 1) * S, 3].mean() for k in range(12)]))
+    Lc, Wc, nb, ab, gap = card
+    pet = .01
+    Lcell = Lc + pet
+    poly_uv = np.array(TEMPLATES["spray"]["uv"])[TEMPLATES["spray"]["outline"]]
+    poly = np.column_stack([(poly_uv[:, 0] - .5) * Wc, poly_uv[:, 1] * Lcell - pet])
+    N = size // 4 * 2
+    rng = np.random.default_rng(seed + len(name))
+    top = leaf_top(sp)
+    twig_s = .28 * np.array([1.15, .9, .75])                       # in sound cells the corners' green tints it, as on the fine sprays
+    twig_o = lin(sp.twig_tint)
+    sheet = np.zeros((4 * N, 4 * N, 6), np.float32)
+    covers, counts = [], []
+    yy, xx = np.mgrid[0:N, 0:N] + .5
+    X = (xx / N - .5) * Wc                                          # card metres of each pixel
+    Y = (1 - yy / N) * Lcell - pet
+    inside = poly_inside(X, Y, poly)
+    px = max(Wc, Lcell) / N
+    for c in range(16):
+        kind = "sound" if c < 12 else "eaten" if c < 14 else "yellow" if c == 14 else "dry"
+        cell = np.zeros((N, N, 6), np.float32)
+        cell[..., 4:] = 0
+        # the branch: a twig up the card, branchlets off it to both sides in turn, each as long as fits
+        cv = rng.normal(0, .04) * Lc
+        tip = np.array([cv, .86 * Lc])
+        branches = [np.array([[0, -pet], [cv * .6, .45 * Lc], tip])]
+        for q, f in enumerate(np.linspace(.14, .72, 2 * nb)):
+            sd = 1 if (q + c) % 2 else -1
+            b0 = np.array([cv * .6 * f / .45 if f < .45 else cv * .6 + (cv * .4) * (f - .45) / .41, f * .86 * Lc])
+            ang = math.radians(ab * (1 - .25 * f) + rng.normal(0, 7))
+            d = np.array([sd * math.sin(ang), math.cos(ang)])
+            lb = Lc * (.62 - .45 * f) * rng.uniform(.85, 1.1)
+            for _ in range(12):
+                if poly_inside(np.array([b0[0] + d[0] * lb]), np.array([b0[1] + d[1] * lb]), poly)[0]:
+                    break
+                lb *= .9
+            mid = b0 + d * lb * .5 + np.array([-d[1], d[0]]) * sd * .05 * lb
+            branches.append(np.array([b0, mid, b0 + d * lb]))
+        # the leaves along them: (foot, direction, size), alternate sides, the last one at each end
+        leaves = []
+        step = gap * lcell
+        for bi, B in enumerate(branches):
+            seg = np.diff(B, axis=0)
+            sl = np.linalg.norm(seg, axis=1)
+            tot = sl.sum()
+            s0 = (.3 if bi == 0 else .12) * tot
+            n = max(1, int((tot - s0) / step))
+            for i in range(n + 1):
+                s = min(tot, s0 + i * step + rng.uniform(-.15, .15) * step)
+                j = min(int(np.searchsorted(np.cumsum(sl), s)), len(seg) - 1)
+                u = (s - (np.cumsum(sl)[j] - sl[j])) / max(sl[j], 1e-9)
+                p = B[j] + seg[j] * u
+                bd = seg[j] / max(sl[j], 1e-9)
+                t = s / tot
+                if i == n:
+                    a = rng.normal(0, 8)
+                else:
+                    a = (1 if (i + bi) % 2 else -1) * (55 - 25 * t + rng.normal(0, 9))
+                ar = math.radians(a)
+                d = np.array([bd[0] * math.cos(ar) - bd[1] * math.sin(ar), bd[0] * math.sin(ar) + bd[1] * math.cos(ar)])
+                sz = rng.uniform(.82, 1.08) * (1 - .25 * max(0, t - .7) / .3)
+                leaves.append((p, d, sz))
+        order = rng.permutation(len(leaves))
+        n_on = 0
+        for li in order:
+            p, d, sz = leaves[li]
+            r = np.array([d[1], -d[0]])
+            for _ in range(8):                                     # smaller until it lies inside the card
+                L_, W_ = lcell * sz, wcell * sz
+                pts = np.array([p + d * L_, p + d * .55 * L_ + r * .38 * W_, p + d * .55 * L_ - r * .38 * W_])
+                if poly_inside(pts[:, 0], pts[:, 1], poly).all():
+                    break
+                sz *= .9
+            else:
+                continue
+            if sz < .45:
+                continue
+            L_, W_ = lcell * sz, wcell * sz
+            corners = np.array([p - r * W_ / 2, p + r * W_ / 2, p + d * L_ - r * W_ / 2, p + d * L_ + r * W_ / 2])
+            c0 = int(max(0, np.floor((corners[:, 0].min() / Wc + .5) * N) - 1))
+            c1 = int(min(N, np.ceil((corners[:, 0].max() / Wc + .5) * N) + 1))
+            r0 = int(max(0, np.floor((1 - (corners[:, 1].max() + pet) / Lcell) * N) - 1))
+            r1 = int(min(N, np.ceil((1 - (corners[:, 1].min() + pet) / Lcell) * N) + 1))
+            if c1 <= c0 or r1 <= r0:
+                continue
+            xw, yw = X[r0:r1, c0:c1] - p[0], Y[r0:r1, c0:c1] - p[1]
+            flip = rng.random() < .5
+            uu = (xw * r[0] + yw * r[1]) / W_ * (-1 if flip else 1) + .5
+            vv = (xw * d[0] + yw * d[1]) / L_
+            pick = rng.random()
+            if kind == "dry":
+                k = 15 if pick < .7 else 14
+            elif kind == "yellow":
+                k = 14 if pick < .4 else int(rng.integers(0, 12))
+            elif kind == "eaten":
+                k = int(rng.integers(12, 14)) if pick < .45 else int(rng.integers(0, 12))
+            else:
+                k = int(rng.integers(12, 14)) if pick < sp.eaten * 1.5 else int(rng.integers(0, 12))
+            rows = (k // 4) * S + (1 - vv) * S - .5
+            cols = (k % 4) * S + uu * S - .5
+            ok = (uu >= 0) & (uu <= 1) & (vv >= 0) & (vv <= 1)
+            smp = np.stack([map_coordinates(src[..., ch], [rows, cols], order=1, mode="nearest") for ch in range(6)], -1)
+            a = np.where(ok & inside[r0:r1, c0:c1], np.clip(smp[..., 3], 0, 1), 0)
+            if a.max() < .05:
+                continue
+            n_on += 1
+            rgb = smp[..., :3]
+            if k < 14:
+                rgb = rgb * np.exp(rng.normal(0, .09)) * np.exp(rng.normal(0, .035, 3))
+                if kind in ("yellow", "dry"):                       # a sound leaf in a cell that carries its own colour: its green in it
+                    rgb = rgb * top * 2
+            nx = smp[..., 4] * (-1 if flip else 1)
+            ny = smp[..., 5]
+            ncard = nx[..., None] * r + ny[..., None] * d
+            # a little shade from this leaf on those under it, to one side
+            sh = np.zeros_like(a)
+            o = max(1, int(round(.004 / px)))
+            sh[o:, :-o] = a[:-o, o:]
+            tgt = cell[r0:r1, c0:c1]
+            tgt[..., :3] *= (1 - SHADE * (sh * (tgt[..., 3] > .5) * (1 - a)))[..., None]
+            for ch, v in ((slice(0, 3), rgb), (slice(4, 6), ncard)):
+                tgt[..., ch] = v * a[..., None] + tgt[..., ch] * (1 - a[..., None])
+            tgt[..., 3] = a + tgt[..., 3] * (1 - a)
+        # the twig and branchlets under the leaves
+        tw = np.zeros((N, N), bool)
+        for bi, B in enumerate(branches):
+            rr = np.array([.0022, .0016, .001]) if bi == 0 else np.array([.0013, .001, .0008])
+            tw |= _segments(X, Y, B, np.maximum(rr, .6 * px))
+        tw &= inside
+        under = tw & (cell[..., 3] < .5)
+        tcol = twig_s if kind in ("sound", "eaten") else twig_o
+        cell[..., :3] = np.where(under[..., None], tcol, cell[..., :3])
+        cell[..., 4:] = np.where(under[..., None], 0, cell[..., 4:])
+        cell[..., 3] = np.maximum(cell[..., 3], under.astype(np.float32))
+        covers.append(float(cell[..., 3].mean()))
+        counts.append(n_on)
+        sheet[(c // 4) * N:(c // 4 + 1) * N, (c % 4) * N:(c % 4 + 1) * N] = cell
+    # as bright as the fine leaves: the sound cells' mean colour (linear, by alpha) that of the fine sheet's sound cells, so that a crown
+    # doesn't darken when its tile turns plain (the shade between the leaves and the twigs took some 10 to 20 %)
+    def mean_of(img, M):
+        cells = [img[(k // 4) * M:(k // 4 + 1) * M, (k % 4) * M:(k % 4 + 1) * M].reshape(-1, img.shape[-1]) for k in range(12)]
+        q = np.concatenate(cells)
+        return (q[:, :3] * q[:, 3:4]).sum(0) / max(q[:, 3].sum(), 1e-6)
+    gain = np.clip(mean_of(src[..., :4], S) / np.maximum(mean_of(sheet[..., :4] / np.maximum(sheet[..., 3:4], 1e-4) * (sheet[..., 3:4] > 0) *
+                                                                   np.array([1, 1, 1, 0]) + np.concatenate([np.zeros_like(sheet[..., :3]), sheet[..., 3:4]], -1), N), 1e-4),
+                   1.0, 1.4)
+    sheet[..., :3] *= gain
+    # the colour bleeds out under the outline, so that the edge never shows black
+    a = sheet[..., 3:4]
+    rgbm, w = sheet[..., :3].copy(), a.copy()                         # (the sheet's colour has its alpha multiplied in already)
+    for _ in range(6):
+        rgbm = rgbm + np.roll(rgbm, 1, 0) + np.roll(rgbm, -1, 0) + np.roll(rgbm, 1, 1) + np.roll(rgbm, -1, 1)
+        w = w + np.roll(w, 1, 0) + np.roll(w, -1, 0) + np.roll(w, 1, 1) + np.roll(w, -1, 1)
+    rgb = np.where(a > 1e-4, sheet[..., :3] / np.maximum(a, 1e-4), rgbm / np.maximum(w, 1e-6))        # stored with alpha multiplied in
+    img = np.concatenate([lin2s(rgb), np.clip(a, 0, 1)], -1)
+    pc, pd = out / f"leaf_{name}_{tag}_c.png", out / f"leaf_{name}_{tag}_d.png"
+    small = np.asarray(resized(Image.fromarray(np.round(np.clip(img, 0, 1) * 255).astype(np.uint8), "RGBA"), (size, size), Image.LANCZOS), np.float32) / 255
+    # and once more as stored (thin needles lose some to the smaller picture's edges): its sound cells' mean that of the fine sheet's
+    lin_small = np.concatenate([s2lin(small[..., :3]), small[..., 3:]], -1)
+    more = np.clip(mean_of(src[..., :4], S) / np.maximum(mean_of(lin_small, size // 4), 1e-4), 1.0, 1.25)
+    gain = gain * more
+    small[..., :3] = lin2s(np.clip(lin_small[..., :3] * more, 0, 1))
+    Image.fromarray(np.round(np.clip(small, 0, 1) * 255).astype(np.uint8), "RGBA").save(pc)
+    n = sheet[..., 4:6] / np.maximum(a, 1e-4)
+    nz = np.sqrt(np.clip(1 - (n ** 2).sum(-1), 0, 1))
+    det = np.stack([n[..., 0] * .5 + .5, n[..., 1] * .5 + .5, np.full(nz.shape, .5), np.zeros(nz.shape)], -1)
+    resized(Image.fromarray(np.round(np.clip(det, 0, 1) * 255).astype(np.uint8), "RGBA"), (size, size), Image.LANCZOS).save(pd)
+    info = dict(cover=round(float(np.mean(covers[:12])), 4), leaf_area=round(sound_alpha * lcell * wcell, 7), per_card=round(float(np.mean(counts[:12])), 1),
+                card=list(card), gain=np.round(gain, 3).tolist())
+    (out / f"leaf_{name}_{tag}.json").write_text(json.dumps(info))
+    return pc, pd, info

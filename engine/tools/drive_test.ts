@@ -7,15 +7,19 @@
  *   yield    the coupe standing in a lane of Columbus Avenue: the traffic queues behind it and never runs into it
  *   spread   the traffic over all it covers: the eye in the middle of each tile and going across; cars round it, none half a metre in another, a frame's step
  *   crash    into a house's wall at 40 km/h, square and at a slant: it stops at the wall, never goes through, and the slanting knock turns it
+ *   loading  towards a street still on its way (moves/short.ts) at 60 to 230 km/h with the gas held down, seen from as far as it looks and seen late: it slows
+ *            gently, stands a few metres short of it, never runs into the wall there (a tile that isn't there is one: where_tiles.ts merge())
  *   lap      round the block from where it waits (always the next turn right along the traffic's lanes), on the part's ground and its solid map, as fast as it
  *            goes without touching anything: lap time, the most g it pulls, how far it strays from the lanes
  *   time     how long a step takes (60 steps a second), and that it makes (next to) nothing new on the heap
- * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (with moves_coupe.far.bin: solid map and the ground grids); --data <moves.json>
+ * The scene folder gives ground.bin, moves_traffic.json (part traffic over the whole map has its lanes by tile, in moves_traffic.<i>_<j>.json beside it: the tests take
+ * those near where they drive) and moves_coupe.json (with moves_coupe.far.bin: solid map and the ground grids); --data <moves.json>
  * takes the coupe's data from elsewhere (a part not yet in the scene; its moves.far.bin beside it). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
  * 0.6 m, LAP_FREE=1 laps with nothing in the way, CRASH_DEBUG=1 prints each knock; TIME_GROUND=scene and TIME_SOLID=none time the step on the scene's ground or
  * without the solid map, TIME_PROFILE=1 lists where what a step makes new comes from, TIME_MARK=1 where each warm-up drive ends (all in one place, or the runs differ); SPREAD_DEBUG=1 prints where two cars of the traffic overlap.
  */
 import { readFileSync, existsSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import v8 from "node:v8";
@@ -25,6 +29,8 @@ import { fileURLToPath } from "node:url";
 import { Drive, type Controls, type Ground } from "../src/drive.ts";
 import { Solid, grid, unpack, type Heights, type Pack } from "../src/solid.ts";
 import { road } from "../src/road.ts";
+import { short, EASE } from "../src/moves/short.ts";
+import { merge } from "../src/where_tiles.ts";
 
 const args = process.argv.slice(2), opt = (k: string) => (args.includes(`--${k}`) ? args[args.indexOf(`--${k}`) + 1] : null), only = opt("only");
 const dir = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "scratch-ref/sf-drive/engine/scene/columbus12");
@@ -48,6 +54,11 @@ const sceneAt = (x: number, z: number): number => {
   return (floor[o] * (1 - u) + floor[o + 1] * u) * (1 - w) + (floor[o + 513] * (1 - u) + floor[o + 514] * u) * w;
 };
 const partGround: Ground = grids.length ? { grids, beyond: sceneAt } : scene;
+/** part traffic's data with the lanes within `reach` metres of the places in it (moves/traffic.ts inlineNear(): tile files, maybe gzipped, beside moves_traffic.json) */
+const trafficNear = async (file: string, places: number[][], reach = 700): Promise<unknown> => {
+  const tileOf = (key: string) => { const f = `${file.replace(/\.json$/, "")}.${key}.json`; return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : existsSync(`${f}.gz`) ? JSON.parse(gunzipSync(readFileSync(`${f}.gz`)).toString()) : null; };
+  return (await import("../src/moves/traffic.ts")).inlineNear(JSON.parse(readFileSync(file, "utf8")), tileOf, places, reach);
+};
 const DT = 1 / 60, G = 9.81, D = 180 / Math.PI;
 const input: Controls = { gas: 0, brake: 0, steer: 0, hand: 0 };
 const say = (name: string, ok: boolean, what: string) => console.log(`${ok ? "ok  " : "FAIL"} ${name.padEnd(7)} ${what}`);
@@ -141,7 +152,7 @@ if (want("yield")) {
   const file = join(dir, "moves_traffic.json");
   if (!existsSync(file)) say("yield", false, `no ${file}`);
   else {
-    const data = JSON.parse(readFileSync(file, "utf8")) as { paths: { id: number; pts: number[]; lane?: { street: string } }[] };
+    const data = await trafficNear(file, [[-204.7, 196.5]]) as { paths: { id: number; pts: number[]; lane?: { street: string } }[] };
     // the lane of Columbus Avenue that starts nearest to where lane 28 of ring A's traffic began (the ids change as the traffic grows)
     let lane = data.paths[0], best = 1e9;
     for (const p of data.paths) { const d = Math.hypot(p.pts[0] + 204.7, p.pts[1] - 196.5); if (p.lane?.street === "Columbus Avenue" && d < best) { best = d; lane = p; } }
@@ -184,10 +195,11 @@ if (want("spread")) {
   if (!existsSync(file)) say("spread", false, `no ${file}`);
   else {
     type Body = { body: string; whole?: string; length: number; width: number; front: number };
-    const data = JSON.parse(readFileSync(file, "utf8")) as { cars?: number; reach?: number; centre?: number[]; bodies: Body[]; paths: unknown[] };
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { cars?: number; reach?: number; tiles?: string[]; bodies: Body[]; paths?: unknown[] };
     const dims = new Map<string, number[]>();
-    for (const b of data.bodies) for (const m of [b.body, b.whole]) if (m) dims.set(m, [b.length / 2, (b.width ?? 1.8) / 2, b.front - b.length / 2]);
-    const start = (await import("../src/moves/traffic.ts")).default, N = data.cars ?? 48, R = data.reach ?? 384;
+    for (const b of raw.bodies) for (const m of [b.body, b.whole]) if (m) dims.set(m, [b.length / 2, (b.width ?? 1.8) / 2, b.front - b.length / 2]);
+    // the whole map's traffic keeps 90 cars (moves/traffic.ts), within 350 m of the eye; older data said how many and how far
+    const start = (await import("../src/moves/traffic.ts")).default, whole = !raw.paths, N = Math.min(raw.cars ?? (whole ? 90 : 48), 90), R = raw.reach ?? (whole ? 350 : 384);
     const box = new Float64Array(N * 6), on = new Uint8Array(N);
     const put = (slot: number, mesh: string | null, M: ArrayLike<number>): void => {
       if (slot >= N * 4 || slot % 4 || !mesh) return;
@@ -199,10 +211,15 @@ if (want("spread")) {
     // the tiles whose middle the traffic reaches (ring A's alone reached 250 m: only the middle one and its four neighbours)
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (Math.max(Math.abs(i), Math.abs(j)) * 256 <= R) runs.push({ name: `${i},${j}`, eye: () => [i * 256, 20, j * 256] });
     runs.push({ name: "across", eye: (t) => { const L = 2 * R - 60, u = (t * 15) % (2 * L); return [-R + 30 + (u < L ? u : 2 * L - u), 20, -60]; } });          // there and back
+    // over the whole map, a few more places: Union Square, the Financial District, Market and Octavia, the Mission, Noe Valley, Castro, Twin Peaks, the Inner Sunset
+    if (whole) for (const [i, j] of [[1, -3], [-1, -5], [4, -1], [-5, -9], [-10, -15], [-11, -14], [-14, -19], [-9, -9]]) runs.push({ name: `${i},${j}`, eye: () => [i * 256, 20, j * 256] });
+    let paths = 0;
     road.me.on = false;
     let ok = true, worstSep = 1e9, hits = 0, slowest = 0;
     const out: string[] = [], times: number[] = [];
     for (const r of runs) {
+      const data = await trafficNear(file, Array.from({ length: 13 }, (_, k) => { const e = r.eye(k * 5); return [e[0], e[2]]; })) as { paths: unknown[] };
+      paths = Math.max(paths, data.paths.length);
       const cars = start(data, () => 12);
       let T = 0, live = 0, frames = 0, nearest = 1e9, farthest = 0;
       for (let f = 0; f < 60 * 60; f++, T += DT) {
@@ -242,7 +259,7 @@ if (want("spread")) {
     const med = times[times.length >> 1] * 1000, p99 = times[Math.floor(times.length * 0.99)] * 1000;
     // the boxes go from mirror to mirror: on narrow lanes (Kearny's are 2.6 to 2.8 m apart) a bus and a car beside it touch by a few tens of centimetres at
     // heights where neither has anything; deeper than half a metre is a crash
-    say("spread", ok && worstSep > -0.5, `${N} places, ${data.paths.length} paths; ${out.join("; ")}; pairs of cars more than 30 cm into each other (mirror to mirror) ${hits} times (deepest ${(-Math.min(0, worstSep)).toFixed(2)} m); a frame's step ${med.toFixed(0)} us (half of them), ${p99.toFixed(0)} us (99 %), ${(slowest * 1000).toFixed(0)} us at most`);
+    say("spread", ok && worstSep > -0.5, `${N} places, up to ${paths} paths; ${out.join("; ")}; pairs of cars more than 30 cm into each other (mirror to mirror) ${hits} times (deepest ${(-Math.min(0, worstSep)).toFixed(2)} m); a frame's step ${med.toFixed(0)} us (half of them), ${p99.toFixed(0)} us (99 %), ${(slowest * 1000).toFixed(0)} us at most`);
   }
 }
 
@@ -287,14 +304,46 @@ if (want("crash")) {
   say("crash", ok, out.join("; "));
 }
 
+if (want("loading")) {
+  // flat ground; tile (0, 3) still on its way: its south edge at z = 640, an outline as high as anything there as where.worker.ts makes it
+  const wall = new Solid(null), EDGE = 640, out: string[] = [];
+  wall.take(merge([], [[0, 3]], [0, 0, -1, 3]));
+  let ok = true;
+  for (const [kmh, seen] of [[60, 0], [120, 0], [180, 0], [230, 0], [100, 120], [100, 60]]) {
+    const car = new Drive(flat, wall);
+    car.place(0, EDGE - 4000, 0);
+    // the street ahead is on its way from when it goes as fast as wanted (seen 0: from as far as the coupe looks; else from `seen` metres before the edge on)
+    let armed = false, t = 0, worst = 0, knock = 0, stood = NaN, slowFrom = NaN, fromV = 0;
+    const back: number[] = [];
+    const ahead = (_x: number, z: number, _ux: number, uz: number, most: number) => { const d = uz > 1e-6 ? (EDGE - z) / uz : Infinity; return armed && (!seen || d <= seen) && d <= most ? d : Infinity; };
+    for (; t < 300; t += DT) {
+      // the one who drives holds the speed wanted with the gas, and keeps the gas down once the street ahead is on its way
+      if (!armed && car.pose.kmh >= kmh && EDGE - car.pose.z < 3000) armed = true;
+      set(car.pose.kmh < kmh ? 1 : 0, 0, 0);
+      const c = short(car, input, ahead);
+      if (c && Number.isNaN(slowFrom)) { slowFrom = EDGE - (car.pose.z + car.layout.centre); fromV = car.pose.kmh; }
+      if (c) input.gas = 1;
+      car.step(DT, c ? short(car, input, ahead) ?? input : input);
+      knock = Math.max(knock, car.crash);
+      // how fast it slows, over a quarter of a second
+      back.push(car.pose.speed); if (back.length > 15) { const a = (back.shift()! - car.pose.speed) / (15 * DT); if (!Number.isNaN(slowFrom)) worst = Math.max(worst, a); }
+      if (armed && car.pose.speed < 0.05) { stood = EDGE - (car.pose.z + car.layout.centre + car.layout.size[2]); break; }
+    }
+    const good = knock === 0 && stood > 0.5 && stood < 8 && (seen ? true : worst < EASE * 1.6);
+    ok &&= good;
+    out.push(`${kmh} km/h${seen ? ` seen ${seen} m before` : ""}: slows from ${slowFrom.toFixed(0)} m at ${fromV.toFixed(0)} km/h, at most ${(worst / G).toFixed(2)} g, stands ${stood.toFixed(1)} m short${knock ? `, KNOCK ${knock.toFixed(1)} m/s` : ""}`);
+  }
+  say("loading", ok, out.join("; "));
+}
+
 if (want("lap")) {
   const file = join(dir, "moves_traffic.json");
   if (!existsSync(file) || !data?.start) say("lap", false, `no ${existsSync(file) ? dataFile : file}`);
   else {
     // the way: from the lane nearest the start, always the turn that bends furthest right, till it comes back to that lane
     type Path = { id: number; pts: number[]; lane?: { street: string; turns?: number[] }; turn?: { from: number; to: number; way: string } };
-    const T = JSON.parse(readFileSync(file, "utf8")) as { paths: Path[] }, byId = new Map(T.paths.map((p) => [p.id, p]));
-    const st = data.start, fwd = [Math.sin(st.yaw), Math.cos(st.yaw)];
+    const st = data.start, T = await trafficNear(file, [[st.x, st.z]], 1100) as { paths: Path[] }, byId = new Map(T.paths.map((p) => [p.id, p]));
+    const fwd = [Math.sin(st.yaw), Math.cos(st.yaw)];
     let first: Path | null = null, bestD = 1e9;
     for (const p of T.paths) {
       if (!p.lane) continue;

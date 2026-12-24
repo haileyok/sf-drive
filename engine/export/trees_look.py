@@ -4,7 +4,8 @@ them, the bark sets), next to the trees part props draws now. No graphics card.
   CUDA_VISIBLE_DEVICES= blender -b --factory-startup -P engine/export/trees_look.py -- out.png look.npz [look.npz ...] [--old tree_ficus.v0.glb ...]
         [--size 960x720] [--spp 48] [--views close,far]
 
-Each tree gets a column: close (3 m from the crown, eye 1.7 m) and far (40 m). A look.npz holds the pieces of trees_grow (material names as keys
+Each tree gets a column: close (3 m from the crown, eye 1.7 m) and far (40 m); also foot (1.6 m from the trunk, eye 1.5 m), walk (3.5 m),
+leaf, crown and up. A look.npz holds the pieces of trees_grow (material names as keys
 '<material>/<array>') and 'meta' (species, height).
 """
 import math
@@ -349,6 +350,14 @@ def main():
                 p = p - np.r_[u, 0] * .5
                 cam = np.r_[p[:2] + u * 2.5, max(1.7, p[2] - 1.0)]
                 shoot(tuple(cam), tuple(p), f, 35)
+            elif v == "foot":     # as one walks past it: 1.6 m from the trunk, eye 1.5 m, the trunk and the crown's underside over the walk
+                shoot((1.6 * .77, -1.6 * .64, 1.5), (0, 0, 2.3), f, 28)
+            elif v == "walk":     # 3.5 m off along the walk, eye 1.5 m: trunk, bark and the lowest leaves
+                shoot((3.5 * .77, -3.5 * .64, 1.5), (0, 0, 2.0), f, 35)
+            elif v == "crown":    # 9 m from the trunk, a little under the crown's top: the crown itself (a palm's, a tall tree's)
+                shoot((9 * .77, -9 * .64, max(1.7, h - 3.0)), (0, 0, max(1.0, h - 1.8)), f, 35)
+            elif v == "up":       # 18 m off on the walk, a long lens on the crown: as one sees it down a street
+                shoot((18 * .77, -18 * .64, 1.7), (0, 0, max(1.0, h - 2.0)), f, 85)
             else:
                 shoot((40 * .77, -40 * .64, 1.7), (0, 0, h * .5), f, 50)
             frames.append((f, label, v))

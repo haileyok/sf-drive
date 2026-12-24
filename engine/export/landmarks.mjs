@@ -15,7 +15,7 @@ const view = (T, at, n) => new T(bin.buffer.slice(bin.byteOffset + at, bin.byteO
 /** One part: the meshes given, with only the materials they use (renumbered), and the lights given. */
 function write(name, meshes, lights) {
   const part = new Part(name), pic = (ref) => (ref.startsWith('src:') ? part.picture(ref.slice(4), ref.slice(4).split('/').pop()) : part.picture(join(PREP, ref)));
-  const used = new Map(), own = (k) => { if (!used.has(k)) { const m = j.materials[k], out = { ...m }; if (m.color) out.color = pic(m.color); if (m.detail) out.detail = pic(m.detail); if (m.emissive) out.emissive = pic(m.emissive); used.set(k, part.material(out)); } return used.get(k); };
+  const used = new Map(), own = (k) => { if (!used.has(k)) { const m = j.materials[k], out = { ...m }; /* the lights across the bay: seven to sixteen km of sea air lie between (the engine's haze is thinner), and at a third of their light they keep their colours */ if (/^far /.test(m.name) && m.emit) out.emit = m.emit.map((v) => v * 0.3); if (m.color) out.color = pic(m.color); if (m.detail) out.detail = pic(m.detail); if (m.emissive) out.emissive = pic(m.emissive); used.set(k, part.material(out)); } return used.get(k); };
   let tris = 0;
   for (const m of meshes) {
     const a = { name: m.name, pos: view(Float32Array, m.pos, m.verts * 3), nrm: view(Float32Array, m.nrm, m.verts * 3), idx: view(Uint32Array, m.idx, m.tris * 3) };

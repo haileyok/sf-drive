@@ -1,19 +1,23 @@
 /** The page of the new engine: loads one scene, lets one walk through it, and gathers light while one stands still. */
+import { Glow } from "./glow";
 import { openCard, Renderer, usual, type View } from "./renderer";
 import { loadScene } from "./scene";
 import { Live } from "./live";
 import { Movers } from "./movers";
 import { MOST } from "./figures";
-import { Her } from "./her";
+import { Her, NEAR } from "./her";
 import { START } from "./start";
 import { fetchPacked } from "./packed";
 import { mark } from "./mark";
+import { bench } from "./bench";
 import { opening } from "./opening";
 import { sight } from "./sight";
 import { spent, timed } from "./gauge";
 import { coupe } from "./moves/coupe";
 import { road } from "./road";
 import { Sound } from "./sound";
+import { where } from "./where";
+import { Menu, eyeFor, startPlace, type Place } from "./places";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
@@ -29,17 +33,20 @@ async function main() {
   const named = q.get("scene"), base = named ? (named.includes("/") ? named : `scene/${named}`) : import.meta.env.PROD ? "columbus" : "scene/columbus", t0 = performance.now();
   // the programs are compiled while the city comes over the line
   const families = await fetch(`${base}/families.json`).then((r) => (r.ok ? (r.json() as Promise<string[]>) : Promise.reject())).catch(async () => ((await (await fetchPacked(`${base}/scene.json`)).json()) as { families: string[] }).families), r = new Renderer(device, families); let ready = false; let share = 0;
-  const live = new Live(r), programs = Promise.all([r.start(() => undefined), live.start()]).then(() => { ready = true; }), scene = await loadScene(device, base, (s, w) => { share = s; bar(s * 0.97, w); }); r.place(scene); void share;
-  if (!ready) bar(0.98, "programs"); await programs;
+  const live = new Live(r), programs = Promise.all([r.start(() => undefined), live.start()]).then(() => { ready = true; }), scene = await loadScene(device, base, (s, w) => { share = s; bar(s * 0.97, w); }); await Promise.race([r.made, programs]); r.place(scene); void share;
+  if (!ready) bar(0.98, "programs"); await programs; if (q.has("still") || q.has("means")) await live.full; void (q.has("means") ? live.findMeans(true) : live.full.then(() => live.findMeans())).catch((e: Error) => console.error("the materials' colours:", e.message));
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");
   const size = () => { /* more than 4K the browser enlarges: there the card's time is better spent on traced pixels */ const f = Math.min(1, Math.sqrt(num("pixels", 6e6) / Math.max(1, innerWidth * innerHeight * devicePixelRatio ** 2))) * devicePixelRatio, w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * f) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * f); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);
-  const v: View = { ...usual, x: num("x", START.x) - ORIGIN[0], z: num("z", START.z) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", START.yaw), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
-  const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1); live.whole = !q.has("splat");
+  const v: View = { ...usual, x: num("x", START.x) - ORIGIN[0], z: num("z", START.z) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", START.yaw), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.15) };
+  // the ground and walls of the tiles round one, for her and the coupe (where.ts), if the scene has them; `?at=` (places.ts) says where the coupe waits
+  const tiles = await where.start(base); if (tiles) where.update(v.x, v.z); const spot = startPlace()?.car; if (spot) coupe.wait(spot[0] - ORIGIN[0], spot[1] - ORIGIN[2], (spot[2] * Math.PI) / 180);
+  if (!q.has("noglow")) { live.glow = new Glow(r); setTimeout(() => void live.glow!.start(base).catch((e: Error) => console.error("the far lamps:", e.message)), still ? 0 : 2500); } const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1); live.whole = !q.has("splat");
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
-  /** height of the ground, scene coordinates */
-  const ground = (x: number, z: number) => {
+  /** height of the ground, scene coordinates: the tiles' where they are there, else the scene's round the block, else the last found */
+  let lastGround = 0; const ground = (x: number, z: number) => {
+    if (tiles) { const h = where.height(x, z); if (h === h) return (lastGround = h); if (Math.abs(x) > 510 || Math.abs(z) > 510) return lastGround; }
     const a = Math.min(511.99, Math.max(0, x / 2 + 256)), b = Math.min(511.99, Math.max(0, z / 2 + 256)), i = Math.floor(a), k = Math.floor(b) * 513 + i, u = a - i, w = b - Math.floor(b);
     return (floor[k] * (1 - u) + floor[k + 1] * u) * (1 - w) + (floor[k + 513] * (1 - u) + floor[k + 514] * u) * w;
   };
@@ -50,16 +57,18 @@ async function main() {
   if (her) {
     const a = (v.yaw * Math.PI) / 180; her.place(v.x + Math.sin(a) * 3 + Math.cos(a) * 0.6, v.z + Math.cos(a) * 3 - Math.sin(a) * 0.6, a);
     movers.guest = (put, dt) => {
-      const R = road.her; R.on = !coupe.driving; if (coupe.driving) return; const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
+      const R = road.her; R.on = !coupe.driving; if (coupe.driving) return; if (!where.open(her.x, her.z)) { her.put(put, MOST - 1); return; } /* she waits for the ground under her */ const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
       if (c && k < S.cars.length / 8) { const p = c.pose, L = c.layout, s = Math.sin(p.yaw), q = Math.cos(p.yaw), o = k * 8; S.cars[o] = p.x + s * L.centre; S.cars[o + 1] = p.z + q * L.centre; S.cars[o + 2] = L.size[2]; S.cars[o + 3] = L.size[0]; S.cars[o + 4] = q; S.cars[o + 5] = s; S.cars[o + 6] = 0; S.cars[o + 7] = 0; S.carCount = k + 1; }
       her.step(dt, walk); her.put(put, MOST - 1); S.carCount = k; R.x = her.x; R.z = her.z; R.hx = Math.sin(her.yaw); R.hz = Math.cos(her.yaw); R.v = her.speed; R.vx = R.hx * her.speed; R.vz = R.hz * her.speed;
     };
   }
+  if (tiles && (Math.abs(v.x) > 500 || Math.abs(v.z) > 500)) await where.settle(v.x, v.z);      // elsewhere than round the first view nobody knows how high the ground is before its tile has come
   let eye = num("eye", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const stream = scene.stream;
   const api = {
-    sight: async (rounds: number) => { r.look(v); await stream!.settle([0, v.y, 0]); return sight(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), stream!.block, rounds); },
+    /** the colour of every material on the whole (wgsl/means.wgsl), for tools/matmeans.mjs */ matmeans: async () => { const n = scene.json.materials.length, size = n * 128, b = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), e = device.createCommandEncoder(); e.copyBufferToBuffer(scene.words, scene.at.mats * 16, b, 0, size); device.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ); const u = new Uint32Array(b.getMappedRange()); return Array.from({ length: n }, (_, k) => u[k * 32 + 19]); },
+    sight: async (at: [number, number], eyes: string, rounds: number) => { const b = Uint8Array.from(atob(eyes), (c) => c.charCodeAt(0)); v.x = at[0]; v.z = at[1]; r.look(v); await stream!.settle([at[0], v.y, at[1]]); return sight(r, new Float32Array(b.buffer), [at[0] - 128, at[1] - 128, at[0] + 128, at[1] + 128], rounds); },
     stream, coupe, opening: async (rounds: number, stray?: number, light?: number, round?: number) => { r.look(v); await stream!.settle([v.x, v.y, v.z]); for (let k = 0, t0 = performance.now(); performance.now() - t0 < 40000 && !(k > 60 && scene.pictures!.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } return opening(r, stream!, v, rounds, stray, light, round); },
     /** what is on the screen just now */ now: async () => { const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.93 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); },
     v, r, errors, live, movers, her, walk, mark: async (rounds: number) => { r.look(v); return mark(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), rounds); },
@@ -110,8 +119,8 @@ async function main() {
   const cost = () => live.times.all ?? (live.frame > 20 ? waited / Math.max(1, busy + 1) : 0);
   /** fewer pixels, and with them fewer rays for the light from everywhere */
   const thrifty = () => { if (!q.has("thrift")) live.thrift = live.share > 0.57 ? 1 : live.share > 0.33 ? 2 : 4; }; thrifty();
-  const suit = () => {
-    const t = cost(), g = goal(), now = live.share; if (fixed || reference || !t || ++since < (t > g * 1.6 ? 25 : t > g || settled < 3 ? 70 : 240)) return; since = 0;
+  let benching = false; const suit = () => {
+    const t = cost(), g = goal(), now = live.share; if (benching || fixed || reference || !t || ++since < (t > g * 1.6 ? 25 : t > g || settled < 3 ? 70 : 240)) return; since = 0;
     // some two fifths of what the smallest picture costs doesn't depend on how many pixels it has
     const least = t / (0.4 + 0.6 * (now / FLOOR) ** 2); if (now < FLOOR + 0.01 && t > span() * 0.95 && span() < 32) { slower++; live.times = {}; return; } if (slower && least < (span() - beat) * 0.75) { slower--; live.times = {}; return; }
     if (t < g * 1.1 && t > g * 0.8) { settled++; return; } const next = Math.max(FLOOR, Math.min(0.8, Math.round(FLOOR * Math.sqrt(Math.max(1, (g / least - 0.4) / 0.6)) * 40) / 40)); if (Math.abs(next - now) > 0.02) { live.share = next; live.times = {}; thrifty(); } else settled++;
@@ -121,6 +130,20 @@ async function main() {
   const sound = new Sound(); addEventListener("keydown", (e) => { if (e.code === "KeyM" && !e.repeat) { sound.on = !sound.on; note = sound.on ? "sound on" : "sound off"; setTimeout(() => { note = ""; }, 1500); } });
   let note = "", padY = false; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; held(); if (coupe.driving) document.exitPointerLock(); else if (her && !free) { const p = car.pose, s = Math.sin(p.yaw), c = Math.cos(p.yaw); begun = true; her.place(p.x - c * 1.55 - s * 0.2, p.z + s * 1.55 - c * 0.2, p.yaw); } else { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
+  // T: the list of known places (places.ts); one goes there on foot, the coupe waits in a lane near by. Until the tiles there have come, they are what is asked for
+  let going: { x: number; z: number } | null = null;
+  const go = async (p: Place) => {
+    const x = p.x - ORIGIN[0], z = p.z - ORIGIN[2], e = eyeFor(p); going = { x, z }; coupe.driving = false; keys.clear(); note = `to ${p.title}`;
+    where.update(x, z); await where.settle(x, z); going = null;
+    const c = p.car ? { x: p.car[0] - ORIGIN[0], z: p.car[1] - ORIGIN[2], yaw: (p.car[2] * Math.PI) / 180 } : coupe.home; if (c) coupe.wait(c.x, c.z, c.yaw);
+    v.x = e.x - ORIGIN[0]; v.z = e.z - ORIGIN[2]; v.yaw = p.yaw; v.pitch = 2; v.fov = usualFov; eye = 1.7; v.y = ground(v.x, v.z) + eye; blend = 1;
+    if (her) { her.place(x, z, (p.yaw * Math.PI) / 180); free = false; begun = true; }
+    const u = new URL(location.href); for (const k of ["x", "y", "z", "yaw", "pitch"]) u.searchParams.delete(k); u.searchParams.set("at", p.key); history.replaceState(null, "", u);
+    setTimeout(() => { note = ""; }, 1500);
+  };
+  new Menu((p) => void go(p));
+  /** where the one who plays is, and how fast: the coupe, her, or the camera by itself */
+  const player = (): [number, number, number, number] => { const c = coupe.car; if (going) return [going.x, going.z, 0, 0]; if (coupe.driving && c) return [c.pose.x, c.pose.z, c.vx, c.vz]; if (onFoot()) return [her!.x, her!.z, her!.vx, her!.vz]; return [v.x, v.z, 0, 0]; };
   let ticked = performance.now(); const frame = (now: number) => {
     requestAnimationFrame(frame); const gap = now - ticked; ticked = now; if (gap > 3 && gap < 40) { beats.push(gap); if (beats.length === 60) { beat = beats.sort((a, b) => a - b)[25]; beats.length = 0; } }
     if (now - last < (every() - 0.5) * beat || busy > (cost() > span() ? 0 : 1)) return; busy++; drawn++; const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
@@ -132,19 +155,23 @@ async function main() {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
+    if (tiles) { const [px, pz, pvx, pvz] = player(); where.update(px, pz, pvx, pvz); }
     if (!reference) { road.view.dx = Math.sin((v.yaw * Math.PI) / 180); road.view.dz = Math.cos((v.yaw * Math.PI) / 180); timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
+    live.near = coupe.driving ? coupe.car!.shot.near ?? 0.05 : onFoot() ? (begun ? her!.shot.near ?? NEAR : NEAR) : 0.05;
     if (stream) { stream.lines = live.h; const P = scene.pictures; if (P && drawn % 30 === 0) { const l = stream.left(); P.cap = !stream.slow ? 4096 : l.near + l.fine > 1e6 ? 512 : l.all > 2e7 ? 1024 : 4096; P.many = stream.slow ? 3 : 10; } }
     if (stream) stream.spare = Math.min(3.5, span() * 0.72 - cost());      // a card with time to spare takes in more
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (sound.on) timed("sound", () => sound.step(dt, [v.x, v.y, v.z], v.yaw, coupe.driving ? coupe.car : null, road, { hour: v.hour, mist: v.mist, rain: v.wet, wind: 3, foot: onFoot() ? her!.foot : 0 }));
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;
-    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out, M sound  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  ${onFoot() ? "W A S D walk, Shift runs, click and move the mouse to look, V camera by itself" : `W A S D walk, Shift fast, drag to look${her ? ", V back to her" : ""}`}, wheel for the hour, F into the red coupe, M sound, R for the reference`;
+    /* a street ahead still on its way: the coupe slows for it (coupe.ts short()), she stops at its edge */ const held = tiles && (coupe.driving ? coupe.held : onFoot() && [[6, 0], [-6, 0], [0, 6], [0, -6]].some(([a, b]) => where.loading(her!.x + a, her!.z + b))) ? "the street ahead is still loading  ·  " : "";
+    $("info").textContent = note ? note : held + (coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out, M sound  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  ${onFoot() ? "W A S D walk, Shift runs, click and move the mouse to look, V camera by itself" : `W A S D walk, Shift fast, drag to look${her ? ", V back to her" : ""}`}, wheel for the hour, F into the red coupe, M sound, R for the reference`);
   };
   r.play(); if (scene.pictures) scene.pictures.hurry = false; requestAnimationFrame(frame);
   // tells the server how it runs here: numbers only. Frames that came late are listed with what was done in them, and a very late one is told at once
   const paces: number[] = [], slow: Record<string, number>[] = []; let lastT = performance.now(), cried = 0;
   const tick = () => { const now = performance.now(), ms = now - lastT; lastT = now; requestAnimationFrame(tick); if (document.hidden) return; paces.push(ms); if (ms > 45) { slow.push({ ms: Math.round(ms), card: Math.round(waited), ...Object.fromEntries(Object.entries(spent).filter(([, t]) => t > 1).map(([k, t]) => [k, Math.round(t)])), left: Math.round(stream ? stream.left().all / 1e6 : 0), pics: scene.pictures?.left ?? 0 }); if (ms > 400 && now - cried > 4000) { cried = now; pace("engine-slow"); } } for (const k in spent) delete spent[k]; }; tick();
   const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }), keepalive: true }).catch(() => undefined); };
+  if (q.has("bench")) void (async () => { const say = (t: string) => { note = t; }; say("waiting until the city is there"); while (stream && (stream.left().all > 1e5 || !stream.drawn.units)) await new Promise((g) => setTimeout(g, 500)); await new Promise((g) => setTimeout(g, 3000)); benching = true; await bench(r, live, say, (w, d) => tell(w, d)).catch((e: Error) => { say(`measuring failed: ${e.message}`); tell("engine-bench", { failed: e.message }); }); benching = false; setTimeout(() => { note = ""; }, 8000); })();
   const L = adapter.limits; tell("engine-start", { loaded: Math.round(performance.now() - t0), card: `${adapter.info.vendor} ${adapter.info.architecture}`, size: [canvas.width, canvas.height], limits: { sampled: L.maxSampledTexturesPerShaderStage, storage: L.maxStorageBuffersPerShaderStage, binding: L.maxStorageBufferBindingSize, buffer: L.maxBufferSize }, features: [...adapter.features].join(" "), trouble: (movers.trouble) || live.trouble, errors });
   // how fast this browser runs plain script: some do without a compiler
   let x = 0; const t1 = performance.now(); for (let i = 0; i < 1e6; i++) x = (x * 31 + i) % 1000003; const script = Math.round((performance.now() - t1) * 10) / 10 + (x < 0 ? 1 : 0);

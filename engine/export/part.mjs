@@ -1,5 +1,5 @@
 /** Writes one part of the scene in the format of engine/CONTRACT.md. Used by every exporter. */
-import { mkdirSync, writeFileSync, renameSync, existsSync, copyFileSync, rmSync, openSync, writeSync, closeSync } from 'node:fs';
+import { mkdirSync, writeFileSync, renameSync, existsSync, copyFileSync, linkSync, rmSync, openSync, writeSync, closeSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -22,9 +22,11 @@ export const tileBox = (i, j) => [830 + 256 * i - 128, 2135 + 256 * j - 128, 830
 const bytes = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
 export class Part {
-  constructor(name) {
+  /** `root`: the folder of parts it goes to (one that is the same in both finishes, as part traffic, takes FINE_PARTS) */
+  constructor(name, root = PARTS) {
     this.name = name;
-    this.dir = join(PARTS, `${name}.new`);
+    this.root = root;
+    this.dir = join(root, `${name}.new`);
     rmSync(this.dir, { recursive: true, force: true });
     mkdirSync(join(this.dir, 'tex'), { recursive: true });
     this.fd = openSync(join(this.dir, 'part.bin'), 'w');
@@ -46,7 +48,8 @@ export class Part {
   /** Copies a picture into the part, once, and returns its name there. */
   picture(file, as = basename(file)) {
     const key = `${file}>${as}`;
-    if (!this.known.has(key)) { copyFileSync(file, join(this.dir, 'tex', as)); this.known.set(key, `tex/${as}`); }
+    // a hard link where it can be (the same library pictures are in every tile's part; their files are only ever written anew, never changed in place)
+    if (!this.known.has(key)) { const to = join(this.dir, 'tex', as); try { linkSync(file, to); } catch { copyFileSync(file, to); } this.known.set(key, `tex/${as}`); }
     return this.known.get(key);
   }
   /** The same for a picture that lies in memory, already encoded (from a GLB). */
@@ -80,7 +83,7 @@ export class Part {
     if (this.recs.length) this.json.records = { count: this.recs.length / 4, offset: this.put(Uint32Array.from(this.recs)) };
     closeSync(this.fd);
     writeFileSync(join(this.dir, 'part.json'), JSON.stringify(this.json));
-    const to = join(PARTS, this.name), old = join(PARTS, `${this.name}.old`);
+    const to = join(this.root, this.name), old = join(this.root, `${this.name}.old`);
     rmSync(old, { recursive: true, force: true });
     if (existsSync(to)) renameSync(to, old);
     renameSync(this.dir, to);

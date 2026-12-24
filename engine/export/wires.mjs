@@ -17,18 +17,22 @@
  *    weatherheads, and telephone drops; in Chinatown the cables from wall to wall across the alleys.
  *   SF_TILE=0,-1 node engine/export/wires.mjs
  * Tubes of 8 sides in the tiles, 4 in far (and there no brackets and masts).
+ *
+ * The plain finish for any tile of the whole map (SF_FINISH=plain, SF_TILE=i,j or SF_TILES="i,j ..."): wires_plain.mjs.
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { Part, ORIGIN } from './part.mjs';
+import { Part, ORIGIN, FINISH } from './part.mjs';
 import { groundAt } from './props_ground.mjs';
 
+const PLAIN = FINISH === 'plain';
+if (PLAIN) await import('./wires_plain.mjs');
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const PLAN = process.env.SF_WIRES_PLAN ?? join(homedir(), 'scratch-ref/sf-drive/work/props/wires/plan.json');
 const MODE = process.env.SF_TILE, FAR = MODE === 'far', CELL = MODE && !FAR ? MODE.split(',').map(Number) : null;
-if (MODE && !FAR && (CELL.length !== 2 || !CELL.every(Number.isInteger))) throw new Error(`SF_TILE=${MODE}: i,j or far`);
+if (!PLAIN && MODE && !FAR && (CELL.length !== 2 || !CELL.every(Number.isInteger))) throw new Error(`SF_TILE=${MODE}: i,j or far`);
 const BASE = arg('part', 'wires'), NAME = !MODE ? BASE : FAR ? `${BASE}@far` : `${BASE}@${CELL[0]}_${CELL[1]}`;
 const TILE = 256, BLOCK = [700, 2010, 960, 2260], REACH = [25, 120, 400], SIDES = [8, 6, 4];
 const away = (x, z) => Math.hypot(Math.max(BLOCK[0] - x, 0, x - BLOCK[2]), Math.max(BLOCK[1] - z, 0, z - BLOCK[3]));
@@ -75,8 +79,8 @@ function linesOf(i, j) {
 
 // ---------------------------------------------------------------- what each wire is, from how thick wires.py made it
 
-const part = new Part(NAME);
-const M = {
+const part = PLAIN ? null : new Part(NAME);
+const M = PLAIN ? {} : {
   // hard-drawn copper, dark brown above; underneath the trolley poles' shoes keep a strip of it bright (vertex tint)
   contact: part.material({ name: 'contact wire', base: [0.85, 0.57, 0.45], rough: 0.4, metal: 1 }),
   span: part.material({ name: 'span wire', base: [0.34, 0.34, 0.33], rough: 0.6, metal: 1 }),
@@ -86,7 +90,7 @@ const M = {
   porcelain: part.material({ name: 'insulator', base: [0.56, 0.55, 0.52], rough: 0.3, metal: 0 }),
   strain: part.material({ name: 'strain insulator', base: [0.11, 0.08, 0.06], rough: 0.4, metal: 0 }),
 };
-if (MODE) Object.assign(M, {
+if (MODE && !PLAIN) Object.assign(M, {
   zinc: part.material({ name: 'galvanised steel', base: [0.55, 0.56, 0.56], rough: 0.5, metal: 1 }),
   bronze: part.material({ name: 'bronze fitting', base: [0.5, 0.36, 0.24], rough: 0.55, metal: 1 }),
   conduit: part.material({ name: 'painted conduit', base: [0.46, 0.45, 0.42], rough: 0.65, metal: 0 }),
@@ -212,7 +216,7 @@ function hash(...a) {
 
 const km = new Map(), bump = (k, v = 1) => km.set(k, (km.get(k) ?? 0) + v);
 
-if (!MODE) block(); else tiles();
+if (!PLAIN) { if (!MODE) block(); else tiles(); }
 
 /** Round the block: the wires of the round's tiles there, as lines with a radius at each point. */
 function block() {

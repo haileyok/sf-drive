@@ -6,7 +6,7 @@ import { AtmosphereModel, RB } from "../../src/core/atmosphere";
 import tablesUrl from "../../src/core/atmosphere.bin?url";
 import { shared } from "./programs";
 import { AIR, placeLights, type Scene } from "./scene";
-import { burning, type Burning } from "./burning";
+import { burning, nearby, type Burning, type Lamps } from "./burning";
 import type { Job } from "./tree.worker";
 import { moonAt, sunAt } from "./sun";
 
@@ -53,10 +53,10 @@ const q = new URLSearchParams(location.search);
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(100); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(132); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyMaps?: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private skyNoise!: GPUComputePipeline; private skyWeather!: GPUComputePipeline;
   private skyDraw: GPUBindGroup[] = []; private skyWeatherGroup!: GPUBindGroup; private skyNoiseGroup!: GPUBindGroup; private skyU = new Float32Array(28); private skyCur = 0; private skyTile = 0; private skyTimes = [0, 0, 0]; private skyClock = 0; private skyDt = 1 / 60; private skyWeatherKey = ""; private tables!: GPUBuffer; private path!: GPUComputePipeline;
-  g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
+  g0!: GPUBindGroup; /** the same with `words` for writing (wgsl/means.wgsl) */ g0b!: GPUBindGroup; l0b!: GPUBindGroupLayout; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
   /** node at which rays begin, number of the first moving instance, how many lamps move, number of the first of them */ begin: [number, number, number, number] = [0, 0xffffffff, 0, 0];
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
@@ -64,12 +64,14 @@ export class Renderer {
   private postN = 0; private postBufs: GPUBuffer[] = [];
   scene!: Scene;
   constructor(readonly device: GPUDevice, readonly families: string[]) {
+    this.made = new Promise((g) => { this.isMade = g; });
     const d = device, C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))].map((e) => ({ ...e, visibility: C | V | F })) });
-    const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
-    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
+    const l1 = d.createBindGroupLayout({ entries: ([{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: { viewDimension: "2d-array" } }, { binding: 16, visibility: C, sampler: {} }, { binding: 17, visibility: C, texture: {} }, { binding: 18, visibility: C, texture: {} }] as GPUBindGroupLayoutEntry[]).map((e) => ({ ...e, visibility: C | F })) });
+    const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2; this.l0b = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4].map((b) => buf(b, "read-only-storage")), buf(5, "storage")] });
   }
 
+  /** the buffers and maps that `place` binds are there; the programs may still be on their way */ made!: Promise<void>; private isMade!: () => void;
   async start(say: (s: string) => void) {
     const d = this.device; say("sky");
     this.model = new AtmosphereModel(1, new Float32Array(await (await fetch(tablesUrl)).arrayBuffer()));
@@ -81,7 +83,7 @@ export class Renderer {
     const shape = cube(NOISE[0]), detail = cube(NOISE[1]), weather = d.createTexture({ label: "weather", size: [WEATHER, WEATHER], format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
     const rep = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
     this.envBuf = d.createBuffer({ size: this.env.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
+    this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" }); this.isMade();
     const C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     say("programs");
     [this.skyPipe, this.skyNoise, this.skyWeather] = await Promise.all([pipeline(d, "sky", skyCode, "main"), pipeline(d, "sky noise", skyCode, "noise"), pipeline(d, "weather", skyCode, "weather")]);
@@ -101,13 +103,15 @@ export class Renderer {
   /** The city has come: what the programs read is bound to them. */
   place(s: Scene) {
     this.scene = s; this.begin[0] = s.top;
+    if (s.stream) { for (const [l, at] of s.lampTiles ?? []) this.moreLamps(l, at); s.stream.lamps = (l, at) => this.moreLamps(l, at); }
     const d = this.device, res = (b: GPUBuffer) => ({ buffer: b });
     this.g0 = d.createBindGroup({ layout: this.l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
+    this.g0b = d.createBindGroup({ layout: this.l0b, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
     const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
     const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
     const chance = d.createTexture({ label: "chance", size: [256, 256], format: "rg8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), dice = new Uint8Array(65536), two = new Uint8Array(131072); { let x = 0x9e3779b9; for (let i = 0; i < 65536; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; dice[i] = x >>> 24; } for (let y = 0; y < 256; y++) for (let k = 0; k < 256; k++) { two[(y * 256 + k) * 2] = dice[y * 256 + k]; two[(y * 256 + k) * 2 + 1] = dice[((y + 17) & 255) * 256 + ((k + 37) & 255)]; } }
     d.queue.writeTexture({ texture: chance }, two, { bytesPerRow: 512 }, [256, 256]);
-    this.g1 = d.createBindGroup({ layout: this.l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyMaps!.createView({ dimension: "2d-array" }) }, { binding: 16, resource: round }, { binding: 17, resource: chance.createView() }] });
+    const bound = (afar: GPUTexture) => d.createBindGroup({ layout: this.l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyMaps!.createView({ dimension: "2d-array" }) }, { binding: 16, resource: round }, { binding: 17, resource: chance.createView() }, { binding: 18, resource: afar.createView() }] }); this.g1 = bound(this.afar ?? d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING })); this.lampsAfar = (map) => { this.afar = map; this.envU[95] = 1; this.g1 = bound(map); this.last = ""; };
   }
   /** The slow renderer that shows how good it can look; compiled when somebody asks for it. */
   async reference() { this.path ??= await pipeline(this.device, "paths", shared(this.families) + "\n" + pathCode, "main", this.device.createPipelineLayout({ bindGroupLayouts: [this.l0, this.l1, this.l2] })); }
@@ -130,7 +134,7 @@ export class Renderer {
     this.late = false; if (this.found) { this.lamps = placeLights(this.device, this.scene, this.found); this.found = null; this.lampHour = ++this.lampTimes; }
     if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) {
       const at: [number, number, number] = [v.x, v.z, v.hour];
-      if (!this.aside || !this.lampTimes) { this.lamps = placeLights(this.device, this.scene, burning(this.scene.lamps, v.hour, this.night, [v.x, v.z])); this.lampAt = at; this.lampHour = ++this.lampTimes; }
+      if (!this.aside || !this.lampTimes) { this.lamps = placeLights(this.device, this.scene, burning(nearby([{ lamps: this.scene.lamps }, ...this.tileLamps], [v.x, v.z]), v.hour, this.night, [v.x, v.z])); this.lampAt = at; this.lampHour = ++this.lampTimes; }
       else if (this.seeking) this.late = true; else { this.seeking = true; this.lampAt = at; this.aside.postMessage({ hour: v.hour, night: this.night, eye: [v.x, v.z] } satisfies Job); }
     }
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
@@ -138,14 +142,14 @@ export class Renderer {
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
     u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
     this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air], 84); u[87] = q.has("nomasks") ? 0 : s.at.masks;
-    e.set([v.hour, this.night, v.wet, 0, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
+    e.set([v.hour, this.night, v.wet, this.clock, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];
 
   /** The sky's numbers for sky.wgsl: sun, moon, cloud, night, more (kind, seconds of drift, mist, hour), tile, mixer. */
   private skyNumbers(v: View, seconds: number) {
     const s = this.sun, m = moonAt(v.hour), k = this.night, u = this.skyU;
-    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.011 * k, 0.0088 * k, 0.0075 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? -1, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
+    u.set([...s, 0, ...m.dir, m.lux, v.cloud, 1.3, 1.1, 7.3, 0.11 * k, 0.094 * k, 0.09 * k, k > 0.5 ? (k - 0.5) * 2 : 0, v.kind ?? -1, seconds, v.mist, v.hour, 0, 0, 0, 0, 1, 0, 0, 0]);
   }
   /** tile: the first tile of this frame, tiles in a row, their size (0: the whole map at once); mixer.x: tiles in a round */
   private skyTileInfo(first: number, size: number) { const t = new Uint32Array(this.skyU.buffer, 80, 4); t.set([first, SKY_TX, size, 0]); this.skyU[24] = SKY_TILES; }
@@ -153,7 +157,7 @@ export class Renderer {
    * the one shown and from that to the newer's, and the height at which they move the clouds (0: not at all) */
   private skyShown(older: number, newer: number, f: number, back: number, ahead: number) {
     const v = this.view, kind = v.kind ?? -1, k = Math.min(3, Math.max(0, kind)), i = Math.min(2, Math.floor(k)), km = kind < 0 ? 4.5 : SKY_DRIFT_KM[i] + (SKY_DRIFT_KM[i + 1] - SKY_DRIFT_KM[i]) * (k - i);
-    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, 0, 0], 92);
+    this.env.set([f, back, ahead, v.cloud > 0 ? km : 0], 88); this.envU.set([older, newer, this.scene?.stream?.means ?? 0, this.afar ? 1 : 0], 92);
   }
 
   /** Draws the whole sky anew (the weather map first if cover or kind changed): when the hour, the cloud or the mist are set. */
@@ -166,8 +170,8 @@ export class Renderer {
     const c = this.skyCur, p = enc.beginComputePass(); p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[c]); p.dispatchWorkgroups(SKY[0] / 8, SKY[1] / 8); p.end();
     for (const k of [1, 2]) enc.copyTextureToTexture({ texture: this.skyMaps!, origin: [0, 0, c] }, { texture: this.skyMaps!, origin: [0, 0, (c + k) % 3] }, [SKY[0], SKY[1], 1]);   // all three: the lowest row of tiles is drawn only here
     d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0; this.skyShown(c, (c + 1) % 3, 1, 0, 0);
-    const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
-    this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
+    const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) { a[c] += (h[c] * 128000) / 8; this.env[100 + i * 4 + c] = h[c] * 128000 + [0.17, 0.146, 0.14][c] * k; } }
+    this.air = [a[0] + 0.17 * k, a[1] + 0.146 * k, a[2] + 0.14 * k];
   }
 
   /** While one plays: lets the clouds drift. Each frame a few tiles of the next map are drawn (for a moment one round of tiles ahead); the readers
@@ -187,7 +191,8 @@ export class Renderer {
   }
 
   /** While one plays, a worker looks for the lamps round here, and they burn a few pictures later. */
-  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); void this.scene.lampsLater?.then((l) => { this.scene.lamps = l; w.postMessage({ lamps: l } satisfies Job); this.lampAt = [NaN, 0, NaN]; }); }
+  play() { if (this.aside) return; const w = (this.aside = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })); w.onmessage = (e: MessageEvent<Burning>) => { this.found = e.data; this.seeking = false; }; w.postMessage({ lamps: this.scene.lamps } satisfies Job); for (const l of this.tileLamps) w.postMessage(l satisfies Job); void this.scene.lampsLater?.then((l) => { this.scene.lamps = l; w.postMessage({ lamps: l } satisfies Job); this.lampAt = [NaN, 0, NaN]; }); }
+  private tileLamps: Lamps[] = []; /** A tile of the city has come: its lamps. */ moreLamps(lamps: Float32Array<ArrayBuffer>, at: [number, number]) { this.tileLamps.push({ lamps, at }); this.aside?.postMessage({ lamps, at } satisfies Job); this.lampAt = [NaN, 0, NaN]; this.late = true; }
   private aside: Worker | null = null; private found: Burning | null = null; private seeking = false; private late = false;
   /** another number whenever the list of lamps is another */
   get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;
@@ -217,7 +222,8 @@ export class Renderer {
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
     const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
-  /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
+  /** the map of the far street lamps' light (src/glow.ts), and how it is brought in */ private afar: GPUTexture | null = null; lampsAfar: (map: GPUTexture) => void = (map) => { this.afar = map; }; /** 0 by day, 1 by night */ get dark() { return this.night; }
+  /** seconds that what moves has been moving (movers.ts): the clock of the signals */ clock = 0; /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;

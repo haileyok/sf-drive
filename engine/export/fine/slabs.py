@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from geo import polys, triangulate
+from geo import polys, rng_at, triangulate
 
 S = 0.9144          # 3 ft
 W = 0.009           # width of a joint
@@ -47,8 +47,9 @@ def regions(comp, R):
     if not pts:
         return {}
     P = np.concatenate(pts)
+    P, first = np.unique(np.round(P, 6), axis=0, return_index=True)     # (a run that two rings share gives its points twice)
+    lab = np.array(lab)[first]
     cells = np.array(shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(P), extend_to=comp.envelope.buffer(20), ordered=True)))
-    lab = np.array(lab)
     out = {}
     for k in np.unique(lab):
         g = shapely.intersection(shapely.union_all(cells[lab == k]), comp)
@@ -186,8 +187,9 @@ def crack(pieces, tk, trees, rng, near=0.5, far=0.03):
     trees, lift, _ = reach(trees)
     for p in pieces:
         c = np.asarray(p.centroid.coords[0])
+        rng = rng_at(11, c)
         d, k = tk.query(c) if tk is not None else (np.inf, 0)
-        if p.area < 0.25 or rng.random() > (near if d < lift[k] else far):
+        if p.area < 0.25 or rng.random() > (near if len(lift) and d < lift[k] else far):
             out.append(p)
             continue
         if d < lift[k]:
@@ -243,6 +245,7 @@ def slabs(walk, kerb_lines, holes, trees, rng, surface):
             if not len(F):
                 continue
             y = surface(V2)
+            rng = rng_at(12, p.centroid.coords[0])
             dirt = rng.uniform(0.05, 0.4)
             if tk is not None:
                 d, k = tk.query(V2)
@@ -293,7 +296,8 @@ def meshes(tops, walls, bottoms, surface):
         for p, h in zip(map(tuple, np.round(V2, 6)), y):
             top_y[p] = h
             top_c[p] = c
-    out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["slab"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # sides: from each slab's edge down to the joint
     Vs, Ns, Fs, Cs, n = [], [], [], [], 0
     for c in walls:
@@ -314,7 +318,8 @@ def meshes(tops, walls, bottoms, surface):
         Nq = np.concatenate([nrm, nrm, nrm, nrm])
         F = np.concatenate([np.column_stack([k, k + m, k + 2 * m]), np.column_stack([k, k + 2 * m, k + 3 * m])])
         Vs.append(P); Ns.append(Nq); Fs.append(F + n); Cs.append(np.tile(col, (len(P), 1))); n += len(P)
-    out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["slab side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs), np.concatenate(Cs))
     # joints: 6 mm down, but at the walk's own edge where it meets the kerb, the lots and the ramps
     Vs, Ns, Fs, n = [], [], [], 0
     for V2, F, comp in bottoms:
@@ -323,5 +328,6 @@ def meshes(tops, walls, bottoms, surface):
         y = np.where(edge, y, y - DEPTH)
         V, N = flat(V2, y, F)
         Vs.append(V); Ns.append(N); Fs.append(F + n); n += len(V)
-    out["joint"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
+    if Vs:                                                  # (a tile with no walk to speak of has none)
+        out["joint"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs))
     return out

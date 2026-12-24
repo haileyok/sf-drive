@@ -72,12 +72,13 @@ export interface Building {
   landmark?: string;
   /**
    * The part of town it stands in, where that changes how it looks (set by the exporter from the streets round it): Chinatown, Jackson Square's old brick, the edge of the
-   * Financial District, the foot of Telegraph Hill, North Beach, the clubs of Broadway.
+   * Financial District, the foot of Telegraph Hill, North Beach, the clubs of Broadway; and further out the Mission, the Castro and Noe Valley, Hayes Valley, South of
+   * Market, the Marina and Cow Hollow, the edge of the Richmond.
    */
   district?: District;
 }
 
-export type District = "chinatown" | "jackson" | "fidi" | "hill" | "northbeach" | "strip";
+export type District = "chinatown" | "jackson" | "fidi" | "hill" | "northbeach" | "strip" | "mission" | "castro" | "hayes" | "soma" | "marina" | "richmond";
 
 export interface TileJson {
   buildings: Building[];
