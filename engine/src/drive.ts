@@ -669,9 +669,9 @@ export class Drive {
     const tx = p.x, ty = p.y + 0.95, tz = p.z, sy = Math.sin(want), cy = Math.cos(want);
     // the arm is shortened where a house stands in the way
     let room = far;
-    if (this.solid) for (let r = 0.8; r <= far; r += 0.35) if (this.solid.inside(tx - sy * r, tz - cy * r, ty)) { room = Math.max(1.4, r - 0.5); break; }
+    if (this.solid) for (let r = 0.8; r <= far; r += 0.35) if (this.solid.inside(tx - sy * r, tz - cy * r, ty) || (r > 2.9 && this.solid.over(tx - sy * r, tz - cy * r, ty, this.height(tx - sy * r, tz - cy * r)) === Infinity)) { room = Math.max(1.4, r - 0.5); break; }
     this.camBack += (room - this.camBack) * (1 - Math.exp(-dt * (room < this.camBack ? 20 : 2.5)));
-    const ex = tx - sy * this.camBack, ez = tz - cy * this.camBack, ey = Math.max(ty + lift - 0.95, this.height(ex, ez) + 0.5);
+    const ex = tx - sy * this.camBack, ez = tz - cy * this.camBack, eg = this.height(ex, ez), e0 = Math.max(ty + lift - 0.95, eg + 0.5), over = this.solid?.over(ex, ez, e0, eg) ?? e0, ey = over < Infinity ? over : e0;
     if (Number.isNaN(this.camX)) { this.camX = ex; this.camY = ey; this.camZ = ez; this.camBack = room; this.camPitch = 0; }
     this.camX = ex; this.camZ = ez; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 9));
     o.x = this.camX; o.y = this.camY; o.z = this.camZ; o.near = Math.max(0.05, Math.min(1.2, this.camBack - 3.6));

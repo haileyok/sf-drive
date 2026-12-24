@@ -93,7 +93,7 @@ export class Her {
   /** whether she was asked to go in the step before */
   private going = false;
   private readonly grids: Grid[]; private readonly beyond: ((x: number, z: number) => number) | null;
-  private gx = 0; private gz = 0; private gy = 0;
+  private gx = 0; private gz = 0; private gy = 0; /** whether a grid had it */ private gin = false;
 
   constructor(ground: Ground, private readonly solid: Solid | null, moves: Moves, readonly person = "her") {
     if (typeof ground === "function") { this.grids = []; this.beyond = ground; } else { this.grids = ground.grids; this.beyond = ground.beyond ?? null; }
@@ -302,7 +302,10 @@ export class Her {
     const o = this.shot, sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw), past = this.solid?.inside(this.x + cy * (PAST + 0.2), this.z - sy * (PAST + 0.2), this.y + AIM) ? 0 : PAST, tx = this.x + cy * past, ty = this.y + AIM, tz = this.z - sy * past;
     const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch), far = ARM + Math.min(0.8, this.speed * 0.15);
     let room = far;
-    if (this.solid) for (let r = 0.6; r <= far; r += 0.25) if (this.solid.inside(tx - sy * cp * r, tz - cy * cp * r, ty - sp * r)) { room = Math.max(0.9, r - 0.35); break; }
+    if (this.solid) for (let r = 0.6; r <= far; r += 0.25) {
+      const ax = tx - sy * cp * r, az = tz - cy * cp * r, ay = ty - sp * r;
+      if (this.solid.inside(ax, az, ay) || this.solid.over(ax, az, ay, this.height(ax, az)) === Infinity) { room = Math.max(0.9, r - 0.35); break; }
+    }
     // and not in one of the crowd: they keep out of where it is (crowd/sim.ts), but one may walk backwards into them
     const F = road.folk;
     for (let r = 1.0; r <= room; r += 0.2) {
@@ -312,15 +315,36 @@ export class Her {
     }
     this.camBack += (room - this.camBack) * (1 - Math.exp(-dt * (room < this.camBack ? 25 : 3)));
     const r = this.camBack, ex = tx - sy * cp * r, ez = tz - cy * cp * r;
-    const ey = Math.max(ty - sp * r + (CAM_UP - AIM) * 0.4, this.height(ex, ez) + 0.35);
+    // over parked cars and the traffic's, never through them
+    const eg = this.height(ex, ez), e0 = Math.max(ty - sp * r + (CAM_UP - AIM) * 0.4, eg + 0.35), over = this.solid?.over(ex, ez, e0, eg) ?? e0, ey = over < Infinity ? over : e0;
     if (Number.isNaN(this.camX)) { this.camX = ex; this.camY = ey; this.camZ = ez; }
     const k = 1 - Math.exp(-dt * 16);
     this.camX += (ex - this.camX) * k; this.camZ += (ez - this.camZ) * k; this.camY += (ey - this.camY) * (1 - Math.exp(-dt * 10));
     o.x = this.camX; o.y = this.camY; o.z = this.camZ; road.lens.on = true; road.lens.x = this.camX; road.lens.z = this.camZ;
     o.yaw = Math.atan2(tx - this.camX, tz - this.camZ) * D; o.near = Math.max(0.05, Math.min(NEAR, r - 1.5));
-    o.pitch = Math.atan2(ty - this.camY, Math.hypot(tx - this.camX, tz - this.camZ)) * D;
+    // (raised over a car it still looks up where one wants to look up: most of the rise is its target's too)
+    o.pitch = Math.atan2(ty + Math.max(0, Math.min(ey, this.camY) - e0) * 0.7 - this.camY, Math.hypot(tx - this.camX, tz - this.camZ)) * D;
     o.fov = FOV + Math.min(8, this.speed * 1.5);
     return o;
+  }
+
+  /**
+   * The spot nearest to (x, z) where she can stand: ground there that `may` allows, in no house, nothing in the way, within `most` metres; null if there is none.
+   */
+  free(x: number, z: number, most = 60, may?: (x: number, z: number) => boolean): [number, number] | null {
+    const S = this.solid, ok = (x: number, z: number): boolean => {
+      const g = this.height(x, z);
+      if (!this.gin || (may && !may(x, z))) return false;
+      if (!S) return true;
+      if (S.inside(x, z, g + 0.4) || S.inside(x, z, g + 1.3)) return false;
+      return S.query(x, z, 0, 1, RADIUS + 0.05, RADIUS + 0.05, g + 0.1, g + 1.6, 1) === 0;
+    };
+    if (ok(x, z)) return [x, z];
+    for (let r = 0.4; r <= most; r += 0.4) for (let k = 0, n = Math.ceil((TAU * r) / 0.6); k < n; k++) {
+      const a = (k / n) * TAU, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
+      if (ok(px, pz)) return [px, pz];
+    }
+    return null;
   }
 
   /** whether a step to (x, z) runs into a house (at knee height and at the chest) */
@@ -370,8 +394,8 @@ export class Her {
       if (p === none || q === none || r === none || s === none) continue;
       const u = a - i, w = b - j;
       this.gy = g.base + ((p * (1 - u) + q * u) * (1 - w) + (r * (1 - u) + s * u) * w) * g.scale;
-      return;
+      this.gin = true; return;
     }
-    this.gy = this.beyond ? this.beyond(x, z) : 0;
+    this.gin = false; this.gy = this.beyond ? this.beyond(x, z) : 0;
   }
 }

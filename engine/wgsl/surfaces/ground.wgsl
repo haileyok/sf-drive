@@ -163,7 +163,7 @@ fn ground_stones(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
 // Worked out here for one point of it that would draw ripples, so the road used to go soft and smeared from 4 m on.
 fn ground_grit(uv: vec2f, fp: f32, bare: f32, dx: vec2f, dy: vec2f) -> GroundGrit {
   let vis = 1.0 - smoothstep(0.003, 0.0085, fp); var g = GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, vis);
-  if (vis < 1.0) { let k = 1.0 / (GRIT_CELL * GRIT_CELLS); let t = textureSampleGrad(gritMap, smp, uv * k, dx * k, dy * k); let much = 0.3 + 0.85 * bare; g.f = vec3f(1.0 + (t.r * 2.0 - 1.0) * much); g.n = (t.gb * 2.0 - 1.0) * much; g.r = 1.0 + (t.a * 2.0 - 1.0) * much; }
+  if (vis < 1.0) { let k = 1.0 / (GRIT_CELL * GRIT_CELLS); let t = textureSampleGrad(gritMap, smp, uv * k, 0, dx * k, dy * k); let much = 0.3 + 0.85 * bare; g.f = vec3f(1.0 + (t.r * 2.0 - 1.0) * much); g.n = (t.gb * 2.0 - 1.0) * much; g.r = 1.0 + (t.a * 2.0 - 1.0) * much; }
   if (vis > 0.0) { let c = ground_stones(uv, fp, bare); g.f = mix(g.f, c.f, vis); g.n = mix(g.n, c.n, vis); g.r = mix(g.r, c.r, vis); g.h = c.h; }
   return g;
 }
@@ -394,11 +394,21 @@ fn ground_lawn(c: vec3f) -> vec3f { return c * vec3f(0.862, 0.838, 1.37); }
 // park_dirt is a red earth (its colour (1.41, 0.95, 0.35) times its lightness): the parks' paths and beds here are a grey-brown loam and
 // weathered rock, tan to brown. Two fifths of how far each pixel strays stays, so its clods, pebbles and leaves still show
 fn ground_earth(c: vec3f) -> vec3f { let y = lum(c); return max(y * vec3f(1.27, 0.97, 0.62) + 0.4 * (c - y * vec3f(1.41, 0.95, 0.35)), vec3f(0.0)); }
+// Close up ivy is leaves and dry grass a mat of stalks (undergrowth.wgsl, painted into gritMap's layers 1 and 2): f how light (its mean 1), n slope in uv, id which leaf or stalk
+// (0 in the gaps), v how much of a single one the pixel sees. The pattern repeats after 2 m: in patches it lies another way
+struct GroundBed { f: f32, n: vec2f, id: f32, v: f32 }
+fn ground_bed(h: Hit, layer: i32) -> GroundBed {
+  let other = noise2(ground_world(h).xz * 0.9 + 17.0) + 0.35 * noise2(ground_world(h).xz * 3.1) > 0.67;
+  let R = ground_rot(select(0.0, 2.2, other)) * 0.5;
+  let t = textureSampleGrad(gritMap, smp, R * h.uv + select(0.0, 0.37, other), layer, R * h.ddx, R * h.ddy);
+  let mean = max(textureSampleLevel(gritMap, smp, vec2f(0.5), layer, 11.0).r, 0.01);
+  return GroundBed(t.r / mean, transpose(R) * 2.0 * (t.gb * 2.0 - 1.0), t.a, 1.0 - smoothstep(0.004, 0.03, max(length(h.ddx), length(h.ddy))));
+}
 // the open hills' grass, dry: straw to light brown (0.32, 0.26, 0.15), the scan only for its blades' light and dark; green left in hollows
 // and on slopes that face north, where the fog keeps it damp, and in patches
-fn ground_dry(h: Hit, c: vec3f) -> vec3f {
+fn ground_dry(h: Hit, c: vec3f, bed: GroundBed) -> vec3f {
   let w = ground_world(h).xz;
-  let blade = 1.0 + 0.6 * (pow(clamp(lum(c) / 0.06, 0.0, 3.0), 0.8) - 1.0);
+  let blade = (1.0 + 0.35 * (pow(clamp(lum(c) / 0.06, 0.0, 3.0), 0.8) - 1.0)) * bed.f * mix(vec3f(1.0), mix(vec3f(1.12, 1.0, 0.8), vec3f(0.86, 0.96, 1.1), bed.id), 0.5 * bed.v);
   let straw = mix(vec3f(0.38, 0.31, 0.185), vec3f(0.27, 0.205, 0.115), smoothstep(0.3, 0.75, ground_fbm(w + vec2f(31.0, 5.0), 9.0)));
   let north = clamp(h.ns.z * 2.5, 0.0, 1.0) * smoothstep(0.85, 0.6, h.ns.y);
   let green = clamp(smoothstep(0.66, 0.85, ground_fbm(w + vec2f(7.0, 61.0), 14.0)) + 0.5 * north, 0.0, 0.8);
@@ -565,11 +575,20 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   // the open hills are dry; so is grass (the round's meadows share the lawns' material) on a steep bank or high up, where nobody waters it
   var dry = select(0.0, 1.0, what == 3u);
   if (what == 2u) { dry = max(smoothstep(95.0, 135.0, ground_world(h).y), smoothstep(0.95, 0.87, h.ns.y)); }
-  if (dry > 0.0) { s.base = mix(s.base, clamp(ground_dry(h, l.c / max(m.p[2], 1e-3) * 0.408) * h.col.rgb, vec3f(0.02), vec3f(0.85)), dry); }
-  s.n = normal_from(h, l.n, m.bump);
+  var slope = l.n; var bed = GroundBed(1.0, vec2f(0.0), 0.0, 0.0);
+  if (what == 4u || dry > 0.0) { bed = ground_bed(h, select(2, 1, what == 4u)); }
+  if (dry > 0.0) { s.base = mix(s.base, clamp(ground_dry(h, l.c / max(m.p[2], 1e-3) * 0.408, bed) * h.col.rgb, vec3f(0.02), vec3f(0.85)), dry); slope = mix(slope, slope * 0.4 + bed.n, dry); }
+  if (what == 4u) {
+    // old leaves dark, young ones a lighter yellower green, a few turned; earth and litter in the gaps
+    let young = smoothstep(0.55, 1.0, bed.id) * smoothstep(0.3, 0.7, ground_fbm(w + vec2f(3.0, 91.0), 2.3));
+    var leaf = mix(vec3f(0.036, 0.054, 0.021), vec3f(0.088, 0.108, 0.034), young) * mix(0.75, 1.25, bed.id); leaf = mix(leaf, vec3f(0.12, 0.08, 0.035), bed.v * smoothstep(0.03, 0.0, abs(bed.id - 0.2)) * 0.8);
+    /* it lies in mounds and hollows a hand deep */ let mound = 0.45 + 1.1 * smoothstep(0.25, 0.75, ground_fbm(w + vec2f(11.0, 47.0), 0.6)); s.base = clamp(leaf * (0.8 + 0.4 * ground_fbm(w, 5.0)) * mound * bed.f * (0.6 + 0.4 * h.col.rgb), vec3f(0.004), vec3f(0.6)); slope = bed.n + l.n * 0.25;
+  }
+  s.n = normal_from(h, slope, m.bump);
   s.rough = clamp(l.r * m.rough, 0.05, 1.0);
   // Grass004's roughness is a blade's own (0.26 on average): a lawn's blades stand every way, so it is three times as rough (else it glints)
   if (what >= 2u && what <= 4u) { s.rough = clamp(l.r * 3.2, 0.6, 1.0); s.f0 = 0.006; }      // nor does the sky mirror in it, however flat one looks (light.wgsl edge)
+  if (what == 4u) { s.rough = mix(s.rough, 0.7, bed.v); }
   if (m.p[0] > 4.5 && m.p[0] < 5.5) {                       // a joint: grit and dirt fill it
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;

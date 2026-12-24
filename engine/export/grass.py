@@ -8,6 +8,7 @@ and let down so that no blade's foot stands on air:
   lawn     squares of 4 m, 2 m, 1 m, 50 cm and 25 cm of mown blades in clumps, the biggest that lies flat enough (FLAT) and is all lawn
   edge     the lawn's band of 50 cm along its edge in 50 and 25 cm squares, a third of them taller tufts the mower missed; tufts round the trunks too
   clover, dandelions, bare spots    1 m squares where low noise over the world says so; bare more often under the trees' crowns
+  ivy      the yards' and banks' ivy: lobed leaves on their stalks a hand high over the bed that the ground's program paints (wgsl/undergrowth.wgsl)
   wild     the hills' grass: bunches of tall blades, green and straw, with seed heads, in squares of 4 m down to 25 cm
 
 Every blade is one triangle (a bent one three), its own corners; the materials' names hold "grass", "leaf" or "floret" and the flag `thin`. The part's
@@ -40,11 +41,13 @@ VERSION = "g1"                  # of the library: in every mesh's name
 TILE_TRIS = 400_000             # unique triangles a tile (all from the library)
 SINK = .006                     # metres the patches sit below the ground, so that no blade stands on air where the ground bends
 FLAT = .03                      # metres a square of lawn of 2 m or more may sink into the ground at most where the ground bends (else smaller ones)
+FLAT_IVY = .06                  # one of ivy
 FLAT_WILD = .15                 # and one of the hills' tall grass
 EDGE_TALL = 35                  # in a hundred of the edge band's tufts: the taller grass the mower missed
 LAWN_FILL = [(16, "lawn 4m"), (8, "lawn 2m"), (4, "lawn 1m"), (2, "lawn 50cm")]     # (cells a side, name), biggest first
 WILD_FILL = [(16, "wild 4m"), (8, "wild 2m"), (4, "wild 1m"), (2, "wild 50cm")]
-LAWN, WILD = {"grass"}, {"wild"}
+IVY_FILL = [(16, "ivy 4m"), (8, "ivy 2m"), (4, "ivy 1m"), (2, "ivy 50cm")]
+LAWN, WILD, IVY = {"grass"}, {"wild"}, {"ivy"}
 WORLD_SEED = 7
 
 
@@ -78,8 +81,9 @@ GREENS = ["#667a30", "#5c7229", "#71823a", "#5a6e2c", "#7a8a40", "#687e34", "#60
 DRY = ["#a89a5e", "#8f8048", "#b4a46a"]
 WILD_GREEN = ["#6e8236", "#7a8a40", "#62762f", "#86924a"]
 STRAW = ["#b8a46a", "#c4b078", "#a8925a", "#cdb98a", "#9c8650"]
-MATS = ["grass blades", "grass blades wild", "clover leaf", "dandelion leaf", "dandelion floret", "clover floret"]
-M_LAWN, M_WILD, M_CLOVER, M_DLEAF, M_DFLOWER, M_CFLOWER = range(6)
+IVY_OLD, IVY_YOUNG = ["#3e4b2b", "#36432a", "#44522d", "#2f3c25", "#4a572e"], ["#66743a", "#5a6a35", "#717d40"]
+MATS = ["grass blades", "grass blades wild", "clover leaf", "dandelion leaf", "dandelion floret", "clover floret", "ivy leaf"]
+M_LAWN, M_WILD, M_CLOVER, M_DLEAF, M_DFLOWER, M_CFLOWER, M_IVY = range(7)
 BASE_DARK = .6                  # a blade's foot against its tip (the traced light darkens the sward's floor besides)
 
 
@@ -163,6 +167,27 @@ def leaflet(m, g, c, r, a, col, mat, tilt=.25):
     m.tri(c, tip, l2, n, n, n, lo, col, col, mat)
 
 
+def ivy_leaf(m, g, c, r, a, tilt, col):
+    """a leaf of ivy, its middle at c, r to its tip, pointing along a and leaning down that way by tilt: five lobes, folded a little along its rib"""
+    d = np.array([math.cos(a) * math.cos(tilt), -math.sin(tilt), math.sin(a) * math.cos(tilt)])
+    s = np.array([-math.sin(a), 0, math.cos(a)])
+    n = np.cross(s, d)
+    n = n if n[1] > 0 else -n
+    fold, roll = g.uniform(.08, .28), g.normal(0, .28)
+    s = s * math.cos(roll) + n * math.sin(roll)
+    n = np.cross(s, d)
+    n = n if n[1] > 0 else -n
+    at = lambda x, y: c + d * (r * x) + s * (r * y) + n * (r * fold * abs(y))  # noqa: E731
+    up = np.array([0, 1.0, 0])
+    k1, k2, k3 = g.uniform(.9, 1.1, 3)
+    for q in (-1, 1):
+        nn = n * .75 + up * .25 - s * q * fold * .5
+        rim = [(-.34, 0, .94), (-.44, .5 * k1, .92), (-.06, .82 * k2, .96), (.2, .4 * k3, 1.0), (.56, .27, .98), (1, 0, .95)]     # stem, back lobe, side lobe, bay, shoulder, tip
+        pts = [(at(x, q * y), col * f) for x, y, f in rim]
+        for (a_, ca), (b_, cb) in zip(pts, pts[1:]):
+            m.tri(c, a_, b_, nn, nn, nn, col * 1.16, ca, cb, M_IVY)
+
+
 def lawn_patch(seed, size, density=2200, kind="lawn"):
     g = np.random.default_rng(seed)
     m = Mesh()
@@ -237,6 +262,15 @@ def lawn_patch(seed, size, density=2200, kind="lawn"):
         r0 = size * .45
         P = scatter(g, int(density * size * size), size, lambda x, z: .1 + .9 * np.clip(np.hypot(x, z) / r0, 0, 1) ** 3)
         blades(m, g, P, g.uniform(.02, .06, len(P)), g.uniform(.004, .006, len(P)), GREENS, M_LAWN, dry=.25)
+    elif kind == "ivy":                                         # leaves at all heights up to a hand, in mounds; the lowest lie on the painted bed
+        P = scatter(g, int(density * size * size), size)
+        ph = g.uniform(0, 2 * math.pi, 4)
+        for x, z in P:
+            mound = .5 + .25 * math.sin(x * 7.1 + ph[0]) * math.cos(z * 6.3 + ph[1]) + .25 * math.sin((x + z) * 4.7 + ph[2])
+            hh = .012 + (.03 + .1 * mound) * g.random() ** .8
+            young = g.random() < .12 + .2 * mound * (hh > .06)
+            col = srgb_bytes(IVY_YOUNG[g.integers(3)] if young else IVY_OLD[g.integers(5)]) * g.uniform(.88, 1.12) * (.72 + .28 * min(1, hh / .07))
+            ivy_leaf(m, g, np.array([x, hh, z]), g.uniform(.022, .034) if young else g.uniform(.028, .048), g.uniform(0, 2 * math.pi), g.uniform(-.1, .75), col)
     elif kind == "wild":                                        # the hills' grass: clumps of tall blades, green and straw, oat-like heads
         P = g.uniform(-size / 2, size / 2, (int(density * size * size), 2))       # bunches strewn, not in rows
         clumps(m, g, P, (4, 8), (.14, .36), (.006, .01), WILD_GREEN, M_WILD, dry=.4, drycols=STRAW, tall=0, lean=(.3, .9), spread=.015)
@@ -258,6 +292,7 @@ LIBRARY = {   # name: (kind, size, density: clumps a square metre, variants)
     "lawn 4m": ("lawn", 4.0, 430, 3), "lawn 2m": ("lawn", 2.0, 430, 4), "lawn 1m": ("lawn", 1.0, 430, 4), "lawn 50cm": ("lawn", .5, 430, 4),
     "lawn 25cm": ("lawn", .25, 430, 4), "edge 50cm": ("edge", .5, 420, 4), "tuft 25cm": ("tuft", .25, 520, 4),
     "clover 1m": ("clover", 1.0, 1000, 3), "dandelion 1m": ("dandelion", 1.0, 1300, 3), "bare 1m": ("bare", 1.0, 700, 3),
+    "ivy 4m": ("ivy", 4.0, 190, 2), "ivy 2m": ("ivy", 2.0, 190, 3), "ivy 1m": ("ivy", 1.0, 190, 4), "ivy 50cm": ("ivy", .5, 190, 5), "ivy 25cm": ("ivy", .25, 210, 6),
     "wild 4m": ("wild", 4.0, 75, 3), "wild 2m": ("wild", 2.0, 75, 4), "wild 1m": ("wild", 1.0, 75, 3), "wild 50cm": ("wild", .5, 80, 3), "wild 25cm": ("wild", .25, 96, 3),
 }
 
@@ -278,7 +313,7 @@ def materials():
         return dict(name=f"grass/{name}", family="pbr", flags=["thin"], base=[1, 1, 1], rough=rough, metal=0, bump=1, emit=[0, 0, 0],
                     p=[through, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     return [m("grass blades", .3, .55), m("grass blades wild", .28, .65), m("clover leaf", .25, .5), m("dandelion leaf", .25, .5),
-            m("dandelion floret", .35, .7), m("clover floret", .35, .7)]
+            m("dandelion floret", .35, .7), m("clover floret", .35, .7), m("ivy leaf", .12, .6)]
 
 
 # ------------------------------------------------------------------ a tile
@@ -321,12 +356,12 @@ def raster(tris, box, H, K, k):
 
 
 def masks(d, box):
-    """GROUND's fine ground of the tile -> (kind per 25 cm cell: 0 none, 1 lawn, 2 wild; heights of the drawn grass there, else ground.bin's),
+    """GROUND's fine ground of the tile -> (kind per 25 cm cell: 0 none, 1 lawn, 2 wild, 3 ivy; heights of the drawn grass there, else ground.bin's),
     rows along z from the tile's corner"""
     j = json.loads((d / "part.json").read_text())
     b = (d / j["bin"]).read_bytes()
     names = [m["name"] for m in j["materials"]]
-    want = {i: 1 for i, nm in enumerate(names) if nm in LAWN} | {i: 2 for i, nm in enumerate(names) if nm in WILD}
+    want = {i: 1 for i, nm in enumerate(names) if nm in LAWN} | {i: 2 for i, nm in enumerate(names) if nm in WILD} | {i: 3 for i, nm in enumerate(names) if nm in IVY}
     kind = np.zeros((N, N), np.uint8)
     Hm = np.full((N, N), -np.inf)
     if want:
@@ -340,7 +375,7 @@ def masks(d, box):
             M = np.array(inst["m"], float).reshape(3, 4)
             P = P @ M[:, :3].T + M[:, 3] + ORIGIN
             T = np.frombuffer(b, np.uint32, nt * 3, e["idx"]).reshape(-1, 3)
-            for k in (1, 2):
+            for k in (1, 2, 3):
                 sel = np.isin(mats, [q for q, v in want.items() if v == k])
                 if sel.any():
                     raster(P[T[sel]], box, Hm, kind, k)
@@ -427,7 +462,7 @@ class Tile:
         ii = ndimage.distance_transform_edt(np.isnan(H), return_distances=False, return_indices=True)
         self.Hf = H[ii[0], ii[1]]
         self.inst = []
-        lawn, wild = kind == 1, kind == 2
+        lawn, wild, ivy = kind == 1, kind == 2, kind == 3
         x0, z0 = self.box
         cx = x0 + (np.arange(N) + .5) * CELL
         cz = z0 + (np.arange(N) + .5) * CELL
@@ -444,9 +479,12 @@ class Tile:
             dd = np.hypot(cx[None, c0:c1] - t["x"], cz[r0:r1, None] - t["z"])
             shade[r0:r1, c0:c1] |= dd < r * .8
             ring[r0:r1, c0:c1] |= (dd > t["trunk"]) & (dd < t["trunk"] + .45)
-        for mask, names, band_w, flat in ((lawn, LAWN_FILL, 2, FLAT), (wild, WILD_FILL, 0, FLAT_WILD)):
+        for mask, names, band_w, flat in ((lawn, LAWN_FILL, 2, FLAT), (wild, WILD_FILL, 0, FLAT_WILD), (ivy, IVY_FILL, 0, FLAT_IVY)):
             if not mask.any():
                 continue
+            if mask is ivy:                                               # it grows level to the edge of its bed and hangs over it, not down the wall below
+                rr, cc = ndimage.distance_transform_edt(~ivy, return_distances=False, return_indices=True)
+                self.Hf = H[rr, cc]
             D = ndimage.distance_transform_edt(mask)                      # cells to the nearest that isn't this grass
             core = D > band_w                                             # the lawn's edge band (50 cm) gets its own
             special = np.zeros((N // 4, N // 4), object)                  # clover, dandelions, bare: decided by 2 m, laid by the metre
@@ -490,7 +528,7 @@ class Tile:
                         if mask is lawn:
                             self.put("edge 50cm" if hashed(X, Z, "edge") % 100 < EDGE_TALL else "lawn 50cm", X, Z, fitted=f)
                         else:
-                            self.put("wild 50cm", X, Z, fitted=f)
+                            self.put("ivy 50cm" if mask is ivy else "wild 50cm", X, Z, fitted=f)
                         free[r:r + 2, c:c + 2] = False
             for r, c in zip(*np.nonzero(free)):
                 if mask is wild and not hashed(cx[c], cz[r], "wild") % 2:  # the hills' grass ends raggedly
@@ -501,7 +539,7 @@ class Tile:
                 if mask is lawn:
                     self.put("tuft 25cm" if hashed(cx[c], cz[r], "edge") % 100 < EDGE_TALL else "lawn 25cm", cx[c], cz[r], fitted=f)
                 else:
-                    self.put("wild 25cm", cx[c], cz[r], fitted=f)
+                    self.put("ivy 25cm" if mask is ivy else "wild 25cm", cx[c], cz[r], fitted=f)
             if mask is lawn:                                              # round the trunks that stand in the lawn: tall tufts on top
                 rr, cc = np.nonzero(ring & lawn)
                 for r, c in zip(rr, cc):
@@ -567,7 +605,7 @@ def make_tile(i, j, lib, work):
     T = Tile(i, j, lib)
     inst = T.run(d, trees_of(i, j))
     if not inst:
-        print(f"grass@{i}_{j}: no lawn and no wild grass in the ground: no part", flush=True)
+        print(f"grass@{i}_{j}: no lawn, no wild grass and no ivy in the ground: no part", flush=True)
         return None
     out = work / f"stage@{i}_{j}"
     st = Stage(out)

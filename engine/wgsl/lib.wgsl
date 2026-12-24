@@ -54,7 +54,7 @@ struct Env {
 @group(1) @binding(15) var skyMap: texture_2d_array<f32>;        // three layers: the two drawn last and the next, drawn in tiles (renderer.ts skyTick)
 @group(1) @binding(16) var skySmp: sampler;
 @group(1) @binding(18) var lampMap: texture_2d<f32>;       // the light of street lamps too far off to be asked one by one (light.wgsl far_lamps)
-@group(1) @binding(19) var gritMap: texture_2d<f32>;       // the stones of asphalt, 4.1 m of them (src/grit.ts): lightness / 2 | slope along u and v | roughness / 2, all a half on the whole
+@group(1) @binding(19) var gritMap: texture_2d_array<f32>; // painted by src/grit.ts: 0 the stones of asphalt, 4.1 m of them: lightness / 2 | slope along u and v | roughness / 2, all a half on the whole; 1 ivy, 2 dry grass, 2 m of each (undergrowth.wgsl)
 @group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
 struct Material {

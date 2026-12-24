@@ -49,6 +49,7 @@ fn surface_items(h: Hit, m: Material) -> Surface {
   s.rough = clamp(rough * m.rough, 0.04, 1.0);
   if (!label) { s.n = normal_from(h, vec2f(d.x * 2.0 - 1.0, 1.0 - d.y * 2.0), m.bump); }
   if ((m.flags & THIN) != 0u) { s.through = s.base * m.p[0]; }
+  if (label && (m.flags & THIN) != 0u && (m.flags & CUTOUT) != 0u) { s.f0 = 0.02; s.rough = max(s.rough, 0.62); }      // leaves and petals: their wax is no lacquer (they looked grey where the sky lay in them)
   if (lens) {
     let t = h.col.rgb / max(max(h.col.r, h.col.g), max(h.col.b, 1e-4));
     s.emit = select(vec3f(0.0), m.emit * select(t, c.rgb * t, label), burns(m, h.x));

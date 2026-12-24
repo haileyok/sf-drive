@@ -149,6 +149,25 @@ export class Solid {
   }
 
   /**
+   * How high a camera at (x, z) must be that would like to be at height y, the ground there being at g: CLEAR metres above what stands there and is no taller than TALL (parked
+   * cars, the traffic's), easing up over the last metre before it; y where there is nothing. Infinity where something taller stands in its way (a van, a bus, a container). Not the
+   * water, which reaches as high as anything (where_tiles.ts): the camera goes out over it.
+   */
+  over(x: number, z: number, y: number, g: number): number {
+    const B = this.boxes, K = this.cars, L = this.list, most = 1 + LENS;
+    let up = y;
+    const i0 = Math.max(0, Math.floor((x - most - this.x0) / this.cell)), i1 = Math.min(this.nx - 1, Math.floor((x + most - this.x0) / this.cell));
+    const k0 = Math.max(0, Math.floor((z - most - this.z0) / this.cell)), k1 = Math.min(this.nz - 1, Math.floor((z + most - this.z0) / this.cell));
+    for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) for (let j = this.start[k * this.nx + i], e = this.start[k * this.nx + i + 1]; j < e; j++) {
+      const n = L[j] >>> 2, b = n * 8;
+      if ((L[j] & 3) !== 1 || n >= this.heavyBoxes || B[b + 7] > 5000 || B[b + 7] + CLEAR <= up || B[b + 6] > y) continue;
+      up = Math.max(up, clear(B, b, x, z, y, B[b + 7], g));
+    }
+    for (let j = 0; j < this.carCount; j++) up = Math.max(up, clear(K, j * 8, x, z, y, g + (K[j * 8 + 2] > LONG ? 3.2 : 1.6), g));
+    return up;
+  }
+
+  /**
    * What a box (the car seen from above: middle cx, cz, heading's sin and cos, half length and width) between heights lo and hi touches: `touches[0 .. count)`,
    * the deepest first. Buildings, things that stand, and the cars of the traffic; light things as `light` says (qlight). (For what is not done in every step; the
    * step sets the q fields and calls ask().)
@@ -319,6 +338,15 @@ export class Solid {
       else { const g = ac > 0 ? -1 : 1; { this.apx = V[a]; this.apz = V[a + 1]; this.anx = g * c; this.anz = -g * s; this.adepth = db; this.avx = 0; this.avz = 0; this.add(); } }
     }
   }
+}
+
+/** a camera's way over a box (over() above): how far it keeps from it and how high above it, how tall a thing it still looks over, and from which half length on one of the traffic's cars is a bus */
+const LENS = 0.3, CLEAR = 0.15, TALL = 2.05, LONG = 3.2;
+function clear(A: Float32Array, b: number, x: number, z: number, y: number, hi: number, g: number): number {
+  const dx = x - A[b], dz = z - A[b + 1], a = Math.max(0, Math.abs(dx * A[b + 5] + dz * A[b + 4]) - A[b + 2]), w = Math.max(0, Math.abs(dx * A[b + 4] - dz * A[b + 5]) - A[b + 3]), d = Math.sqrt(a * a + w * w);
+  if (hi > g + TALL) return d < LENS && hi > y ? Infinity : y;
+  const t = Math.min(1, 1 + LENS - d);
+  return t <= 0 || hi + CLEAR <= y ? y : y + (hi + CLEAR - y) * t * t * (3 - 2 * t);
 }
 
 function inPoly(V: Float32Array, first: number, n: number, x: number, z: number): boolean {
