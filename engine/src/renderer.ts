@@ -74,6 +74,7 @@ export class Renderer {
 
   /** the buffers and maps that `place` binds are there; the programs may still be on their way */ made!: Promise<void>; private isMade!: () => void;
   async start(say: (s: string) => void) {
+    const stones = grit(this.device); this.stones = stones.map;
     const d = this.device; say("sky");
     this.model = new AtmosphereModel(1, new Float32Array(await (await fetch(tablesUrl)).arrayBuffer()));
     const t = new Float32Array((256 * 64 + 32 * 32) * 4); t.set(this.model.transmittance); t.set(this.model.multi, 256 * 64 * 4);
@@ -98,7 +99,7 @@ export class Renderer {
     await Promise.all(["measure", "expose", "down", "up", "finish"].map(async (e) => { this.post[e] = await pipeline(d, e, postCode, e, pl); }));
     const tiny = (format: GPUTextureFormat) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
     this.blank = tiny("rgba16float"); this.blank2 = tiny("rgba16float"); this.spare = tiny("rgba8unorm");
-    this.stones = await grit(d);
+    await stones.done;
     this.meter = d.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   }
   private l2!: GPUBindGroupLayout;
