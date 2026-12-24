@@ -4,6 +4,7 @@
  * and the lit lenses of its signals. Two kinds of run:
  *
  *   SF_TILES="i,j ..." node engine/export/traffic.mjs     the lanes of tiles: one file each, <parts>/traffic_tiles/moves.<i>_<j>.json
+ *   SF_TILES="i,j ..." node engine/export/traffic.mjs --bikes   the same for the riders' lanes (traffic_net.mjs riderNetwork): moves.bikes.<i>_<j>.json
  *   node engine/export/traffic.mjs [--part traffic]        the part: bodies, drivers, lenses, transit lines; takes in the tile files there are
  *   node engine/export/traffic.mjs --gather                only takes in the tile files made since (seconds)
  *   node engine/export/streams.mjs                         the cars from afar by night: moves.streams.bin beside the tile files, taken in with them
@@ -32,7 +33,7 @@ import { addGlb, readManifest, openGlb } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, driverSeat } from './props_cars.mjs';
 import { at } from '../../src/world/traffic/network.ts';
-import { loadNetwork, junctionFix, transitLines, narrows, tileKey, R7, levels } from './traffic_net.mjs';
+import { loadNetwork, junctionFix, transitLines, narrows, tileKey, R7, levels, riderNetwork, bikeLine } from './traffic_net.mjs';
 import { candidates, smoothest, onMap, keyAt } from './decks.mjs';
 import { LIT, CARD, START, CLEAR, lensesOf } from './signal_lenses.mjs';
 
@@ -57,7 +58,10 @@ const FREEWAY = { motorway: 1, motorway_link: 1, trunk_link: 1 };
 
 if (TILES.length) {
   let t0 = performance.now();
-  const N = loadNetwork(), F = junctionFix(N, transitLines(N, RAW)), NW = narrows(N);
+  /** the riders' lanes instead of the cars': no signal heads of their own (the cars' files light them), no transit, no bends one way at a time; how fast they
+   *  ride each lane from how steep it is (slowly uphill, faster down, as the game had it) */
+  const BIKES = process.argv.includes('--bikes'), cars = loadNetwork(), N = BIKES ? riderNetwork(cars) : cars;
+  const F = junctionFix(N, BIKES ? [bikeLine(N)] : transitLines(N, RAW)), NW = BIKES ? new Map() : narrows(N), PREFIX = BIKES ? 'moves.bikes' : 'moves';
   console.log(`network: ${N.net.paths.length} paths over ${N.byTile.size} tiles, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   /** the lanes that something runs into from the map (from a lane of a tile with ground); the turns into each lane */
   const fed = new Set(), feeds = new Map();
@@ -79,7 +83,7 @@ if (TILES.length) {
     t0 = performance.now();
     const key = tileKey(i, j), paths = N.byTile.get(key) ?? [];
     let heads = [], from = 'none';
-    for (const dir of [FINE_PARTS, PLAIN_PARTS]) { const f = join(dir, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) { heads = JSON.parse(readFileSync(f, 'utf8')).heads; from = dir === FINE_PARTS ? 'fine' : 'plain'; break; } }
+    if (!BIKES) for (const dir of [FINE_PARTS, PLAIN_PARTS]) { const f = join(dir, `props@${i}_${j}`, 'heads.json'); if (existsSync(f)) { heads = JSON.parse(readFileSync(f, 'utf8')).heads; from = dir === FINE_PARTS ? 'fine' : 'plain'; break; } }
     heads = heads.filter((h) => N.groupPlan.has(String(h.group)));
     if (!paths.length && !heads.length) { console.log(`${key}: no lanes, no signals: no file`); continue; }
     if (!onMap(key)) { console.log(`${key}: off the map (no ground part): no file`); continue; }
@@ -150,7 +154,8 @@ if (TILES.length) {
     const out = paths.map((p) => {
       const pts = [];
       for (let k = 0; k < p.pts.length; k += 2) pts.push(...scene([p.pts[k], p.pts[k + 1]]));
-      const o = { id: p.id, pts, speed: r2(p.speed), yc: yc(under(p)) };
+      const y = under(p), o = { id: p.id, pts, speed: r2(p.speed), yc: yc(y) };
+      if (BIKES && p.lane && p.len > 8) { const g = (y[y.length - 2] - y[1]) / p.len; o.speed = r2(g > 0 ? Math.max(1.9, 5.8 - 42 * g) : Math.min(8.8, 5.8 - 30 * g)); }
       if (p.bends) o.bends = Array.from(p.bends, r2);
       if (p.lane) {
         const l = p.lane, stop = F.stop(p), box = F.box(p);
@@ -178,7 +183,7 @@ if (TILES.length) {
       return o;
     });
     const data = { tile: [i, j], plans, paths: out, heads: heads.map((h) => [h.node, String(h.group), h.kind === PED ? 1 : 0, ...h.m.map((v) => +v.toFixed(5))]) };
-    const text = JSON.stringify(data), file = join(TILES_DIR, `moves.${key}.json`);
+    const text = JSON.stringify(data), file = join(TILES_DIR, `${PREFIX}.${key}.json`);
     writeFileSync(`${file}.new`, text);
     renameSync(`${file}.new`, file);
     const lanes = paths.filter((p) => p.lane).length, row = { tile: key, s: +((performance.now() - t0) / 1000).toFixed(2), kB: Math.round(text.length / 1000), lanes, turns: paths.length - lanes, heads: heads.length, headsFrom: from, plans: plans.length, pulled, decked, gridded, grid: samples ? +(fromGrid / samples).toFixed(3) : 0 };
@@ -193,19 +198,21 @@ if (TILES.length) {
 
 /** Links the tile files into the part's folder, and the streams of the cars from afar (streams.mjs) if there are; returns their names. */
 function gather(dir) {
-  const names = existsSync(TILES_DIR) ? readdirSync(TILES_DIR).filter((f) => /^moves\.-?\d+_-?\d+\.json$/.test(f)).sort() : [];
+  const names = existsSync(TILES_DIR) ? readdirSync(TILES_DIR).filter((f) => /^moves\.(bikes\.)?-?\d+_-?\d+\.json$/.test(f)).sort() : [];
   if (existsSync(join(TILES_DIR, 'moves.streams.bin'))) names.push('moves.streams.bin');
   for (const f of names) { const to = join(dir, f); rmSync(to, { force: true }); try { linkSync(join(TILES_DIR, f), to); } catch { copyFileSync(join(TILES_DIR, f), to); } }
   return names;
 }
-const tileList = (names) => names.filter((f) => f.endsWith('.json')).map((f) => f.slice(6, -5));
+const tileList = (names) => names.filter((f) => /^moves\.-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(6, -5));
+const bikeList = (names) => names.filter((f) => /^moves\.bikes\.-?\d+_-?\d+\.json$/.test(f)).map((f) => f.slice(12, -5));
 if (process.argv.includes('--gather')) {
   const dir = join(FINE_PARTS, NAME), pj = join(dir, 'part.json'), json = JSON.parse(readFileSync(pj, 'utf8')), data = JSON.parse(readFileSync(join(dir, json.data), 'utf8'));
   const names = gather(dir);
   json.files = names; data.tiles = tileList(names);
+  if (data.bikes) data.bikes.tiles = bikeList(names);
   writeFileSync(join(dir, `${json.data}.new`), JSON.stringify(data)); renameSync(join(dir, `${json.data}.new`), join(dir, json.data));
   writeFileSync(`${pj}.new`, JSON.stringify(json)); renameSync(`${pj}.new`, pj);
-  console.log(`${NAME}: ${data.tiles.length} tile files${names.includes('moves.streams.bin') ? ', the streams of the cars from afar' : ''}`);
+  console.log(`${NAME}: ${data.tiles.length} tile files, ${data.bikes?.tiles.length ?? 0} of the riders${names.includes('moves.streams.bin') ? ', the streams of the cars from afar' : ''}`);
   process.exit(0);
 }
 
@@ -520,6 +527,221 @@ function sparkMesh() {
 }
 const spark = sparkMesh();
 
+// ---------------------------------------------------------------- riders: bicycles of our own, for the crowd's riders
+
+/**
+ * The bicycle the crowd's ride clips are made for (export/walkers_ride.py BIKE, moves_walkers.json `bike`), at size 1: metres, x to the right, y up, z
+ * forward, the ground under the wheels, z = 0 midway between the axles. Wheels (outside of the tyre), the axles' z, the cranks' axle (y, z), the crank,
+ * the pedals' middles out from the middle and their tops over the spindle, the saddle's top under the sitting bones (y, z; its nose 0.18 ahead and 1 cm
+ * lower), a grip's middle (x either side, y, z; a flat bar along x), metres a turn of the cranks. traffic.ts places the rider (road.riders) and turns the
+ * cranks and pedals by these.
+ */
+const BIKE = { wheel_r: 0.34, axles: [-0.53, 0.53], bb: [0.28, -0.09], crank: 0.17, pedal_x: 0.125, pedal_top: 0.012, sit: [0.894, -0.34], grip: [0.27, 1.02, 0.27], metres: 5.2 };
+/** Frames of the bicycles: their own paint per rider (car_paint, the instance's word), town colours. */
+const BIKE_PAINTS = [[0x16171a, 6], [0xe8e6df, 3], [0x1f2f4f, 3], [0x8f1f22, 2], [0x9fc9b8, 2], [0x4d5a3a, 2], [0xd9cfb4, 2], [0x6d7378, 3], [0xc8582a, 1], [0x7fa6c8, 2], [0x2f5d47, 1], [0xb8b9b4, 2], [0xd4a62a, 1]];
+const bikeMats = {
+  paint: part.material({ name: 'bicycle paint', family: 'car_paint', base: [1, 1, 1], rough: 1, metal: 1, p: [0, 1, 0.55, 0.38, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  rubber: part.material({ name: 'bicycle rubber', base: [0.022, 0.022, 0.022], rough: 0.86, metal: 0 }),
+  alloy: part.material({ name: 'bicycle alloy', base: [0.72, 0.73, 0.75], rough: 0.28, metal: 1 }),
+  steel: part.material({ name: 'bicycle steel', base: [0.16, 0.16, 0.16], rough: 0.42, metal: 1 }),
+  black: part.material({ name: 'bicycle black', base: [0.03, 0.03, 0.032], rough: 0.5, metal: 0 }),
+  saddle: part.material({ name: 'bicycle saddle', base: [0.035, 0.03, 0.026], rough: 0.58, metal: 0 }),
+  front: part.material({ name: 'bicycle lamp', family: 'car_lamp', base: [0.85, 0.85, 0.85], rough: 0.2, metal: 0, emit: [9000, 9000, 8400], p: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+  // the rear lamp burns when the program sets the left blinker's bit: steady, or flashing, as the rider has it
+  back: part.material({ name: 'bicycle rear lamp', family: 'car_lamp', base: [0.45, 0.04, 0.03], rough: 0.2, metal: 0, emit: [1500, 60, 25], p: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }),
+};
+
+/** A mesh under construction: positions, normals, triangles and each one's material; flat pieces (shared corners only within a piece). */
+function geom() {
+  const g = { pos: [], nrm: [], idx: [], mat: [] };
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  /** a vertex with its normal; returns its number */
+  g.v = (p, n) => { g.pos.push(p[0], p[1], p[2]); n = unit(n); g.nrm.push(n[0], n[1], n[2]); return g.pos.length / 3 - 1; };
+  g.tri = (a, b, c, m) => { g.idx.push(a, b, c); g.mat.push(m); };
+  /** a flat quad a b c d (counter-clockwise seen from outside) */
+  g.quad = (a, b, c, d, m, two = false) => {
+    const n = unit(cross(sub(b, a), sub(d, a))), o = [g.v(a, n), g.v(b, n), g.v(c, n), g.v(d, n)];
+    g.tri(o[0], o[1], o[2], m); g.tri(o[0], o[2], o[3], m);
+    if (two) { const k = n.map((x) => -x), p = [g.v(a, k), g.v(b, k), g.v(c, k), g.v(d, k)]; g.tri(p[0], p[2], p[1], m); g.tri(p[0], p[3], p[2], m); }
+  };
+  /** a round tube along the points of `line` (radius r, or r[i] at each), `sides` round, smooth; ends closed when `caps` */
+  g.tube = (line, r, m, sides = 8, caps = true) => {
+    const rad = (i) => (Array.isArray(r) ? r[i] : r), rings = [];
+    for (let i = 0; i < line.length; i++) {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], t = unit(sub(b, a));
+      const ref = Math.abs(t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], u = unit(cross(t, ref)), w = cross(t, u), ring = [];
+      for (let k = 0; k < sides; k++) { const an = (k / sides) * Math.PI * 2, c = Math.cos(an), s = Math.sin(an), n = [u[0] * c + w[0] * s, u[1] * c + w[1] * s, u[2] * c + w[2] * s]; ring.push(g.v([line[i][0] + n[0] * rad(i), line[i][1] + n[1] * rad(i), line[i][2] + n[2] * rad(i)], n)); }
+      rings.push(ring);
+    }
+    for (let i = 0; i + 1 < rings.length; i++) for (let k = 0; k < sides; k++) { const k2 = (k + 1) % sides, a = rings[i][k], b = rings[i][k2], c = rings[i + 1][k2], d = rings[i + 1][k]; g.tri(a, d, c, m); g.tri(a, c, b, m); }
+    if (caps) for (const [i, f] of [[0, -1], [line.length - 1, 1]]) {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], t = unit(sub(b, a)).map((x) => x * f), c = g.v(line[i], t), ring = rings[i].map((v) => g.v(g.pos.slice(v * 3, v * 3 + 3), t));
+      for (let k = 0; k < sides; k++) { const k2 = (k + 1) % sides; if (f > 0) g.tri(c, ring[k2], ring[k], m); else g.tri(c, ring[k], ring[k2], m); }
+    }
+  };
+  /** a box between corners */
+  g.box = (x0, y0, z0, x1, y1, z1, m) => {
+    g.quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], m); g.quad([x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0], m);
+    g.quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], m); g.quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], m);
+    g.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], m); g.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], m);
+  };
+  /** a ring about the x axis through (y, z): radius R, its section a circle of radius r (a torus), `n` round and `k` across; at x */
+  g.torus = (x, cy, cz, R, r, m, n = 32, k = 8) => {
+    const id = [];
+    for (let i = 0; i <= n; i++) { const a = (i / n) * Math.PI * 2, row = []; for (let j = 0; j < k; j++) { const b = (j / k) * Math.PI * 2, d = R + r * Math.cos(b); row.push(g.v([x + r * Math.sin(b), cy + d * Math.cos(a), cz + d * Math.sin(a)], [Math.sin(b), Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a)])); } id.push(row); }
+    for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) { const j2 = (j + 1) % k; g.tri(id[i][j], id[i + 1][j], id[i + 1][j2], m); g.tri(id[i][j], id[i + 1][j2], id[i][j2], m); }
+  };
+  /** a flat ring (annulus) across x at x, both sides: radii r0 < r1 about (y, z) */
+  g.disc = (x, cy, cz, r0, r1, m, n = 32) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2, P = (r, t) => [x, cy + r * Math.cos(t), cz + r * Math.sin(t)];
+      g.quad(P(r0, a), P(r0, b), P(r1, b), P(r1, a), m, true);
+    }
+  };
+  g.out = () => ({ pos: Float32Array.from(g.pos), nrm: Float32Array.from(g.nrm), idx: Uint32Array.from(g.idx), m16: Uint16Array.from(g.mat) });
+  return g;
+}
+const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const arcYZ = (x, cy, cz, R, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / n; return [x, cy + R * Math.cos(a), cz + R * Math.sin(a)]; });
+
+/**
+ * A town bicycle at size 1 (BIKE's frame), in three styles: 0 a diamond frame with black mudguards, a rack and a chain guard; 1 a step-through frame with
+ * mudguards in its paint; 2 a diamond frame, bare. Returns its pieces: the frame with all that doesn't turn (fork, bar, saddle, mudguards, chain, lamps),
+ * the wheel (both; it spins about its axle), the cranks with the chainring about their axle (the right one straight up), a pedal about its spindle (its
+ * top 0.012 over it, the toes toward +z).
+ */
+function bicycle(style) {
+  const M = bikeMats, R = BIKE.wheel_r, [ar, af] = BIKE.axles, [bby, bbz] = BIKE.bb, [sy, sz] = BIKE.sit, [gx, gy, gz] = BIKE.grip;
+  const F = geom();
+  const BB = [0, bby, bbz], RA = [0, R, ar], FA = [0, R, af];
+  // the head: the steering axis at 70 degrees, through the front axle 4.5 cm behind it; the head tube between 0.70 and 0.88 up
+  const head = (y) => { const t = (y - R) / Math.tan((70 * Math.PI) / 180); return [0, y, af - 0.048 - t]; };
+  const H0 = head(0.70), H1 = head(0.88), seatTop = [0, 0.75, bbz + (0.75 - bby) * -0.33], post = [0, sy - 0.035, bbz + (sy - 0.035 - bby) * -0.33];
+  F.tube([H0, H1], 0.019, M.paint, 10);                                                     // head tube
+  F.tube([BB, seatTop], 0.016, M.paint, 10);                                                // seat tube
+  if (style === 1) F.tube([lerp3(H0, H1, 0.3), [0, 0.52, 0.18], [0, 0.40, 0.02], lerp3(BB, seatTop, 0.25)], 0.022, M.paint, 10);   // the low tube of a step-through
+  else F.tube([seatTop, lerp3(H0, H1, 0.82)], 0.015, M.paint, 10);                         // top tube
+  F.tube([BB, lerp3(H0, H1, 0.12)], 0.02, M.paint, 10);                                     // down tube
+  for (const x of [-1, 1]) {
+    F.tube([[x * 0.012, bby, bbz], [x * 0.062, R, ar + 0.01]], 0.0095, M.paint, 8);        // chain stays
+    F.tube([[x * 0.012, seatTop[1] - 0.02, seatTop[2] - 0.01], [x * 0.062, R + 0.012, ar + 0.012]], 0.008, M.paint, 8);   // seat stays
+    F.tube([[x * 0.04, H0[1] - 0.03, H0[2] + 0.01], [x * 0.052, R + 0.12, af - 0.03], [x * 0.052, R, af]], 0.011, M.paint, 8);   // fork legs
+  }
+  F.box(-0.05, H0[1] - 0.045, H0[2] - 0.02, 0.05, H0[1] - 0.015, H0[2] + 0.03, M.paint);   // fork crown
+  F.tube([[0, bby, bbz], [0.0, bby, bbz]].map((p, i) => [i ? 0.045 : -0.045, p[1], p[2]]), 0.021, M.paint, 10);   // bottom bracket shell
+  // seat post and saddle: the broad back 0.07 behind the sitting point, the nose 0.18 ahead of it and a centimetre lower
+  F.tube([lerp3(BB, seatTop, 0.9), post], 0.0135, M.alloy, 8);
+  {
+    const st = [[sz - 0.075, 0.085, -0.002], [sz - 0.05, 0.09, 0], [sz, 0.08, 0], [sz + 0.05, 0.055, 0.003], [sz + 0.11, 0.032, 0.006], [sz + 0.18, 0.02, 0.01]];
+    const ring = (z, w, dy) => Array.from({ length: 10 }, (_, k) => { const a = (k / 10) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); return [w * c, sy - dy - 0.022 + 0.022 * (s > 0 ? s ** 0.4 : -((-s) ** 1.2)), z]; });
+    const rings = st.map(([z, w, dy]) => ring(z, w, dy));
+    for (let i = 0; i + 1 < rings.length; i++) for (let k = 0; k < 10; k++) { const k2 = (k + 1) % 10; F.quad(rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k], M.saddle); }
+    const back = rings[0], cb = [0, sy - 0.022, st[0][0]];
+    for (let k = 0; k < 10; k++) { const k2 = (k + 1) % 10, n = [0, 0, -1], a = F.v(cb, n), b = F.v(back[k2], n), c = F.v(back[k], n); F.tri(a, b, c, M.saddle); }
+    const tip = rings.at(-1), ct = [0, sy - 0.03, st.at(-1)[0] + 0.01];
+    for (let k = 0; k < 10; k++) { const k2 = (k + 1) % 10, n = [0, 0, 1], a = F.v(ct, n), b = F.v(tip[k], n), c = F.v(tip[k2], n); F.tri(a, b, c, M.saddle); }
+    F.tube([[-0.03, sy - 0.045, sz - 0.06], [-0.012, sy - 0.05, sz + 0.12]], 0.004, M.steel, 6); F.tube([[0.03, sy - 0.045, sz - 0.06], [0.012, sy - 0.05, sz + 0.12]], 0.004, M.steel, 6);   // rails
+  }
+  // stem up the steering axis and back to the bar; a flat bar along x with grips round their middles at x +-0.27, brake levers ahead of them
+  const quill = head(0.97);
+  F.tube([H1, quill, [0, gy, gz + 0.02]], 0.0125, M.alloy, 8);
+  F.tube([[-0.33, gy, gz], [0.33, gy, gz]], 0.011, M.alloy, 10);
+  for (const x of [-1, 1]) {
+    F.tube([[x * (gx - 0.065), gy, gz], [x * (gx + 0.065), gy, gz]], 0.0165, M.black, 10);
+    F.tube([[x * (gx - 0.09), gy + 0.005, gz + 0.01], [x * (gx - 0.02), gy - 0.012, gz + 0.075]], 0.006, M.steel, 6);
+  }
+  // mudguards (styles 0 and 1) a little outside the tyres, a rack over the back one (0), the chain on the right, and a guard over it (0, 1)
+  if (style !== 2) {
+    const m = style === 1 ? M.paint : M.black;
+    for (const [cz, a0, a1] of [[ar, 0.3, -2.2], [af, -2.0, 0.6]]) {             // (z = the axle's + R sin a: the back one over the top and down behind)
+      const arc = arcYZ(0, R, cz, R + 0.035, a0, a1, 18);
+      for (let i = 0; i + 1 < arc.length; i++) { const a = arc[i], b = arc[i + 1]; F.quad([-0.03, a[1], a[2]], [0.03, a[1], a[2]], [0.03, b[1], b[2]], [-0.03, b[1], b[2]], m, true); }
+    }
+  }
+  if (style === 0) {
+    const y = 0.74;
+    for (const x of [-0.07, 0.07]) { F.tube([[x, y, ar - 0.2], [x, y, ar + 0.2]], 0.006, M.black, 6); F.tube([[x, y, ar - 0.17], [x * 0.9, R + 0.01, ar - 0.01]], 0.005, M.black, 6); }
+    for (const z of [ar - 0.18, ar - 0.05, ar + 0.08, ar + 0.19]) F.tube([[-0.07, y, z], [0.07, y, z]], 0.005, M.black, 6);
+    F.tube([[-0.07, y, ar + 0.19], [0, seatTop[1] - 0.06, seatTop[2] - 0.02], [0.07, y, ar + 0.19]], 0.005, M.black, 6);
+  }
+  {
+    const cx = 0.05, top = [cx, bby + 0.09, bbz], bot = [cx, bby - 0.09, bbz], cTop = [cx, R + 0.035, ar], cBot = [cx, R - 0.035, ar];
+    F.tube([top, cTop], 0.0035, M.steel, 5, false); F.tube([bot, cBot], 0.0035, M.steel, 5, false);
+    F.tube(arcYZ(cx, R, ar, 0.035, 0, -Math.PI, 6), 0.0035, M.steel, 5, false);           // round the back of the sprocket
+    F.disc(cx, R, ar, 0.012, 0.038, M.steel, 16);                                           // the sprocket
+    if (style !== 2) {                                                                       // the guard: over the top run, and round the front of the chainring
+      const run = [[cx, bby + 0.115, bbz - 0.02], [cx, R + 0.065, ar + 0.13]], arc = arcYZ(cx, bby, bbz, 0.115, -0.15, 1.3, 8), band = (a, b) => F.quad([a[0] - 0.02, a[1], a[2]], [a[0] + 0.03, a[1], a[2]], [b[0] + 0.03, b[1], b[2]], [b[0] - 0.02, b[1], b[2]], M.black, true);
+      band(run[1], run[0]); for (let i = 0; i + 1 < arc.length; i++) band(arc[i], arc[i + 1]);
+    }
+  }
+  // brakes: callipers at the crown and the bridge; the lamps: one on the fork crown, a red one on the back mudguard (or the seat post)
+  F.box(-0.045, H0[1] - 0.075, H0[2] + 0.02, 0.045, H0[1] - 0.05, H0[2] + 0.05, M.steel);
+  F.box(-0.045, R + R - 0.02, ar + 0.04, 0.045, R + R + 0.005, ar + 0.07, M.steel);
+  // (the front one ahead of the stem under the bar; the back one under the rack's end, on the mudguard's tail, or on the seat post)
+  const fl = [0, gy - 0.035, gz + 0.06], rl = style === 0 ? [0, 0.705, ar - 0.215] : style === 1 ? [0, 0.483, ar - 0.37] : [0, 0.62, bbz + (0.62 - bby) * -0.33 - 0.035];
+  F.box(-0.024, fl[1] - 0.02, fl[2] - 0.025, 0.024, fl[1] + 0.02, fl[2] + 0.005, M.black); F.box(-0.019, fl[1] - 0.015, fl[2] + 0.004, 0.019, fl[1] + 0.015, fl[2] + 0.009, M.front);
+  F.box(-0.022, rl[1] - 0.016, rl[2] - 0.002, 0.022, rl[1] + 0.016, rl[2] + 0.02, M.black); F.box(-0.017, rl[1] - 0.012, rl[2] - 0.008, 0.017, rl[1] + 0.012, rl[2] - 0.001, M.back);
+
+  // the wheel about its axle: tyre, rim, hub, 32 spokes crossing
+  const W = geom();
+  W.torus(0, 0, 0, R - 0.019, 0.019, M.rubber, 40, 8);
+  W.torus(0, 0, 0, R - 0.042, 0.009, M.alloy, 40, 6);
+  W.tube([[-0.05, 0, 0], [0.05, 0, 0]], 0.012, M.steel, 10);
+  for (const x of [-1, 1]) W.disc(x * 0.03, 0, 0, 0.012, 0.024, M.alloy, 12);
+  for (let k = 0; k < 32; k++) {
+    const side = k & 1 ? 1 : -1, a = (k / 32) * Math.PI * 2, b = a + side * 0.42, hub = [side * 0.03, 0.022 * Math.cos(b), 0.022 * Math.sin(b)], rim = [side * 0.004, (R - 0.05) * Math.cos(a), (R - 0.05) * Math.sin(a)];
+    W.tube([hub, rim], 0.0011, M.alloy, 3, false);
+  }
+  // the cranks about their axle: the right arm straight up, the left straight down, the chainring on the right
+  const C = geom();
+  C.tube([[-0.08, 0, 0], [0.08, 0, 0]], 0.009, M.steel, 8);
+  for (const s of [-1, 1]) C.tube([[s * 0.078, 0, 0], [s * 0.08, s * BIKE.crank, 0]], [0.014, 0.010], M.alloy, 8);
+  C.disc(0.055, 0, 0, 0.078, 0.094, M.steel, 36);
+  for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2 + 0.3; C.tube([[0.06, 0.012 * Math.cos(a), 0.012 * Math.sin(a)], [0.057, 0.08 * Math.cos(a), 0.08 * Math.sin(a)]], 0.005, M.alloy, 5, false); }
+  // a pedal about its spindle (both the same): a platform 9 by 10 cm, its top 0.012 over the spindle
+  const P = geom();
+  P.tube([[-0.05, 0, 0], [0.05, 0, 0]], 0.006, M.steel, 6);
+  P.box(-0.045, BIKE.pedal_top - 0.02, -0.05, 0.045, BIKE.pedal_top, 0.05, M.black);
+  for (const z of [-0.05, 0.05]) P.box(-0.047, BIKE.pedal_top - 0.022, z - 0.004, 0.047, BIKE.pedal_top + 0.002, z + 0.004, M.steel);
+  return { frame: F.out(), wheel: W.out(), cranks: C.out(), pedal: P.out(), lamps: { front: fl, back: rl } };
+}
+/** geometry {pos, nrm, idx, m16} moved by m (rows of 3x4, rigid) and put together with others */
+function merge(list) {
+  const nv = list.reduce((s, [g]) => s + g.pos.length / 3, 0), nt = list.reduce((s, [g]) => s + g.idx.length / 3, 0);
+  const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
+  let v0 = 0, t0 = 0;
+  for (const [g, m] of list) {
+    const n = g.pos.length / 3;
+    for (let i = 0; i < n; i++) for (let r = 0; r < 3; r++) {
+      const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2], a = g.nrm[i * 3], b = g.nrm[i * 3 + 1], c = g.nrm[i * 3 + 2];
+      pos[(v0 + i) * 3 + r] = m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3]; nrm[(v0 + i) * 3 + r] = m[r * 4] * a + m[r * 4 + 1] * b + m[r * 4 + 2] * c;
+    }
+    for (let t = 0; t < g.idx.length; t++) idx[t0 * 3 + t] = g.idx[t] + v0;
+    m16.set(g.m16, t0);
+    v0 += n; t0 += g.idx.length / 3;
+  }
+  return { pos, nrm, idx, m16 };
+}
+const riders = [];
+for (const style of [0, 1, 2]) {
+  const key = `bicycle.v${style}`, b = bicycle(style), mesh = (name, g) => { const one = g.m16.every((m) => m === g.m16[0]); return part.mesh({ name, pos: g.pos, nrm: g.nrm, idx: g.idx, ...(one ? { mat: g.m16[0] } : { mats: g.m16 }) }); };
+  const R = BIKE.wheel_r, T = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
+  const parts = { body: mesh(`${key} body`, b.frame), wheel: mesh(`${key} wheel`, b.wheel), cranks: mesh(`${key} cranks`, b.cranks), pedal: mesh(`${key} pedal`, b.pedal) };
+  // far away: all of it as it stands with the right crank up, thinned
+  const all = merge([[b.frame, T(0, 0, 0)], [b.wheel, T(0, R, BIKE.axles[0])], [b.wheel, T(0, R, BIKE.axles[1])], [b.cranks, T(0, BIKE.bb[0], BIKE.bb[1])],
+    [b.pedal, T(BIKE.pedal_x, BIKE.bb[0] + BIKE.crank, BIKE.bb[1])], [b.pedal, T(-BIKE.pedal_x, BIKE.bb[0] - BIKE.crank, BIKE.bb[1])]]);
+  const far = simplify(2500, thinned)(`${key} whole`, all), wm = mesh(`${key} whole`, far);
+  moving.push(`${key} body`, `${key} wheel`, `${key} cranks`, `${key} pedal`, `${key} whole`);
+  const tris = (k) => part.json.meshes[k].tris;
+  riders.push({
+    key, kind: 'bike', body: `${key} body`, wheel: `${key} wheel`, rear: `${key} wheel`, whole: `${key} whole`, cranks: `${key} cranks`, pedal: `${key} pedal`,
+    length: r2(BIKE.axles[1] - BIKE.axles[0] + 2 * R + 0.06), width: 0.66, height: 1.12, base: r2(BIKE.axles[1] - BIKE.axles[0]), front: r2(BIKE.axles[1] + R + 0.03), back: r2(-BIKE.axles[0] + R + 0.03),
+    hubs: [[0, R, BIKE.axles[1]], [0, R, BIKE.axles[1]], [0, R, BIKE.axles[0]], [0, R, BIKE.axles[0]]], radius: R, share: style === 0 ? 1.2 : 1, own: false, seat: null, lamp: b.lamps.front, driver: null,
+    vmax: 7.5, kerb: false, bike: true, paints: BIKE_PAINTS, tris: tris(parts.body), wheelTris: tris(parts.wheel), crankTris: tris(parts.cranks), pedalTris: tris(parts.pedal), wholeTris: tris(wm),
+  });
+}
+
 // ---------------------------------------------------------------- the lit lenses of the library's signal heads
 
 const lensMats = new Map();
@@ -573,6 +795,8 @@ const data = {
   bodies, drivers, paints: PAINT, clear: CLEAR, forms, routes,
   /** the flash at the streetcar's shoe (bodies[].pole) */
   spark: spark.name,
+  /** people on bicycles: their lanes' tiles (moves.bikes.<i>_<j>.json), their bodies, how many ride near the eye by day and from midnight to five */
+  ...(riders.length ? { bikes: { tiles: bikeList(names), bodies: riders, cars: 30, night: 5, bike: BIKE } } : {}),
   /** the tiles that have a file moves.<i>_<j>.json (the page asks for no others) */
   tiles: tileList(names),
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
@@ -587,6 +811,7 @@ part.json.files = names;
 part.done();
 
 console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}${b.wheelTris ? `+${b.wheelTris}, whole ${b.wholeTris}` : ''}`).join(', ')}`);
+console.log(`bicycles: ${riders.map((b) => `${b.key} ${b.tris}, wheel ${b.wheelTris}, cranks ${b.crankTris}, pedal ${b.pedalTris}, whole ${b.wholeTris}`).join('; ')}`);
 console.log(`thinned: ${thinned.join('; ')}`);
 console.log(`lenses: ${Object.keys(forms).length} forms, ${lensTris} triangles; transit: ${routes.length} ways (${routes.filter((r) => r.kind === 'bus').length} bus, ${routes.filter((r) => r.kind === 'cable').length} cable car, ${routes.filter((r) => r.kind === 'streetcar').length} streetcar); tiles: ${data.tiles.length}${names.includes('moves.streams.bin') ? ', and the streams of the cars from afar' : ''}`);
 console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB`);

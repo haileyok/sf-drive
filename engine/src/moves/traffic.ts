@@ -34,10 +34,18 @@
  * Instance word of a body: paint 0-23 | dirt 24-27 | braking 28 | left blinker lit 29 | right blinker lit 30 | lamps on 31 (car_paint.wgsl, car_lamp.wgsl); hazards: both blinkers.
  * Lenses: the 128 signal heads nearest the eye within 150 m get a place each, its lit lens as its plan says (the heads of part props are dark where a plan rules them).
  * Where the heads of part props shine by themselves (moves.json without forms: export/signal_lenses.mjs) there are no such places.
+ * People on bicycles (data.bikes) ride a sim of their own made by the same program (their lanes: painted ones, else a strip along the right edge between those
+ * who drive and those who park; export/traffic_net.mjs riderNetwork), with the same signals and stop signs, under the cars' places. Each sim sees the other's
+ * near the eye as it sees the coupe (meet): a car follows a rider in its way, and passes one at the edge of its lane moved over a little to the left (SHY_CAR);
+ * a rider follows a car in its way (filters past a queue where there is room to its right) and rides round one that stands (a bus at its stop, a van double
+ * parked: SHY_BIKE). They lean into bends; at night a lamp burns in front and a red one behind, steady or flashing. A bicycle (data.bike) is drawn in six
+ * places (frame, front wheel, cranks, rear wheel, the two pedals), scaled by its size (SIZES), the cranks turning with the metres ridden; its rider is
+ * moves/walkers.ts's, from road.riders, which the riders' sim fills every frame (the bicycle's origin, heading, lean, metres ridden, size). Riders near her
+ * or the coupe go into road.cars after the cars, so that she and the coupe run into them as into cars.
  * Sparks: at night a streetcar's shoe flashes blue-white on the wire now and then, mostly where it crosses a junction (the overhead's crossings and switches)
  * and as it pulls away: the mesh data.spark at the body's `pole` for a tenth of a second or so, flickering, with a light of its own (SPARKS places).
  */
-import { road, MOST_CARS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
+import { road, MOST_CARS, MOST_RIDERS } from "../road.ts";   // with its ending, so that node (tools/drive_test.ts) finds it too
 import { fetchPacked } from "../packed.ts";
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 export interface Mover {
@@ -45,10 +53,26 @@ export interface Mover {
   step(time: number, dt: number, eye: [number, number, number], put: Put): void;
   lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void;
 }
+/** The other sim's cars near the eye (the riders for the cars, the cars for the riders), and in which cell of 32 m each lies (as a sim's own: first, after). */
+interface Others { n: number; list: Car[]; first: Int16Array; after: Int16Array }
+/** What start() gives: a mover, and for tests and for the sim beside it what goes on. */
+export interface Traffic extends Mover {
+  stats: Record<string, number>;
+  look(i: number): Record<string, unknown> | null;
+  /** puts its own near the eye (within `r` metres) into `into`, for the other sim to see */
+  share(into: Others, r: number): void;
+  /** the riders' sim (null: none) */
+  riders: Traffic | null;
+}
 
 // ---------------------------------------------------------------- moves.json and the tiles' files
 
-interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][]; /** where the trolley pole's shoe touches the wire (streetcar) */ pole?: number[] }
+interface BodyJ { key: string; kind: string; body: string; wheel: string | null; rear: string | null; whole?: string | null; driver: number[] | null; length: number; width: number; height: number; base: number; front: number; hubs: number[][] | null; radius: number; share: number; kerb?: boolean; vmax?: number; paints?: [number, number][]; /** where the trolley pole's shoe touches the wire (streetcar) */ pole?: number[];
+  /** a bicycle: one front wheel (the second of `hubs` is the same), and it leans; its cranks with the chainring (about their axle, the right arm up) and a pedal
+   *  (about its spindle), each a mesh of its own */ bike?: boolean; cranks?: string; pedal?: string }
+/** a bicycle at size 1 (metres; x right, y up, z ahead, the origin on the ground midway between the axles): the wheels' radius, the axles' z, the crank axle's y and
+ *  z, the cranks' length, the pedals' x, metres ridden for a turn of the cranks */
+interface BikeJ { wheel_r: number; axles: number[]; bb: number[]; crank: number; pedal_x: number; metres: number }
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
 /** box: metres at its start where turns from elsewhere cross (nobody stands there) */
 /** narrow: where a car going the other way would touch it in a bend (export/traffic_net.mjs narrows): [from, to, the other lane, its from, its to, ...], the metres
@@ -66,6 +90,10 @@ interface Data {
   bodies: BodyJ[]; paints: [number, number][]; clear: number; start: number; cars?: number; night?: number; drivers?: string[];
   /** the mesh of a spark at the shoe of a trolley pole */
   spark?: string;
+  /** people on bicycles: the tiles of their lanes (moves_traffic.bikes.<i>_<j>.json), their bodies, how many ride near the eye by day and at night */
+  bikes?: { tiles: string[]; bodies: BodyJ[]; cars?: number; night?: number; bike?: BikeJ };
+  /** the bicycles' measures (the riders' sim has them from data.bikes) */
+  bike?: BikeJ;
   /** form -> the meshes of its lenses lit: red, yellow, green, walk, hand, hand with the count, count */
   forms?: Record<string, (string | null)[]>;
   routes?: RouteJ[];
@@ -172,7 +200,7 @@ function fromCm(c: number[]): Float32Array {
 
 // ---------------------------------------------------------------- cars
 
-interface Body { kind: string; mesh: string; wheel: string | null; rear: string | null; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; transit: boolean; kerb: boolean; vmax: number; hubs: number[][] | null; lamp: number[]; paints: [number, number][] | null; pole: number[] | null }
+interface Body { kind: string; mesh: string; wheel: string | null; rear: string | null; whole: string | null; driver: number[] | null; length: number; width: number; mid: number; base: number; share: number; radius: number; transit: boolean; kerb: boolean; vmax: number; hubs: number[][] | null; lamp: number[]; paints: [number, number][] | null; pole: number[] | null; bike: boolean; cranks: string | null; pedal: string | null }
 interface Car {
   slot: number; live: boolean; id: number; body: Body; path: Path; s: number; v: number; a: number; length: number; base: number;
   next: Path | null; go: boolean; since: number; stood: number; stuck: number; prev: Path | null; tail: Path[]; tailLeft: number[];
@@ -205,6 +233,11 @@ interface Car {
   dpark: number; dparkS: number; dparkFor: number;
   /** its spark (a streetcar's) flashes until then (seconds of the program), turned so about the upright; it is lit in this frame */
   sparkEnd: number; sparkTurn: number; sparkOn: boolean;
+  /** moved over to the left to pass somebody of the other sim (metres), and how far it wants to be; seconds it has stood for one of them, which (its number, -1:
+   *  none), and until when it no longer waits for them */
+  shy: number; shyWant: number; metWait: number; metBy: number; metFree: number;
+  /** a bicycle's size (1: BIKE as it is) and the metres it has been ridden (its cranks turn with them); as drawn this frame: its lean to the right, the metres */
+  size: number; ridden: number; dLean: number; dRidden: number; dPitch: number;
 }
 
 /** It stands so many seconds at a stop, and moves over by so much for it (buses). */
@@ -254,14 +287,51 @@ const dparkHere = (x: number, z: number): number => { let w = 0; for (const [cx,
  */
 const SPARKS = 2, SPARK_TURN = 0.5, SPARK_PULL = 0.12, SPARK_RUN = 0.025, SPARK_MIN = 0.05, SPARK_MORE = 0.12, SPARK_FAR = 300;
 const SPARK = { lumens: 4000, color: [0.7, 0.82, 1], angle: [150, 179] as [number, number] };
+/**
+ * The other sim: how far a car moves over to pass a rider at the edge of its lane, and a rider to ride round a car that stands (metres); the room each keeps
+ * to the other's side; seconds after which one that waits for the other goes anyhow (two waiting for each other); within SHARE metres of the eye (wherever either lives) each sim
+ * sees the other. At most MOST_RIDING riders at once; their bicycles' sizes between SIZES (each its own).
+ */
+const SHY_CAR = 0.6, SHY_BIKE = 3, ROOM_CAR = 0.4, ROOM_BIKE = 0.25, MET_WAIT = 12, SHARE = 370, MOST_RIDING = 30, SIZES = [0.92, 1.08];
+/** Nearer than so many metres a bicycle is drawn in its parts (its rider's feet go round with the pedals), farther as it stands (data.bikes.bodies[].whole). */
+const PARTS_AT = 120 * 120;
+/** A rider leans into a bend as far as so much sideways pull asks (m/s2; 20 degrees): more looks reckless at a town's speeds, where the lanes' corners are tight. */
+const LEAN_MOST = 3.6;
+/** W: a part of a bicycle whose frame's matrix is M (scaled by its size), at (px, py, pz) on it (metres at size 1), turned by `a` about the x axis (its top ahead). */
+function turned(W: Float32Array, M: Float32Array, px: number, py: number, pz: number, a: number): void {
+  const ca = Math.cos(a), sa = Math.sin(a);
+  W[0] = M[0]; W[4] = M[4]; W[8] = M[8];
+  W[1] = ca * M[1] + sa * M[2]; W[5] = ca * M[5] + sa * M[6]; W[9] = ca * M[9] + sa * M[10];
+  W[2] = ca * M[2] - sa * M[1]; W[6] = ca * M[6] - sa * M[5]; W[10] = ca * M[10] - sa * M[9];
+  W[3] = px * M[0] + py * M[1] + pz * M[2] + M[3]; W[7] = px * M[4] + py * M[5] + pz * M[6] + M[7]; W[11] = px * M[8] + py * M[9] + pz * M[10] + M[11];
+}
+/** A bicycle's matrices from its frame's (c.m[0] as heading, pitch and lean make it): that one scaled by its size; with `parts` its wheels (c.m[1], c.m[3]) turned
+ *  by the metres ridden, its cranks (c.m[4]: the right one up at 0, a turn for k.metres x size), the pedals at their ends (c.m[5] right, c.m[6] left), toes down
+ *  by 16 - 3 cos - 10 sin degrees of their crank's angle (walkers_ride.py's feet do so). */
+function cycle(c: Car, parts: boolean, k: BikeJ): void {
+  const M = c.m[0], s = c.size, rd = c.dRidden;
+  M[0] *= s; M[1] *= s; M[2] *= s; M[4] *= s; M[5] *= s; M[6] *= s; M[8] *= s; M[9] *= s; M[10] *= s;
+  if (!parts) return;
+  const R = k.wheel_r, spin = rd / (R * s), th = (2 * Math.PI * rd) / (k.metres * s), by = k.bb[0], bz = k.bb[1], L = k.crank, px = k.pedal_x;
+  turned(c.m[1], M, 0, R, k.axles[1], spin);
+  turned(c.m[3], M, 0, R, k.axles[0], spin);
+  turned(c.m[4], M, 0, by, bz, th);
+  const cr = Math.cos(th), sr = Math.sin(th);
+  turned(c.m[5], M, px, by + L * cr, bz + L * sr, (16 - 3 * cr - 10 * sr) * (Math.PI / 180));
+  turned(c.m[6], M, -px, by - L * cr, bz - L * sr, (16 + 3 * cr + 10 * sr) * (Math.PI / 180));
+}
 /** Head lamps: so many cars get lights of their own, two each. */
 const LAMPS = 12, LAMP = { lumens: 1100, color: [1, 0.85, 0.74], angle: [14, 38] as [number, number] };
 
 const pull = (v: number, g: number, vl: number, s0: number): number => { const s = (s0 + Math.max(0, v * HEAD + (v * (v - vl)) / (2 * Math.sqrt(ACC * DEC)))) / Math.max(0.2, g); return s * s; };
 const clamp = (v: number, a: number): number => (v < -a ? -a : v > a ? a : v);
 
-export default function start(raw: unknown, clock: () => number, files = ""): Mover {
+export default function start(raw: unknown, clock: () => number, files = "", others: Others | null = null, inner = false): Traffic {
   const data = raw as Data;
+  /** riders: half the rate of looking around from nearer on (they are slow), and one mesh with its wheels in it from nearer on */
+  /** how far beyond its own reach somebody of the other sim may be and still come into its way (meet's D: a long, fast car for a rider; a rider for a car) */
+  const OTHER_REACH = inner ? 22 : 13;
+  const FAR_AT = inner ? 50 * 50 : FAR, NEARER_AT = inner ? 45 * 45 : NEARER, WHEELS_AT = inner ? 40 * 40 : NEAR_WHEELS;
   let seed = 7;
   const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
@@ -302,7 +372,8 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   const bodies: Body[] = data.bodies.map((b) => ({
     kind: b.kind, mesh: b.body, wheel: b.wheel ?? null, rear: b.rear ?? null, whole: b.whole ?? null, driver: b.driver, length: b.length, width: b.width ?? 1.8, mid: b.front - b.length / 2, base: b.base, share: b.share, radius: b.radius,
     transit: b.kind === 'bus' || b.kind === 'streetcar' || b.kind === 'cable', kerb: b.kerb ?? b.kind === 'bus', vmax: b.vmax ?? 99, hubs: b.hubs, paints: b.paints ?? null,
-    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12], pole: data.spark && b.pole ? b.pole : null,
+    lamp: [b.width / 2 - 0.36, Math.min(0.75, b.height * 0.45), b.front - 0.12], pole: data.spark && b.pole ? b.pole : null, bike: !!b.bike,
+    cranks: b.bike && b.cranks && data.bike ? b.cranks : null, pedal: b.bike && b.pedal && data.bike ? b.pedal : null,
   }));
   const ofKind = (k: string): Body[] => bodies.filter((b) => b.kind === k);
   const ordinary = bodies.filter((b) => b.share > 0 && !b.transit), vans = ofKind('van');
@@ -480,14 +551,16 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   };
 
   // ---- the cars: one place in the pool each, for as long as they live
-  const N = Math.min(data.cars ?? 90, 90), pool: Car[] = [];
+  // a bicycle has six places (frame, front wheel, cranks, rear wheel, two pedals) and seven matrices (the fifth unused); a car four places and five matrices
+  const cycles = bodies.some((b) => b.bike), PER = cycles ? 6 : 4, MATS = cycles ? 7 : 5;
+  const N = Math.min(data.cars ?? 90, cycles ? MOST_RIDING : 90), pool: Car[] = [];
   for (let i = 0; i < N; i++) pool.push({
     slot: i, live: false, id: 0, body: bodies[0], path: null as unknown as Path, s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [], nar: null, narSide: 0, narLeft: -1, narSince: 0,
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', route: null, line: -1, word: 0, dusk: 18, beat: 0,
-    pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: [new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12), new Float32Array(12)], d2: 0,
+    pa: new Float64Array(8), pb: new Float64Array(8), pc: new Float64Array(8), ta: -2 * TICK, tb: -TICK, tc: 0, y: 0, pitch: 0, roll: 0, pv: 0, lag: TICK, far: false, slow: false, same: false, m: Array.from({ length: MATS }, () => new Float32Array(12)), d2: 0,
     rest: false, drawn: false, near: false, hid: false,
     lcWant: 0, lcAt: 0, lcWhy: 0, lcTo: null, lcTurn: null, lcFrom: null, lcS0: 0, lcLen: 0, lcOff: 0, lcDs: 0, dpark: 0, dparkS: 0, dparkFor: 0,
-    sparkEnd: 0, sparkTurn: 0, sparkOn: false,
+    sparkEnd: 0, sparkTurn: 0, sparkOn: false, shy: 0, shyWant: 0, metWait: 0, metBy: -1, metFree: 0, size: 1, ridden: 0, dLean: 0, dRidden: 0, dPitch: 0,
   });
   if (data.paths) {                                                        // all in this one file: one tile that is never forgotten
     const t = newTile('inline', 0, 0, { plans: data.plans ?? [], paths: data.paths, heads: data.heads ?? [] });
@@ -607,11 +680,12 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   const add = (c: Car, lane: Path, s: number, body: Body, line: number, vmax: number): void => {
     c.live = true; live++; c.id = count++; c.body = body; c.path = lane; c.s = s; c.v = Math.min(lane.speed * 0.6, body.vmax * 0.6, vmax); c.a = 0; c.length = body.length; c.base = body.base;
     c.next = null; c.go = false; c.since = 0; c.stood = 0; c.stuck = 0; c.prev = null; c.tail.length = 0; c.tailLeft.length = 0; c.nar = null; c.narLeft = -1;
-    c.lcWant = 0; c.lcAt = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; c.lcFrom = null; c.dpark = 0; c.dparkS = 0;
+    c.lcWant = 0; c.lcAt = 0; c.lcWhy = 0; c.lcTo = null; c.lcTurn = null; c.lcFrom = null; c.dpark = 0; c.dparkS = 0; c.shy = 0; c.shyWant = 0; c.metWait = 0; c.metBy = -1; c.metFree = 0;
     c.hid = hiding; c.bold = 0.82 + 0.3 * rnd(); c.side = body.transit && !body.kerb ? 0 : (rnd() - 0.5) * 0.35; c.still = now; c.halt = 0; c.wait = 0; c.over = 0; c.brake = false; c.blink = 0; c.rest = false; c.drawn = false;
     const dirt = Math.min(15, Math.floor(rnd() * rnd() * 14 + 1));
     c.word = ((paint(body.paints ?? data.paints) & 0xffffff) | 1 | (dirt << 24)) >>> 0; c.dusk = 0.7 * rnd(); c.beat = rnd();
     c.who = people[Math.floor(rnd() * people.length)];
+    if (body.bike) { c.size = SIZES[0] + (SIZES[1] - SIZES[0]) * rnd(); c.ridden = rnd() * 20; } else c.size = 1;
     c.line = line; c.route = line >= 0 ? follow[line] : null;
     if (body.transit) kinds[body.kind]++;
     const calls = stops(c);
@@ -623,7 +697,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     place(c);
     pose(c, TICK, true);
     c.tc = now; c.tb = now - TICK; c.ta = now - 2 * TICK;
-    const far = (c.x - EX) * (c.x - EX) + (c.z - EZ) * (c.z - EZ) > FAR;        // far away it is drawn two steps behind from the start
+    const far = (c.x - EX) * (c.x - EX) + (c.z - EZ) * (c.z - EZ) > FAR_AT;     // far away it is drawn two steps behind from the start
     c.far = far; c.slow = far; c.lag = far ? 2 * TICK : TICK;
   };
 
@@ -794,6 +868,58 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       }
     }
   };
+  /** The way ahead of the car that thinks, from its front every SAMPLE metres as far as guest() looks (x, z, dx, dz each), made when meet() first needs it. */
+  const SAMPLE = 1.25, ahead = new Float64Array(64 * 4);
+  let aheadN = -1;
+  const sampled = (c: Car): number => {
+    if (aheadN >= 0) return aheadN;
+    aheadN = 0;
+    const reach = 6 + c.v * 2.4, p = c.path, n = p.turn ? p.turn.to : c.next;
+    for (let u = 0; u <= reach && aheadN < 64; u += SAMPLE) {
+      const s = c.s + c.length / 2 + u;
+      if (s <= p.len) at(p, s, q); else if (n) at(n, Math.min(n.len, s - p.len), q); else break;
+      const o = aheadN++ * 4;
+      ahead[o] = q.x; ahead[o + 1] = q.z; ahead[o + 2] = q.dx; ahead[o + 3] = q.dz;
+    }
+    return aheadN;
+  };
+  /** who of the other sim holds up the car that thinks (null: nobody) */
+  let met: Car | null = null;
+  /**
+   * Somebody of the other sim (`others`) near the way ahead, as it is now or will be in a second: followed as the coupe is (guest), unless it can be passed
+   * with a little room to its side by moving over to the left: a rider ahead the same way, for a car (SHY_CAR); a car that stands the same way (double parked,
+   * at its stop), for a rider (SHY_BIKE). Beside it, it keeps moved over until it is past.
+   */
+  const meet = (c: Car, g: Car): void => {
+    const gb = g.body, gx = g.x + g.hx * gb.mid, gz = g.z + g.hz * gb.mid, dx = gx - c.x, dz = gz - c.z, gv = g.v, ghl = g.length / 2, ghw = gb.width / 2, w0 = c.body.width / 2, half = c.length / 2;
+    const D = half + 6 + c.v * 2.4 + ghl + ghw + w0 + 2 + gv;
+    if (dx * dx + dz * dz > D * D) return;
+    const fw = dx * c.hx + dz * c.hz;
+    if (fw < -half - ghl - 1 - gv) return;                                     // behind it
+    const bike = c.body.bike, room = bike ? ROOM_BIKE : ROOM_CAR, most = bike ? SHY_BIKE : SHY_CAR, same = g.hx * c.hx + g.hz * c.hz;
+    const stands = gv < 0.5 && (g.dpark > 0 || g.wait > 0 || g.over > 0.15);   // (double parked, at its stop: not in a queue)
+    const passable = same > 0.8 && (bike ? !gb.bike && stands : gb.bike), base = c.side + c.over, at0 = base - c.shy;
+    if (passable && Math.abs(fw) < half + ghl + 1.5) {                        // beside it, in the way if it hadn't moved over
+      const lat = dx * c.hz - dz * c.hx + at0, need = w0 + ghw + room;
+      if (Math.abs(lat - base) < need && need - lat + base <= most) c.shyWant = Math.max(c.shyWant, need - lat + base);
+    }
+    const n = sampled(c), gvx = g.hx * gv, gvz = g.hz * gv;
+    for (let i = 0; i < n; i++) {
+      const o = i * 4, qx = ahead[o], qz = ahead[o + 1], qdx = ahead[o + 2], qdz = ahead[o + 3];
+      const cs = Math.abs(g.hx * qdx + g.hz * qdz), sn = Math.sqrt(Math.max(0, 1 - cs * cs)), ext = ghl * cs + ghw * sn + SAMPLE * 0.6, need = w0 + ghl * sn + ghw * cs + room;
+      for (let k = 0; k < 2; k++) {
+        const ex = gx + gvx * k - qx, ez = gz + gvz * k - qz;
+        if (Math.abs(ex * qdx + ez * qdz) > ext) continue;
+        const lat = ex * qdz - ez * qdx, round = passable && need - lat + base <= most;
+        if (round && Math.abs(lat - base) < need) c.shyWant = Math.max(c.shyWant, need - lat + base);   // round it: moves over
+        if (Math.abs(lat - at0) >= need) continue;
+        if (round && i * SAMPLE > 3 + c.v * 0.8) return;                       // and slows only if it can't in time
+        const g2 = Math.max(0.3, i * SAMPLE - 0.6);
+        if (g2 < gap) { gap = g2; lead = k === 0 ? Math.max(0, gv * same) : 0; met = g; }
+        return;
+      }
+    }
+  };
   const beyond = (c: Car, rest: number): void => {
     const t = c.next!, a = t.on;
     if (a.length) { const k = a[a.length - 1], g = rest + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } return; }
@@ -801,6 +927,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     if (b.length) { const k = b[b.length - 1], g = rest + t.len + k.s - k.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = k.v; } }
   };
   const think = (c: Car, dt: number): void => {
+    aheadN = -1; met = null; c.shyWant = 0;
     if (c.path.lane && !c.lcFrom && !c.body.transit && (c.lcWhy || c.path.lane.lc || c.path.lane.rc)) changeLanes(c);
     const p = c.path;
     let want = Math.min(p.speed * (p.lane ? c.bold : 1), c.body.vmax);
@@ -872,6 +999,19 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     if (road.me.on) guest(c, road.me);
     if (road.her.on) guest(c, road.her);
     for (let k = 0; k < road.feet.n; k++) guest(c, road.feet.list[k]);
+    if (others && others.n && now >= c.metFree) {
+      const saved = gap, savedLead = lead, O = others, R = 6 + c.v * 2.4 + c.length / 2 + OTHER_REACH;
+      // those in the cells round it
+      const i0 = Math.floor((c.x - R) / CELL), i1 = Math.floor((c.x + R) / CELL), k0 = Math.floor((c.z - R) / CELL), k1 = Math.floor((c.z + R) / CELL);
+      for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = O.first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = O.after[n]) meet(c, O.list[n]);
+      // two that wait for each other: after a while this one goes anyhow, for a few seconds
+      const by = met as Car | null;
+      c.metBy = by ? by.id : -1;
+      if (by && c.v < 0.2) { if ((c.metWait += dt) > MET_WAIT && by.metBy === c.id && by.v < 0.2) { c.metWait = 0; c.metFree = now + 4; gap = saved; lead = savedLead; } }
+      else c.metWait = 0;
+    }
+    // moved over to pass somebody of the other sim, and back: as fast as it drives allows
+    if (c.shy || c.shyWant) { c.shy += (c.shyWant - c.shy) * Math.min(1, dt * (0.3 + c.v * 0.25)); if (Math.abs(c.shy) < 0.005 && !c.shyWant) c.shy = 0; }
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
     let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
     if (halt < 1e8) stop = Math.min(stop, Math.max(0.01, halt));
@@ -934,7 +1074,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     spot(c, c.s + h, f);
     spot(c, c.s - h, r);
     if (c.lcFrom) { const a = lcShift(c, c.s + h), b = lcShift(c, c.s - h); f.x += f.dz * a; f.z -= f.dx * a; r.x += r.dz * b; r.z -= r.dx * b; }   // moving over
-    const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz), side = c.side + c.over;
+    const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz), side = c.side + c.over - c.shy;
     c.x = (f.x + r.x) / 2 + (dz / l) * side; c.z = (f.z + r.z) / 2 - (dx / l) * side;
     c.heading = Math.atan2(dx, dz); c.hx = dx / l; c.hz = dz / l;
     c.steer = -turn;
@@ -956,19 +1096,21 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   /** Stands on its four wheels; springs even out the road, the nose dips when braking, the body leans out of a bend (traffic.ts pose()); after a step of dt seconds. */
   const pose = (c: Car, dt: number, born: boolean): void => {
     // far away the middle of the road will do (no leaning to the side)
-    const b = c.base / 2, near = born || c.d2 < NEAR_WHEELS, fl = ground(c, c.s + b, near ? 0 : 1), fr = near ? ground(c, c.s + b, 2) : fl, rl = ground(c, c.s - b, near ? 0 : 1), rr = near ? ground(c, c.s - b, 2) : rl;
+    const b = c.base / 2, near = born || c.d2 < WHEELS_AT, fl = ground(c, c.s + b, near ? 0 : 1), fr = near ? ground(c, c.s + b, 2) : fl, rl = ground(c, c.s - b, near ? 0 : 1), rr = near ? ground(c, c.s - b, 2) : rl;
     const a = born ? 0 : Math.max(-6, Math.min(3, (c.v - c.pv) / dt)), two = dt > TICK * 1.5, k9 = two ? K9_2 : K9, k22 = two ? K22_2 : K22;
     c.pv = c.v;
     const slope = clamp(Math.atan2((fl + fr - rl - rr) / 2, c.base), 0.42), lean = clamp(Math.atan2((fl + rl - fr - rr) / 2, 1.56), 0.26), sideways = (c.v * c.v * Math.tan(c.steer)) / c.base;
-    const pitch = -slope - 0.0065 * a, roll = -lean + 0.006 * clamp(sideways, 6), mean = (fl + fr + rl + rr) / 4;
+    const pitch = -slope - 0.0065 * a, roll = c.body.bike ? -Math.atan(clamp(sideways, LEAN_MOST) / 9.81) : -lean + 0.006 * clamp(sideways, 6), mean = (fl + fr + rl + rr) / 4;   // (a rider leans into a bend)
     if (born) { c.pitch = pitch; c.roll = roll; c.y = mean; }
     c.pitch += (pitch - c.pitch) * k9; c.roll += (roll - c.roll) * k9; c.y += (mean - c.y) * k22;
     // the oldest of the three poses becomes the newest
     const P = c.pa, P0 = c.pc;
     c.pa = c.pb; c.pb = P0; c.pc = P; c.ta = c.tb; c.tb = c.tc;
-    let spin = P0[7] + (c.v * dt) / c.body.radius;
-    if (spin > 62.83) { spin -= 62.83; P0[7] -= 62.83; c.pa[7] -= 62.83; }
-    P[0] = c.x; P[1] = c.y; P[2] = c.z; P[3] = c.heading; P[4] = c.pitch; P[5] = c.roll; P[6] = clamp(c.steer, 0.6); P[7] = born ? 0 : spin;
+    // a car's wheels turn by so much; a bicycle keeps the metres ridden instead (its wheels and cranks turn with them, drawn)
+    let spin = c.body.bike ? (born ? c.ridden : P0[7] + c.v * dt) : P0[7] + (c.v * dt) / c.body.radius;
+    if (spin > 62.83 && !c.body.bike) { spin -= 62.83; P0[7] -= 62.83; c.pa[7] -= 62.83; }
+    if (c.body.bike) c.ridden = spin;
+    P[0] = c.x; P[1] = c.y; P[2] = c.z; P[3] = c.heading; P[4] = c.pitch; P[5] = c.roll; P[6] = clamp(c.steer, 0.6); P[7] = born && !c.body.bike ? 0 : spin;
     if (born) { P0.set(P); c.pa.set(P); }
     // it stands still (its matrices kept) once its last three poses are the same
     const same = Math.abs(P[0] - P0[0]) + Math.abs(P[1] - P0[1]) + Math.abs(P[2] - P0[2]) + Math.abs(P[3] - P0[3]) + Math.abs(P[4] - P0[4]) + Math.abs(P[5] - P0[5]) + Math.abs(P[6] - P0[6]) + Math.abs(P[7] - P0[7]) < 1e-6;
@@ -1027,6 +1169,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     for (const k of lane.on) if (Math.abs(k.s - s) < (k.length + body.length) / 2 + 4) return false;
     for (const n of l.narrow ?? []) { const e = Math.max(0, half - NARROW_HALF); if (s > n.from - e - 1 && s < n.to + e + 1) return false; }   // not in a bend that is one way at a time
     for (const k of pool) if (k.live && (k.x - o.x) ** 2 + (k.z - o.z) ** 2 < ((k.length + body.length) / 2 + 3) ** 2) return false;   // nor on anybody of another lane
+    if (others) for (let k = 0; k < others.n; k++) { const g = others.list[k]; if ((g.x - o.x) ** 2 + (g.z - o.z) ** 2 < (g.length / 2 + half + 2) ** 2) return false; }   // nor on anybody of the other sim
     if (road.me.on && (o.x - road.me.x) ** 2 + (o.z - road.me.z) ** 2 < 10 * 10) return false;   // not on top of the coupe
     if (road.her.on && (o.x - road.her.x) ** 2 + (o.z - road.her.z) ** 2 < 6 * 6) return false;
     // as fast as it can still stop behind whoever is ahead on its lane, or at its stop line
@@ -1162,7 +1305,17 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     }
   };
 
-  const sparkAt = N * 4 + DRIVERS + (data.forms && Object.keys(data.forms).length ? LENSES : 0), slots = sparkAt + (data.spark ? SPARKS : 0);
+  const bk1 = data.bike ?? null;
+  const driving = bodies.some((b) => b.driver), lensBase = N * PER + (driving ? DRIVERS : 0), sparkAt = lensBase + (data.forms && Object.keys(data.forms).length ? LENSES : 0), own = sparkAt + (data.spark ? SPARKS : 0);
+  // the riders: a sim of their own after this one's places; each sees the other's near the eye (cars: what the riders see of the cars; riders: what this one sees of them)
+  const bk = data.bikes, cars: Others = { n: 0, list: [], first: new Int16Array(ROW * ROW).fill(-1), after: new Int16Array(N) }, riderView: Others = { n: 0, list: [], first: new Int16Array(ROW * ROW).fill(-1), after: new Int16Array(128) };
+  const riders = !inner && bk && bk.bodies?.length && bk.tiles?.length
+    ? start({ bodies: bk.bodies, paints: data.paints, clear: data.clear, start: data.start, cars: Math.min(MOST_RIDING, bk.cars ?? MOST_RIDING), night: bk.night, tiles: bk.tiles, drivers: [], bike: bk.bike } satisfies Data, clock, `${files}.bikes`, cars, true)
+    : null;
+  if (riders) others = riderView;
+  const slots = own + (riders ? riders.slots : 0);
+  const putRider = ((slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number) => outer!(own + slot, mesh, m, x, tint)) as Put;
+  let outer: Put | null = null;
   /** the sparks' own chance (not the cars': what they do doesn't hang on how many frames there are); scratch for a spark's matrix; the cars whose spark is lit */
   let sparkSeed = 3;
   const sparkRnd = (): number => { sparkSeed = (sparkSeed * 1664525 + 1013904223) >>> 0; return sparkSeed / 4294967296; };
@@ -1178,9 +1331,21 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
     /** for tests: lane changes so far */
     stats,
     /** for tests: what the car in each place is doing */
-    look: (i: number) => { const c = pool[i]; return c && c.live ? { id: c.id, kind: c.body.kind, path: c.path.id, lane: !!c.path.lane, s: +c.s.toFixed(2), len: +c.path.len.toFixed(2), stop: c.path.lane ? c.path.lane.stop : -1, next: c.next ? c.next.id : -1, go: c.go, v: +c.v.toFixed(2), line: c.line, halt: c.halt, prev: c.prev ? c.prev.id : -1, from: c.lcFrom ? c.lcFrom.id : -1, want: c.lcWant, park: +c.dpark.toFixed(1) } : null; },
+    look: (i: number) => { const c = pool[i]; return c && c.live ? { id: c.id, kind: c.body.kind, path: c.path.id, lane: !!c.path.lane, s: +c.s.toFixed(2), len: +c.path.len.toFixed(2), stop: c.path.lane ? c.path.lane.stop : -1, next: c.next ? c.next.id : -1, go: c.go, v: +c.v.toFixed(2), line: c.line, halt: c.halt, prev: c.prev ? c.prev.id : -1, from: c.lcFrom ? c.lcFrom.id : -1, want: c.lcWant, park: +c.dpark.toFixed(1), shy: +c.shy.toFixed(2), x: +c.x.toFixed(2), z: +c.z.toFixed(2) } : null; },
+    riders,
+    share(into: Others, r: number) {
+      let n = 0;
+      into.first.fill(-1);
+      for (const c of pool) {
+        if (!c.live || c.hid || (c.x - EX) * (c.x - EX) + (c.z - EZ) * (c.z - EZ) > r * r) continue;
+        const k = (Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1));
+        into.list[n] = c; into.after[n] = into.first[k]; into.first[k] = n; n++;
+      }
+      into.n = n;
+    },
     step(time: number, _dt: number, eye: [number, number, number], put: Put) {
       const t = time, ex = eye[0], ez = eye[2];
+      outer = put;
       frame++;
       EX = ex; EZ = ez;
       if (any && Math.hypot(ex - lastX, ez - lastZ) > JUMP) { for (const c of pool) if (c.live) drop(c); filled = false; filling = false; }   // a jump: start anew
@@ -1204,20 +1369,20 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
       const flash = (time * 1.6) % 1, fdt = Math.max(0, Math.min(0.1, t - lastT)), catchUp = CATCH * fdt;
       lastT = t;
       sparking.length = 0;
-      let shown = 0;
+      let shown = inner ? road.count : 0;                              // the riders after the cars
       for (let i = 0; i < N; i++) {
         const c = pool[i];
         if (!c.live || c.hid) continue;
         // half the rate far away, once it is drawn two steps behind; the full rate at once when it comes near, its lag shrinking after
-        if (c.d2 > FAR) c.far = true; else if (c.d2 < NEARER) c.far = false;
+        if (c.d2 > FAR_AT) c.far = true; else if (c.d2 < NEARER_AT) c.far = false;
         if (c.far) { c.lag = Math.min(2 * TICK, c.lag + catchUp); c.slow = c.lag >= 2 * TICK - 1e-9; }
         else { c.lag = Math.max(TICK, c.lag - catchUp); c.slow = false; }
         // drawn at R: between the two poses on either side of it
-        const R = t - c.lag, late = R >= c.tb, P0 = late ? c.pb : c.pa, P1 = late ? c.pc : c.pb, t0 = late ? c.tb : c.ta, t1 = late ? c.tc : c.tb, b = c.body, slot = i * 4, M = c.m[0];
+        const R = t - c.lag, late = R >= c.tb, P0 = late ? c.pb : c.pa, P1 = late ? c.pc : c.pb, t0 = late ? c.tb : c.ta, t1 = late ? c.tc : c.tb, b = c.body, slot = i * PER, M = c.m[0], nearAt = b.bike ? PARTS_AT : WHEELS_AT;
         // a car that stood still over its last steps keeps the matrices it has, unless it came near or went far meanwhile
         const still = c.rest && c.drawn;
         if (still) c.d2 = (P1[0] - ex) * (P1[0] - ex) + (P1[2] - ez) * (P1[2] - ez);
-        if (!still || c.near !== c.d2 < NEAR_WHEELS) {
+        if (!still || c.near !== c.d2 < nearAt) {
           const A = still ? 1 : Math.max(0, Math.min(1, (R - t0) / (t1 - t0 || TICK)));
           let dh = P1[3] - P0[3];
           if (dh > Math.PI) dh -= 2 * Math.PI; else if (dh < -Math.PI) dh += 2 * Math.PI;
@@ -1226,9 +1391,10 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
           const sh = Math.sin(h), ch = Math.cos(h), sp = Math.sin(pi), cp = Math.cos(pi), sr = Math.sin(ro), cr = Math.cos(ro);
           const X0 = cr * ch + sr * sp * sh, X1 = sr * cp, X2 = -cr * sh + sr * sp * ch, Y0 = -sr * ch + cr * sp * sh, Y1 = cr * cp, Y2 = sr * sh + cr * sp * ch, Z0 = cp * sh, Z1 = -sp, Z2 = cp * ch;
           M[0] = X0; M[1] = Y0; M[2] = Z0; M[3] = x; M[4] = X1; M[5] = Y1; M[6] = Z1; M[7] = y; M[8] = X2; M[9] = Y2; M[10] = Z2; M[11] = z;
-          const near = c.d2 < NEAR_WHEELS;
+          const near = c.d2 < nearAt;
           c.near = near; c.drawn = c.rest;
-          if (b.wheel && b.hubs && (near || !b.whole)) {
+          if (b.bike) { c.dLean = -ro; c.dPitch = pi; c.dRidden = P0[7] + (P1[7] - P0[7]) * A; if (bk1) cycle(c, near || !b.whole, bk1); }
+          else if (b.wheel && b.hubs && (near || !b.whole)) {
             // wheels: spin about the axle; the front ones steer about their hub
             const st = P0[6] + (P1[6] - P0[6]) * A, sp0 = P0[7] + (P1[7] - P0[7]) * A;
             const cs = near ? Math.cos(sp0) : 1, ss = near ? Math.sin(sp0) : 0, ct = near ? Math.cos(st) : 1, sn = near ? Math.sin(st) : 0;
@@ -1261,8 +1427,17 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
           C[o + 4] = fz; C[o + 5] = fx; C[o + 6] = c.hx * c.v; C[o + 7] = c.hz * c.v;
         }
         const lit = lamps && hour > 16.9 + c.dusk || lamps && hour < 7.2 - c.dusk, blinkOn = c.blink !== 0 && (flash + c.beat) % 1 < 0.5;
-        const word = (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && (c.blink < 0 || c.blink === 2) ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
-        if (!b.wheel || !b.rear) put(slot, b.mesh, M, word);
+        // a rider: the lamp in front with the lamps, the one behind (as the left blinker) steady or flashing, as the rider has it
+        const word = b.bike ? ((lit ? 1 << 31 : 0) | (lit && (c.id & 1 || (time * 2.6 + c.beat) % 1 < 0.45) ? 1 << 29 : 0)) >>> 0
+          : (c.word | (c.brake ? 1 << 28 : 0) | (blinkOn && (c.blink < 0 || c.blink === 2) ? 1 << 29 : 0) | (blinkOn && c.blink > 0 ? 1 << 30 : 0) | (lit ? 1 << 31 : 0)) >>> 0;
+        if (b.bike) {
+          // a bicycle in its parts, the cranks and pedals going round (else as it stands, far away)
+          if (bk1 && b.wheel && b.cranks && b.pedal && (c.near || !b.whole)) {
+            put(slot, b.mesh, M, word); put(slot + 1, b.wheel, c.m[1], word); put(slot + 2, b.cranks, c.m[4], word); put(slot + 3, b.wheel, c.m[3], word);
+            put(slot + 4, b.pedal, c.m[5], word); put(slot + 5, b.pedal, c.m[6], word);
+          } else put(slot, bk1 && b.whole ? b.whole : b.mesh, M, word);
+        }
+        else if (!b.wheel || !b.rear) put(slot, b.mesh, M, word);
         else if (c.near || !b.whole) {
           put(slot, b.mesh, M, word);
           put(slot + 1, b.wheel, c.m[1], word);
@@ -1279,6 +1454,18 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         }
       }
       road.count = shown;
+      // the riders on their bicycles, for moves/walkers.ts
+      if (inner) {
+        const R = road.riders;
+        let n = 0;
+        for (let i = 0; i < N && n < MOST_RIDERS; i++) {
+          const c = pool[i];
+          if (!c.live || c.hid || !c.body.bike) continue;
+          const r = R.list[n++], M = c.m[0], hl = Math.hypot(M[2], M[10]) || 1;
+          r.id = c.id; r.x = M[3]; r.y = M[7]; r.z = M[11]; r.hx = M[2] / hl; r.hz = M[10] / hl; r.lean = c.dLean; r.ridden = c.dRidden; r.size = c.size; r.pitch = c.dPitch;
+        }
+        R.n = n;
+      }
       // sparks: at the shoe, turned about the car's upright by the spark's own angle
       for (let n = 0; n < sparking.length; n++) {
         const c = sparking[n], M = c.m[0], p = c.body.pole!, S = sparkM, co = Math.cos(c.sparkTurn), si = Math.sin(c.sparkTurn);
@@ -1300,15 +1487,17 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
         }
         seats[j] = c; c.seat = j;
       }
-      for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && c.d2 < SEATED * 1.2) put(N * 4 + j, c.who, c.m[4]); }
+      for (let j = 0; j < DRIVERS; j++) { const c = seats[j]; if (c && c.d2 < SEATED * 1.2) put(N * PER + j, c.who, c.m[4]); }
       // lenses: a car head as its plan says, a head for people on foot as its group's green: walk, then the count with the hand flashing, else the hand
-      const base = N * 4 + DRIVERS, blink = Math.floor(T * 2) % 2;
+      const base = lensBase, blink = Math.floor(T * 2) % 2;
       for (let s = 0; s < LENSES; s++) {
         const h = lensOf[s];
         if (!h) continue;
         const c = light(h.group), F = h.form, mesh = !h.ped ? F[c === GREEN ? 2 : c === YELLOW ? 1 : 0] : c !== GREEN ? F[4] : left > data.clear ? F[3] : blink ? F[5] : F[6];
         if (mesh) put(base + s, mesh, h.m);
       }
+      // the riders: they see the cars as they are now; the cars see them in the next step
+      if (riders) { mover.share(cars, SHARE); riders.step(time, _dt, eye, putRider); riders.share(riderView, SHARE); }
     },
     lights(add: Parameters<NonNullable<Mover["lights"]>>[0]) {
       if (!lamps) return;

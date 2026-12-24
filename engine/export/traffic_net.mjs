@@ -48,6 +48,58 @@ export function loadNetwork() {
   return { graph, net, plans, groupPlan, halts, home, byTile, at };
 }
 
+/**
+ * The city as people on bicycles ride it (as the game had it, src/world/traffic/riders.ts bikeways): every street on the ground, with their own lane where one
+ * is painted (moved in from a kerb or parked cars that reach into it), else a strip along the right edge between those who drive and those who park, out of
+ * reach of the parked cars' doors. Painted lanes count as busy streets (riders come there seven times as often), the strips as quiet ones.
+ */
+export function bikeways(g) {
+  const edges = [], OFF = new Set(['busway', 'service', 'motorway', 'motorway_link', 'trunk_link']);
+  for (const e of g.edges) {
+    if (e.level !== 0) continue;
+    const lanes = [];
+    let own = false;
+    for (const dir of [1, -1]) {
+      const last = (kind) => e.lanes.filter((l) => l.dir === dir && l.kind === kind).sort((a, b) => dir * (b.offset - a.offset))[0];
+      const bike = last('bike'), drive = last('drive'), room = e.clear?.[dir > 0 ? 0 : 1] ?? 99;
+      if (bike) {
+        const at = bike.offset * dir, over = at - (room - 0.6);
+        lanes.push({ ...bike, offset: over > 0 && over < 1.3 ? dir * (room - 0.6) : bike.offset, kind: 'drive' }); own = true;
+      } else if (drive) {
+        const mid = drive.offset * dir, out = mid + (last('parking') ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.6);
+        lanes.push({ dir, offset: dir * Math.max(mid, Math.min(out, room - 0.6)), width: 1.2, kind: 'drive' });
+      }
+    }
+    if (lanes.length) edges.push({ ...e, lanes, speed: 13, cls: OFF.has(e.cls) ? e.cls : own ? 'trunk' : 'living_street' });
+  }
+  return edges;
+}
+
+/**
+ * Their network, as loadNetwork's for the cars (paths numbered by themselves, each in the tile of its junction): the same signals and stop signs. A left turn
+ * across the cars only where the street ends (no way straight on), and no turning back where there is another way.
+ */
+export function riderNetwork(N) {
+  const edges = bikeways(N.graph);
+  const net = new Network({ nodes: N.graph.nodes, edges }, N.plans.flatMap((p) => p.approaches ?? []), {}, false);
+  for (const p of net.lanes) {
+    const l = p.lane, on = l.turns.some((t) => t.turn.way === 'straight');
+    const free = l.turns.filter((t) => (t.turn.way !== 'left' || !on) && t.turn.way !== 'back');
+    if (free.length) l.turns = free;
+  }
+  const sum = new Map();
+  const put = (j, x, z) => { const s = sum.get(j) ?? sum.set(j, [0, 0, 0]).get(j); s[0] += x; s[1] += z; s[2]++; };
+  for (const p of net.lanes) { const n = p.pts.length; put(p.junction, p.pts[n - 2], p.pts[n - 1]); }
+  for (const p of net.paths) if (p.turn && !sum.has(p.junction)) { const k = (p.pts.length >> 2) << 1; put(p.junction, p.pts[k], p.pts[k + 1]); }
+  const home = new Map();
+  for (const [j, s] of sum) home.set(j, tileKey(...tileOf(s[0] / s[2], s[1] / s[2])));
+  const byTile = new Map();
+  for (const p of net.paths) { const k = home.get(p.junction); (byTile.get(k) ?? byTile.set(k, []).get(k)).push(p); }
+  return { graph: N.graph, net, plans: N.plans, groupPlan: N.groupPlan, halts: {}, home, byTile, at };
+}
+/** For junctionFix: every turn of the riders' network swept by a bicycle, not a car. */
+export const bikeLine = (R) => ({ kind: 'bike', pairs: R.net.paths.filter((p) => p.turn).flatMap((p) => [0, p.id]) });
+
 /** Muni's routes (raw/sfgov/muni_routes.geojson), each way of each line, as the turns its vehicles take; the light rail runs underground or on its own
  *  rails off the streets here and is left out. */
 export function transitLines(N, raw = join(homedir(), 'scratch-ref/sf-drive/raw/sfgov')) {
@@ -71,7 +123,7 @@ export const levels = (p) => (p.lane ? [p.lane.edge.level] : [p.turn.from.lane.e
 const sameLevel = (a, b) => { const A = levels(a), B = levels(b); return A.some((l) => B.includes(l)); };
 
 /** Half its length, half its width (without the mirrors, which pass over each other), half the distance of its axles: a car, and the long ones of the transit lines. */
-const SIZE = { car: [2.45, 0.95, 1.4], van: [3, 1.05, 1.85], bus: [6.2, 1.28, 3.5], streetcar: [7.3, 1.36, 4.6], cable: [4.7, 1.27, 2.6] };
+const SIZE = { car: [2.45, 0.95, 1.4], van: [3, 1.05, 1.85], bus: [6.2, 1.28, 3.5], streetcar: [7.3, 1.36, 4.6], cable: [4.7, 1.27, 2.6], bike: [0.9, 0.35, 0.55] };
 
 /**
  * Where cars of the network would touch although its junctions say nothing, and what to do about it; the same whichever tile asks (all from the geometry).
