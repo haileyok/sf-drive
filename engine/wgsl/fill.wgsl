@@ -9,6 +9,7 @@
 @group(2) @binding(8) var full: texture_storage_2d<rgba16float, write>;         // light; 1: something moves here or in its light, + 2: much of its light comes from traced pixels as it is (mirrors, hair, people)
 @group(2) @binding(9) var way: texture_storage_2d<rgba16float, write>;          // how many pixels away it was one frame ago, how far off it is, and was
 @group(2) @binding(10) var<storage, read> back: array<vec4f>;
+@group(2) @binding(7) var depth_: texture_depth_2d;                              // how near what was drawn is, panes too: env.more.w through the distance ahead
 struct Dim { ex: vec4f }
 @group(2) @binding(11) var<uniform> dim: Dim;                                   // x: by how much wgsl/smooth.wgsl has darkened its light
 fn mine(k: u32) -> u32 { return k * 3u + u32(env.more.z); }
@@ -23,6 +24,24 @@ fn sunlit(base: vec3f, f0: vec3f, rough: f32, all: vec3f, comp: vec3f, n: vec3f,
   let L = env.sun.xyz; let nl = dot(n, L); let nv = max(dot(n, v), 1e-3); if (nl <= 0.0) { return base * thin * -nl / PI * select(vec3f(1.0), vec3f(0.97, 1.05, 0.6), leaf); }
   let h = normalize(v + L); let a1 = max(rough * rough, 0.004); let a2 = a1 * a1; let nh = dot(n, h); let z = nh * nh * (a2 - 1.0) + 1.0; let Di = min(a2 / (PI * z * z), 4000.0); let V = 0.5 / max(1e-6, nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2)); let F = fresnel(f0, max(dot(v, h), 0.0));
   let lv = dot(L, v); let sg = rough * 0.5; let e = lv - nl * nv; let k = select(1.0, max(nl, nv), e > 0.0); let m = (1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * sg)) * (1.0 + sg * e / max(k, 1e-3)) / PI; return base * (1.0 - all) * m * mix(vec3f(nl), pow(vec3f(nl), vec3f(0.66, 0.96, 1.1)), skin) + F * Di * V * comp * nl;
+}
+/** Where that stands which was drawn at a place of the picture, seen from the eye. */
+fn stands(q: vec2i) -> vec3f { let z = env.more.w / max(textureLoad(depth_, q, 0), 1e-7); let u = (vec2f(q) + 0.5 + env.full.zw) / env.full.xy * 2.0 - 1.0; return (env.ahead.xyz + env.right.xyz * u.x - env.up.xyz * u.y) * z; }
+fn dither(g: vec2u) -> f32 { return fract(52.9829189 * fract(dot(vec2f(g) + 5.588238 * f32(u32(env.frame) & 63u), vec2f(0.06711056, 0.00583715)))); }
+/** How open a place is to what lies round it within a hand's breadth or two: 1 open, 0 shut in. The light of the traced pixels is right on the whole, but it has been smoothed over more than that, so shoes, chairs and
+ *  window frames seemed to float (after McGuire et al. 2012, "Scalable Ambient Obscurance"). `p` from the eye; `one`: metres a pixel there. */
+const REACH = 0.42;
+fn nook(g: vec2u, p: vec3f, n: vec3f, one: f32) -> f32 {
+  let most = min(REACH / one, 150.0); if (most < 2.5) { return 1.0; } let last = vec2i(env.full.xy) - 1; let r = dither(g); var o = 0.0; let R2 = pow(most * one, 2.0);
+  for (var k = 0; k < 10; k++) { let a = (f32(k) + r) * 2.3999632 + r * 6.2831853; let q = vec2i(g) + vec2i(round(vec2f(cos(a), sin(a)) * (1.0 + (most - 1.0) * pow((f32(k) + r) * 0.1, 1.6)))); if (any(q < vec2i(0)) || any(q > last)) { continue; } let d = stands(q) - p; let l2 = dot(d, d); let f = max(0.0, 1.0 - l2 / R2); o += f * max(0.0, dot(d, n) * inverseSqrt(l2 + 1e-8) - 0.12); }
+  return clamp(1.0 - o * 0.27, 0.12, 1.0);
+}
+/** Does something close by stand before the sun? The traced shadow is as wide as a traced pixel at its edge, and gone where a chair's foot meets the ground. */
+fn sun_free(g: vec2u, p: vec3f, n: vec3f, one: f32) -> f32 {
+  let L = env.sun.xyz; if (dot(n, L) <= 0.02 || one > 0.03) { return 1.0; } let long = min(0.45, one * 90.0); let r = dither(g + 17u); let last = vec2i(env.full.xy) - 1; let o = p + n * (one * 1.5 + 0.002); let R = env.right.xyz / dot(env.right.xyz, env.right.xyz); let U = env.up.xyz / dot(env.up.xyz, env.up.xyz);
+  for (var k = 0; k < 8; k++) { let P = o + L * long * pow((f32(k) + 0.3 + r * 0.7) / 8.0, 1.4); let z = dot(P, env.ahead.xyz); if (z < 0.05) { break; } let q = vec2i(floor((vec2f(dot(P, R), -dot(P, U)) / z * 0.5 + 0.5) * env.full.xy - env.full.zw)); if (any(q < vec2i(0)) || any(q > last)) { break; }
+    let deep = z - env.more.w / max(textureLoad(depth_, q, 0), 1e-7); if (deep > one * 2.0 + 0.004 && deep < 0.22) { return 0.0; } }
+  return 1.0;
 }
 /** Two programs, compiled side by side (src/raster.ts), each in half the time of one: 1 paints the ground, whose surface is the longest, 2 the rest and the sky. 0: all in one. */
 const PART = 0u; const GROUND = 1u;
@@ -43,18 +62,21 @@ const PART = 0u; const GROUND = 1u;
   let base = s.base * (1.0 - s.metal); let f0 = clamp(select(mix(vec3f(s.f0), s.base, s.metal), s.base, hair), vec3f(0.0), vec3f(1.0)); let thin = clamp(lum(s.through) / max(lum(s.base), 0.02), 0.0, 1.0); let nv = max(dot(nn, v), 1e-3); let ab = env_ab(s.rough, nv); let all = f0 * ab.x + ab.y * edge(f0); let comp = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 0.1) - 1.0);
   // light: from the nine traced pixels round it, as far as they lie on the same surface; where hardly one does (the edge of a board, a window bar) from all of them, those that face the same way most: from the
   // nearest alone such edges came out dotted, light and dark
-  let who = who_moves(f.inst, h.x); var D = vec4f(0.0); var M = vec4f(0.0); var near = 1e9; var nd = vec4f(0.0); var nm = vec4f(0.0); var na = vec3f(0.0); var wa = 0.0; var T = vec3f(0.0); var nT = vec3f(0.85); var stirred = who != 0u; var someHair = false; let one = 1.0 / dim.ex.x; var D2 = vec4f(0.0); var M2 = vec4f(0.0); var w2 = 0.0;
+  let who = who_moves(f.inst, h.x); var D = vec4f(0.0); var M = vec4f(0.0); var near = 1e9; var nd = vec4f(0.0); var nm = vec4f(0.0); var na = vec3f(0.0); var wa = 0.0; var T = vec3f(0.0); var nT = vec3f(0.85); var stirred = who != 0u; var someHair = false; var hb = vec3f(0.0); var hw = 0.0; let one = 1.0 / dim.ex.x; var D2 = vec4f(0.0); var M2 = vec4f(0.0); var w2 = 0.0;
   // while the view moves nothing has been gathered yet: a mirrored find much brighter than those round it is luck, not light
   let moving = smoothstep(0.0005, 0.004, length(env.ahead.xyz - env.wasAhead.xyz) + length(eye - env.wasEye.xyz) * 0.12); var bright = 0.0; var all_ = 0.0; var many = 0.0;
   if (moving > 0.0) { for (var k = 0; k < 9; k++) { let q = vec2u(clamp(c0 + vec2f(f32(k % 3 - 1), f32(k / 3 - 1)), vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; if (bitcast<f32>(seen[mine(i)].x) > 9e5) { continue; } let a = lum(max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - noisy[env.size.x * env.size.y * 7u + i].rgb, vec3f(0.0))); if (a > 1e-3) { bright = max(bright, a); all_ += a; many += 1.0; } } }
   let most = mix(1e9, select(1e9, (all_ - bright) / max(many - 1.0, 1.0) * 2.5 + 1e-4, many > 3.5), moving);
   for (var k = 0; k < 9; k++) {
     let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1)); let q = vec2u(clamp(c0 + o, vec2f(0.0), n - 1.0)); let i = q.y * env.size.x + q.x; let z = seen[mine(i)]; let tq = bitcast<f32>(z.x); if (tq > 9e5) { continue; } let z1 = seen[mine(i) + 1u]; let b = noisy[env.size.x * env.size.y * 7u + i];
-    let pq = eye + way_of(looks(vec2f(q))) * tq; let off = abs(dot(pq - p, h.ng)); let same = max(0.0, dot(from_oct(z.z), h.ng)); let strands = hair && (z1.z & 2u) != 0u; someHair = someHair || strands; let like = select(select(0.05, 1.0, (z1.w != 0u) == (who != 0u)), select(0.01, 1.0, strands), hair) * select(0.02, 1.0, (b.w > 1.5) == glass); let tt = unpack4x8unorm(z1.y).rgb; let through = select(vec3f(1.0), min(tt * tt / exp(-tq * env.haze.w), vec3f(1.0)), glass && b.w > 1.5); let e = e0 + o; let far = length(pq - p) / own + (1.0 - same) * 6.0 + (1.0 - like) * 30.0;
+    let pq = eye + way_of(looks(vec2f(q))) * tq; let off = abs(dot(pq - p, h.ng)); let same = max(0.0, dot(from_oct(z.z), h.ng)); let strands = hair && (z1.z & 2u) != 0u; someHair = someHair || strands; if (strands) { let c1 = unpack4x8unorm(z1.x).rgb; let e1 = e0 + o; let y1 = exp(-1.6 * dot(e1, e1)); hb += c1 * c1 * y1; hw += y1; } let like = select(select(0.05, 1.0, (z1.w != 0u) == (who != 0u)), select(0.01, 1.0, strands), hair) * select(0.02, 1.0, (b.w > 1.5) == glass); let tt = unpack4x8unorm(z1.y).rgb; let through = select(vec3f(1.0), min(tt * tt / exp(-tq * env.haze.w), vec3f(1.0)), glass && b.w > 1.5); let e = e0 + o; let far = length(pq - p) / own + (1.0 - same) * 6.0 + (1.0 - like) * 30.0;
     let x = exp(-1.6 * dot(e, e)) * select(exp(-off / (own * 1.2 + 0.003)) * pow(same, 6.0), 1.0, strands) * like; let l = textureLoad(matt_, q, 0); let r = textureLoad(mirrored, q, 0); var a = max(bitcast<vec4f>(seen[mine(i) + 2u]).rgb - b.rgb, vec3f(0.0)); a *= min(1.0, most / max(lum(a), 1e-9));
     if (far < near) { near = far; nd = l; nm = r; na = a; nT = through; } D += l * x; M += r * x; ws += x; let x2 = exp(-0.8 * dot(e, e)) * (0.08 + same) / (1.0 + off / (own * 8.0 + 0.03)) * (0.1 + like); D2 += l * x2; M2 += r * x2; w2 += x2; let y = exp(-mix(2.2, 0.3, moving) * dot(e, e)) * select(0.0, 1.0, (b.w > 1.5) == glass) * select(x + 1e-4, 1.0, glass); add += a * y; T += through * y; wa += y; stirred = stirred || (z1.z & 8u) != 0u;
   }
-  if (ws > 0.05) { D /= ws; M /= ws; } else if (w2 > 1e-6) { let k = ws / 0.05; D = mix(D2 / w2, D / max(ws, 1e-9), k); M = mix(M2 / w2, M / max(ws, 1e-9), k); } else { D = nd; M = nm; } if (wa > 1e-6) { add /= wa; T /= wa; } else { add = na * select(0.0, 1.0, near < 1e8); T = select(vec3f(1.0), nT, glass); } stirred = stirred || M.w > 0.015; let dl = D.rgb * one; let ml = M.rgb * one;
+  if (ws > 0.05) { D /= ws; M /= ws; } else if (w2 > 1e-6) { let k = ws / 0.05; D = mix(D2 / w2, D / max(ws, 1e-9), k); M = mix(M2 / w2, M / max(ws, 1e-9), k); } else { D = nd; M = nm; } if (wa > 1e-6) { add /= wa; T /= wa; } else { add = na * select(0.0, 1.0, near < 1e8); T = select(vec3f(1.0), nT, glass); } stirred = stirred || M.w > 0.015; var dl = D.rgb * one; var ml = M.rgb * one; if (hair && hw > 0.0) { ml *= clamp(s.base / max(hb / hw, vec3f(1e-3)), vec3f(0.35), vec3f(2.6)); }      // the traced hairs' light has their colours in it: this one has its own, or a head of hair is a smear
+  if (!glass && !hair && t < 90.0) { let m1 = own * env.more.x; let ns = select(-h.ns, h.ns, dot(h.ns, d) < 0.0); let o = mix(nook(g.xy, p - eye, ns, m1), 1.0, thin * 0.5);
+    // what is shut in gets some light back from its own walls, the more the lighter they are (Jimenez et al. 2016)
+    let b1 = s.base; dl *= max(vec3f(o), ((o * (2.0404 * b1 - 0.3324) + (-4.7951 * b1 + 0.6417)) * o + (2.7552 * b1 + 0.6903)) * o); ml *= mix(1.0, o, 0.35 + 0.5 * s.rough); if (D.w > 0.02) { D.w *= sun_free(g.xy, p - eye, ns, m1); } }
   let matt = dl / PI * base * (1.0 - all) + ml * all * comp; var c = select(matt + far_lamps(p, h.ng) / PI * base * (1.0 - all), select(dl / PI * s.base, ml, someHair), hair);      // a hair whose neighbours were all something else has at least their light
   let sun = select(sunlit(base, f0, s.rough, all, comp, nn, v, thin, s.through.b * s.base.g < s.through.g * s.base.b * 0.8, clamp(s.skin, 0.0, 1.0)), hair_light(f0, s.rough, nn, v, env.sun.xyz), hair); c += sun * env.sunLight.rgb * D.w;
   if (s.coat > 0.0) { c *= 1.0 - s.coat * fresnel(vec3f(0.04), max(dot(top_of(s), v), 1e-3)).x; }

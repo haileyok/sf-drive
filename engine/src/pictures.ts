@@ -127,11 +127,11 @@ export class Pictures {
     const now = this.frames, list: { p: number; size: number; gain: number }[] = []; this.quiet++;
     for (let p = 0; p < this.pics.length; p++) if (u[SLOTS + 16 + p]) { this.st[p].seen = now; this.ask(p); }      // so far only a mean colour
     for (let i = 0; i < SLOTS; i++) { if (!u[i]) continue; const p = this.owner[i]; if (p < 0) continue; const s = this.st[p], n = 2 ** Math.min(12, u[i] - 1); if (now - s.seen > 240 || n > s.want) s.want = n; s.seen = now; }
-    this.st.forEach((s, p) => { if (s.busy || !s.small && s.now < 0 || now - s.seen > 240) return; const have = s.now < 0 ? 128 : SIZES[s.now], q = this.pics[p]; let best = 0; for (const [size] of q.more) if (best < Math.min(s.want, this.cap)) best = size; if (best > have) list.push({ p, size: best, gain: s.want / have }); });
+    this.st.forEach((s, p) => { if (s.busy || !s.small && s.now < 0 || now - s.seen > 240) return; const have = s.now < 0 ? 128 : SIZES[s.now], q = this.pics[p]; let best = 0; for (const [size] of q.more) if (best < Math.min(s.want, s.want >= this.cap * 4 ? this.cap * 2 : this.cap)) best = size; if (best > have) list.push({ p, size: best, gain: s.want / have }); });
     list.sort((a, b) => b.gain - a.gain || a.size - b.size); this.left = list.length;
     for (const { p, size } of list) { if (this.jobs >= this.many) break; const q = this.pics[p].more.find((m) => m[0] === size)!; this.st[p].busy = true; this.jobs++; void this.openers.open(`${this.base}/${q[2]}`).then((o) => { this.bytes += o.bytes; this.ready.push({ p, size, image: o.plain }); }).catch((e) => { console.warn("a picture didn't come:", String(e)); this.st[p].busy = false; this.st[p].seen = -1e9; }).finally(() => { this.jobs--; }); }
   }
-  /** pictures that should be sharper */ left = 0; /** how large one may be, and how many may be on their way, while the line is slow and shapes are missing (main.ts) */ cap = 4096; many = 10;
+  /** pictures that should be sharper */ left = 0; /** how large one may be, and how many may be on their way, while the line is slow and shapes are missing (main.ts) */ cap = 4096; /* what would need four times that, a wall right beside one or she herself, gets twice of it */ many = 10;
   /** Nothing on its way, and nothing asked for in the last few looks. */
   get calm() { return !this.awaited && !this.jobs && !this.ready.length && !this.work.length && !this.left && this.quiet > 12; }
   /** A free layer; if there is none, what nobody has looked at for longest goes back to its small picture. */

@@ -83,7 +83,7 @@ if os.environ.get("SF_HAIR") == "coarse":
 # her hair's colour: a natural copper red, a strand's lightness (bits 16..23) from a deep shade of it (base) to strawberry blond (light), the mass
 # of it (the locks' mean, LOCKS, with the layer under them where it shows) some 0.18, 0.055, 0.017; roots darker, the highlight broad and soft; the
 # ponytail's ends lighter by `tail_ends` of the way to the lightest (sun-bleached)
-HAIR_COLOUR = dict(base=[.045, .010, .003], light=[.60, .185, .057], root=.22, rough=.40, tilt=.30, tail_ends=.22)
+HAIR_COLOUR = dict(base=[.080, .024, .006], light=[.68, .26, .078], root=.22, rough=.40, tilt=.30, tail_ends=.22)
 # locks: a strand's lightness is that of its lock, alike for strands that leave the skin near one another and the same all along them, so that
 # from afar, where a pixel holds many strands, light and dark locks 1 to 2 cm wide run from the forehead to the tie (surfaces/hair.wgsl lets
 # each strand be a little lighter or darker than its lock near by): a field of `centres` random values over the scalp, each spread over `wide`

@@ -16,6 +16,9 @@ fn surface_cloth(h: Hit, m: Material) -> Surface {
   let w = tex_part_detail(m, u32(m.p[5] + 0.5), h.uv * k, h.ddx * k, h.ddy * k);
   let on = t.a;
   let shade = mix(1.0, w.b * 2.0, m.p[2] * on);
+  // denim's yarn is spun unevenly: thicker and thinner stretches of thread run down the cloth, paler and deeper, and wear leaves a grain a millimetre
+  // wide. Seen from three metres that is what tells it from blue plastic
+  if (m.p[6] > 0.5 && h.px < 0.004) { let q = h.uv * k; let near = 1.0 - smoothstep(0.0014, 0.004, h.px); c *= 1.0 + on * near * ((noise2(vec2f(q.x * 38.0, q.y * 1.3)) - 0.5) * 0.24 + (noise2(vec2f(q.x * 17.0, q.y * 0.7 + 31.0)) - 0.5) * 0.13 + (noise2(q * 41.0) - 0.5) * 0.3); }
   // the weft: where it lies on top the colour is paler and greyer, where the warp does deeper; the mean stays
   let y = lum(c); let weft = (w.a - 0.5) * 2.0 * m.p[6] * on;
   c = max(vec3f(y) + (c - vec3f(y)) * (1.0 - 0.8 * weft), vec3f(0.0));

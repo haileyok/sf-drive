@@ -94,7 +94,7 @@ const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d
 export const FAR = 120, SOON = 70;
 const CELL = 2.5, CELLS = 4096;
 /** Metres that two people keep between their middles at the least, and that each keeps from her and from the camera behind her. */
-const APART = 0.46, FROM_HER = 0.75, FROM_LENS = 1.05;
+const APART = 0.46, FROM_HER = 0.75, FROM_LENS = 1.3;
 /** Metres from one friend to the other, side by side. */
 const BESIDE = 0.64;
 /**

@@ -135,7 +135,7 @@ struct GroundGrit { f: vec3f, n: vec2f, r: f32, h: f32, v: f32 }
 fn ground_grit(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
   let vis = 1.0 - smoothstep(0.003, 0.009, fp);
   if (vis <= 0.0) { return GroundGrit(vec3f(1.0), vec2f(0.0), 1.0, 0.5, 0.0); }
-  let C = 0.0115; let P = 4096.0 * C;                       // a cell per stone; the pattern repeats after 47 m, in whole cells
+  let C = 0.0095; let P = 4096.0 * C;                       // a cell per stone; the pattern repeats after 39 m, in whole cells
   let q = (uv - P * floor(uv / P)) / C; let i = floor(q);
   var d1 = 9.0; var d2 = 9.0; var o1 = vec2f(0.0); var c1 = vec2f(0.0);
   for (var y = -1; y <= 1; y++) {
@@ -147,15 +147,15 @@ fn ground_grit(uv: vec2f, fp: f32, bare: f32) -> GroundGrit {
   }
   let e = 0.5 * (d2 - d1);                                  // how far in from the stone's edge, in cells
   let r = hash3(vec3f(c1, 23.0)); let t = hash2(vec3f(c1, 29.0)) - 0.5;
-  let gap = 0.03 + 0.04 * r.y; let px = max(fp / C, 0.02);
+  let gap = 0.02 + 0.05 * r.y; let px = max(fp / C, 0.02);
   let stone = smoothstep(gap - px, gap + px, e);
   let rim = smoothstep(gap, gap + 0.18, e);
   let b = select(0.0, 1.0, r.x < bare);
   var tint = vec3f(0.98, 1.0, 1.03);
-  if (r.z < 0.16) { tint = vec3f(1.14, 0.96, 0.8); } else if (r.z > 0.9) { tint = vec3f(1.35); }
-  let fs = mix(vec3f(0.82 + 0.12 * r.y), tint * (1.1 + 0.8 * r.y * r.y), b) * (0.82 + 0.18 * rim);
-  let f = mix(vec3f(0.42 * (0.8 + 0.4 * noise2(q * 3.7))), fs, stone) / (0.727 + 0.377 * bare);     // (means from a count over many stones)
-  let n = (normalize(q - o1 + vec2f(1e-4)) * (1.0 - rim) * mix(0.35, 0.55, b) + t * 0.7 * b * rim) * stone;
+  if (r.z < 0.16) { tint = vec3f(1.14, 0.96, 0.8); } else if (r.z > 0.96) { tint = vec3f(1.22); }
+  let fs = mix(vec3f(0.86 + 0.14 * r.y), tint * (1.0 + 0.45 * r.y * r.y), b) * (0.88 + 0.12 * rim);
+  let f = mix(vec3f(0.62 * (0.8 + 0.4 * noise2(q * 3.7))), fs, stone) / (0.83 + 0.166 * bare);     // (means from a count over many stones)
+  let n = (normalize(q - o1 + vec2f(1e-4)) * (1.0 - rim) * mix(0.3, 0.42, b) + t * 0.5 * b * rim) * stone;
   let rr = mix(0.95, mix(0.8, select(0.45 + 0.3 * t.x, 0.22, r.z > 0.85), b), stone) / (0.833 - 0.298 * bare);
   return GroundGrit(mix(vec3f(1.0), f, vis), n * vis, mix(1.0, rr, vis), stone * (0.4 + 0.6 * rim), vis);
 }
@@ -205,7 +205,7 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
     let park = smoothstep(0.015, 0.05, b2.g) * (1.0 - smoothstep(0.01, 0.04, b1.r)) * smoothstep(0.01, 0.03, b1.b);
     oil = max(oil, park * 0.25 * smoothstep(0.4, 0.75, ground_fbm(w + 21.0, 0.5)));
   }
-  // oil: drips that run together into stains with an edge, darker and smoother than the road round them, and single drops beside them
+  // oil: drips that run together into stains with an edge, darker than the road round them, and single drops beside them
   var stain = smoothstep(0.3, 0.36, oil * (0.45 + noise2(w * 4.1 + 3.7) * 0.7 + select(0.175, noise2(w * 13.0) * 0.35, h.px < 0.05)));
   if (h.px < 0.02 && oil > 0.02) {
     let gd = w / 0.07; let cd = floor(gd); let rd = hash3(vec3f(cd, 31.0));
@@ -214,8 +214,8 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
       stain = max(stain, (1.0 - smoothstep(rad * 0.8, rad, length(gd - cd - 0.2 - 0.6 * hash2(vec3f(cd, 37.0))))) * (0.5 + 0.4 * rd.z));
     }
   }
-  col *= (1.0 - 0.38 * stain) * (1.0 - 0.2 * oil);
-  rough = mix(rough, rough * 0.6, stain);
+  col *= (1.0 - 0.5 * stain) * (1.0 - 0.2 * oil);
+  rough = mix(rough, rough * 0.94, stain);                 // old oil has soaked in: smoother, it mirrored the pale sky and looked like spilt milk
   col = mix(col, col * vec3f(0.78, 0.72, 0.64), mp.b);
   rough = min(1.0, rough + 0.1 * mp.b);
   // old asphalt cracks into blocks a metre or so across: hairlines with a crisp edge, open a few mm, ravelled darker along their rims; water

@@ -27,9 +27,9 @@ var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 2
   var past = 0.0; var high = mean; for (var i = 0; i < 64; i++) { past += bins[i]; if (past >= all * 0.86) { high = (f32(i) + 0.5) / 2.0 - 16.0; break; } }
   let day = smoothstep(4.0, 9.0, mean);
   // the eye leaves evenings darker than noon
-  let key = 0.27 * exp2(clamp((mean - 10.0) * 0.19, -2.7, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
-  // a camera takes some of the light's own colour for white, not all: evenings stay warm, lamps golden; by day it is set for daylight, so that the sun is warm and the shade blue
-  let tinge = max(hue / max(hw, 1e-9), vec3f(0.05)); let gain = pow(tinge, vec3f(-mix(0.42, 0.1, day))); let even = gain / lum(gain); meter[4] = clamp(even.r, 0.6, 1.6); meter[5] = clamp(even.g, 0.6, 1.6); meter[6] = clamp(even.b, 0.6, 1.8);
+  let key = 0.235 * exp2(clamp((mean - 10.0) * 0.19, -2.7, 0.15)); meter[0] = select(P.ev, 0.0, P.auto_ > 0.5); meter[1] = mean;
+  // a camera takes some of the light's own colour for white, not all: evenings stay warm, lamps golden; by day it is set for daylight, so that the sun is warm; where one stands in the shade, which only the blue sky lights, it corrects half of that, as the eye does
+  let tinge = max(hue / max(hw, 1e-9), vec3f(0.05)); let gain = pow(tinge, vec3f(-mix(0.42, mix(0.1, 0.5, smoothstep(0.98, 1.3, tinge.b / tinge.r)), day))); let even = gain / lum(gain); meter[4] = clamp(even.r, 0.6, 1.6); meter[5] = clamp(even.g, 0.6, 1.6); meter[6] = clamp(even.b, 0.6, 1.8);
   meter[2] = select(exp2(-P.ev) / 1.2, min(key / exp2(mean), mix(1e9, 0.66 / exp2(high), step(0.01, day))) * exp2(-P.ev), P.auto_ > 0.5);
 }
 @compute @workgroup_size(8, 8) fn expose(@builtin(global_invocation_id) g: vec3u) {
@@ -47,7 +47,7 @@ var<workgroup> heap: array<atomic<u32>, 64>; var<workgroup> hues: array<vec4f, 2
 }
 /** Film: colours lean on each other a little, then every layer answers for itself, softly at both ends; so very bright colours run to white by themselves. Gives linear light. */
 fn film(c0: vec3f) -> vec3f {
-  let c1 = max(c0, vec3f(0.0)); let c = c1 * 0.925 + vec3f(c1.r + c1.g + c1.b) * 0.025; const N = 1.46; const K = 0.27;       // steepness, and where the middle lies: 0.18 becomes 0.23
+  let c1 = max(c0, vec3f(0.0)); let c = c1 * 0.925 + vec3f(c1.r + c1.g + c1.b) * 0.025; const N = 1.52; const K = 0.266;       // steepness, and where the middle lies: 0.18 becomes 0.23
   let p = pow(c, vec3f(N)); let o = p / (p + K); let l = lum(o); return max(vec3f(0.0), l + (o - l) * mix(1.42, 1.12, smoothstep(0.5, 0.98, l)));
 }
 fn shown(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }

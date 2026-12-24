@@ -275,16 +275,24 @@ export class Stream {
     const U = this.thingsU, T = this.things, ask = new Int32Array(this.most * PLACE), at = new Float32Array(ask.buffer), units = new Set<number>(), list: [number, number, number][] = []; let n = 0, triangles = 0, count = 0;
     const put = (k: number, u: number, i: number, x = 0, z = 0) => { const o = n * PLACE; ask[o] = k; ask[o + 1] = u; ask[o + 2] = this.place[u * 3 + 2]; ask[o + 3] = this.place[u * 3 + 1]; at[o + 4] = x; at[o + 5] = z; units.add(u); triangles += this.j.units[u][4]; list.push([i, k, u]); n++; if (k >= 0) count++; };
     if (this.opening) for (const [k, u] of this.opening.list) put(k < 0 ? -1 : k, this.extra + u, -1);
+    // What isn't there yet hides what stands on the same spot and is smaller: a parked car's wheels are kinds of their own, shared by many cars, and stood in the street without a car.
+    const some: [number, number, number][] = [], gaps = new Map<number, number[]>(), size = (l: number[]) => { for (const u of l) if (u >= 0) return this.j.units[u][4]; return 0; }, spot = (x: number, z: number) => Math.floor(x / 4) * 65536 + Math.floor(z / 4);
     for (const i of cells) {
       const c = this.j.cells[i]; if (this.opening && !this.aside(c)) continue; if (n >= this.most) break; const hole = this.holes.get(i) ?? 0, x = (c[1] + c[3]) / 2, z = (c[2] + c[4]) / 2; if (c[5] >= 0) put(-1 - hole, c[5], i, x, z);
-      for (let k = c[6]; k < c[6] + c[7] && n < this.most; k++) {
+      for (let k = c[6]; k < c[6] + c[7]; k++) {
         if (hole && (hole >> ((T[k * 16 + 3] > x ? 1 : 0) | (T[k * 16 + 11] > z ? 2 : 0))) & 1) continue;
         const l = this.j.kinds[U[k * 16 + 12]]; let u = -1; if (l[c[0]] >= 0 && this.state[l[c[0]]] === HERE) u = l[c[0]];
         // its own form isn't there yet: a finer one, else a coarser one, but none made for further off than twice as far as it stands (a car of thirty triangles right beside one is a heap of shards); rather nothing for a moment
         for (let q = c[0] - 1; q >= 0 && u < 0; q--) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q];
-        if (u < 0) { const near = Math.max(33, Math.hypot(T[k * 16 + 3] - this.at[0], T[k * 16 + 11] - this.at[2]) * this.ease * 1.25); for (let q = c[0] + 1; q < l.length && u < 0 && this.j.levels[q].from <= near; q++) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q]; } if (u < 0 || l[c[0]] === -1) continue; this.used[u] = this.now;
-        put(k, u, i);
+        if (u < 0) { const near = Math.max(33, Math.hypot(T[k * 16 + 3] - this.at[0], T[k * 16 + 11] - this.at[2]) * this.ease * 1.25); for (let q = c[0] + 1; q < l.length && u < 0 && this.j.levels[q].from <= near; q++) if (l[q] >= 0 && this.state[l[q]] === HERE) u = l[q]; }
+        if (l[c[0]] === -1) continue; if (u >= 0) { some.push([k, u, i]); continue; }
+        if (c[0] < 4) { const X = T[k * 16 + 3], Z = T[k * 16 + 11], s = spot(X, Z), g = gaps.get(s); if (g) g.push(X, Z, size(l)); else gaps.set(s, [X, Z, size(l)]); }
       }
+    }
+    for (const [k, u, i] of some) {
+      if (n >= this.most) break;
+      if (gaps.size) { const X = T[k * 16 + 3], Z = T[k * 16 + 11], mine = size(this.j.kinds[U[k * 16 + 12]]); let bare = false; for (let a = -4; a <= 4 && !bare; a += 4) for (let b = -4; b <= 4 && !bare; b += 4) { const g = gaps.get(spot(X + a, Z + b)); if (g) for (let q = 0; q < g.length && !bare; q += 3) bare = g[q + 2] > mine * 1.5 && Math.hypot(g[q] - X, g[q + 1] - Z) < 2.1; } if (bare) continue; }
+      this.used[u] = this.now; put(k, u, i);
     }
     if (!n) return; this.building = { units, triangles, list }; this.drawn.things = count; const b = ask.slice(0, n * PLACE); this.trees.postMessage({ list: b } satisfies Job, [b.buffer]);
   }

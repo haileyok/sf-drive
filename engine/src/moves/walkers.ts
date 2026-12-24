@@ -182,6 +182,8 @@ export function draw(c: Crowd, eye: ArrayLike<number>, put: Put, order: Int32Arr
   for (let i = 0; i < N; i++) {
     const p = P[order[i]], l = looks[p.look], r = p.rest, wk = p.jog && l.jog ? l.jog : l.walk, st = r ? l.rests[p.rclip] : l.stands[p.clip];
     if (p.veiled) continue;                                                              // coming, near by in view: not yet (Crowd.begin)
+    // whoever stands right before the lens would be cut open by the near plane (0.9 m, main.ts): for that moment they aren't there
+    if (road.lens.on && p.d2 < 2.6) { const f = (p.x - ex) * road.view.dx + (p.z - ez) * road.view.dz; if (f > -0.4 && f < 1.3) continue; }
     let k = (T - p.t1) / p.span; k = k < 0 ? 0 : k > 1 ? 1 : k;
     let turn = p.yaw - p.yaw0;
     if (turn > 3.141592654 || turn < -3.141592654) { turn %= 6.283185307; turn = turn > 3.141592654 ? turn - 6.283185307 : turn < -3.141592654 ? turn + 6.283185307 : turn; }
