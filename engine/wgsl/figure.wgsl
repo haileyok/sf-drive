@@ -96,8 +96,8 @@ fn legs(g: vec4f, who: u32, n: u32, before: f32) -> f32 {
       }
     }
     q = normalize(q + vec4f(0.0, 0.0, 0.0, 1e-9)); let bend = people[who + B + b].w; let own = people[who + b].w; if (b == 0u) { hips = h; }
-    // leaning is spread over the spine (a share below 1), looking over neck and head (1 and more)
-    if (b > 0u && bend > 0.0) { if (bend < 1.0) { q = times(times(about(vec3f(1.0, 0.0, 0.0), f.turn.x * bend), about(vec3f(0.0, 0.0, 1.0), f.turn.y * bend)), q); } else { q = times(times(about(vec3f(0.0, 1.0, 0.0), f.turn.z * (bend - 1.0)), about(vec3f(1.0, 0.0, 0.0), -f.turn.w * (bend - 1.0))), q); } }
+    // leaning is spread over the spine (a share below 1), looking over neck and head (1 and more); the shoulders come along by a quarter, or the neck, few triangles high, is wrung through itself
+    if (b > 0u && bend > 0.0) { if (bend < 1.0) { q = times(times(times(about(vec3f(0.0, 1.0, 0.0), f.turn.z * bend * 0.25), about(vec3f(1.0, 0.0, 0.0), f.turn.x * bend)), about(vec3f(0.0, 0.0, 1.0), f.turn.y * bend)), q); } else { q = times(times(about(vec3f(0.0, 1.0, 0.0), f.turn.z * (bend - 1.0) * 0.75), about(vec3f(1.0, 0.0, 0.0), -f.turn.w * (bend - 1.0))), q); } }
     local[b] = q; joint[b] = vec4f(people[who + b].xyz, own);
   }
   workgroupBarrier();

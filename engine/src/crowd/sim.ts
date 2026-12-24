@@ -42,7 +42,7 @@ export const RESTS = 3;
 /** the clips at rest, as Look.rests has them */
 const SIT = 0, SIT_BACK = 1, GROUND = 2, LIE = 3;
 /** Radians the head turns at most, and what they look at: where they go, a friend, a direction, somebody else. */
-export const GAZE = 1.1;
+export const GAZE = 0.9;
 const AHEAD = 0, FRIEND = 1, THERE = 2, SOMEBODY = 3;
 export interface Person {
   /** its place in the pool, which is its figure's number too */
