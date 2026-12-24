@@ -46,6 +46,39 @@ def raised(k, t, f, size, depth, m, x=0, z=0, y=0, rot=0, **kw):
             k.letters(t, f, size, depth, m, **kw)
 
 
+def ring(w, h, r=.004, step=.015):
+    """points (x, z) round a rounded rectangle, about `step` apart, counter-clockwise"""
+    P = rrect(w, h, min(r, w * .45, h * .45), 2)
+    P = np.vstack([P, P[:1]])
+    L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    t = np.linspace(0, L[-1], max(8, int(L[-1] / step)), endpoint=False)
+    return np.column_stack([np.interp(t, L, P[:, 0]), np.interp(t, L, P[:, 1])])
+
+
+def caulk(k, w, h, m=None, r=.0022, x=0.0, z=0.0, rr=.004, Q=None):
+    """the bead of sealant run round a plate where it meets the wall, never quite even; Q: points (x, z) of another outline"""
+    m = m or Mat("plastic", "#d6d0c2", .62, wear=0, dirt=.6, var=.08)
+    Q = ring(w + r, h + r, rr + r) if Q is None else np.asarray(Q, float)
+    q = np.column_stack([Q[:, 0], 0 * Q[:, 0], Q[:, 1]])
+    wob = vnoise(q, .03, k.seed % 991) - .5
+    k.tube(np.column_stack([Q[:, 0] + x, -r * (.25 + .9 * wob), Q[:, 1] + z]), r * (.85 + .5 * wob), m, 5, closed=True, up=(0, 1, 0), detail=True)
+
+
+def rust_run(k, x, z, y=0.0, length=.03, w=.008, tint="#6c3e22", wall=False):
+    """a run of rust down from a screw, on whatever lies below it; wall: on the wall itself, under the thing"""
+    k.decal("splat_1", (x, -.0004 if wall else y - .0002, z - length * .45), (0, -1, 0), w=w, h=length, rot=k.u(-3, 3), tint=tint, rough=.75, wear=0, dirt=.25, nu=2, detail=True, flat=wall)
+
+
+def bolt(k, x, z, y=0.0, r=.0035, m=None, cross=True):
+    """a screw head seen from the front with its slot or cross"""
+    m = m or Mat("steel", "#9a9a98", .42, wear=0, dirt=.5)
+    disc(k, [(r, 0), (r * .92, r * .35), (r * .55, r * .55), (0, r * .58)], m, 8, x, y, z, detail=True)
+    a = k.u(0, 180)
+    for t in ((a, a + 90) if cross else (a,)):
+        with k.at(x, y - r * .56, z, ry=t):
+            k.box((0, 0, 0), (r * 1.5, r * .12, r * .3), Mat("rubber", "#121212", .9, wear=0, dirt=0), 0, detail=True)
+
+
 # ------------------------------------------------------------------ beside the door
 @kind("house_number", 8, {"wall_door": 10}, "house number", mount=(1.5, 1.8))
 def house_number(k):
@@ -102,38 +135,57 @@ def house_number(k):
 
 @kind("doorbell", 5, {"wall_door": 8}, "bell", mount=(1.15, 1.35))
 def doorbell(k):
-    br = Mat("steel", BRASS, .3, wear=.6, dirt=.5)
-    pearl = Mat("ceramic", "#e9e4d4", .15, wear=.1, dirt=.1)
+    """brass ring (0), a bell with a camera (1), Victorian rose (2), the cheap plastic one (3), a pull knob (4). Fingers leave grime round every button;
+    old brass is brown, bright only where it is rubbed"""
+    br = Mat("steel", "#a68b5a", .36, wear=.22, dirt=.6, var=.08, dust=.5)
+    pearl = Mat("plastic", "#e4dece", .3, wear=0, dirt=.35, var=.04)      # glazed ceramic crackled like crumpled foil this small
     if k.n == 0:
         disc(k, fillet([(.031, 0), (.031, .003), (.026, .006), (.024, .0055), (.016, .009), (.0125, .009), (.012, .006), (0, .006)], .0015), br, 40)
         disc(k, fillet([(.0105, .005), (.0105, .009), (.006, .0113), (0, .012)], .002), pearl, 24)
+        caulk(k, 0, 0, Mat("paint", "#d9d3c4", .7, wear=0, dirt=.6), .0012, Q=np.column_stack([.0315 * np.cos(np.linspace(0, TAU, 28, endpoint=False)), .0315 * np.sin(np.linspace(0, TAU, 28, endpoint=False))]))
+        k.touch((0, -.012, 0), .016, 1, dirt=True)
     elif k.n == 1:  # a camera in it
-        m, g = Mat("plastic", "#17181a", .35, wear=.1, dirt=.25), Mat("ceramic", "#0c0d10", .06, wear=0, dirt=.1)
+        m, g = Mat("plastic", "#1c1d1f", .45, wear=0, dirt=.4, var=.04, fade=.15, dust=.6), Mat("plastic", "#0c0d10", .12, wear=0, dirt=.15)
         with k.at(rx=90):
-            k.prism(rrect(.052, .13, .016, 5), 0, .024, m, .003)
+            k.prism(rrect(.056, .134, .018, 5), 0, .004, Mat("plastic", "#8d8f8e", .5, wear=0, dirt=.5), .001)      # the bracket behind it
+            k.prism(rrect(.052, .13, .016, 5), .002, .024, m, .004, steps=2)
             k.prism(rrect(.045, .056, .014, 5, 0, .031), .0225, .0252, g, .001)
             k.lathe(fillet([(.009, .024), (.0085, .0275), (0, .029)], .002), g, 16, c=(0, .036, 0))
-            k.lathe(fillet([(.0165, .023), (.0165, .0258), (.0135, .0262), (.0125, .0245), (0, .0245)], .0006), Mat("steel", "#c4c6c6", .3), 24, c=(0, -.032, 0))
+            k.lathe(fillet([(.0165, .023), (.0165, .0258), (.0135, .0262), (.0125, .0245), (0, .0245)], .0006), Mat("plastic", "#b8baba", .3, wear=0, dirt=.5), 24, c=(0, -.032, 0))      # chromed plastic
+        disc(k, [(.0013, .0252), (0, .0256)], Mat("ceramic", "#3f7fb8", .2, wear=0, dirt=0), 8, 0, 0, .052, detail=True)      # the little light
+        k.touch((0, -.024, -.032), .02, 1, dirt=True)
     elif k.n == 2:  # Victorian
         with k.at(rx=90):
             t = np.linspace(0, TAU, 40, endpoint=False)
             q = .036 * (1 + .10 * np.cos(4 * t)) + .004 * np.cos(8 * t)
-            k.prism(np.column_stack([q * np.cos(t), 1.5 * q * np.sin(t)]), 0, .004, br, .0015)
+            k.prism(np.column_stack([q * np.cos(t), 1.5 * q * np.sin(t)]), 0, .004, br, .0015, steps=2)
             k.lathe(fillet([(.022, .003), (.021, .009), (.015, .011), (.0125, .010), (0, .009)], .002), br, 24)
             k.lathe(fillet([(.0115, .008), (.011, .012), (0, .015)], .002), pearl, 16)
         for z in (-.043, .043):
-            screw(k, (0, -.004, z), (0, -1, 0), .0035, br)
-    elif k.n == 3:  # the cheap one, hanging by a screw, with a note
-        with k.at(0, 0, 0, ry=9):
-            slab(k, .034, .07, .014, Mat("plastic", "#ded9c8", .5, wear=.2, dirt=.6), bev=.004)
-            disc(k, fillet([(.0085, .013), (.0085, .0165), (0, .0175)], .001), Mat("plastic", "#f0a040", .4, dirt=.2), 14)
-        k.tube(spline([(.0, -.004, .035), (.004, -.006, .06), (-.003, -.004, .1), (.0, .002, .13)], 5), .0016, Mat("plastic", "#d8d2c2", .5), 5)
-        slab(k, .15, .1, .0004, Mat(label="note_2", rough=.85, wear=0, dirt=.2), 0, -.11, bev=0)
+            bolt(k, k.u(-.0005, .0005), z, -.004, .0033, br, cross=False)
+        k.touch((0, -.014, 0), .02, 1, dirt=True)
+    elif k.n == 3:  # the cheap one from the hardware shop, hanging off one screw, wired with bell wire, with a note
+        p = Mat("plastic", "#d3cbb6", .5, wear=0, dirt=.8, var=.05, fade=.35, dust=.7)
+        with k.at(0, 0, 0, ry=k.u(5, 9)):
+            with k.at(rx=90):
+                k.prism(rrect(.036, .072, .006, 3), 0, .0045, p.but(tint=p.tint * .9), .001)          # the base on the wall
+                k.prism(rrect(.034, .07, .008, 3), .0045, .0135, p, .003, steps=2)                    # the cover snapped onto it
+            disc(k, fillet([(.0115, .013), (.0115, .0148), (.0095, .0152), (0, .0152)], .0006), p.but(tint=p.tint * .82), 20, 0, 0, .012)
+            disc(k, fillet([(.0082, .013), (.0082, .0162), (.005, .0172), (0, .0174)], .0012), Mat("plastic", "#c18a45", .35, wear=0, dirt=.5, var=.05), 18, 0, 0, .012)
+            bolt(k, 0, -.026, -.0136, .0021)
+            k.touch((0, -.016, .012), .016, 1, dirt=True)
+        wire = spline([(.0, -.005, .033), (.002, -.0035, .055), (.0, -.0015, .09), (-.001, -.0012, .12), (0, .002, .135)], 5)
+        for s, c in ((-1, "#e2ddd0"), (1, "#c9b9a0")):      # two cores side by side
+            k.tube(wire + [s * .0009, 0, 0], .0008, Mat("plastic", c, .5, wear=0, dirt=.6), 4)
+        for z in (.07, .11):  # the staples that hold it
+            k.box((0, -.0018, z), (.006, .0012, .0012), Mat("galv", "#8d8f8e", .5, wear=0, dirt=.6), 0, detail=True)
+        slab(k, .15, .1, .0004, Mat(label="note_2", rough=.85, wear=0, dirt=.25), 0, -.11, bev=0)
         slab(k, .09, .02, .0004, Mat(label="tape_clear", rough=.3, wear=0), 0, -.062, -.0006, bev=0)
     else:  # pull knob
         disc(k, fillet([(.036, 0), (.036, .004), (.03, .008), (.017, .010), (.0125, .018), (.012, .022), (0, .022)], .002), br, 26)
         disc(k, fillet([(.005, .02), (.005, .034), (.012, .037), (.0165, .046), (.012, .056), (0, .058)], .003), br, 20)
         raised(k, "PULL", "BarlowCondensed-Bold", .0065, .0006, br.but(tint=lin("#4a3a20")), 0, -.0255, -.0068)
+        k.touch((0, -.05, 0), .02, 1, dirt=True)
 
 
 @kind("intercom", 4, {"wall_door": 5}, "bell", mount=(1.3, 1.5))
@@ -477,32 +529,71 @@ def electric_meter(k):
 
 @kind("dryer_vent", 5, {"wall_low": 6, "wall_high": 2, "alley": 1}, "vent", mount=(.35, 1.2))
 def dryer_vent(k):
-    m = [Mat("plastic", "#d9d5c8", .5, wear=.3, dirt=.7), Mat("galv", "#a2a4a2", .45, wear=.3, dirt=.6), Mat("paint", "#cfc6b2", .55, wear=.8, dirt=.7), Mat("plastic", "#6a4a34", .5, wear=.3, dirt=.6), Mat("steel", "#b9bbba", .35, wear=.2, dirt=.6)][k.n]
-    if k.n in (0, 3):  # three flaps
-        slab(k, .16, .16, .012, m, bev=.003)
+    """where a clothes dryer blows out: flaps in a plastic frame (0, 3), a hood of thin sheet (1; 2 painted over with the wall), a pipe with a screen (4).
+    Sealant round the flange, screws, lint caught where the air comes out, rust run from the screws of the metal ones. Wear stays low:
+    on these few large faces it spread in blotches"""
+    m = [Mat("plastic", "#d8d2c2", .5, wear=.04, dirt=.75, var=.06, fade=.3, dust=.6), Mat("galv", "#a2a4a2", .45, wear=.12, dirt=.65, var=.1, dust=.6),
+         Mat("paint", "#cdc4ae", .62, wear=.08, dirt=.75, var=.06, dust=.7), Mat("plastic", "#6a4a34", .5, wear=.04, dirt=.6, var=.06, fade=.4, dust=.6),
+         Mat("steel", "#b5b7b6", .38, wear=.1, dirt=.65, var=.08, dust=.6)][k.n]
+    dark = Mat("rubber", "#0d0d0d", .95, wear=0, dirt=0)
+    lint = Mat("fleece", "#a29e95", .95, wear=0, dirt=.5, var=.1)
+    rusty = k.n in (1, 4)
+    sc = Mat("steel", "#8e8f8c", .45, wear=0, dirt=.6) if k.n != 2 else m
+    if k.n in (0, 3):  # three flaps in a frame
+        slab(k, .16, .16, .005, m, bev=.0015, inset=.004)
+        with k.at(rx=90):
+            k.prism(rrect(.16, .16, .006, 2), .004, .012, m, .002, holes=[rrect(.13, .138, .003, 2)], steps=2)
+        slab(k, .128, .136, .001, dark, 0, 0, -.005, 0)
         for s in (-1, 1):
             slab(k, .008, .13, .03, m, s * .066, 0, -.012, .001)
         for i in range(3):
-            with k.at(0, -.03, .055 - .042 * i, rx=k.u(-4, 0) - (22 if i == 1 and k.n == 0 else 0)):
-                k.box((0, 0, -.021), (.122, .0022, .043), m, .0006)
+            o = 22 if i == 1 and k.n == 0 else k.u(1, 6)      # one stuck open on lint
+            with k.at(0, -.03, .055 - .042 * i, rx=-o):
+                k.box((0, 0, -.021), (.122, .0022, .043), m.but(tint=m.tint * k.u(.94, 1.0)), .0006)
+            if o > 10:
+                k.box((k.u(-.03, .03), -.03, .055 - .042 * i - .036), (.06, .008, .006), lint, .003, detail=True)
+        for x, z in ((-.07, .07), (.07, -.07)):
+            bolt(k, x, z, -.012, .003, sc)
+        k.box((k.u(-.02, .02), -.014, -.066), (.07, .008, .004), lint, .002, detail=True)      # fluff along the lower edge
+        caulk(k, .16, .16, None if k.n == 0 else Mat("plastic", "#cfc8b8", .62, wear=0, dirt=.6, var=.08), rr=.006)
     elif k.n in (1, 2):  # hood
-        slab(k, .17, .17, .003, m, bev=.001)
+        slab(k, .17, .17, .003, m, bev=.001, inset=.006)
         with k.at(ry=90):
-            k.prism([(-.075, 0), (.05, 0), (.05, -.085), (.035, -.095), (-.06, -.035)], -.065, .065, m, .003)
-        slab(k, .11, .005, .06, Mat("rubber", "#101010", .95), 0, -.0515, -.02, 0)
+            k.prism([(-.075, 0), (.05, 0), (.05, -.085), (.035, -.095), (-.06, -.035)], -.065, .065, m, .004, steps=2)
+        k.tube([(-.064, -.0915, -.041), (.064, -.0915, -.041)], .0022, m, 6)                                       # the rolled lip
+        slab(k, .118, .005, .07, dark, 0, -.0515, -.012, 0)
+        k.box((k.u(-.03, .03), -.074, -.0535), (.075, .012, .004), lint, .002, detail=True)                  # lint hanging out of the mouth
+        for x, z in ((-.074, .074), (.074, .074), (-.074, -.074), (.074, -.074)):
+            if k.n == 2 or k.chance(.85):
+                bolt(k, x, z, -.003, .0032, sc, cross=k.n == 1)
+                if rusty and z < 0 and k.chance(.7):
+                    rust_run(k, x, z - .002, -.003, k.u(.025, .05), .007)
+        caulk(k, .17, .17, m if k.n == 2 else None, rr=.003)
     else:  # pipe with an elbow and a screen
         disc(k, fillet([(.075, 0), (.075, .003), (.054, .005), (0, .005)], .001), m, 26)
         k.tube(fillet([(0, 0, 0), (0, -.1, 0), (0, -.1, -.09)], .06, 6), .051, m, 22)
-        k.lathe([(.0, -.0905), (.046, -.0905)][::-1], Mat("rubber", "#101010", .95), 18, c=(0, -.1, 0))
+        k.lathe([(.0, -.0905), (.046, -.0905)][::-1], dark, 18, c=(0, -.1, 0))
         for q in (.02, .06):
             disc(k, fillet([(.0515, q), (.054, q + .002), (.0515, q + .005)], .001), m, 26, detail=True)
-    k.touch((0, -.02, -.08), .12, .7, dirt=True)
+        for i in range(7):  # the screen over the mouth, furred with lint
+            k.tube([(-.046 + .0135 * i + .0045, -.1 + .045, -.091), (-.046 + .0135 * i + .0045, -.1 - .045, -.091)], .0009, Mat("galv", "#8d8f8e", .5, wear=0, dirt=.7), 3, detail=True)
+        k.box((0, -.1, -.093), (.07, .05, .003), lint, .0015, detail=True)
+        for a in (90, 210, 330):
+            x, z = .066 * np.cos(np.radians(a)), .066 * np.sin(np.radians(a))
+            bolt(k, x, z, -.005, .003, sc)
+            if z < 0 and k.chance(.6):
+                rust_run(k, x, z - .002, -.005, k.u(.02, .04), .006)
+        caulk(k, 0, 0, Q=np.column_stack([.077 * np.cos(np.linspace(0, 2 * np.pi, 32, endpoint=False)), .077 * np.sin(np.linspace(0, 2 * np.pi, 32, endpoint=False))]))
+    k.touch((0, -.02, -.08), .12, .8, dirt=True)
 
 
 @kind("crawl_vent", 4, {"wall_low": 7}, "vent", mount=(.25, .4))
 def crawl_vent(k):
+    """the vent of the crawl space low in the foundation: a cast grille (0 rusty, 3 painted black), wire mesh in a galvanised frame (1),
+    louvres painted with the wall (2). Set in a lip of mortar, rust run down from the screws, soil splashed up from the pavement on its lower part"""
     W, H = k.each([(.4, .2), (.36, .16), (.42, .22), (.3, .3)])
-    m = [Mat("rust", "#4a3a30", .8, .4, wear=.2, dirt=.6), Mat("galv", "#8d8f8e", .5, wear=.5, dirt=.8), Mat("paint", "#d6cfbd", .6, wear=1, dirt=.8), Mat("paint", "#2b2c2e", .5, wear=.8, dirt=.7)][k.n]
+    m = [Mat("rust", "#4e3c31", .8, .4, wear=.15, dirt=.7, var=.12, dust=.6), Mat("galv", "#8d8f8e", .5, wear=.12, dirt=.8, var=.1, dust=.6),
+         Mat("paint", "#d3ccb9", .62, wear=.12, dirt=.8, var=.06, dust=.7), Mat("paint", "#2b2c2e", .55, wear=.15, dirt=.75, var=.06, fade=.2, dust=.7)][k.n]
     dark = Mat("rubber", "#0b0b0b", 1, wear=0, dirt=0)
     slab(k, W - .02, H - .02, .002, dark, 0, 0, .0, 0)
     with k.at(rx=90):
@@ -530,62 +621,113 @@ def crawl_vent(k):
             for i in range(6):
                 with k.at(0, (i - 2.5) * .028, .009, rx=-42):
                     k.box((0, 0, 0), (W - .048, .026, .002), m, .0005)
+    sc = Mat("rust", "#6e5040", .8, .4, wear=0, dirt=.6) if k.n != 2 else m
     for x in (-1, 1):
         for z in (-1, 1):
-            screw(k, (x * (W / 2 - .012), -.010, z * (H / 2 - .012)), (0, -1, 0), .004, Mat("rust", "#7a5a44", .8, .4))
+            bolt(k, x * (W / 2 - .012), z * (H / 2 - .012), -.010 if k.n != 1 else -.008, .004, sc, cross=False)
+            if z < 0 and k.n != 2 and k.chance(.65):
+                rust_run(k, x * (W / 2 - .012), -H / 2 + .001, 0, k.u(.045, .09) * H, .012, wall=True)      # short: the vent keeps its old height
+    caulk(k, W, H, Mat("concrete", "#a9a396", .9, wear=0, dirt=.7, var=.1), .004, rr=.004)       # the mortar it is set in
+    k.touch((0, -.01, -H / 2), W * .55, .9, dirt=True)
     if k.n == 2:  # one leaf that the wind has pushed between two louvres; five of them on the face of every vent looked stuck on
         sprig(k, "litter_0", (k.u(-W / 4, W / 4), -.004, -H / 2 + .055), (.5, -.55, .4), .022, (0, -1, .5), 0)
+    elif k.n == 1:  # a cobweb in a corner of the mesh, and dust caught low in it
+        k.tube([(-W / 2 + .03, -.009, H / 2 - .03), (-W / 2 + .07, -.009, H / 2 - .026)], .0003, Mat("paper", "#cfcfca", .9, wear=0), 3, caps=False, detail=True)
+
+
+def chain(k, a, b, n, m, r=.0011, sag=.03):
+    """a chain of n links hanging between a and b"""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    t = np.linspace(0, 1, n + 1)
+    P = a * (1 - t)[:, None] + b * t[:, None]
+    P[:, 2] -= sag * 4 * t * (1 - t)
+    u = np.linspace(0, TAU, 6, endpoint=False)
+    for i in range(n):
+        c, d = (P[i] + P[i + 1]) / 2, P[i + 1] - P[i]
+        L = np.linalg.norm(d)
+        d = d / L
+        e = np.cross(d, (0, 1.0, 0) if i % 2 else (1.0, 0, 0))
+        e /= max(np.linalg.norm(e), 1e-9)
+        k.tube(c + np.outer(np.cos(u), d) * L * .62 + np.outer(np.sin(u), e) * L * .3, r, m, 3, closed=True, detail=True)
 
 
 @kind("fire_connection", 3, {"wall_low": 4, "wall_door": 1}, "fire", mount=(.85, 1.05))
 def fire_connection(k):
-    b = [Mat("steel", "#a8823f", .3, wear=.5, dirt=.5), Mat("paint", "#a8231c", .4, wear=.8, dirt=.5), Mat("steel", "#b9bbba", .3, wear=.3, dirt=.5)][k.n]
-    cap = Mat("paint", "#b3231d", .4, wear=.9, dirt=.5) if k.n != 1 else Mat("steel", "#a8823f", .3, wear=.5, dirt=.5)
-    disc(k, fillet([(.15, 0), (.15, .004), (.13, .010), (.09, .012), (0, .012)], .003), b, 40)
+    """where the fire brigade pumps into the sprinklers: a cast brass Siamese on a round plate (0; 1 painted red), a single inlet (2). Caps hang on
+    chains, the plate has its word cast in; the brass has gone brown, darkest in the hollows by the wall, the paint chalky"""
+    tint = ["#9a7a45", "#8e2b23", "#aeb0b0"][k.n]
+    b = [Mat("steel", tint, .4, wear=.15, dirt=.6, var=.1, dust=.5), Mat("paint", tint, .55, wear=.1, dirt=.6, var=.07, fade=.3, dust=.6), Mat("steel", tint, .34, wear=.08, dirt=.55, var=.06, dust=.5)][k.n]
+    cap = Mat("paint", "#952a22", .55, wear=.1, dirt=.55, var=.08, fade=.35, dust=.6) if k.n != 1 else Mat("steel", "#9a7a45", .4, wear=.15, dirt=.6, var=.1, dust=.5)
+    hollow = (lambda c: lambda V: lin(c) * (.58 + .42 * np.clip(V[:, 2] / .09, 0, 1))[:, None])(tint if k.n != 1 else "#8e2b23")
+    ch = Mat("steel", "#6f6a5e", .5, wear=0, dirt=.6, var=.1)
+    disc(k, fillet([(.15, 0), (.15, .005), (.144, .0085), (.136, .0085), (.131, .0062), (.095, .0062), (.09, .0095), (0, .0095)], .0015, 1), b, 40)
+    raised(k, "STANDPIPE" if k.n == 2 else "AUTO SPKR", "Oswald", .019, .0045, b, 0, -.112, -.0062)
+    for x in (-.115, .115):
+        bolt(k, x, .0, -.0062, .0045, b, cross=False)
     if k.n != 2:
         for s in (-1, 1):
             with k.at(s * .035, -.02, 0, rx=90, ry=0):
                 with k.at(ry=s * 30):
-                    k.lathe(fillet([(.04, -.01), (.04, .06), (.046, .064), (.046, .085), (.04, .087), (0, .087)], .003), b, 22)
-                    k.lathe(fillet([(.047, .08), (.052, .084), (.052, .108), (.046, .114), (0, .114)], .003), cap, 24)
+                    k.lathe(fillet([(.04, -.01), (.04, .06), (.046, .064), (.046, .085), (.04, .087), (0, .087)], .003), b, 22, tint=hollow)
+                    k.lathe(fillet([(.047, .08), (.052, .084), (.052, .108), (.046, .114), (0, .114)], .003), cap, 22)
                     for q in range(3):  # lugs
-                        a = q * TAU / 3 + .5
+                        a = q * TAU / 3 + .5 + s * .3
                         k.box((.055 * math.cos(a), .055 * math.sin(a), .096), (.014, .014, .012), cap, .003)
-                    k.tube([(0, .03, .112), (0, .05, .13), (0, .075, .10)], .0015, Mat("steel", "#8a8d8c", .4), 4, detail=True)
+                    k.box((0, -.0525, .1), (.006, .004, .008), cap, .001)      # the eye for the chain
+            chain(k, (s * .085, -.1066, -.054), (s * .03, -.03, -.05), 7, ch, sag=.035)
     else:
-        disc(k, fillet([(.045, .01), (.045, .05), (.054, .055), (.054, .08), (.047, .085), (0, .085)], .003), b, 26)
+        disc(k, fillet([(.045, .01), (.045, .05), (.054, .055), (.054, .08), (.047, .085), (0, .085)], .003), b, 30, tint=hollow)
         disc(k, fillet([(.018, .083), (.018, .1), (0, .101)], .002), b, 6)
-        k.tube(spline([(.03, -.08, -.03), (.04, -.09, -.09), (.01, -.03, -.13)], 6), .003, Mat("steel", "#8a8d8c", .4), 5)
-    # the plate above
+        chain(k, (.0, -.07, -.054), (.035, -.02, -.07), 7, ch, sag=.05)
+    # the plate above, its screws rusting
     z = .27
-    slab(k, .19, .19, .003, Mat("paint", "#8f8f8a", .5, wear=.5), 0, z, bev=.001)
-    slab(k, .186, .186, .0008, Mat(label=f"fdc_{k.each([0, 0, 1])}", rough=.35, wear=.4, dirt=.4), 0, z, -.003, 0)
+    slab(k, .19, .19, .003, Mat("paint", "#8f8f8a", .55, wear=.05, dirt=.6, var=.06), 0, z, bev=.001, inset=.004)
+    slab(k, .186, .186, .0008, Mat(label=f"fdc_{k.each([0, 0, 1])}", rough=.45, wear=.1, dirt=.45), 0, z, -.003, 0)
     for x in (-.08, .08):
-        screw(k, (x, -.0038, z + .08), (0, -1, 0), .004)
+        bolt(k, x, z + .08, -.0038, .0038, Mat("steel", "#8d8e8b", .45, wear=0, dirt=.6))
+        if k.chance(.7):
+            rust_run(k, x, z + .077, -.0038, k.u(.03, .07), .009)
 
 
 @kind("phone_box", 4, {"wall_low": 5, "wall_high": 2, "alley": 2}, "wires", mount=(.9, 1.4))
 def phone_box(k):
-    m = Mat("plastic", k.each(["#a8a99f", "#8f8c80", "#b5b0a0", "#7c7f7e"]), .55, wear=.2, dirt=.6, fade=.4)
+    """where the telephone line comes into a house: a box of grey plastic with a hinged cover and a screw to lock it, gone chalky in the sun;
+    the drop line comes down from above, the house wires and the earth wire go out below, clipped to the wall, never tidied"""
+    m = Mat("plastic", k.each(["#a5a69c", "#8d8a7e", "#b3ae9e", "#7c7f7e"]), .6, wear=0, dirt=.7, var=.06, fade=.45, dust=.8)
     W, H, D = k.each([(.2, .28, .09), (.3, .36, .11), (.13, .2, .06), (.24, .24, .09)])
-    slab(k, W, H, D * .5, m, bev=.003), slab(k, W + .008, H + .008, D * .55, m, 0, 0, -D * .45, .006)
+    slab(k, W, H, D * .5, m.but(tint=m.tint * .9), bev=.003)
+    with k.at(0, -D * .45, 0, rx=90):      # the cover, rounded, with two ribs
+        k.prism(rrect(W + .008, H + .008, .012, 3), 0, D * .55, m, .008, steps=2)
+    for zz in (.32, -.12):
+        slab(k, W * .82, .006, .003, m, 0, H * zz, -D, .0015)
+    k.tube([(-W / 2 - .006, -D * .45, -H * .4), (-W / 2 - .006, -D * .45, H * .4)], .005, m, 8)               # the hinge
     slab(k, W * .5, .02, .004, m, 0, -H * .3, -D, .002)
     if k.n in (0, 1):
-        slab(k, W * .5, W * .19, .0008, Mat(label=f"maker_{4 + k.n}", rough=.5), 0, H * .25, -D, 0)
-    bl, gr = Mat("rubber", "#1c1c1d", .6, wear=.1, dirt=.5), Mat("plastic", "#8d8f8c", .5, wear=.1, dirt=.5)
+        slab(k, W * .5, W * .19, .0008, Mat(label=f"maker_{4 + k.n}", rough=.55, wear=.1, dirt=.5), 0, H * .12, -D, 0)
+    bl, gr = Mat("rubber", "#1c1c1d", .6, wear=0, dirt=.55), Mat("plastic", "#8d8f8c", .55, wear=0, dirt=.6)
+    clip = Mat("plastic", "#2a2a2a", .5, wear=0, dirt=.5)
     n = k.each([3, 5, 2, 4])
     for i in range(n):  # cables that were never tidied
         x = (i - (n - 1) / 2) * W * .7 / n
-        c = (bl, gr, bl, Mat("plastic", "#d8d4c6", .5, dirt=.5), bl)[i]
+        c = (bl, gr, bl, Mat("plastic", "#d8d4c6", .5, wear=0, dirt=.6), bl)[i]
         s = k.u(-.1, .1)
+        k.lathe(fillet([(.008, -H / 2 + .004), (.008, -H / 2 - .008), (.005, -H / 2 - .012)], .002), Mat("rubber", "#202020", .8, wear=0, dirt=.5), 8, c=(x, -D * .4, 0), detail=True)
         k.tube(spline([(x, -D * .4, -H / 2 + .005), (x + k.u(-.02, .02), -D * .4 - .02, -H / 2 - .08), (x + s * .5, -.02, -H / 2 - .22), (x + s, -.006, -H / 2 - .4), (x + s, -.006, -H / 2 - .58), (x + s, .012, -H / 2 - .62)], 5), (.0035, .003, .0045, .003, .0035)[i], c, 6)
+        for z in (-H / 2 - .45,):
+            k.box((x + s, -.007, z), (.016, .012, .008), clip, .002, detail=True)
     k.tube(spline([(W * .3, -D * .4, H / 2), (W * .3, -.03, H / 2 + .1), (W * .3 + .02, -.006, H / 2 + .25), (W * .3 + .015, -.006, H / 2 + .76), (W * .3 + .015, .012, H / 2 + .8)], 5), .004, bl, 6)
+    for z in (H / 2 + .4, H / 2 + .65):
+        k.box((W * .3 + .016, -.007, z), (.016, .012, .008), clip, .002, detail=True)
+    k.tube(spline([(-W * .38, -D * .3, -H / 2), (-W * .4, -.01, -H / 2 - .1), (-W * .42, -.003, -H / 2 - .5), (-W * .42, .006, -H / 2 - .56)], 5), .0016, Mat("steel", "#8c5a3a", .4, wear=0, dirt=.5), 5)   # the earth wire, bare copper
     if k.n in (0, 3):  # a loop left over
         t = np.linspace(0, TAU, 20, endpoint=False)
         for i in range(3):
             k.tube(np.column_stack([.07 * np.cos(t) + W / 2 + .03, -.012 - .007 * i + 0 * t, .08 * np.sin(t) - H / 2 - .02 + k.u(-.01, .01)]), .0033, bl, 5, closed=True, up=(0, 1, 0))
+    bolt(k, W * .32, -H * .3, -D - .001, .0042, Mat("steel", "#8d8e8b", .45, wear=0, dirt=.6), cross=False)      # the screw that keeps it shut; drawn after the cables, which keep their old random places
     if k.n == 1:
         slab(k, .09, .06, .0006, Mat(label="stick_9", rough=.5), .06, -.02, -D - .0006, 0)
+    elif k.paint and k.chance(.5):      # a sticker on some of the others
+        k.decal(f"stick_{int(k.u(0, 12))}", (k.u(-.25, .25) * W, -D, k.u(-.3, .0) * H), (0, -1, 0), w=.06, rot=k.u(-8, 8), wear=.2, dirt=.4, detail=True)
 
 
 @kind("outdoor_socket", 4, {"wall_low": 5, "wall_door": 1, "roof": 1}, "wires", mount=(.35, .6))
@@ -723,70 +865,137 @@ def barn_lamp(k):
 
 @kind("camera", 5, {"wall_high": 4, "wall_door": 2}, "camera", mount=(2.6, 3.6))
 def camera(k):
-    w = Mat("plastic", k.each(["#e6e5df", "#e9e8e2", "#1c1d1f", "#dedcd2", "#e6e5df"]), .4, wear=.1, dirt=.4, fade=.2)
-    g = Mat("ceramic", "#0b0c0f", .05, wear=0, dirt=.1)
+    """bullet on an arm (0, 3), dome under an arm (1) or on a plate (4), floodlight with an eye (2). Housings of cast aluminium or plastic that the
+    sun has chalked, dust on everything that faces up, a seam at every joint, screws, the cable in a drip loop, the maker's name on the side"""
+    c = k.each(["#dedcd3", "#e2e0d8", "#26272a", "#d4d1c6", "#dedcd3"])
+    w = Mat("plastic", c, .45, wear=.03, dirt=.55, var=.05, fade=.35, dust=.8)
+    seam = Mat("rubber", "#2a2a2a", .8, wear=0, dirt=.3)
+    g = Mat("ceramic", "#0b0c0f", .05, wear=0, dirt=.2)
+    sc = Mat("steel", "#9a9b98", .45, wear=0, dirt=.6)
     if k.n in (0, 3):  # bullet on an arm
-        disc(k, fillet([(.04, 0), (.04, .012), (.032, .02), (0, .02)], .002), w, 22)
-        k.tube(fillet([(0, -.015, 0), (0, -.05, 0), (0, -.075, -.02)], .015), .011, w, 10)
+        disc(k, fillet([(.044, 0), (.044, .014), (.04, .02), (.034, .022), (0, .022)], .002), w, 28)        # the junction box on the wall
+        disc(k, [(.0442, .0095), (.0442, .0105)], seam, 28, detail=True)
+        for a in (30, 150, 270):
+            bolt(k, .034 * math.cos(math.radians(a)), .034 * math.sin(math.radians(a)), -.0195, .0026, sc)
+        k.tube(fillet([(0, -.015, 0), (0, -.05, 0), (0, -.075, -.02)], .015), .0105, w, 12)
+        disc(k, fillet([(.016, 0), (.016, .008), (.012, .012)], .003), w, 16, 0, -.075 + .005, -.02)   # the ball joint
         with k.at(0, -.08, -.035, rx=78, rz=k.each([25, 0, 0, -30])):
-            k.lathe(fillet([(0, -.055), (.03, -.055), (.033, .09), (.03, .092), (.028, .086), (0, .086)], .004), w, 24)
-            k.lathe([(.0275, .087), (.0, .089)], g, 22)
-            k.loft([[(x * .036, y, z) for x, y in ((-1, .012), (-.8, .031), (.8, .031), (1, .012), (1.04, .014), (.84, .035), (-.84, .035), (-1.04, .014))] for z in (-.05, .115)], w, sharp=25)
+            k.lathe(fillet([(0, -.055), (.027, -.055), (.03, -.045), (.031, -.04), (.033, .09), (.03, .092), (.028, .086), (0, .086)], .004), w, 28)
+            k.lathe([(.0312, -.041), (.0318, -.038), (.0318, -.035), (.0312, -.032)], seam, 28, detail=True)     # where the back cap screws on
+            k.lathe([(.0275, .087), (.022, .0878), (.0, .0886)], g, 24)
+            k.lathe([(.012, .0878), (.0105, .0895), (.0, .090)], Mat("ceramic", "#1d2430", .03, wear=0, dirt=.05), 16)      # the lens behind the glass
+            k.loft([[(x * .036, y, z) for x, y in ((-1, .012), (-.8, .031), (.8, .031), (1, .012), (1.04, .014), (.84, .035), (-.84, .035), (-1.04, .014))] for z in (-.05, .118)], w, sharp=25)
             for i in range(8):
                 a = i * TAU / 8
                 k.lathe([(.0028, .0885), (0, .0892)], Mat("ceramic", "#3a1518", .1, wear=0), 6, c=(.019 * math.cos(a), .019 * math.sin(a), 0), detail=True)
-        k.tube(spline([(.012, -.045, -.006), (.040, -.044, -.040), (.056, -.034, -.078), (.052, -.016, -.092), (.050, .004, -.086)], 5), .0026, w, 6)      # its cable hangs in a loop and goes into the wall
+            k.decal("badge_2", (.0332, 0, .03), (1, 0, 0), (0, 0, 1), w=.034, rot=90, tint="#7e807e", rough=.4, wear=0, dirt=.3, detail=True)      # the maker's name in grey on its side
+        k.tube(spline([(.012, -.045, -.006), (.040, -.044, -.040), (.056, -.034, -.078), (.052, -.016, -.092), (.050, .004, -.086)], 5), .0026, Mat("rubber", "#1e1f21", .55, wear=0, dirt=.4), 6)
         with k.at(.050, 0, -.086):
             disc(k, fillet([(.009, 0), (.009, .004), (.006, .006), (0, .006)], .001), w, 12)
+        caulk(k, 0, 0, None, .0016, Q=np.column_stack([.0455 * np.cos(np.linspace(0, TAU, 30, endpoint=False)), .0455 * np.sin(np.linspace(0, TAU, 30, endpoint=False))]))
     elif k.n in (1, 4):  # dome under an arm or on a plate
+        dome = Mat("ceramic", "#1a1c21", .04, wear=0, dirt=.3, dust=.5)
         with k.at(0, -.1 if k.n == 1 else 0, 0, rx=0 if k.n == 1 else 90):
             if k.n == 1:
-                slab(k, .1, .12, .012, w, 0, 0, .1), k.box((0, .045, .015), (.05, .1, .05), w, .012)
-                k.lathe(fillet([(0, .03), (.065, .03), (.068, .0), (.064, -.012), (.05, -.014)], .003), w, 28)
+                slab(k, .1, .12, .012, w, 0, 0, .1, .004), k.box((0, .045, .015), (.05, .1, .05), w, .012)
+                for x, z in ((-.038, .046), (.038, .046), (-.038, -.046), (.038, -.046)):
+                    bolt(k, x, z, .088, .0028, sc)
+                k.lathe(fillet([(0, .03), (.065, .03), (.068, .0), (.064, -.012), (.05, -.014)], .003), w, 32)
+                k.lathe([(.0682, .0015), (.0684, -.0012)], seam, 32, detail=True)
             else:
-                k.lathe(fillet([(.07, 0), (.07, .03), (.055, .042), (.05, .042)], .004), w, 28)
+                k.lathe(fillet([(.07, 0), (.07, .016), (.069, .03), (.055, .042), (.05, .042)], .004), w, 32)
+                k.lathe([(.0702, .015), (.0702, .017)], seam, 32, detail=True)
             s = -1 if k.n == 1 else 1
-            t = np.linspace(0, math.pi / 2, 7)
-            k.lathe([(.05 * math.cos(a) if i < 6 else 0, s * ((.013 if k.n == 1 else .041) + .048 * math.sin(a))) for i, a in enumerate(t)][::1 if s > 0 else -1], Mat("ceramic", "#15171b", .04, wear=0, dirt=.12), 24, sharp=100)
-    else:  # floodlight with an eye
-        disc(k, fillet([(.06, 0), (.06, .02), (.05, .03), (0, .03)], .003), w, 24)
+            t = np.linspace(0, math.pi / 2, 9)
+            k.lathe([(.05 * math.cos(a) if i < 8 else 0, s * ((.013 if k.n == 1 else .041) + .048 * math.sin(a))) for i, a in enumerate(t)][::1 if s > 0 else -1], dome, 28, sharp=100)
+        if k.n == 4:
+            for a in (90, 210, 330):
+                bolt(k, .061 * math.cos(math.radians(a)), .061 * math.sin(math.radians(a)), -.036, .0026, sc)
+            caulk(k, 0, 0, None, .0016, Q=np.column_stack([.0715 * np.cos(np.linspace(0, TAU, 36, endpoint=False)), .0715 * np.sin(np.linspace(0, TAU, 36, endpoint=False))]))
+    else:  # floodlight with an eye: two lamp heads with fins at the back, a motion sensor and a camera below
+        disc(k, fillet([(.06, 0), (.06, .02), (.05, .03), (0, .03)], .003), w, 28)
+        disc(k, [(.0602, .009), (.0602, .0105)], seam, 28, detail=True)
         for s in (-1, 1):
-            k.tube([(0, -.03, 0), (s * .07, -.06, .02)], .009, w, 8)
+            k.tube([(0, -.03, 0), (s * .07, -.06, .02)], .009, w, 10)
+            disc(k, fillet([(.014, 0), (.014, .01), (.01, .013)], .003), w, 14, s * .07, -.055, .02)
             with k.at(s * .11, -.085, .03, rx=62, rz=s * 24):
-                k.box((0, 0, 0), (.12, .09, .03), w, .006), k.box((0, 0, .0155), (.105, .075, .002), GLASS("#f4f2ea", .3, .45), 0)
+                k.box((0, 0, -.002), (.12, .09, .026), w, .008, (3, 2, 1))
+                with k.at(0, 0, .011):
+                    k.prism(rrect(.12, .09, .01, 3), 0, .006, w, .002, holes=[rrect(.104, .074, .004, 2)])
+                k.box((0, 0, .0135), (.105, .075, .002), GLASS("#f4f2ea", .3, .45), 0)
+                for i in range(5):  # fins to shed the heat
+                    k.box(((i - 2) * .021, 0, -.019), (.004, .08, .012), w, .0012)
+                for i in range(4):  # the diodes under the glass
+                    for j in range(3):
+                        k.box(((i - 1.5) * .022, (j - 1) * .02, .0147), (.007, .007, .0006), Mat("ceramic", "#e6d9a8", .4, wear=0, dirt=0, glow=True), 0, detail=True)
         with k.at(0, -.06, -.05, rx=76):
-            k.lathe(fillet([(0, -.03), (.026, -.03), (.03, .02), (.022, .034), (0, .036)], .005), w, 20), k.lathe([(.017, .0355), (0, .040)], g, 16)
+            k.lathe(fillet([(0, -.03), (.026, -.03), (.03, .02), (.022, .034), (0, .036)], .005), w, 24), k.lathe([(.017, .0355), (.011, .0368), (0, .038)], g, 18)
+            k.lathe([(.0072, .0368), (0, .0392)], Mat("ceramic", "#1d2430", .03, wear=0, dirt=.05), 12, detail=True)
+        k.lathe(fillet([(0, -.0), (.016, 0), (.016, -.008), (.012, -.016), (0, -.019)], .004), Mat("plastic", "#dcdad2", .6, wear=0, dirt=.5, var=.03, fade=.3), 16, c=(.04, -.018, -.044))     # the motion sensor, frosted
+        caulk(k, 0, 0, None, .0016, Q=np.column_stack([.0615 * np.cos(np.linspace(0, TAU, 32, endpoint=False)), .0615 * np.sin(np.linspace(0, TAU, 32, endpoint=False))]))
 
 
 @kind("alarm_box", 4, {"wall_high": 5, "wall_door": 1}, "box", mount=(2.8, 4.8))
 def alarm_box(k):
-    m = [Mat("plastic", "#e4e0d2", .5, wear=.1, dirt=.6, fade=.4), Mat("paint", "#1c4e8c", .45, wear=.6, dirt=.6), Mat("paint", "#a8231f", .45, wear=.8, dirt=.6), Mat("paint", "#c9c1ac", .6, wear=1, dirt=.7)][k.n]
+    """the bell box of a burglar alarm, high up: a steel box under a cover with the company's plate (0 plastic), slots below for the sound,
+    the conduit coming down from above; sun-faded, rust run from the screws of the steel ones, the last one painted over with the wall"""
+    m = [Mat("plastic", "#ddd8c8", .5, wear=.02, dirt=.7, var=.05, fade=.45, dust=.7), Mat("paint", "#2c4c74", .55, wear=.1, dirt=.65, var=.07, fade=.3, dust=.7),
+         Mat("paint", "#923128", .55, wear=.1, dirt=.65, var=.07, fade=.3, dust=.7), Mat("paint", "#c6bea9", .65, wear=.08, dirt=.75, var=.06, dust=.8)][k.n]
     W, H, D = k.each([(.25, .22, .07), (.28, .24, .09), (.24, .22, .1), (.2, .28, .1)])
-    slab(k, W, H, D, m, bev=.006 if k.n else .014)
+    dark = Mat("rubber", "#0e0e0e", .95, wear=0, dirt=0)
+    slab(k, W - .012, H - .012, D - .014, m.but(tint=m.tint * .9), bev=.004, inset=.006)              # the back box
+    slab(k, W, H, .016, m, 0, 0, -(D - .016), .006 if k.n else .014, div=(2, 1, 2), inset=.008)      # the cover over it
     if k.n < 3:
-        slab(k, W * .82, W * .82 * 190 / 220, .0008, Mat(label=f"alarm_{k.n}", rough=.4, wear=.5, dirt=.4), 0, 0, -D, 0)
+        w = W * .66
+        slab(k, w, w * 190 / 220, .0008, Mat(label=f"alarm_{k.n}", rough=.45, wear=.18, dirt=.45), 0, H * .08, -D, 0)
         if k.n == 0:
-            k.lathe(fillet([(.02, -.012), (.022, 0), (.0, 0)], .002), Mat("ceramic", "#2a5fc0", .1, wear=0), 14, c=(0, -D / 2, -H / 2 + .001))
-    else:  # louvres for the bell
-        for i in range(6):
-            with k.at(0, -D, .06 - i * .022, rx=-30):
-                k.box((0, 0, 0), (W * .7, .012, .002), m, 0)
+            k.lathe(fillet([(.02, -.012), (.022, 0), (.0, 0)], .002), Mat("ceramic", "#2f5a9c", .15, wear=0, dirt=.4), 16, c=(0, -D / 2, -H / 2 + .001))
+    for i in range(5 if k.n < 3 else 7):  # slots for the sound
+        z = -H * .36 + i * .013 if k.n == 3 else -H * .4
+        x = 0 if k.n == 3 else (i - 2) * W * .14
+        slab(k, W * .6 if k.n == 3 else W * .1, .0045, .0012, dark, x, z, -D, 0)
+        if k.n == 3:
+            with k.at(0, -D, z + .003, rx=-35):
+                k.box((0, -.003, 0), (W * .62, .006, .0015), m, 0)
     for x in (-1, 1):
-        screw(k, (x * W * .44, -D, H * .42), (0, -1, 0), .004)
-    pipe(k, [(0, -.02, H / 2), (0, -.02, H / 2 + .2), (0, .02, H / 2 + .23)], .008, Mat("galv", "#9a9c9b", .45, dirt=.5))
+        for zz in ((-.42, .42) if k.n else (-.42,)):
+            bolt(k, x * W * .43, zz * H, -D, .0035, Mat("steel", "#8d8e8b", .45, wear=0, dirt=.6) if k.n != 3 else m, cross=k.n == 0)
+            if k.n in (1, 2) and zz < 0 and k.chance(.75):
+                rust_run(k, x * W * .43, zz * H - .003, -D, k.u(.03, .06), .008)
+    if k.n in (1, 2) and k.chance(.7):
+        rust_run(k, k.u(-.3, .3) * W, -H / 2 + .001, 0, k.u(.025, .04), .014, wall=True)      # down the wall from the seam at the bottom, short: the box keeps its old height
+    g = Mat("galv", "#9a9c9b", .45, wear=.05, dirt=.6, var=.08) if k.n != 3 else m
+    pipe(k, [(0, -.02, H / 2), (0, -.02, H / 2 + .2), (0, .02, H / 2 + .23)], .008, g, straps=[((0, -.02, H / 2 + .14), True)])
+    k.lathe(fillet([(.012, H / 2 - .002), (.012, H / 2 + .012), (.0095, H / 2 + .016)], .002), g, 10, c=(0, -.02, 0))        # the fitting where it enters
 
 
 @kind("sprinkler_bell", 3, {"wall_high": 3, "alley": 1}, "fire", mount=(2.7, 3.3))
 def sprinkler_bell(k):
-    m = Mat("paint", k.each(["#a8231c", "#a8231c", "#8a8d8c"]), .35, wear=.7, dirt=.6)
+    """the water-motor gong that rings when a sprinkler runs: cast iron painted red (2 grey), the paint chalky and chipped at the rim,
+    rust run down from the motor box and the screws of the plate above"""
+    m = Mat("paint", k.each(["#922b22", "#8a2a23", "#85898a"]), .55, wear=.16, dirt=.65, var=.08, fade=.3, dust=.7)
     R = k.each([.125, .1, .11])
-    slab(k, .07, .07, .035, m)
-    disc(k, fillet([(.0, .03), (.03, .03), (R * .7, .034), (R, .055), (R, .062), (R * .97, .062), (R * .66, .042), (0, .040)], .004), m, 36)
-    disc(k, fillet([(R * .92, .05), (R * .62, .07), (.02, .078), (.012, .086), (0, .086)], .012, 3), m, 32)
-    slab(k, .1, .05, .05, m, .0, -R - .03, bev=.004)
-    pipe(k, [(.02, -.025, -R - .05), (.02, -.025, -R - .3), (.02, .02, -R - .34)], .012, Mat("galv", "#9a9c9b", .45, dirt=.5))
-    slab(k, .2, .2, .003, Mat("paint", "#8f8f8a", .5, wear=.5), 0, R + .14, bev=.001)
-    slab(k, .196, .196, .0008, Mat(label="fdc_2", rough=.35, wear=.4, dirt=.5), 0, R + .14, -.003, 0)
+    st = Mat("steel", "#8d8e8b", .45, wear=0, dirt=.6)
+    slab(k, .07, .07, .035, m, bev=.004)
+    disc(k, fillet([(.0, .03), (.03, .03), (R * .7, .034), (R, .055), (R, .062), (R * .97, .062), (R * .66, .042), (0, .040)], .004), m, 44)
+    disc(k, fillet([(R * .92, .05), (R * .62, .07), (.02, .078), (.012, .086), (0, .086)], .012, 3), m, 40)
+    disc(k, fillet([(.011, .084), (.011, .094), (.0, .095)], .001), st, 6)                                   # the nut that holds the gong
+    slab(k, .1, .05, .05, m, .0, -R - .03, bev=.006, inset=.006)                                            # the motor box under it
+    for x in (-.04, .04):
+        bolt(k, x, -R - .03, -.05, .0032, st, cross=False)
+        if k.chance(.7):
+            rust_run(k, x, -R - .033, -.05, k.u(.015, .022), .007)
+    if k.chance(.8):
+        rust_run(k, k.u(-.03, .03), -R - .054, 0, k.u(.06, .12), .016, wall=True)
+    g = Mat("galv", "#9a9c9b", .45, wear=.05, dirt=.6, var=.08)
+    pipe(k, [(.02, -.025, -R - .05), (.02, -.025, -R - .3), (.02, .02, -R - .34)], .012, g, straps=[((.02, -.025, -R - .2), True)])
+    k.lathe(fillet([(.017, -R - .072), (.017, -R - .052), (.013, -R - .05)], .002), g, 10, c=(.02, -.025, 0))
+    slab(k, .2, .2, .003, Mat("paint", "#8f8f8a", .55, wear=.05, dirt=.6, var=.06), 0, R + .14, bev=.001, inset=.004)
+    slab(k, .196, .196, .0008, Mat(label="fdc_2", rough=.45, wear=.1, dirt=.5), 0, R + .14, -.003, 0)
+    for x in (-.085, .085):
+        bolt(k, x, R + .225, -.0038, .0036, st)
+        if k.chance(.6):
+            rust_run(k, x, R + .222, -.0038, k.u(.03, .06), .008)
 
 
 @kind("flood_light", 3, {"wall_high": 4, "roof": 1, "alley": 2}, "lamp", lit=True, mount=(2.8, 5))
