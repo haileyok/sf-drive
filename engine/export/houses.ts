@@ -571,7 +571,7 @@ const at = (k: string, m: Gen) => m.attributes[k]?.data as ArrayLike<number>;
 function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null = null) {
   const P = at("position", g), N = at("normal", g), U = at("fuv", g), T = at("ftint", g), D = at("fdat", g);
   const count = g.uses ? g.uses[1] : g.index.length, map = new Int32Array(g.vertexCount).fill(-1);
-  const n = [0, 0, 0], p = [0, 0, 0], c = [0, 0, 0, 0], took = new Set<number>();
+  const n = [0, 0, 0], p = [0, 0, 0], c = [0, 0, 0, 0], took = new Set<number>(), planes = new Set<string>(), strips: [number, string][] = [], from = sidingNow?.length ?? 0;
   for (let t = 0; t < count; t += 3) {
     const v0 = g.index[t], l = D[v0 * 4];
     // the name on a sign board (a decal of the sheets of names) or the lens of a lamp over one: made anew as letters and lamps (signs.ts of this file), where boards are asked for
@@ -585,10 +585,11 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
       continue;
     }
     const m = l >= FURNITURE ? M.furniture() : l >= METAL ? M.metal() : l < LAYERS.length ? layerMat(l) : M.metal();
-    // boards for walls, not for the narrow returns of reveals and boxes
+    // boards for walls, not for the narrow returns of reveals and boxes; but for narrow strips of a wall too (beside a window), or they stay behind as channels between the boards
     if (sidingNow && (l === LAP || l === DROP)) {
       const a = g.index[t], b = g.index[t + 1], c2 = g.index[t + 2], h = (i: number, k: number) => Math.hypot(P[i * 3] - P[k * 3], P[i * 3 + 2] - P[k * 3 + 2]);
-      if (Math.max(h(a, b), h(b, c2), h(a, c2)) >= 0.25) sidingNow.push(out.idx.n / 3);
+      const nx = N[a * 4] / 127, nz = N[a * 4 + 2] / 127, plane = (e: number) => `${Math.round(nx * 20)} ${Math.round(nz * 20)} ${Math.round((P[a * 3] * nx + P[a * 3 + 2] * nz) * 100) + e}`;
+      if (Math.max(h(a, b), h(b, c2), h(a, c2)) >= 0.25) { sidingNow.push(out.idx.n / 3); planes.add(plane(-1)); planes.add(plane(0)); planes.add(plane(1)); } else strips.push([out.idx.n / 3, plane(0)]);
     }
     const vs = [0, 0, 0];
     for (let k = 0; k < 3; k++) {
@@ -607,6 +608,7 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
     }
     out.tri(vs[0], vs[1], vs[2], m);
   }
+  if (sidingNow && strips.length) { for (const [t, k] of strips) if (planes.has(k)) sidingNow.push(t); sidingNow.push(...sidingNow.splice(from).sort((a, b) => a - b)); }
   tagNow = 0;
 }
 

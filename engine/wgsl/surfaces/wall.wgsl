@@ -152,8 +152,7 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
     let tq = 0.8 - 0.35 * (wear - 0.3) * (0.35 + 0.65 * sw);
     let peel = smoothstep(tq, tq + 0.012, pn) * wall;
     let rim = (smoothstep(tq - 0.025, tq, pn) - peel) * mid;
-    let along = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
-    let grain = noise3(vec3f(dot(P.xz, along) * 1.5, P.y * 60.0, seed));
+    let grain = noise3(vec3f((h.uv.x * m.p[0] + seed) * 1.5, P.y * 60.0, seed));
     let wood = vec3f(0.33, 0.29, 0.24) * (0.75 + 0.5 * grain);
     base = mix(base, wood, peel);
     base *= 1.0 - 0.3 * max(rim, 0.0);
@@ -177,10 +176,11 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
 
   // patches of other paint up to 2.6 m: tags painted over, repairs. In cells 2.3 m along the wall, more of them where the house is worn
   if (layer != 3u && wall > 0.5 && hag < 2.6 && hag > 0.04 && !fresh) {                     // nobody rolls over the panels of a shop front
-    let al = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
-    let sa = dot(P.xz, al);
+    // how far along the wall: from the picture's place, not from the triangle's own plane, whose tenths of a degree are metres at the far end of the city; and which of a house's four sides it is
+    // (turned by 22 degrees, so that no street of the city runs where one side becomes the next)
+    let sa = h.uv.x * m.p[0] + seed * 7.13;
     let cell = floor(sa / 2.3);
-    let row = floor(dot(P.xz, vec2f(h.ng.x, h.ng.z)) * 0.5 + 0.25);
+    let q4 = vec2f(h.ng.x * 0.927 + h.ng.z * 0.375, h.ng.z * 0.927 - h.ng.x * 0.375); let row = select(select(0.0, 2.0, q4.y < 0.0), select(1.0, 3.0, q4.x < 0.0), abs(q4.x) > abs(q4.y));
     let r = hash3(vec3f(cell, seed + row * 17.0, 11.0));
     if (r.x < 0.16 + 0.3 * wear) {
       let r2 = hash3(vec3f(cell, seed + row * 17.0, 23.0));

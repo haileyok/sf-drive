@@ -8,6 +8,8 @@ export interface Task { id: number; lump: Lump; tol: number; /** ground far off:
 await Simplify.ready;
 const word = new Uint32Array(1), asFloat = new Float32Array(word.buffer);
 function normal(w0: number, o: Float32Array, at: number) { const w = w0 | 0; let x = ((w << 16) >> 16) / 32767, y = (w >> 16) / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) { const c = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1); y = (1 - Math.abs(x)) * (y >= 0 ? 1 : -1); x = c; } const l = Math.hypot(x, y, z) || 1; o[at] = x / l; o[at + 1] = y / l; o[at + 2] = z / l; }
+/** A direction in 32 bits, in steps of a few degrees, so that corners of one plane stay one. */
+const octed = (x: number, y: number, z: number) => { const l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; let a = x / l, b = y / l; if (z < 0) { const c = (1 - Math.abs(b)) * (a >= 0 ? 1 : -1); b = (1 - Math.abs(a)) * (b >= 0 ? 1 : -1); a = c; } const q = (w: number) => (Math.round(Math.round(w * 64) / 64 * 32767) & 0xffff); return (q(a) | (q(b) << 16)) >>> 0; };
 const chance = (n: number) => { let x = Math.imul(n ^ (n >>> 16), 0x7feb352d); x ^= x >>> 15; x = Math.imul(x, 0x846ca68b); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
 parentPort!.on('message', (t: Task) => {
   const { v, idx, mats } = t.lump, f = new Float32Array(v.buffer, v.byteOffset, v.length), n = v.length / 8, P = new Float32Array(n * 3), at = new Float32Array(n * 5);
@@ -53,6 +55,25 @@ parentPort!.on('message', (t: Task) => {
     for (const i of mine) { const o = i * 8, k = `${v[o]} ${v[o + 1]} ${v[o + 2]} ${v[o + 6]} ${v[o + 7]} ${Math.round(f[o + 4] * 50)} ${Math.round(f[o + 5] * 50)} ${Math.round(at[i * 5] * 4)} ${Math.round(at[i * 5 + 1] * 4)} ${Math.round(at[i * 5 + 2] * 4)}`; const h = first.get(k); if (h === undefined) { first.set(k, i); to.set(i, i); } else to.set(i, h); }
     const r: number[] = []; for (let k = 0; k < a.length; k += 3) { const x = to.get(a[k])!, y = to.get(a[k + 1])!, z = to.get(a[k + 2])!; if (x !== y && y !== z && x !== z) r.push(x, y, z); } return Uint32Array.from(r);
   };
+  /**
+   * The simplifier weighs what it spoils by area: a face as thin as the underside of a board counts for next to nothing, and may be drawn out into a triangle one sees, lit as if it
+   * faced the ground. Corners whose normal lies more than 70 degrees off their triangle's plane take another normal of that place, or the plane's own.
+   */
+  let places: Map<string, number[]> | null = null; const righted = new Map<string, number>();
+  const right = (a: Uint32Array): Uint32Array => {
+    const small = t.tol * t.tol * 0.5, spot = (i: number) => `${v[i * 8]} ${v[i * 8 + 1]} ${v[i * 8 + 2]}`; let r = a;
+    for (let k = 0; k < a.length; k += 3) {
+      const [p, q, s] = [a[k] * 3, a[k + 1] * 3, a[k + 2] * 3], x = P[q] - P[p], y = P[q + 1] - P[p + 1], z = P[q + 2] - P[p + 2], X = P[s] - P[p], Y = P[s + 1] - P[p + 1], Z = P[s + 2] - P[p + 2], g = [y * Z - z * Y, z * X - x * Z, x * Y - y * X], l = Math.hypot(g[0], g[1], g[2]); if (l < small || l < 1e-9) continue;
+      for (let c = 0; c < 3; c++) {
+        const i = a[k + c], on = (j: number) => (at[j * 5] * g[0] + at[j * 5 + 1] * g[1] + at[j * 5 + 2] * g[2]) / l; if (on(i) > 0.35) continue;
+        if (!places) { places = new Map(); for (let j = 0; j < n; j++) { const w = spot(j), e = places.get(w); if (e) e.push(j); else places.set(w, [j]); } }
+        let best = -1, how = 0.8; for (const j of places.get(spot(i))!) { const d = on(j); if (d > how && v[j * 8 + 7] === v[i * 8 + 7] && Math.hypot(at[j * 5 + 3] - at[i * 5 + 3], at[j * 5 + 4] - at[i * 5 + 4]) < 1e-3) { how = d; best = j; } }
+        if (best < 0) { const w = octed(g[0], g[1], g[2]), key = `${i} ${w}`; best = righted.get(key) ?? -1; if (best < 0) { best = nv++; for (let e = 0; e < 8; e++) more.push(e === 3 ? w : v[i * 8 + e]); righted.set(key, best); } }
+        if (r === a) r = Uint32Array.from(a); r[k + c] = best;
+      }
+    }
+    return r;
+  };
   const out: number[] = [], om: number[] = [], more: number[] = []; let nv = n; type Flag = 'ErrorAbsolute' | 'Prune' | 'Permissive' | 'Sparse' | 'LockBorder';
   for (const [key, g] of groups) {
     const m = Number(key.split(' ')[0]), kind = t.kinds[m]; if (t.gone?.[m]) continue; let a: Uint32Array = Uint32Array.from(g);
@@ -76,11 +97,11 @@ parentPort!.on('message', (t: Task) => {
       for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
     }
     if (t.paint) {
-      const A = new Float32Array(n * 6), c = t.tol * t.paint; for (let i = 0; i < n; i++) { for (let q = 0; q < 3; q++) { A[i * 6 + q] = at[i * 5 + q]; A[i * 6 + 3 + q] = ((v[i * 8 + 6] >>> (q * 8)) & 255) / 255; } } const flags: Flag[] = ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, A, 6, [k, k, k, c, c, c], held, 0, t.tol, flags)[0];
+      const A = new Float32Array(n * 6), c = t.tol * t.paint; for (let i = 0; i < n; i++) { for (let q = 0; q < 3; q++) { A[i * 6 + q] = at[i * 5 + q]; A[i * 6 + 3 + q] = ((v[i * 8 + 6] >>> (q * 8)) & 255) / 255; } } const flags: Flag[] = ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, A, 6, [k, k, k, c, c, c], held, 0, t.tol, flags)[0]; a = right(a);
       for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
     }
     if (kind !== 2 && kind !== 5) {
-      const flags: Flag[] = kind === 1 ? ['ErrorAbsolute', 'LockBorder'] : ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, at, 5, w, held, 0, tol, flags)[0];
+      const flags: Flag[] = kind === 1 ? ['ErrorAbsolute', 'LockBorder'] : ['ErrorAbsolute', 'Prune', 'Permissive']; if (a.length < n) flags.push('Sparse'); a = Simplify.simplifyWithAttributes(a, P, 3, at, 5, w, held, 0, tol, flags)[0]; a = right(a);
       for (let i = 0; i < a.length; i++) out.push(a[i]); for (let i = 0; i < a.length; i += 3) om.push(m); continue;
     }
     // leaves: each hangs together by its corners. Further off some go, and those that stay grow, so that the crown keeps its cover
