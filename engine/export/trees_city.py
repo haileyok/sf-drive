@@ -489,7 +489,7 @@ def fill_species(name):
     f, c = TEX / f"leaf_{name}_fill.json", TEX / f"leaf_{name}_fill_c.png"
     L, W, nb, ang, gap = PLAIN_CARD[name]                      # smaller than the plain finish's cards: a twig's end each
     L, W = round(L * FILL_SIZE, 3), round(W * FILL_SIZE, 3)
-    card = (L, W, max(2, nb - 1), ang, round(gap * 1.5, 3))
+    card = (L, W, max(2, nb - 1), ang, round(gap * 1.75, 3))
     ok = lambda: f.exists() and c.exists() and json.loads(f.read_text()).get("card") == list(card)
     if not ok():
         with locked(f"sheet_{name}_fill"):
@@ -497,7 +497,7 @@ def fill_species(name):
                 TT.cluster_sheet(name, TEX, card, size=1024, tag="fill")
     sp, info = TG.SPECIES[name], json.loads(f.read_text())
     TG.SPECIES[key] = dataclasses.replace(plain_species(name), name=key, leaf_len=L, leaf_wid=W, leaves=int(sp.leaves * info["leaf_area"] / (info["cover"] * (L + .01) * W) * PLAIN_DENSE.get(name, 1.0)),
-                                          under_mix=sp.under_mix * .4, fold=.3, per_shoot=(2, 3))
+                                          under_mix=sp.under_mix * .2, fold=.3, per_shoot=(2, 3))
     return TG.SPECIES[key]
 
 
@@ -505,7 +505,7 @@ def is_cluster(look):
     return look[2] in T.WILD and look[3] >= FINE_CLUSTER[look[2]] and not look[4]
 
 
-FORKS = "k5"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
+FORKS = "k6"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
 FINE_TAG = {"palm_fan": "p2", "tree_young": "y2"}            # a species (or a key) whose fine looks changed after the nine tiles: its cache and meshes' names
                                                                # (y2: the young trees' stakes of weathered pine)
 
@@ -592,7 +592,13 @@ def grown_fine(look):
         if s in FILL and not young:
             m = TG.Mesher(tree)
             m.plain, m.leaf_k, m.leaf_scale = fill_species(s), FILL[s], crown_scale(s, h) if s in T.WILD else 1.0
-            pieces.update({mt: d for mt, d in m.build().items() if mt.endswith("_fill leaves")})
+            more = {mt: d for mt, d in m.build().items() if mt.endswith("_fill leaves")}
+            for d in more.values():                                # a hand's breadth further in than the tree's own leaves: from near by one sees those before them
+                c = np.array([0, sp.clear * h + .3 * (1 - sp.clear) * h, 0])
+                v = d["pos"] - c
+                far = np.linalg.norm(v, axis=1, keepdims=True)
+                d["pos"] = (d["pos"] - v / np.maximum(far, 1e-6) * np.minimum(.2, .25 * far)).astype(d["pos"].dtype)
+            pieces.update(more)
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_name(f".{f.stem}.{os.getpid()}.npz")
         np.savez(tmp, **{f"{m}/{a}": d[a] for m, d in pieces.items() for a in d})
@@ -761,6 +767,27 @@ def pit(r, trunk):
             look = int(hashed("look", int(r["x"] // 150), int(r["z"] // 150)) * 2)
         return dict(grate=dict(look=look, heading=heading, y=r["y"], sink=0.0, on="walk"))
     return dict(border=dict(heading=heading, y=r["y"], scale=round(float(np.clip(trunk / .14, 1.0, 1.6)), 3)))
+
+
+def walk_slope(G, x, z):
+    """how the walk round a well slopes (dy/dx, dy/dz), from the ground a metre round it: its grate lies in that plane (level ones stood out of the walk on every hill)"""
+    a = np.arange(12) / 12 * 2 * np.pi
+    gx, gz = 1.05 * np.cos(a), 1.05 * np.sin(a)
+    y = G.HG(x + gx, z + gz)[0] if G.HG is not None else np.full(12, np.nan)
+    ok = np.isfinite(y)
+    if ok.sum() < 8:
+        return [0.0, 0.0]
+    for _ in range(2):                                          # without the points over the kerb
+        A = np.column_stack([np.ones(ok.sum()), gx[ok], gz[ok]])
+        c, *_ = np.linalg.lstsq(A, y[ok], rcond=None)
+        e = np.abs(c[0] + c[1] * gx + c[2] * gz - y)
+        keep = ok & (e < max(.05, 1.5 * float(np.median(e[ok]))))
+        if keep.sum() < 7:
+            break
+        ok = keep
+    if np.hypot(c[1], c[2]) > .4:
+        return [0.0, 0.0]
+    return [round(float(c[1]), 4), round(float(c[2]), 4)]
 
 
 def level_enough(G, r, extra, pits):
@@ -1059,6 +1086,7 @@ def make_tile(i, j, finish, bark):
             pits["well"] += 1
             gr = well_grate(dict(r, trunk=tr), w, bark_of[p], sc)
             if gr:
+                gr["slope"] = walk_slope(G, r["x"], r["z"])
                 r["y"] = round(r["y"] - gr["sink"], 3)
             extra = dict(grate=gr) if gr else {}
         else:
