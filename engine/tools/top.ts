@@ -34,7 +34,7 @@ const sceneOf = (n: string) => { const dir = join(BASE, 'scene', n), T = readWor
   return { dir, T, V, M, P: readWords(join(dir, 'place.bin')), j: JSON.parse(readFileSync(join(dir, 'scene.json'), 'utf8')) as SceneFile, some, lump: (first: number, count: number) => some(Uint32Array.from({ length: count }, (_, i) => first + i)) }; };
 // --- the land and the city beyond the map: squares of 2 km that give way to their quarters where the map's edge is near, down to 256 m; each as coarse as the nearest place on the map allows, for nobody ever
 // comes nearer. So of the edges far from one only the coarse squares are asked for
-let farLights: LightJson[] = []; const farFile = join(BASE, 'scene', `${city}@far`, 'scene.json'), farKept = join(BASE, 'scene', `${city}.far.json`), farMark = existsSync(farFile) ? `5 ${statSync(farFile).mtimeMs}` : '', kept = existsSync(farKept) ? (JSON.parse(readFileSync(farKept, 'utf8')) as { mark: string; lights: LightJson[]; squares: { level: number; box: number[]; kids: number[]; unit: (string | number)[] }[] }) : null, farFrom = cells.length;
+let farLights: LightJson[] = []; const farFile = join(BASE, 'scene', `${city}@far`, 'scene.json'), farKept = join(BASE, 'scene', `${city}.far.json`), farMark = existsSync(farFile) ? `6 ${statSync(farFile).mtimeMs}` : '', kept = existsSync(farKept) ? (JSON.parse(readFileSync(farKept, 'utf8')) as { mark: string; lights: LightJson[]; squares: { level: number; box: number[]; kids: number[]; unit: (string | number)[] }[] }) : null, farFrom = cells.length;
 if (kept && kept.mark === farMark) { farLights = kept.lights; for (const q of kept.squares) { const [n, b, ...r] = q.unit as [string, number, ...number[]]; cells.push([q.level, ...q.box, table.push([pack(n, b), ...r]) - 1, 0, 0, q.kids.map((k) => k + farFrom)]); } say(`${kept.squares.length} squares beyond the map, as before`); }
 else if (existsSync(farFile)) {
   interface Square { level: number; x: number; z: number; S: number; tris: number[]; lumps: Lump[]; kids: Square[]; made?: Lump; at: number }
@@ -49,7 +49,7 @@ else if (existsSync(farFile)) {
   const kinds = new Map<number, Lump>(); for (let i = still ? 1 : 0; i < s.P.length / 16; i++) { const o = i * 16, m = s.P[o + 12]; let l = kinds.get(m); if (!l) kinds.set(m, (l = s.lump(s.M[m * 2], s.M[m * 2 + 1]))); at(PF[o + 3], PF[o + 11]).lumps.push(placed(l, PF.subarray(o, o + 12), s.P[o + 14])); }
   const make = async (q: Square): Promise<Lump> => {
     // (a square of the coarsest level that lies further off than that level begins is coarser still: nobody sees it from less)
-    const o = q.level === TOP ? { scale: 1 / Math.min(8, Math.max(1, gap(q.x, q.z, q.S) / LEVELS[TOP].from)) } : {};
+    const o = q.level === TOP ? { scale: 1 / Math.min(8, Math.max(1, (gap(q.x, q.z, q.S) / LEVELS[TOP].from) * 1.3)) } : {};
     if (q.kids.length) q.made = await coarser.make(welded(joined((await Promise.all(q.kids.map(make))).filter((l) => l.mats.length))), q.level, o);
     else { let l = joined([...(q.tris.length ? [s.some(q.tris)] : []), ...q.lumps]); for (let k = 1; k <= q.level; k++) l = await coarser.make(l, k, k === q.level ? o : {}); q.made = l; }
     return q.made;

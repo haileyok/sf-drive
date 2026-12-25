@@ -597,7 +597,8 @@ def places(c, group, x0, z0, cell, built, H, inner):
     pc = np.pad(sc * t, 1)
     peak = np.all([sc >= np.roll(np.roll(pc, a, 0), b, 1)[1:-1, 1:-1] for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b], 0)
     k = ok & np.where(wood, ((i + j // 2) % 2 == 0) & (j % 2 == 0), peak)
-    k &= (d < 2500) | ((i // 2 + j // 2) % 2 == 0) | ~wood          # far off fewer, larger ones
+    k &= (d < 1300) | ((i // 2 + j // 2) % 2 == 0) | ~wood          # far off fewer, larger ones
+    k &= (d < 3500) | (rng.random(d.shape) < .6)
     return x[k], z[k], y[k], wood[k], d[k], tone[k]
 
 
@@ -605,13 +606,13 @@ def trees(out, big, wide, built, H, lit):
     q = [places(lin(big), 4, X0, Z0, CELL, built, H, True), places(lin(wide), 1, BX0, BZ0, BSIDE / PX, built, H, False)]
     X, Z, Y, W, D, col = (np.concatenate([a[e] for a in q]) for e in range(6))
     n = len(X)
-    r = np.where(W, rng.uniform(5.2, 7.6, n), rng.uniform(2.7, 4.6, n)) * np.where(D > 2500, 1.3, 1)
+    r = np.where(W, rng.uniform(5.2, 7.6, n), rng.uniform(2.7, 4.6, n)) * np.where(D > 1300, np.where(W, 1.36, 1.12), 1)
     tall = np.where(W, rng.uniform(9, 17, n), rng.uniform(3.4, 6.5, n))
     print(f"trees: {n}, {int(W.sum())} of them in woods", flush=True)
     mat = out.mat("crown")
     trunk = out.mat("trunk")
-    forms = [dome(q) for q in range(8)] + [dome(20 + q, 3, 7) for q in range(6)] + [dome(40 + q, 2, 6) for q in range(4)]
-    which = np.where(D < 900, rng.integers(0, 8, n), np.where(D < 2500, 8 + rng.integers(0, 6, n), 14 + rng.integers(0, 4, n)))
+    forms = [dome(q) for q in range(8)] + [dome(20 + q, 3, 7) for q in range(6)] + [dome(40 + q, 2, 5) for q in range(4)]
+    which = np.where(D < 700, rng.integers(0, 8, n), np.where(D < 1300, 8 + rng.integers(0, 6, n), 14 + rng.integers(0, 4, n)))
     turn = rng.uniform(0, 2 * math.pi, n)
     tint = np.clip(srgb(np.clip(col * rng.uniform(1.0, 1.7, (n, 1)) * [1.5, 1.35, 1.25], .02, .3)), 0, 255)
     for f, (V, nn, I) in enumerate(forms):
