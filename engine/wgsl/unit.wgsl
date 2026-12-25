@@ -21,13 +21,14 @@ fn lists_at() -> u32 { return bytes_at() + H.nc * 16u; }
 fn tris_at() -> u32 { return lists_at() + (raw[42] + raw[43] + raw[44] + raw[45]) * 4u; }
 fn kinds_at() -> u32 { return tris_at() + H.nt * 16u; }
 @compute @workgroup_size(32) fn corners(@builtin(global_invocation_id) g: vec3u) {          // 256 each
-  let n = H.nc; let bl = g.x + (H.begin >> 8u); if (bl * 256u >= n) { return; } let b = HEAD + bl * 12u; let step = exp2(f32(raw[b + 3u])) / 4096.0; let low = bitcast<vec3i>(vec3u(raw[b], raw[b + 1u], raw[b + 2u])); let uv0 = bitcast<vec2f>(vec2u(raw[b + 4u], raw[b + 5u])); let uvs = bitcast<vec2f>(vec2u(raw[b + 6u], raw[b + 7u])) * f32(1u << raw[47]);
+  let n = H.nc; let bl = g.x + (H.begin >> 8u); if (bl * 256u >= n) { return; } let b = HEAD + bl * 12u; let step = exp2(f32(raw[b + 3u])) / 4096.0; let low = bitcast<vec3i>(vec3u(raw[b], raw[b + 1u], raw[b + 2u])); let uv0 = bitcast<vec2f>(vec2u(raw[b + 4u], raw[b + 5u])); let uvs = bitcast<vec2f>(vec2u(raw[b + 6u], raw[b + 7u])) * f32(1u << min(raw[47], 15u));
   let blunt = i32(1u << raw[46]); let o = bytes_at(); let m = o + n * 12u; var next = vec4u(raw[b + 8u], raw[b + 9u], raw[b + 10u], raw[b + 11u]); let count = vec4u(raw[42], raw[43], raw[44], raw[45]); let l0 = lists_at(); let lists = vec4u(l0, l0 + count.x * 4u, l0 + (count.x + count.y) * 4u, l0 + (count.x + count.y + count.z) * 4u); var q = vec3i(0);
+  let fixed = raw[47] == 255u; let fine = exp2(f32(raw[b + 6u]) - 16.0); var qu = bitcast<vec2i>(vec2u(raw[b + 4u], raw[b + 5u]));        // uv in steps from the corner before; else in the older form
   for (var i = bl * 256u; i < min(n, bl * 256u + 256u); i++) {
     q += bitcast<vec3i>(vec3u(zag(plane(o, n, i)), zag(plane(o + n * 4u, n, i)), zag(plane(o + n * 8u, n, i)))); let k = (H.toC + i) * 2u;
     // as that of a corner shortly before, or its own
     let d = vec4u(byte(m + i), byte(m + n + i), byte(m + n * 2u + i), byte(m + n * 3u + i)); var normal: u32; var uv: vec2u; var colour: u32; var own: u32;
-    if (d.x != 0u) { uv = verts[k + 1u - d.x * 2u].xy; } else { let c = plane(lists.x, count.x, next.x); next.x++; uv = bitcast<vec2u>(uv0 + vec2f(f32(c & 0xffffu), f32(c >> 16u)) * uvs); }
+    if (d.x != 0u) { uv = verts[k + 1u - d.x * 2u].xy; } else if (fixed) { qu += bitcast<vec2i>(vec2u(zag(plane(lists.x, count.x, next.x)), zag(plane(lists.x, count.x, next.x + (count.x >> 1u))))); next.x++; uv = bitcast<vec2u>(vec2f(qu) * fine); } else { let c = plane(lists.x, count.x, next.x); next.x++; uv = bitcast<vec2u>(uv0 + vec2f(f32(c & 0xffffu), f32(c >> 16u)) * uvs); }
     if (d.y != 0u) { normal = verts[k - d.y * 2u].w; } else { let c = plane(lists.y, count.y, next.y); next.y++; let e = clamp(vec2i(i32(c << 16u) >> 16u, i32(c) >> 16u) * blunt, vec2i(-32767), vec2i(32767)); normal = (u32(e.x) & 0xffffu) | (u32(e.y) << 16u); }
     if (d.z != 0u) { colour = verts[k + 1u - d.z * 2u].z; } else { colour = plane(lists.z, count.z, next.z); next.z++; }
     if (d.w != 0u) { own = verts[k + 1u - d.w * 2u].w; } else { own = plane(lists.w, count.w, next.w); next.w++; }

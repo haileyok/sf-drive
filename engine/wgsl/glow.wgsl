@@ -1,8 +1,8 @@
 // Every lamp of the city as a point of light, for whoever sees it from so far that its glass is smaller than a pixel. Behind lib.wgsl.
-@group(1) @binding(0) var<storage, read> points: array<u32>;                     // three numbers each: x and z in fifths of a metre | height in tenths, share that goes up and aside | colour, strength
+@group(1) @binding(0) var<storage, read> points: array<u32>;                     // three numbers each: x and z in thirds of a metre | height in tenths, share that goes up and aside | colour, strength
 struct Point { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) light: vec3f }
 @vertex fn point(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> Point {
-  var o: Point; o.at = vec4f(2.0, 2.0, 2.0, 1.0); let a = points[k * 3u]; let b = points[k * 3u + 1u]; let c = unpack4x8unorm(points[k * 3u + 2u]); let p = vec3f(f32(bitcast<i32>(a << 16u) >> 16u) * 0.2, f32(b & 0xffffu) * 0.1, f32(bitcast<i32>(a) >> 16u) * 0.2);
+  var o: Point; o.at = vec4f(2.0, 2.0, 2.0, 1.0); let a = points[k * 3u]; let b = points[k * 3u + 1u]; let c = unpack4x8unorm(points[k * 3u + 2u]); let p = vec3f(f32(bitcast<i32>(a << 16u) >> 16u) / 3.0, f32(b & 0xffffu) * 0.1, f32(bitcast<i32>(a) >> 16u) / 3.0);
   let v = p - env.eye.xyz; let z = dot(v, env.ahead.xyz); let d2 = dot(v, v); if (z < 50.0 || d2 < 140.0 * 140.0) { return o; } let d = sqrt(d2);
   // near by one sees the lamp itself; what shines down is seen from below in full, from above only as far as its glass scatters it
   let aside = f32((b >> 16u) & 255u) / 255.0; let below = smoothstep(0.1, 0.8, v.y / d); let cd = exp2(c.w * 255.0 / 12.0) * mix(aside, 1.0, below) * smoothstep(140.0, 300.0, d); let wide = env.up.w * env.more.x;

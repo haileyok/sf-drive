@@ -18,6 +18,6 @@
     {"name": "grass", "version": 3, "threads": 1, "minutes": 10, "cmd": "SF_NINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $HOME/scratch-ref/sf-drive/venv/bin/python -I engine/export/grass.py"},
     {"name": "props", "version": 2, "threads": 1, "minutes": 10, "cmd": "node --max-old-space-size=8000 engine/export/props_plain.mjs"},
     {"name": "walk", "version": 4, "threads": 1, "minutes": 5, "cmd": "node --max-old-space-size=8000 engine/export/walk_tile.mjs"},
-    {"name": "tile", "version": 13, "single": true, "threads": 3, "minutes": 25, "cmd": "sh engine/tools/onetile.sh {city} {tile}", "most": 8}
+    {"name": "tile", "version": 14, "single": true, "threads": 3, "minutes": 25, "cmd": "sh engine/tools/onetile.sh {city} {tile}", "most": 8}
   ]
 }

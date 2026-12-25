@@ -1,0 +1,14 @@
+/** Is what comes back from the line's form (tools/unitpack.ts) what went in?   node engine/tools/unitpack_test.ts : a made-up unit whose corners have coordinates of a picture near 0 and near 5000 side by side */
+
+import { opened, small } from "./unitpack.ts";
+const n = 3000, V = new Uint32Array(n * 3 * 8), F = new Float32Array(V.buffer), T = new Uint32Array(n * 4); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let t = 0; t < n; t++) { const x = rnd() * 8, y = rnd() * 3, z = rnd() * 8, far = t % 3 === 0; T.set([t * 3, t * 3 + 1, t * 3 + 2, t % 5], t * 4); for (let c = 0; c < 3; c++) { const o = (t * 3 + c) * 8, a = c === 1 ? 0.4 : 0, b = c === 2 ? 0.3 : 0; F.set([x + a, y + b, z], o); F[o + 4] = far ? 5000 + (x + a) / 2 : (x + a) / 1.6; F[o + 5] = far ? -3000 + b / 2 : (y + b) / 1.6; V[o + 6] = 0xffffffff; } }
+// a tree of one node after another is enough for the packer: leaves of up to three triangles, eight to a node
+const nodes = n, N = new Uint32Array(nodes * 20), NB = new Uint8Array(N.buffer); let made = 1; const order: number[] = [];
+const node = (at: number, a: number, b: number) => { const o = at * 20, w = b - a; if (w <= 24) { N[o + 5] = order.length; let k = 0; for (let s = 0; s < 8 && k < w; s++) { const c = Math.min(3, w - k); NB[o * 4 + 24 + s] = (((1 << c) - 1) << 5) | k; for (let e = 0; e < c; e++) order.push(a + k + e); k += c; } N[o + 3] = 0x7f7f7f; return; } const kids = Math.min(8, Math.ceil(w / 24)), size = Math.ceil(w / kids / 24) * 24; let inner = 0; N[o + 4] = made; const list: number[][] = []; for (let s = 0; s < kids && a + s * size < b; s++) { inner |= 1 << s; NB[o * 4 + 24 + s] = 0x20 | (24 + s); list.push([made++, a + s * size, Math.min(b, a + (s + 1) * size)]); } N[o + 3] = ((inner << 24) | 0x7f7f7f) >>> 0; for (const [q, c, d] of list) node(q, c, d); };
+node(0, 0, n); const B = new Uint32Array(n * 12); order.forEach((t, i) => { B[i * 12 + 11] = t; }); const L = { V, T, N: N.subarray(0, made * 20), B, at: new Uint32Array(8), units: 1 };
+for (let level = 0; level < 7; level++) {
+  const s = small(L, 0, level), o = opened(s.b, s.nc, s.nt), G = new Float32Array(o.V.buffer), by = new Map<string, number>(); let worst = 0, place = 0;
+  for (let i = 0; i < s.nt; i++) { const t = order[i], m = o.T[i * 4 + 3]; if (m !== t % 5) throw new Error('materials out of order'); for (let c = 0; c < 3; c++) { const a = o.T[i * 4 + c] * 8, b = (t * 3 + c) * 8, k = t % 3 === 0 ? 2 : 1.6; worst = Math.max(worst, Math.abs(G[a + 4] - F[b + 4]) * k, Math.abs(G[a + 5] - F[b + 5]) * k); place = Math.max(place, Math.abs(G[a] - F[b])); } } void by;
+  console.log(`level ${level}: ${(s.b.length / s.nt).toFixed(1)} bytes a triangle before gzip, pictures off by ${(worst * 1000).toFixed(2)} mm at most, places by ${(place * 1000).toFixed(2)} mm`);
+}

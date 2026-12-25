@@ -1,7 +1,7 @@
 /**
  * The street lamps of a whole city for whoever sees it from afar at night: beyond some 400 m no lamp is asked by itself any more (src/burning.ts), so a map says how much light their streets get,
  * and every lamp becomes a point of light (src/glow.ts).   node engine/tools/glow.ts <city>       after tools/top.ts; reads the tiles' lamps and grounds, writes ship/<city>/glow.bin(.gz)
- * glow.bin: how many points, pixels of the map a side | points, 12 bytes each: x, z (i16, 1/5 m), y (u16, 1/10 m), share that also goes up and aside (u8), -, colour (3 u8, brightest 255), strength (u8: candela = 2 ^ (it / 12)) |
+ * glow.bin: how many points, pixels of the map a side | points, 12 bytes each: x, z (i16, 1/3 m), y (u16, 1/10 m), share that also goes up and aside (u8), -, colour (3 u8, brightest 255), strength (u8: candela = 2 ^ (it / 12)) |
  * the map, 4 bytes a pixel: light (red, green, blue: the root of its share of 64 lux), height of the ground (1.2 m a step; 0: no light at all here)
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path'; import { homedir } from 'node:os'; import { gunzipSync, gzipSync } from 'node:zlib';
@@ -27,9 +27,11 @@ let lamps = 0; for (const t of tiles) {
       let k = up / D / d2; if (kind === 1) { const s = Math.min(1, Math.max(0, (q - cout) / Math.max(1e-4, cin - cout))); k *= s * s * (3 - 2 * s); } else if (kind === 2) k *= Math.max(0, q); if (!near(u, v)) k *= 0.25; for (let e = 0; e < 3; e++) map[o2 * 3 + e] += c[e] * k;
     }
     // the point: what goes down into the street mostly doesn't get to a hill; some of it does, from the lamp's glass
-    if (strong > 40) { const m = Math.max(...c, 1e-6); points.push([Math.round(x * 5), Math.round(z * 5), Math.round(Math.max(0, y) * 10), Math.round((kind === 1 ? 0.06 : kind === 2 ? 0.3 : 1) * 255), ...c.map((q) => Math.round((q / m) * 255)), Math.min(255, Math.max(1, Math.round(Math.log2(m) * 12)))]); }
+    if (strong > 40) { const m = Math.max(...c, 1e-6); points.push([Math.round(x * 3), Math.round(z * 3), Math.round(Math.max(0, y) * 10), Math.round((kind === 1 ? 0.06 : kind === 2 ? 0.3 : 1) * 255), ...c.map((q) => Math.round((q / m) * 255)), Math.min(255, Math.max(1, Math.round(Math.log2(m) * 12)))]); }
   }
 }
+// the street lamps of the city beyond the map (export/beyond.py): points only
+{ const f = join(BASE, 'parts/beyond@far/lamps.json'); let n = 0; if (existsSync(f)) for (const [x, y, z, cd, kelvin] of JSON.parse(readFileSync(f, 'utf8')) as number[][]) { if (Math.abs(x) > 10900 || Math.abs(z) > 10900) continue; const c = kelvin < 3300 ? [1, 0.6, 0.27] : [1, 0.82, 0.6]; points.push([Math.round(x * 3), Math.round(z * 3), Math.round(Math.max(0, y) * 10), 26, ...c.map((q) => Math.round(q * 255)), Math.min(255, Math.max(1, Math.round(Math.log2(cd) * 12)))]); n++; } console.log(`${n} lamps beyond the map`); }
 const head = new Uint32Array([points.length, N]), pts = new ArrayBuffer(points.length * 12), I = new Int16Array(pts), W = new Uint16Array(pts), B = new Uint8Array(pts), px = new Uint8Array(N * N * 4); let lit = 0, sum = 0;
 points.sort((a, b) => a[1] - b[1] || a[0] - b[0]).forEach((p, i) => { I[i * 6] = p[0]; I[i * 6 + 1] = p[1]; W[i * 6 + 2] = p[2]; B[i * 12 + 6] = p[3]; B.set(p.slice(4, 8), i * 12 + 8); });
 for (let o = 0; o < N * N; o++) { for (let e = 0; e < 3; e++) px[o * 4 + e] = Math.min(255, Math.round(Math.sqrt(map[o * 3 + e] / most) * 255)); const y = map[o * 3 + 1]; if (y > 0.05) { lit++; sum += y; } px[o * 4 + 3] = Number.isNaN(high[o]) ? 0 : Math.min(255, Math.max(1, Math.round(high[o] / 1.2))); }
