@@ -871,8 +871,9 @@ class Mesher:
             s = np.linspace(0, 1, m)
             wig = np.cross(d, [0, 1, 0]) * (vnoise(np.column_stack([s * 3, np.full(m, i), np.zeros(m)]), 1, self.seed + i) - .5)[:, None] * .25
             P = d[None] * (r0 * .7 + s[:, None] * L) + wig
-            P[:, 1] = .015 + .03 * (1 - s) - .07 * s ** 2
-            R = r0 * .42 * (1 - .82 * s) ** 1.3 + .008
+            # they dive as they leave the trunk: on level ground one sees the first half metre, on a slope they stay in it (they lay flat, and stood out of every hillside)
+            P[:, 1] = .045 - .6 * L * s ** 1.15
+            R = r0 * .42 * (1 - s) ** 1.1 + .006
             self.tube(P, R, f"{sp.name} bark", self.bark_tint(P), relief=False)
 
     # -------------------------------------------------- shoots and leaves

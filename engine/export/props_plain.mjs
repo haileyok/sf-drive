@@ -55,6 +55,51 @@ const ONLY = {
   'parked_car.v8': ['parked_car.v8.v0'], 'parked_car.v9': ['parked_car.v9.v0'], 'parked_car.v10': ['parked_car.v10.v0', 'parked_car.v10.v3'],
   'scooter.v0': ['scooter.v0.v0'], 'scooter.v1': ['scooter.v1.v0'], 'parklet.v0': ['parklet.v0.v0', 'parklet.v0.v1'],
 };
+/**
+ * Signs on one pole hang one over the other. The city's inventory tells what hangs on a pole but not how high, and on every third pole two signs crossed, or a sign and a signal
+ * head. Heads and street names stay where they are; stop signs, then the bigger ones, choose first; each moves up or down by as little as it takes, not lower than one walks under
+ * (2 m; 1.5 m where there is no other way) and not over the top of its post. The same sign twice in one place, facing one way, is one sign;
+ * one that finds no room at all (one in fifteen on the crowded poles of signals) is left out.
+ */
+const HEAD_BOX = { signal_head_ped: [-0.25, 0.25, -0.22, 0.1, 0.3], signal_head_8: [-0.14, 0.14, -0.22, 0.26, 0.47], signal_head_12: [-0.18, 0.18, -0.22, 0.35, 0.62], signal_head_12bp: [-0.3, 0.3, -0.39, 0.35, 0.67] };
+const POST_TOP = { sign_post: 3.05, signal_post: 3.6, bus_stop_pole: 3.0, meter: 1.6 };
+function stacked(rows, heads, say) {
+  const at = (x, y, z, hd, [x0, x1, z0, z1, h]) => ({ x, y, z, c: Math.cos(hd), s: Math.sin(hd), x0, x1, z0, z1, h });
+  /** their outlines from above touch (separating axes, 1.5 cm between them) */
+  const meet = (a, b) => {
+    const pts = (q) => [[q.x0, q.z0], [q.x1, q.z0], [q.x1, q.z1], [q.x0, q.z1]].map(([u, v]) => [q.x + u * q.c + v * q.s, q.z - u * q.s + v * q.c]), A = pts(a), B = pts(b);
+    for (const q of [a, b]) for (const [ux, uz] of [[q.c, -q.s], [q.s, q.c]]) { const on = (P) => P.map((p) => p[0] * ux + p[1] * uz), pa = on(A), pb = on(B); if (Math.min(...pa) > Math.max(...pb) + 0.015 || Math.min(...pb) > Math.max(...pa) + 0.015) return false; }
+    return true;
+  };
+  const fixed = heads.map((h) => at(h.x, h.y, h.z, h.heading, HEAD_BOX[h.kind] ?? HEAD_BOX.signal_head_12)), posts = [], signs = [];
+  for (const r of rows) {
+    const { kind, n, x, z } = r, k = n[4] ?? 1;
+    if (kind === 'street_blade') { const b = bladeName(n), l = bladeLength(b.text, b.big); fixed.push(at(x, n[1], z, n[3], b.big ? [-1.09 * l, 0.08 * l, -0.06, 0.01, 0.16] : [-0.5 * l, 0.5 * l, -0.04, 0.04, 0.16])); }
+    else if (kind === 'sign') { const key = keyOf(kind, n[5] ?? 0, x, z), size = key && man.kinds[key]?.size; if (size) signs.push({ r, v: n[5] ?? 0, b: at(x, n[1], z, n[3], [-size[0] / 2 * k, size[0] / 2 * k, -0.02, 0, size[1] / 2 * k]) }); }
+    else if (kind in POST_TOP || /_pole$|_post$|^lamp_|_mast$/.test(kind)) posts.push(r);
+  }
+  const cell = (b) => `${Math.round(b.x / 3)} ${Math.round(b.z / 3)}`, grid = new Map(), put = (b) => { const k = cell(b); (grid.get(k) ?? grid.set(k, []).get(k)).push(b); };
+  const near = (b) => { const o = [], i = Math.round(b.x / 3), j = Math.round(b.z / 3); for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) o.push(...(grid.get(`${i + u} ${j + v}`) ?? [])); return o; };
+  fixed.forEach(put); const area = (q) => q.b.h * (q.b.x1 - q.b.x0); signs.sort((p, q) => (q.v === 0) - (p.v === 0) || area(q) - area(p) || q.b.y - p.b.y || p.b.x - q.b.x);
+  for (const q of signs) {
+    const b = q.b, round_ = near(b), hits = (o, y) => o.some((e) => Math.abs(e.y - y) < e.h + b.h + 0.015), others = round_.filter((o) => meet(o, b));
+    if (hits(others, b.y)) {
+      const twin = others.find((o) => o.v === q.v && o.c * b.c + o.s * b.s > 0.94 && Math.abs(o.y - b.y) < 0.12);
+      if (twin) { q.r.n[1] = -1e4; say('signs twice in one place'); continue; }
+      let post = null, d = 0.6; for (const p of posts) { const e = Math.hypot(p.x - b.x, p.z - b.z); if (e < d) { d = e; post = p; } }
+      const foot = post ? post.n[1] : b.y - b.h - 2.1, top = foot + (post ? POST_TOP[post.kind] ?? 5.2 : 3.2), side = Math.max(0, b.x1 - 0.05), x = b.x, z = b.z; let to = null;
+      // straight before the post, or held by its edge beside it
+      for (const least of [2, 1.5]) for (const go of [0, side, -side]) {
+        if (to !== null) break; b.x = x + go * b.c; b.z = z - go * b.s; const o = go ? round_.filter((e) => meet(e, b)) : others;
+        for (let k = 0; k < 90 && to === null; k++) for (const y of [b.y - k * 0.02, b.y + k * 0.02]) if (y - b.h >= foot + least && y + b.h <= top && !hits(o, y)) { to = y; break; }
+      }
+      if (to === null && q.v !== 0) { q.r.n[1] = -1e4; say('signs left out, no room on their pole'); continue; }
+      if (to === null) { b.x = x; b.z = z; say('stop signs that still cross'); } else { say(b.x === x ? 'signs moved up or down' : 'signs moved beside the post'); b.y = to; q.r.n[1] = to; q.r.x = b.x; q.r.z = b.z; }
+    }
+    b.v = q.v; put(b);
+  }
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === 'sign' && rows[i].n[1] === -1e4) rows.splice(i, 1);
+}
 /** Not this part's: trees and palms (part trees@i_j), their beds. */
 const NOT_MINE = /^(tree|palm)_|^tree(bed|foot)$/;
 const placeHash = (x, z) => (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
@@ -460,6 +505,7 @@ async function makeTile(ti, tj) {
   const { plan, extra } = parkedPlan(todo, around, (r) => keyOf(r.kind, r.n[5] ?? 0, r.x, r.z), (k) => bump(count, k));
   extra.forEach((m, k) => todo.push({ ...m, n: [m.x, m.base.n[1], m.z, m.base.n[3], 1, 0, m.paint, 0, 0], at: `${m.base.at} moto ${k}` }));
 
+  stacked(todo, heads, (k, n) => bump(count, k, n));
   const part = new Part(name), meshes = new Map(), pieces = new Map(), lensMeshes = new Map(), lensMats = new Map();
   const dressCar = FINE ? carDresser(part, (k) => bump(count, k)) : null, dressPole = FINE ? poleDresser(part, (k) => bump(count, k)) : null;
   /** a head form's lenses that shine by themselves for a group: [[mesh, word]], each lens a mesh of its own with the word in its corners (one per form, slot

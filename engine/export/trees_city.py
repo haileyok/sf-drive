@@ -505,7 +505,7 @@ def is_cluster(look):
     return look[2] in T.WILD and look[3] >= FINE_CLUSTER[look[2]] and not look[4]
 
 
-FORKS = "k6"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
+FORKS = "k8"                                                   # added to all but palms since limbs taper at their forks (trees_grow.py forked())
 FINE_TAG = {"palm_fan": "p2", "tree_young": "y2"}            # a species (or a key) whose fine looks changed after the nine tiles: its cache and meshes' names
                                                                # (y2: the young trees' stakes of weathered pine)
 
@@ -788,6 +788,16 @@ def walk_slope(G, x, z):
     if np.hypot(c[1], c[2]) > .4:
         return [0.0, 0.0]
     return [round(float(c[1]), 4), round(float(c[2]), 4)]
+
+
+def bank_sink(G, r, trunk):
+    """how much deeper (m, at most .8) a tree on a slope stands, so that the ground reaches its trunk all round (the big ones on the parks' banks stood on their upper edge)"""
+    if G.HG is None:
+        return 0.0
+    a = np.arange(16) / 16 * 2 * np.pi
+    y = G.HG(r["x"] + 1.5 * trunk * np.cos(a), r["z"] + 1.5 * trunk * np.sin(a))[0]
+    y = y[np.isfinite(y)]
+    return float(np.clip(r["y"] - y.min() - .06, 0, .8)) if len(y) > 8 else 0.0
 
 
 def level_enough(G, r, extra, pits):
@@ -1091,6 +1101,8 @@ def make_tile(i, j, finish, bark):
             extra = dict(grate=gr) if gr else {}
         else:
             extra = level_enough(G, r, pit(r, tr) or {}, pits)
+            if not extra and tr >= .15:                         # on a bank the foot goes in as deep as it takes for its lower side to stand in the ground
+                r["y"] = round(r["y"] - bank_sink(G, r, tr), 3)
         for k in extra:
             if k in pits:
                 pits[k] += 1
