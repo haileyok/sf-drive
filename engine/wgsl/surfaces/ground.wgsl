@@ -597,6 +597,8 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   // the open hills are dry; so is grass (the round's meadows share the lawns' material) on a steep bank or high up, where nobody waters it
   var dry = select(0.0, 1.0, what == 3u);
   if (what == 2u) { dry = max(smoothstep(95.0, 135.0, ground_world(h).y), smoothstep(0.95, 0.87, h.ns.y)); }
+  // the parks' weedy earth: litter lies in drifts, darker, and where the sun comes in dry grass stands in patches
+  if (what == 5u && m.p[3] >= 0.0) { s.base *= mix(0.72, 1.12, ground_fbm(w + vec2f(5.0, 83.0), 2.6)); dry = 0.85 * smoothstep(0.5, 0.62, ground_fbm(w + vec2f(71.0, 13.0), 8.0) + 0.05 * (ground_fbm(w, 0.5) - 0.5)); }
   var slope = l.n; var bed = GroundBed(1.0, vec2f(0.0), 0.0, 0.0);
   if (what == 4u || dry > 0.0) { bed = ground_bed(h, select(2, 1, what == 4u)); }
   if (dry > 0.0) { s.base = mix(s.base, clamp(ground_dry(h, l.c / max(m.p[2], 1e-3) * 0.408, bed) * h.col.rgb, vec3f(0.02), vec3f(0.85)), dry); slope = mix(slope, slope * 0.4 + bed.n, dry); }
@@ -611,6 +613,8 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f, jn: GroundJoint) -> Surface {
   // Grass004's roughness is a blade's own (0.26 on average): a lawn's blades stand every way, so it is three times as rough (else it glints)
   if (what >= 2u && what <= 4u) { s.rough = clamp(l.r * 3.2, 0.6, 1.0); s.f0 = 0.006; }      // nor does the sky mirror in it, however flat one looks (light.wgsl edge)
   if (what == 4u) { s.rough = mix(s.rough, 0.7, bed.v); }
+  // loose stuff (earth, chips, sand, gravel) is all small faces every way: the scans' roughness is a grain's own, and with it the sky lay on a hillside like snow
+  if (m.p[0] < 0.5 && (what == 5u || what == 0u)) { s.rough = max(s.rough, 0.9); s.f0 = 0.01; }
   if (m.p[0] > 4.5 && m.p[0] < 5.5) {                       // a joint: grit and dirt fill it
     s.base *= vec3f(0.55, 0.52, 0.47);
     s.rough = 0.95;

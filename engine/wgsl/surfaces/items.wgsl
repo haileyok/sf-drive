@@ -50,6 +50,9 @@ fn surface_items(h: Hit, m: Material) -> Surface {
   if (!label) { s.n = normal_from(h, vec2f(d.x * 2.0 - 1.0, 1.0 - d.y * 2.0), m.bump); }
   if ((m.flags & THIN) != 0u) { s.through = s.base * m.p[0]; }
   if (label && (m.flags & THIN) != 0u && (m.flags & CUTOUT) != 0u) { s.f0 = 0.02; s.rough = max(s.rough, 0.62); }      // leaves and petals: their wax is no lacquer (they looked grey where the sky lay in them)
+  // the solid body in a bush (a label 0.7 m square that isn't thin): near by it stands for the shade between the twigs, matt and dark; the sky in it made it a grey stone
+  if (label && (m.flags & THIN) == 0u && abs(m.p[1] - 0.7) < 1e-3 && abs(m.p[2] - 0.7) < 1e-3) { s.base = clamp(base * vec3f(1.05, 1.0, 0.8) * mix(0.45, 1.0, smoothstep(0.003, 0.02, h.px)), vec3f(0.004), vec3f(0.85)); s.f0 = 0.004; s.rough = 1.0; }
+  if (twig) { s.f0 = 0.02; s.rough = max(s.rough, 0.75); }
   if (lens) {
     let t = h.col.rgb / max(max(h.col.r, h.col.g), max(h.col.b, 1e-4));
     s.emit = select(vec3f(0.0), m.emit * select(t, c.rgb * t, label), burns(m, h.x));
