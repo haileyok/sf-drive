@@ -67,7 +67,7 @@ parentPort!.on('message', (t: Task) => {
       for (let c = 0; c < 3; c++) {
         const i = a[k + c], on = (j: number) => (at[j * 5] * g[0] + at[j * 5 + 1] * g[1] + at[j * 5 + 2] * g[2]) / l; if (on(i) > 0.35) continue;
         if (!places) { places = new Map(); for (let j = 0; j < n; j++) { const w = spot(j), e = places.get(w); if (e) e.push(j); else places.set(w, [j]); } }
-        let best = -1, how = 0.8; for (const j of places.get(spot(i))!) { const d = on(j); if (d > how && v[j * 8 + 7] === v[i * 8 + 7] && Math.hypot(at[j * 5 + 3] - at[i * 5 + 3], at[j * 5 + 4] - at[i * 5 + 4]) < 1e-3) { how = d; best = j; } }
+        let best = -1, how = 0.8; for (const j of places.get(spot(i)) ?? [i]) { const d = on(j); if (d > how && v[j * 8 + 7] === v[i * 8 + 7] && Math.hypot(at[j * 5 + 3] - at[i * 5 + 3], at[j * 5 + 4] - at[i * 5 + 4]) < 1e-3) { how = d; best = j; } }
         if (best < 0) { const w = octed(g[0], g[1], g[2]), key = `${i} ${w}`; best = righted.get(key) ?? -1; if (best < 0) { best = nv++; for (let e = 0; e < 8; e++) more.push(e === 3 ? w : v[i * 8 + e]); righted.set(key, best); } }
         if (r === a) r = Uint32Array.from(a); r[k + c] = best;
       }
